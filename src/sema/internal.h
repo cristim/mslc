@@ -370,5 +370,6 @@ uint32_t textureSizeWidth(ResourceKind kind);
 bool literalInteger(const Expression& expression, int32_t& value);
 Type boundArray(const Type& parameter, uint32_t length);
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl);
+std::string stageFieldTypeName(Type type);
 
 } // namespace mslc
