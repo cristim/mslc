@@ -272,6 +272,12 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "pow", 2, MathShape::Componentwise, 26, kNoInstruction, kNoInstruction },
 	// powr is pow for x >= 0 (MSL 6.6); GLSL.std.450 Pow is undefined for x < 0 too.
 	{ "powr", 2, MathShape::Componentwise, 26, kNoInstruction, kNoInstruction },
+	{ "sinh", 1, MathShape::Componentwise, 19, kNoInstruction, kNoInstruction },
+	{ "cosh", 1, MathShape::Componentwise, 20, kNoInstruction, kNoInstruction },
+	{ "tanh", 1, MathShape::Componentwise, 21, kNoInstruction, kNoInstruction },
+	{ "asinh", 1, MathShape::Componentwise, 22, kNoInstruction, kNoInstruction },
+	{ "acosh", 1, MathShape::Componentwise, 23, kNoInstruction, kNoInstruction },
+	{ "atanh", 1, MathShape::Componentwise, 24, kNoInstruction, kNoInstruction },
 	{ "exp", 1, MathShape::Componentwise, 27, kNoInstruction, kNoInstruction },
 	{ "log", 1, MathShape::Componentwise, 28, kNoInstruction, kNoInstruction },
 	{ "exp2", 1, MathShape::Componentwise, 29, kNoInstruction, kNoInstruction },
