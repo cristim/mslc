@@ -339,6 +339,13 @@ struct Expression {
 	// Member: written "p->m" rather than "v.m".
 	bool isArrow = false;
 
+	// Construct: written static_cast<T>(x), or as the direct initialisation of a
+	// local, T v(x), rather than T(x) or (T)x. Those two take only conversions;
+	// T(x) and (T)x are C-style casts, which also cast a vector to another vector
+	// of the same size ("static_cast from 'float4' to 'float3' is not allowed"
+	// in Apple's compiler, where float3(v4) is accepted).
+	bool convertsOnly = false;
+
 	// Identifier: standard library names (without "metal::") visible beside a user declaration,
 	// so a call is resolved against both.
 	std::set<std::string> stdlibBeside;
