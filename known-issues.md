@@ -1020,3 +1020,20 @@ Apple accepts, and mslc refuses (each a loud error):
 - A library helper (`--compile-library`) naming `bias` or non-gradient `min_lod_clamp` still fails with `StageError`
   because fragment callers emit `Bias`/`MinLod` on `OpImageSampleImplicitLod` while vertex/kernel callers lower them
   to explicit `Lod`.
+
+## Casting a 4-component vector to a 3-component one
+
+`float3(v4)` and `(float3)v4`, within one component type, keep x, y and z as Apple does: a `float3` has the size
+of a `float4`, and Apple refuses a vector cast only between vectors of different sizes. The cast is an
+`OpVectorShuffle`. Tests: `tests/probes/expr/cast_vector_three_from_four_*`,
+`tests/probes/fold/file_scope_constant_vector_three_from_four_rejected`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- `int3(v4)` of a `float4`, which Apple reinterprets (its LLVM has a `bitcast <4 x float>` to `<4 x i32>`, and
+  `int3(float4(1.5, ...)).x` is 1069547520). Lowering it needs an `OpBitcast` to the 4-component vector of the
+  target's component type before the shuffle.
+- The cast in a file-scope constant, `constant float3 c = float3(float4(1.0, 2.0, 3.0, 4.0));`, which the constant
+  folder refuses with "a vector built from 4 components needs 3".
+
+Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
