@@ -238,6 +238,7 @@ struct ParameterAttributes {
 		Position,
 		FragCoord,
 		FrontFacing,
+		SampleID,
 	};
 	std::optional<Builtin> builtin;
 
