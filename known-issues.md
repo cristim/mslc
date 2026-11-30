@@ -9,12 +9,21 @@ undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses
 name, though Apple accepts them: `copysign`, `ldexp`, `frexp`, `modf`, `fdim`, `fmin3`/`fmax3`/`min3`/`max3`,
 `exp10`, `log10`, `tanpi`, `nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
 `ilogb`, `length_squared`, `distance_squared`, `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`; the
-attributes `thread_index_in_simdgroup`, `sample_id` and `threadgroups_per_grid`; the `simd_*` and `quad_*`
+attributes `thread_index_in_simdgroup` and `sample_id`; the `simd_*` and `quad_*`
 functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
+
+## [[threadgroups_per_grid]] is the dispatchThreadgroups count, not grid size / threads per threadgroup (#405)
+
+mslc lowers `[[threadgroups_per_grid]]` to Vulkan's `NumWorkGroups`, the group count of the
+dispatch. Metal's value is the same for `dispatchThreadgroups`. For `dispatchThreads` Metal derives it
+as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count the host passed to
+`vkCmdDispatch`, so the two agree when the runtime dispatches exactly that many groups, and differ if it
+dispatches more for a non-uniform grid. diffcheck dispatches
+the same group count on both sides, so it cannot catch this.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 

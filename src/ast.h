@@ -231,6 +231,7 @@ struct ParameterAttributes {
 		ThreadPositionInThreadgroup,
 		ThreadIndexInThreadgroup,
 		ThreadsPerThreadgroup,
+		ThreadgroupsPerGrid,
 		VertexID,
 		InstanceID,
 		BaseVertex,
