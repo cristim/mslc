@@ -267,25 +267,40 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 	}
 }
 
+std::string Emitter::scopedEnumOf(const Expression& expression) {
+	const auto tag = enumOf(expression);
+	return tag && _unit.scopedEnums.count(*tag) ? *tag : std::string();
+}
+
 bool Emitter::isComponentValue(const Expression& expression) {
 	const auto tag = enumOf(expression);
 	return tag && *tag == "metal::component";
 }
 
 void Emitter::checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right) {
-	const bool leftComp = isComponentValue(left);
-	const bool rightComp = isComponentValue(right);
-	if ((leftComp || rightComp) && !(isComparisonOperator(op) && leftComp && rightComp)) {
-		throw CompileError(std::string("operator ") + binaryOperatorSpelling(op)
-			+ " does not accept a value of scoped enum metal::component without a cast");
+	const std::string leftScoped = scopedEnumOf(left);
+	const std::string rightScoped = scopedEnumOf(right);
+	if (leftScoped.empty() && rightScoped.empty()) {
+		return;
+	}
+	if (!(isComparisonOperator(op) && leftScoped == rightScoped)) {
+		// binaryOperatorSpelling only names the operators that have a compound form.
+		const bool spelled = !isComparisonOperator(op) && op != BinaryOperator::LogicalAnd
+			&& op != BinaryOperator::LogicalOr;
+		throw CompileError((spelled ? std::string("operator ") + binaryOperatorSpelling(op) : std::string("this operator"))
+			+ " does not accept a value of scoped enum " + (leftScoped.empty() ? rightScoped : leftScoped)
+			+ " without a cast");
 	}
 }
 
 void Emitter::checkConditionalOperands(const Expression& condition, const Expression& whenTrue,
 	const Expression& whenFalse) {
 	requireEnumValue("", condition, "the condition of ?:");
-	if (isComponentValue(whenTrue) != isComponentValue(whenFalse)) {
-		throw CompileError("conditional operator '?:' cannot mix scoped enum metal::component with another type");
+	const std::string trueScoped = scopedEnumOf(whenTrue);
+	const std::string falseScoped = scopedEnumOf(whenFalse);
+	if (trueScoped != falseScoped) {
+		throw CompileError("conditional operator '?:' cannot mix scoped enum "
+			+ (trueScoped.empty() ? falseScoped : trueScoped) + " with another type");
 	}
 }
 
@@ -300,8 +315,8 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 	const std::string& what) {
 	const auto given = enumOf(value);
 	if (target.empty()) {
-		if (given && *given == "metal::component") {
-			throw CompileError(what + " does not accept a value of scoped enum metal::component without a cast");
+		if (given && _unit.scopedEnums.count(*given)) {
+			throw CompileError(what + " does not accept a value of scoped enum " + *given + " without a cast");
 		}
 		return;
 	}

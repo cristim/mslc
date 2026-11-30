@@ -10,11 +10,23 @@ name, though Apple accepts them: `copysign`, `ldexp`, `frexp`, `modf`, `fdim`, `
 `exp10`, `log10`, `tanpi`, `nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
 `ilogb`, `length_squared`, `distance_squared`, `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`; the
 attributes `thread_index_in_simdgroup`, `sample_id` and `threadgroups_per_grid`; the `simd_*` and `quad_*`
-functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+functions; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
+
+## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
+
+`enum class E : int { A, B }` lowers with the unscoped-enum machinery: enumerators are folded to
+integer literals tagged with the enum, reached only as `E::A` (also through a typedef), and a value
+converts to nothing without a cast. The parser's own constant evaluator (array lengths, attribute
+indices, another enumerator's initialiser) does not read a scoped enumerator, even under
+`static_cast<int>`, which Apple accepts:
+
+- `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
+- Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
+- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 

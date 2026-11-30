@@ -507,6 +507,8 @@ uint32_t descriptorSet() const {
 	void validateConstexprInitializer(const VariableDeclaration& declaration, const Type& type);
 	std::optional<std::string> enumOf(const Expression& expression);
 	bool isComponentValue(const Expression& expression);
+	// The tag of the scoped enum an expression has the type of (component included), or empty.
+	std::string scopedEnumOf(const Expression& expression);
 	void checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right);
 	void checkConditionalOperands(const Expression& condition, const Expression& whenTrue,
 		const Expression& whenFalse);
