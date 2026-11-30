@@ -418,7 +418,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	const bool takesScalars = builtin.shape == MathShape::Componentwise
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
-		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder;
+		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
+		|| builtin.shape >= MathShape::Min3;
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
 	// 32 bits.
 	if (isFloat ? bits > 32 : !takesIntegers) {
@@ -460,6 +461,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 				"of refraction, not a vector");
 		}
 		values[2] = convert(values[2], _builder.typeOf(values[2]), component);
+	}
+
+	if (builtin.shape >= MathShape::Min3) {
+		return emitIntegerBuiltin(builtin, values, type);
 	}
 
 	if (builtin.shape == MathShape::Dot) {

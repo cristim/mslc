@@ -63,7 +63,21 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	Min3,
+	Max3,
+	Median3,
+	// Integer only: the shapes below have no float form.
+	AbsDiff,
+	AddSat,
+	SubSat,
+	Ctz,
+	Mul24,
+	Mad24,
 };
+
+inline bool isIntegerOnlyShape(MathShape shape) {
+	return shape >= MathShape::AbsDiff;
+}
 
 constexpr uint32_t kNoInstruction = 0;
 
