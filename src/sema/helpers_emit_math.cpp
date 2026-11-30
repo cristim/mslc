@@ -76,19 +76,17 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		if (parameter.type.isPointer) {
 			if (parameter.type.addressSpace == AddressSpace::Device
 				|| parameter.type.addressSpace == AddressSpace::Constant) {
-				// A whole buffer, passed as the pointer value the argument gave:
-				// p[i], *p and p->field walk it like an entry point's buffer.
-				const auto [pointee, block] = bufferParamTypes(parameter.type);
+				// A pointer to one element of the buffer the argument named: p[i]
+				// steps by the element's Metal size, and *p and p->field reach
+				// element 0; the element is the laid-out form a buffer member has.
 				Binding bound;
 				bound.id = values[i];
 				bound.isPointer = true;
-				bound.pointeeType = pointee;
-				bound.bufferPointeeType = block;
+				bound.pointeeType = bufferParamTypes(parameter.type).first;
 				bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
 				bound.structType = parameter.type.namedType.empty()
 					? nullptr : _unit.findStruct(parameter.type.namedType);
-				bound.isBuffer = true;
-				bound.ownAddress = true;
+				bound.elementPointer = true;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
 				bound.pointeeMsl = parameter.type;

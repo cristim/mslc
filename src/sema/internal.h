@@ -165,6 +165,11 @@ struct Binding {
 	bool readOnly = false;
 	bool isAddress = false;
 	bool ownAddress = false;
+	// True for a helper's device or constant pointer parameter bound as a pointer
+	// to one element (the argument's element, or element 0 of the buffer it
+	// named): indexing steps with a byte-exact element step, and a bare use is a
+	// pointer value, which is refused.
+	bool elementPointer = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the

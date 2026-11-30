@@ -40,6 +40,10 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 		// the address to store to. A buffer parameter is a descriptor and a
 		// plain value is loaded, so only this case takes the binding.
 		const Binding* it = findBinding(left);
+		if (it && it->elementPointer) {
+			throw CompileError("assigning to the pointer \"" + left.name + "\" is not lowered yet; "
+				"Metal lets a pointer be reassigned, mslc does not");
+		}
 		if (it && it->pointeeMsl.isAtomic) {
 			throw CompileError("the atomic \"" + left.name + "\" cannot be used as an ordinary place; "
 				"use the atomic functions");
