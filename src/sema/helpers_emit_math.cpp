@@ -418,7 +418,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	const bool takesScalars = builtin.shape == MathShape::Componentwise
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
-		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder;
+		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
+		|| builtin.shape == MathShape::Log10 || builtin.shape == MathShape::Exp10
+		|| builtin.shape == MathShape::TanPi || builtin.shape == MathShape::Copysign
+		|| builtin.shape == MathShape::Fdim;
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
 	// 32 bits.
 	if (isFloat ? bits > 32 : !takesIntegers) {
@@ -483,6 +486,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	if (builtin.shape == MathShape::RoundHalfAway) {
 		return emitRoundHalfAway(values[0], type, bits);
+	}
+	if (builtin.shape >= MathShape::Log10) {
+		return emitComposedMath(builtin.shape, values, type);
 	}
 	if (builtin.shape == MathShape::SignExact) {
 		return emitSignExact(values[0], type, bits);
@@ -813,6 +819,83 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	const Id isNaN = _builder.emitTyped(spirv::OpIsNan, boolType, { value });
 	const Id keptZero = _builder.emitTyped(spirv::OpSelect, type, { isZero, value, sign });
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
+}
+
+// log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. A half is widened to
+// float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
+// half range from overflowing in the intermediate.
+Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
+	constexpr uint32_t kRoundEven = 2;
+	constexpr uint32_t kTan = 15;
+	constexpr uint32_t kExp2 = 29;
+	constexpr uint32_t kLog2 = 30;
+
+	const uint32_t width = _types.vectorWidth(type);
+	const bool isHalf = _types.bitWidth(type) == 16;
+	const Id wide = !isHalf ? type
+		: width > 1 ? _types.vector(ScalarKind::Float, width) : _types.scalar(ScalarKind::Float);
+	std::vector<Id> v;
+	for (const Id value: values) {
+		v.push_back(isHalf ? convert(value, type, wide) : value);
+	}
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	const auto binary = [&](spirv::Opcode op, Id a, Id b) {
+		return _builder.emitTyped(op, wide, { a, b });
+	};
+	const auto narrow = [&](Id result) { return isHalf ? convert(result, wide, type) : result; };
+	const auto constant = [&](float value) { return packFloatConstant(wide, value); };
+
+	Id result = InvalidId;
+	switch (shape) {
+		case MathShape::Log10:
+			result = binary(spirv::OpFMul, glslInstruction(kLog2, wide, { v[0] }), constant(0.30102999566f));
+			break;
+		case MathShape::Exp10:
+			result = glslInstruction(kExp2, wide, { binary(spirv::OpFMul, v[0], constant(3.32192809489f)) });
+			break;
+		case MathShape::TanPi: {
+			// tan has period pi, so the argument is reduced to [-0.5, 0.5] before the multiply by
+			// pi; that keeps a large x accurate. A zero keeps its sign, as the reduction loses it.
+			const Id reduced = binary(spirv::OpFSub, v[0], glslInstruction(kRoundEven, wide, { v[0] }));
+			const Id rawTangent = glslInstruction(kTan, wide, { binary(spirv::OpFMul, reduced, constant(3.14159265359f)) });
+			// At a half the tangent is infinite, with the sign of the reduced argument as Apple's;
+			// tan of the float nearest pi / 2 is only finite.
+			const Id atPole = _builder.emitTyped(spirv::OpFOrdEqual, boolType,
+				{ glslInstruction(4, wide, { reduced }), constant(0.5f) });
+			const Id tangent = _builder.emitTyped(spirv::OpSelect, wide,
+				{ atPole, binary(spirv::OpFMul, reduced, constant(INFINITY)), rawTangent });
+			const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
+			result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], tangent });
+			break;
+		}
+		case MathShape::Copysign: {
+			const Id uintType = width > 1 ? _types.vector(ScalarKind::UInt, width) : _types.scalar(ScalarKind::UInt);
+			const auto word = [&](uint32_t bits) {
+				const Id one = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::UInt), { bits });
+				return width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, uintType,
+					std::vector<uint32_t>(width, one)) : one;
+			};
+			const Id magnitude = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+				{ _builder.emitTyped(spirv::OpBitcast, uintType, { v[0] }), word(0x7FFFFFFFu) });
+			const Id sign = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+				{ _builder.emitTyped(spirv::OpBitcast, uintType, { v[1] }), word(0x80000000u) });
+			result = _builder.emitTyped(spirv::OpBitcast, wide,
+				{ _builder.emitTyped(spirv::OpBitwiseOr, uintType, { magnitude, sign }) });
+			break;
+		}
+		default: {
+			// x - y when x > y, else +0; a NaN in either gives NaN.
+			const Id greater = _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { v[0], v[1] });
+			const Id difference = _builder.emitTyped(spirv::OpSelect, wide,
+				{ greater, binary(spirv::OpFSub, v[0], v[1]), constant(0.0f) });
+			const Id eitherNaN = _builder.emitTyped(spirv::OpLogicalOr, boolType,
+				{ _builder.emitTyped(spirv::OpIsNan, boolType, { v[0] }), _builder.emitTyped(spirv::OpIsNan, boolType, { v[1] }) });
+			result = _builder.emitTyped(spirv::OpSelect, wide,
+				{ eitherNaN, binary(spirv::OpFAdd, v[0], v[1]), difference });
+			break;
+		}
+	}
+	return narrow(result);
 }
 
 } // namespace mslc

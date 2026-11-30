@@ -1,5 +1,21 @@
 # Known issues
 
+## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
+
+GLSL.std.450 has none of them, so they are built from `Log2`, `Exp2`, `Tan`, sign-bit operations and
+`OpSelect` (probe `math_log10_exp10_tanpi_copysign_fdim`, values in `tests/diffcheck/composed_math_kernel.metal`;
+half is computed in float and narrowed). Measured against the Apple GPU through `tools/diffcheck`:
+
+- `log10` and `exp10` agree within the 4 ULP of `ULP_BOUNDS`; they are `log2(x) * log10(2)` and
+  `exp2(x * log2(10))`, so a result that is exactly representable (`log10(1000)`, `exp10(3)`) can be
+  a ULP off where Apple's is exact. `exp10` of a large argument overflows to infinity slightly early
+  or late for the same reason.
+- `tanpi` reduces the argument by `x - rint(x)` first and returns +-infinity at a half, as Apple does.
+  Apple's own `tanpi` is about 50 to 100 ULP out (`tanpi(0.25f)` is 0.9999972); mslc is within a few ULP
+  of the true value, so the two differ by that much and the probe's bound is 128 ULP. `tanpi(+-0)` keeps its sign.
+- `copysign` is bit-exact, including a NaN's and a zero's sign. `fdim(x, y)` is `x - y` for `x > y`, +0
+  otherwise, and NaN when either is NaN; both are bit-exact against Apple.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or
