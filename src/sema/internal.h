@@ -63,6 +63,12 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
+	Log10,
+	Exp10,
+	TanPi,
+	Copysign,
+	Fdim,
 };
 
 constexpr uint32_t kNoInstruction = 0;

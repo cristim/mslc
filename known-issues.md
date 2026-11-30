@@ -6,8 +6,8 @@
 same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgreater`/`isless` and kin,
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
-name, though Apple accepts them: `copysign`, `ldexp`, `frexp`, `modf`, `fdim`, `fmin3`/`fmax3`/`min3`/`max3`,
-`exp10`, `log10`, `tanpi`, `nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
+name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `fmin3`/`fmax3`/`min3`/`max3`,
+`nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
 `ilogb`, `length_squared`, `distance_squared`, `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`; the
 attributes `thread_index_in_simdgroup`, `sample_id` and `threadgroups_per_grid`; the `simd_*` and `quad_*`
 functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
@@ -15,6 +15,22 @@ functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly,
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
+
+## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
+
+GLSL.std.450 has none of them, so they are built from `Log2`, `Exp2`, `Tan`, sign-bit operations and
+`OpSelect` (probe `math_log10_exp10_tanpi_copysign_fdim`, values in `tests/diffcheck/composed_math_kernel.metal`;
+half is computed in float and narrowed). Measured against the Apple GPU through `tools/diffcheck`:
+
+- `log10` and `exp10` agree within the 4 ULP of `ULP_BOUNDS`; they are `log2(x) * log10(2)` and
+  `exp2(x * log2(10))`, so a result that is exactly representable (`log10(1000)`, `exp10(3)`) can be
+  a ULP off where Apple's is exact. `exp10` of a large argument overflows to infinity slightly early
+  or late for the same reason.
+- `tanpi` reduces the argument by `x - rint(x)` first and returns +-infinity at a half, as Apple does.
+  Apple's own `tanpi` is about 50 to 100 ULP out (`tanpi(0.25f)` is 0.9999972); mslc is within a few ULP
+  of the true value, so the two differ by that much and the probe's bound is 128 ULP. `tanpi(+-0)` keeps its sign.
+- `copysign` is bit-exact, including a NaN's and a zero's sign. `fdim(x, y)` is `x - y` for `x > y`, +0
+  otherwise, and NaN when either is NaN; both are bit-exact against Apple.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
