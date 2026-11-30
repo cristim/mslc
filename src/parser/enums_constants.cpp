@@ -5,21 +5,41 @@ namespace mslc {
 std::string Parser::parseEnumDeclaration(bool& hadBody) {
 	expectKeyword("enum", "to start an enum");
 
-	if (atKeyword("class") || atKeyword("struct")) {
-		throw CompileError("a scoped enum (enum " + std::string(current().text) + ") is not supported; "
-			"declare an unscoped enum");
+	const bool scoped = atKeyword("class") || atKeyword("struct");
+	if (scoped) {
+		advance();
 	}
 
 	std::string tag;
 	if (kind() == TokenKind::Identifier) {
 		tag = std::string(advance().text);
 	}
+	if (scoped && tag.empty()) {
+		throw CompileError("a scoped enum needs a name");
+	}
 
+	// A scoped enum is an int unless it names an integer type; an unscoped one is not given a type here.
+	ScalarKind fixedUnderlying = ScalarKind::Int;
 	if (at(TokenKind::Colon)) {
-		throw CompileError("an enum with a fixed underlying type is not supported");
+		if (!scoped) {
+			throw CompileError("an enum with a fixed underlying type is not supported");
+		}
+		advance();
+		Type fixed;
+		int64_t low = 0;
+		int64_t high = 0;
+		if (kind() != TokenKind::Identifier || !isTypeName(current().text, fixed) || !fixed.isScalar()
+			|| fixed.isPointer || !integerRange(fixed.scalar, low, high)) {
+			throw CompileError("the underlying type of a scoped enum has to be an integer type");
+		}
+		advance();
+		fixedUnderlying = fixed.scalar;
 	}
 
 	hadBody = at(TokenKind::LBrace);
+	if (scoped && !hadBody) {
+		throw CompileError("a scoped enum without a body is not supported");
+	}
 	if (!tag.empty()) {
 		QualifiedName spelled;
 		spelled.parts = {tag};
@@ -33,7 +53,10 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 	if (!tag.empty()) {
 		declareName(tag, "enum");
 		_enumTypes[tag] = tag;
-		_enumUnderlying[tag] = ScalarKind::Int;
+		_enumUnderlying[tag] = scoped ? fixedUnderlying : ScalarKind::Int;
+		if (scoped) {
+			_unit.scopedEnums.insert(tag);
+		}
 	}
 
 	// Each enumerator is the previous one plus one unless it says otherwise, and
@@ -45,7 +68,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 	int64_t next = 0;
 	// Until the closing brace an enumerator has the type of its initializer, or the previous enumerator's
 	// when it has none ([dcl.enum]/5), so one given an unsigned value is unsigned in the initializers after it.
-	ScalarKind nextKind = ScalarKind::Int;
+	ScalarKind nextKind = scoped ? fixedUnderlying : ScalarKind::Int;
 	int64_t lowest = 0;
 	int64_t highest = 0;
 	std::vector<std::string> names;
@@ -54,13 +77,24 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 			throw CompileError("expected an enumerator name, found " + std::string(tokenKindName(kind())));
 		}
 
-		const std::string name = qualify(std::string(advance().text));
+		const std::string name = scoped ? tag + "::" + std::string(advance().text)
+			: qualify(std::string(advance().text));
 		int64_t value = next;
 		ScalarKind kind = nextKind;
 		if (match(TokenKind::Assign)) {
 			const ExpressionPtr initializer = parseAssignment();
 			value = evaluateConstant(*initializer, false);
-			kind = containsUnsigned(*initializer) ? ScalarKind::UInt : ScalarKind::Int;
+			kind = scoped ? fixedUnderlying
+				: containsUnsigned(*initializer) ? ScalarKind::UInt : ScalarKind::Int;
+		}
+		if (scoped) {
+			int64_t low = 0;
+			int64_t high = 0;
+			integerRange(fixedUnderlying, low, high);
+			if (value < low || value > high) {
+				throw CompileError("the enumerator \"" + name + "\" has the value " + std::to_string(value)
+					+ ", which cannot be narrowed to the underlying type " + scalarKindName(fixedUnderlying));
+			}
 		}
 		if (value > UINT_MAX || value < -INT_MAX) {
 			throw CompileError("the enumerator \"" + name + "\" does not fit in an int or an unsigned int");
@@ -81,8 +115,8 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 
 	expect(TokenKind::RBrace, "to close an enum body");
 
-	ScalarKind underlying = ScalarKind::Int;
-	if (highest > INT_MAX) {
+	ScalarKind underlying = scoped ? fixedUnderlying : ScalarKind::Int;
+	if (!scoped && highest > INT_MAX) {
 		if (lowest < 0) {
 			throw CompileError("an enum with a negative enumerator and one past INT_MAX needs a 64-bit type, "
 				"which mslc has no enum for");
@@ -188,8 +222,8 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
-			if (expression.enumName == "metal::component") {
-				throw CompileError("a value of scoped enum metal::component is not an integer constant expression");
+			if (_unit.scopedEnums.count(expression.enumName)) {
+				throw CompileError("a value of scoped enum " + expression.enumName + " is not an integer constant expression");
 			}
 			// A sizeof is a ulong, which unsigned arithmetic would wrap but this does not, so
 			// the operators below refuse the one case where a signed result differs.
@@ -494,7 +528,7 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 		return;
 	}
 	if (!(type.isConst || type.isConstexpr || !local) || type.isPointer || (!local && type.isAtomic)
-		|| !type.isScalar() || !type.namedType.empty() || type.enumName == "metal::component"
+		|| !type.isScalar() || !type.namedType.empty() || _unit.scopedEnums.count(type.enumName)
 		|| !declaration.initializer) {
 		return;
 	}

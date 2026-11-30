@@ -1,5 +1,17 @@
 # Known issues
 
+## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
+
+`enum class E : int { A, B }` lowers with the unscoped-enum machinery: enumerators are folded to
+integer literals tagged with the enum, reached only as `E::A` (also through a typedef), and a value
+converts to nothing without a cast. The parser's own constant evaluator (array lengths, attribute
+indices, another enumerator's initialiser) does not read a scoped enumerator, even under
+`static_cast<int>`, which Apple accepts:
+
+- `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
+- Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
+- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or

@@ -416,7 +416,7 @@ static FoldedConstant placeholderConstant(const Type& type) {
 // branches to the next for a fall-through or, through a break, to the merge.
 // A switch with no default sends every unmatched value to the merge.
 void Emitter::emitSwitch(const Statement& statement) {
-	const bool selectorComponent = isComponentValue(*statement.expression);
+	const std::string selectorScoped = scopedEnumOf(*statement.expression);
 	Id selector = emitExpression(*statement.expression);
 	const Id emittedType = _builder.typeOf(selector);
 
@@ -469,10 +469,10 @@ void Emitter::emitSwitch(const Statement& statement) {
 				}
 				defaultLabel = labels[i];
 			} else {
-				if (selectorComponent != isComponentValue(*kase.value)) {
-					throw CompileError(selectorComponent
-						? "a switch over metal::component requires case labels of type metal::component"
-						: "a value of scoped enum metal::component cannot be used as a case label for a non-component switch");
+				if (const std::string labelScoped = scopedEnumOf(*kase.value); selectorScoped != labelScoped) {
+					throw CompileError(!selectorScoped.empty()
+						? "a switch over " + selectorScoped + " requires case labels of type " + selectorScoped
+						: "a value of scoped enum " + labelScoped + " cannot be used as a case label for a switch over another type");
 				}
 				FoldedConstant folded;
 				try {
