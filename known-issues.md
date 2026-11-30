@@ -1,5 +1,14 @@
 # Known issues
 
+## [[threadgroups_per_grid]] is the dispatchThreadgroups count, not grid size / threads per threadgroup (#405)
+
+mslc lowers `[[threadgroups_per_grid]]` to Vulkan's `NumWorkGroups`, the group count of the
+dispatch. Metal's value is the same for `dispatchThreadgroups`. For `dispatchThreads` Metal derives it
+as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count the host passed to
+`vkCmdDispatch`, so the two agree when the runtime dispatches exactly that many groups, and differ if it
+dispatches more for a non-uniform grid. diffcheck dispatches
+the same group count on both sides, so it cannot catch this.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or

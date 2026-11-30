@@ -14,6 +14,7 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 			return "thread_index_in_threadgroup";
 		case ParameterAttributes::Builtin::ThreadsPerThreadgroup:
 			return "threads_per_threadgroup";
+		case ParameterAttributes::Builtin::ThreadgroupsPerGrid: return "threadgroups_per_grid";
 		case ParameterAttributes::Builtin::VertexID: return "vertex_id";
 		case ParameterAttributes::Builtin::InstanceID: return "instance_id";
 		case ParameterAttributes::Builtin::BaseVertex: return "base_vertex";
@@ -38,6 +39,7 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::ThreadPositionInThreadgroup:
 		case ParameterAttributes::Builtin::ThreadIndexInThreadgroup:
 		case ParameterAttributes::Builtin::ThreadsPerThreadgroup:
+		case ParameterAttributes::Builtin::ThreadgroupsPerGrid:
 			return stage == Stage::Kernel;
 		case ParameterAttributes::Builtin::VertexID:
 		case ParameterAttributes::Builtin::InstanceID:
@@ -267,6 +269,10 @@ void Emitter::declareParameters() {
 						return spirv::BuiltIn::LocalInvocationIndex;
 					case ParameterAttributes::Builtin::ThreadgroupPositionInGrid:
 						return spirv::BuiltIn::WorkgroupId;
+					// The dispatch's threadgroup count, which is dispatchThreadgroups'
+					// grid; see known-issues.md for dispatchThreads.
+					case ParameterAttributes::Builtin::ThreadgroupsPerGrid:
+						return spirv::BuiltIn::NumWorkgroups;
 					// Vulkan forbids VertexId and InstanceId. The Index forms
 					// include the base vertex and instance, as Metal's do.
 					case ParameterAttributes::Builtin::VertexID:
@@ -360,7 +366,8 @@ void Emitter::declareParameters() {
 			// wide, and rejects int, float and a fourth lane.
 			const bool computeId = spvBuiltin == spirv::BuiltIn::GlobalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::LocalInvocationId
-				|| spvBuiltin == spirv::BuiltIn::WorkgroupId;
+				|| spvBuiltin == spirv::BuiltIn::WorkgroupId
+				|| spvBuiltin == spirv::BuiltIn::NumWorkgroups;
 			if (computeId && (parameter.type.vectorWidth > 3 || parameter.type.vectorWidth == 1
 				|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort))) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[" +
