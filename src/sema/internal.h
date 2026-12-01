@@ -64,6 +64,12 @@ enum class MathShape {
 	SignExact,
 	FloatRemainder,
 	Classify,
+	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
+	Log10,
+	Exp10,
+	TanPi,
+	Copysign,
+	Fdim,
 	Min3,
 	Max3,
 	Median3,
@@ -75,6 +81,10 @@ enum class MathShape {
 	Mul24,
 	Mad24,
 };
+
+inline bool isComposedMathShape(MathShape shape) {
+	return shape >= MathShape::Log10 && shape <= MathShape::Fdim;
+}
 
 // The shapes from Min3 on are lowered by emitIntegerBuiltin; keep them last in MathShape.
 inline bool isIntegerBuiltinShape(MathShape shape) {
