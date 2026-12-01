@@ -16,6 +16,17 @@ The new probes pin the instruction, not values. A `tools/diffcheck` run against 
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
 
+## Class template specializations, alias templates and member types: what is not lowered (#416)
+
+Specializations are matched by exact arguments (explicit) or by concrete arguments plus parameters standing alone
+(partial: `W<T, 4>`, `W<int, N>`); a pattern built from a parameter (`W<T*>`, `W<Box<T>>`, `W<T, N + 1>`) is
+refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
+instance a function template names is made where that function template ends, so a specialization declared
+after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
+using or enum member of a struct is found by its bare name in the struct's fields and member functions, but not in
+a member function template of it, and `typedef V Self;` naming a class template's own instance is refused. Non-type
+arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`).
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or
