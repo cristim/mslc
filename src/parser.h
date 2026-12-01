@@ -220,6 +220,13 @@ private:
 	bool parseStructFunction(StructDecl& decl);
 	void finishStructFunctions(const StructDecl& decl);
 	void parseStructMember(const StructDecl& decl, size_t start);
+	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
+	// in the struct's own fields and member functions (bindMemberTypes).
+	bool atStructMemberType() const;
+	size_t attributeTokensAhead(size_t offset) const;
+	void parseStructMemberType(StructDecl& decl);
+	void bindMemberTypes(const std::string& structName);
+	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
 	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
@@ -254,11 +261,13 @@ private:
 		std::set<std::string> entryTemplateNames;
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
+		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
+		std::map<std::string, std::vector<std::pair<std::string, std::string>>> memberTypeNames;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, ConstantIntArray> constantIntArrays;
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
-		std::set<std::string> seedKeys;
+		std::map<std::string, size_t> seedKeys;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -314,7 +323,10 @@ private:
 	// The seeds this parse was given, which are made once their class template and arguments exist.
 	std::vector<ClassInstanceSeed> _seeds;
 	std::vector<bool> _seeded;
-	std::set<std::string> _seedKeys;
+	// The instances the seeds make, each with the point in the file it is made at.
+	std::map<std::string, size_t> _seedKeys;
+	// The end of the function template whose instance this parser reads, in the file; zero for a parser that is not one.
+	size_t _frozenAt = 0;
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> _seedList;
 	void makeSeeds();
 	void parseTopLevel() {
@@ -346,6 +358,26 @@ private:
 		std::vector<std::string> namespacePath;
 	};
 	void swapContext(Context& other);
+	// Reads tokens as a template's definition does: in its namespace, finding only the names declared above it, with
+	// its first count parameters bound to the arguments. What the binding replaced is put back when it ends.
+	class TemplateRead {
+		Parser& parser;
+		struct Saved {
+			std::string key;
+			std::optional<Type> type;
+			std::optional<EnumConstant> constant;
+		};
+		std::vector<Saved> saved;
+		const std::set<std::string>* definedNames;
+		Context context;
+
+	public:
+		TemplateRead(Parser& owner, std::vector<Token> tokens, const TemplateText& definition,
+			const std::vector<TemplateParameter>& parameters, size_t count, const std::vector<TemplateArgument>& arguments);
+		~TemplateRead();
+		TemplateRead(const TemplateRead&) = delete;
+		TemplateRead& operator=(const TemplateRead&) = delete;
+	};
 	// Room for every ">>" to become two tokens, so that splitting one while a name is peeked never moves
 	// the tokens a caller holds a reference to.
 	static void reserveSplits(std::vector<Token>& tokens);
@@ -358,13 +390,35 @@ private:
 		std::string templateName;
 		size_t order = 0;
 		std::string call;
+		// The definition that reads the call: the primary or one of its specializations.
+		std::shared_ptr<const ClassTemplate> definition;
 	};
 	size_t usingDeclarationsOf(const std::string& name) const;
 	std::vector<AdlCheck> _adlChecks;
 	void parseClassTemplate(ClassTemplate& declaration);
+	void describeClassTemplate(ClassTemplate& declaration);
+	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
+	void parseClassSpecialization(ClassTemplate& specialization, size_t first);
+	// "Name<arguments>" and the qualified name of the instance over these arguments.
+	std::pair<std::string, std::string> instanceName(const TemplateText& declaration,
+		const std::vector<TemplateArgument>& arguments) const;
+	std::shared_ptr<const ClassTemplate> selectDefinition(const ClassTemplate& primary,
+		const std::vector<TemplateArgument>& arguments, std::vector<TemplateArgument>* bound) const;
+	bool mentionsChar(const TemplateArgument& argument) const;
+	bool specializationMatches(const ClassTemplate& specialization, const std::vector<TemplateArgument>& arguments,
+		std::vector<TemplateArgument>* bound) const;
 	// The class template a name spelled by parts names, or null; a local of the name hides it.
 	const ClassTemplate* classTemplateNamed(const std::vector<std::string>& parts, bool global) const;
-	std::vector<TemplateArgument> parseClassTemplateArguments(const ClassTemplate& declaration);
+	const AliasTemplate* aliasTemplateNamed(const std::vector<std::string>& parts, bool global) const;
+	template <typename T> const T* templateNamed(const std::map<std::string, std::shared_ptr<const T>>& templates,
+		const std::vector<std::string>& parts, bool global) const;
+	// "<" arguments ">" after the name of a class or alias template, the "<" being the current token.
+	std::vector<TemplateArgument> parseTemplateArguments(const std::string& owner);
+	// "using Name = type;" after the header of an alias template, which is declared; and the name of the typedef
+	// that one use of it declares.
+	void parseAliasTemplate(std::vector<TemplateParameter> parameters);
+	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
+	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();
@@ -391,7 +445,8 @@ private:
 	// "enum Tag { A, B = 2 }" up to and including the closing brace, or just
 	// "enum Tag" when there is no brace, which says so in hadBody. Returns the
 	// tag, empty for an enum without one.
-	std::string parseEnumDeclaration(bool& hadBody);
+	// A non-empty scope is the struct whose body the enum is in: its names are "scope::name".
+	std::string parseEnumDeclaration(bool& hadBody, const std::string& scope = std::string());
 	void seedStdlibEnums();
 
 	// Records a file-scope name, or throws when it is already taken by something
@@ -475,6 +530,7 @@ private:
 	// The library's resource type name that a library prefix qualifies, or 0.
 	size_t libraryResourcePrefixTokens() const;
 	void parseUsing();
+	Type parseAliasTarget();
 	std::string parseStaticAssert(bool inStatement);
 
 	bool peekQualifiedName(QualifiedName& out) const;

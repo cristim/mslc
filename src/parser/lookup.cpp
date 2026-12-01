@@ -535,6 +535,11 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (ownerName.empty()) {
 			ownerName = resolveName(owner);
 		}
+		// A member of an instance over a function template's parameters has no type before they are deduced.
+		if (Type dependent; resolveTypeName(ownerName, dependent) && _dependentInstances.count(dependent.namedType)) {
+			throw DependentClassInstance("a member of the instance \"" + ownerName + "\", which depends on a function "
+				"template parameter that is not deduced yet, is not lowered");
+		}
 		// "S::member": a member function of a struct is named by the struct.
 		if (!name.global && _unit.findStruct(ownerName)) {
 			return ownerName + "::" + last;
@@ -545,7 +550,7 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (resolveTypeName(ownerName, ownerType) && !ownerType.enumName.empty()) {
 			const std::string& tag = ownerType.enumName;
 			const size_t enclosing = tag.rfind("::");
-			const std::string key = tag == "metal::component" ? tag + "::" + last
+			const std::string key = _unit.scopedEnums.count(tag) ? tag + "::" + last
 				: enclosing == std::string::npos ? last : tag.substr(0, enclosing + 2) + last;
 			const auto constant = _enumConstants.find(key);
 			if (constant != _enumConstants.end() && constant->second.owner == tag) {

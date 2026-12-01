@@ -6,15 +6,87 @@
 same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgreater`/`isless` and kin,
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
-name, though Apple accepts them: `copysign`, `ldexp`, `frexp`, `modf`, `fdim`, `fmin3`/`fmax3`/`min3`/`max3`,
-`exp10`, `log10`, `tanpi`, `nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
-`ilogb`, `length_squared`, `distance_squared`, `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`; the
-attributes `thread_index_in_simdgroup`, `sample_id` and `threadgroups_per_grid`; the `simd_*` and `quad_*`
-functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
+`distance_squared`; the attribute `thread_index_in_simdgroup`; the `simd_*` and `quad_*` functions; a
+threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+
+`isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
+(probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
+Kernel capability); an integer argument is refused, as Apple refuses it as ambiguous. `log10`, `exp10`,
+`tanpi`, `copysign` and `fdim`, `[[threadgroups_per_grid]]`, `[[sample_id]]` and `enum class` lower too; see the
+sections below.
+
+On lavapipe, `sinh` and `cosh` overflow to infinity for an argument of 89 (the float result is finite, about
+2.2e38, up to 89.4), because the driver forms the two exponentials separately; GLSL.std.450 allows that error, so
+a value check against Apple at the top of the range can differ for that reason.
+
+`absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
+(`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
+types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `ctz`/`addsat` (`ctz` refuses it).
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
+
+## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
+
+GLSL.std.450 has none of them, so they are built from `Log2`, `Exp2`, `Tan`, sign-bit operations and
+`OpSelect` (probe `math_log10_exp10_tanpi_copysign_fdim`, values in `tests/diffcheck/composed_math_kernel.metal`;
+half is computed in float and narrowed). Measured against the Apple GPU through `tools/diffcheck`:
+
+- `log10` and `exp10` agree within the 4 ULP of `ULP_BOUNDS`; they are `log2(x) * log10(2)` and
+  `exp2(x * log2(10))`, so a result that is exactly representable (`log10(1000)`, `exp10(3)`) can be
+  a ULP off where Apple's is exact. `exp10` of a large argument overflows to infinity slightly early
+  or late for the same reason.
+- `tanpi` reduces the argument by `x - rint(x)` first and returns +-infinity at a half, as Apple does.
+  Apple's own `tanpi` is about 50 to 100 ULP out (`tanpi(0.25f)` is 0.9999972); mslc is within a few ULP
+  of the true value, so the two differ by that much and the probe's bound is 128 ULP. `tanpi(+-0)` keeps its sign.
+- `copysign` is bit-exact, including a NaN's and a zero's sign. `fdim(x, y)` is `x - y` for `x > y`, +0
+  otherwise, and NaN when either is NaN; both are bit-exact against Apple.
+
+## [[threadgroups_per_grid]] is the dispatchThreadgroups count, not grid size / threads per threadgroup (#405)
+
+mslc lowers `[[threadgroups_per_grid]]` to Vulkan's `NumWorkGroups`, the group count of the
+dispatch. Metal's value is the same for `dispatchThreadgroups`. For `dispatchThreads` Metal derives it
+as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count the host passed to
+`vkCmdDispatch`, so the two agree when the runtime dispatches exactly that many groups, and differ if it
+dispatches more for a non-uniform grid. diffcheck dispatches
+the same group count on both sides, so it cannot catch this.
+
+## [[sample_id]] needs the sampleRateShading feature and is not value-checked (#406)
+
+`[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the
+same one `[[sample_perspective]]` varyings already declared; both now share one `OpCapability`). A Vulkan
+device must enable the `sampleRateShading` feature when creating the device, and the pipeline needs
+`sampleShadingEnable` for the fragment to run per sample. diffcheck's graphics pairs do not cover
+multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
+same sources, not by produced values.
+
+## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
+
+`enum class E : int { A, B }` lowers with the unscoped-enum machinery: enumerators are folded to
+integer literals tagged with the enum, reached only as `E::A` (also through a typedef), and a value
+converts to nothing without a cast. The parser's own constant evaluator (array lengths, attribute
+indices, another enumerator's initialiser) does not read a scoped enumerator, even under
+`static_cast<int>`, which Apple accepts:
+
+- `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
+- Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
+- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
+
+## Class template specializations, alias templates and member types: what is not lowered (#416)
+
+Specializations are matched by exact arguments (explicit) or by concrete arguments plus parameters standing alone
+(partial: `W<T, 4>`, `W<int, N>`); a pattern built from a parameter (`W<T*>`, `W<Box<T>>`, `W<T, N + 1>`) is
+refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
+instance a function template names is made where that function template ends, so a specialization declared
+after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
+`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
+ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
+does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
+arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
@@ -1036,3 +1108,20 @@ Apple accepts, and mslc refuses (each a loud error):
 - A library helper (`--compile-library`) naming `bias` or non-gradient `min_lod_clamp` still fails with `StageError`
   because fragment callers emit `Bias`/`MinLod` on `OpImageSampleImplicitLod` while vertex/kernel callers lower them
   to explicit `Lod`.
+
+## Casting a 4-component vector to a 3-component one
+
+`float3(v4)` and `(float3)v4`, within one component type, keep x, y and z as Apple does: a `float3` has the size
+of a `float4`, and Apple refuses a vector cast only between vectors of different sizes. The cast is an
+`OpVectorShuffle`. Tests: `tests/probes/expr/cast_vector_three_from_four_*`,
+`tests/probes/fold/file_scope_constant_vector_three_from_four_rejected`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- `int3(v4)` of a `float4`, which Apple reinterprets (its LLVM has a `bitcast <4 x float>` to `<4 x i32>`, and
+  `int3(float4(1.5, ...)).x` is 1069547520). Lowering it needs an `OpBitcast` to the 4-component vector of the
+  target's component type before the shuffle.
+- The cast in a file-scope constant, `constant float3 c = float3(float4(1.0, 2.0, 3.0, 4.0));`, which the constant
+  folder refuses with "a vector built from 4 components needs 3".
+
+Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.

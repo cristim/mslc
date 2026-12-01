@@ -2,38 +2,9 @@
 
 namespace mslc {
 
-// "template <...> struct Name { ... };" at file scope. The body is kept as tokens: nothing in it means
-// anything until the parameters are bound, so a template that is never named costs nothing, as in clang.
-void Parser::parseClassTemplate(ClassTemplate& declaration) {
-	if (!atKeyword("struct")) {
-		throw CompileError("a class or union template is not lowered; write it as a struct");
-	}
-	const size_t first = _position;
-	advance();
-	if (kind() != TokenKind::Identifier) {
-		throw CompileError("expected the name of a class template, found " + std::string(tokenKindName(kind())));
-	}
-	declaration.spelled = std::string(advance().text);
-	const std::string quoted = "the class template \"" + declaration.spelled + "\"";
-	if (at(TokenKind::Less)) {
-		throw CompileError("a partial or explicit specialization of " + quoted + " is not lowered; Apple accepts "
-			"it, and mslc refuses it so that the primary template is never silently used in its place");
-	}
-	if (at(TokenKind::Semicolon)) {
-		throw CompileError("a declaration of " + quoted + " without its definition is not lowered");
-	}
-	if (!at(TokenKind::LBrace)) {
-		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
-	}
-	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
-	if (!at(TokenKind::Semicolon)) {
-		throw CompileError("a declarator after the body of " + quoted + " is not lowered");
-	}
-	advance();
-	declaration.tokens.assign(_tokens.begin() + first, _tokens.begin() + _position);
-	declaration.tokens.emplace_back();
-
-	declaration.name = qualify(declaration.spelled);
+// What a definition of a class template (the primary, or a specialization) reads and what was declared above it, which
+// decide whether an instance made later sees the names clang would find from the definition.
+void Parser::describeClassTemplate(ClassTemplate& declaration) {
 	declaration.namespacePath = _namespacePath;
 	declaration.order = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
@@ -67,13 +38,302 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	for (const std::string& name: declaration.mentioned) {
 		declaration.usingDeclarationsBefore[name] = usingDeclarationsOf(name);
 	}
-	declareName(declaration.name, "class template");
+}
+
+// "template <...> struct Name { ... };" or "template <...> struct Name;" at file scope, the header read and the name
+// the current token. The body is kept as tokens: nothing in it means anything until the parameters are bound, so a
+// template that is never named costs nothing, as in clang.
+void Parser::parseClassTemplate(ClassTemplate& declaration) {
+	if (!atKeyword("struct")) {
+		throw CompileError("a class or union template is not lowered; write it as a struct");
+	}
+	const size_t first = _position;
+	advance();
+	if (kind() != TokenKind::Identifier) {
+		throw CompileError("expected the name of a class template, found " + std::string(tokenKindName(kind())));
+	}
+	declaration.spelled = std::string(advance().text);
+	const std::string quoted = "the class template \"" + declaration.spelled + "\"";
+	if (at(TokenKind::Less)) {
+		parseClassSpecialization(declaration, first);
+		return;
+	}
+	if (declaration.parameters.empty()) {
+		throw CompileError("\"template <>\" before " + quoted + " has to be followed by the arguments it is specialized "
+			"for, as in \"" + declaration.spelled + "<int>\"");
+	}
+	declaration.name = qualify(declaration.spelled);
+	const auto earlier = _classTemplates.find(declaration.name);
+	if (at(TokenKind::Semicolon)) {
+		advance();
+		if (earlier != _classTemplates.end()) {
+			// A declaration of what exists adds nothing, and it cannot add a default.
+			checkSameParameters(*earlier->second, declaration, false);
+			return;
+		}
+		declaration.defined = false;
+		describeClassTemplate(declaration);
+		declareName(declaration.name, "class template");
+		const std::string name = declaration.name;
+		_classTemplates[name] = std::make_shared<const ClassTemplate>(std::move(declaration));
+		return;
+	}
+	if (!at(TokenKind::LBrace)) {
+		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
+	}
+	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+	if (!at(TokenKind::Semicolon)) {
+		throw CompileError("a declarator after the body of " + quoted + " is not lowered");
+	}
+	advance();
+	declaration.tokens.assign(_tokens.begin() + first, _tokens.begin() + _position);
+	declaration.tokens.emplace_back();
+
+	if (earlier != _classTemplates.end() && !earlier->second->defined) {
+		// The definition of a template that was declared: it takes the defaults the declaration gave, and the
+		// specializations declared before it.
+		checkSameParameters(*earlier->second, declaration, true);
+		declaration.specializations = earlier->second->specializations;
+	}
+	describeClassTemplate(declaration);
+	if (earlier == _classTemplates.end() || earlier->second->defined) {
+		declareName(declaration.name, "class template");
+	}
 	const std::string name = declaration.name;
 	_classTemplates[name] = std::make_shared<const ClassTemplate>(std::move(declaration));
 }
 
-const ClassTemplate* Parser::classTemplateNamed(const std::vector<std::string>& parts, bool global) const {
-	if (_classTemplates.empty()) {
+// A declaration that repeats a class template's parameters: the same kinds in the same number. A definition takes
+// a default the earlier declaration gave, and neither may give one a second time.
+void Parser::checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const {
+	const std::string quoted = "the class template \"" + earlier.name + "\"";
+	if (earlier.parameters.size() != later.parameters.size()) {
+		throw CompileError(quoted + " is declared with " + std::to_string(earlier.parameters.size())
+			+ " parameters and again with " + std::to_string(later.parameters.size()));
+	}
+	for (size_t i = 0; i < earlier.parameters.size(); ++i) {
+		TemplateParameter& parameter = later.parameters[i];
+		const TemplateParameter& before = earlier.parameters[i];
+		if (before.isType != parameter.isType || (!before.isType && before.kind != parameter.kind)) {
+			throw CompileError("parameter " + std::to_string(i + 1) + " of " + quoted + " is declared as another kind "
+				"of parameter than before");
+		}
+		if (parameter.hasDefault && before.hasDefault) {
+			throw CompileError("the default argument of parameter " + std::to_string(i + 1) + " of " + quoted
+				+ " is given twice");
+		}
+		if (parameter.hasDefault && !take) {
+			throw CompileError("a default argument on a repeated declaration of " + quoted + " is not lowered");
+		}
+		if (parameter.hasDefault || !before.hasDefault || !take) {
+			continue;
+		}
+		// The default is read where its earlier parameters are bound by name.
+		if (parameter.name != before.name) {
+			throw CompileError("the default argument that the declaration of " + quoted + " gives parameter "
+				+ std::to_string(i + 1) + " names the parameters differently than its definition does; use the "
+				"same names");
+		}
+		parameter.hasDefault = true;
+		parameter.defaultTokens = before.defaultTokens;
+	}
+}
+
+// Whether the argument is char or signed char, or an instance of a class template over one, at any depth.
+bool Parser::mentionsChar(const TemplateArgument& argument) const {
+	if (!argument.isType) {
+		return false;
+	}
+	const Type& type = argument.type;
+	if (type.scalar == ScalarKind::Char && type.vectorWidth == 0 && type.matrixColumns == 0 && type.namedType.empty()
+		&& type.enumName.empty()) {
+		return true;
+	}
+	const StructDecl* instance = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
+	return instance && std::any_of(instance->classArguments.begin(), instance->classArguments.end(),
+		[&](const TemplateArgument& inner) { return mentionsChar(inner); });
+}
+
+// The arguments after the name in "template <> struct Name<arguments> { ... };", or the pattern after it in
+// "template <typename T> struct Name<T, 4> { ... };", the "<" being the current token. A specialization is a class
+// template of its own, kept in its primary template: an instance reads the one whose arguments it matches, and the
+// most specialized of those that do (selectDefinition). A pattern argument is a concrete argument, or one parameter of
+// the specialization standing alone; an argument built from a parameter ("T*", "Box<T>", "N + 1") is not lowered.
+void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t first) {
+	const bool partial = !specialization.parameters.empty();
+	const std::string what = partial ? "a partial specialization" : "an explicit specialization";
+	const std::string quoted = "the class template \"" + specialization.spelled + "\"";
+	const std::vector<std::string> spelled { specialization.spelled };
+	const ClassTemplate* primary = classTemplateNamed(spelled, false);
+	if (!primary) {
+		throw CompileError(what + " of " + quoted + " needs the class template declared above it");
+	}
+	if (primary->namespacePath != _namespacePath) {
+		throw CompileError(what + " of " + quoted + " has to be in the namespace of the template");
+	}
+	for (const TemplateParameter& parameter: specialization.parameters) {
+		if (parameter.name.empty() || parameter.hasDefault) {
+			throw CompileError("a template parameter of a partial specialization of " + quoted + " needs a name, and "
+				"takes no default");
+		}
+	}
+
+	expect(TokenKind::Less, "to open the arguments of a specialization");
+	std::vector<int> parameterCount(specialization.parameters.size(), 0);
+	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
+		do {
+			int parameter = -1;
+			for (size_t i = 0; i < specialization.parameters.size(); ++i) {
+				if (kind() == TokenKind::Identifier && current().text == specialization.parameters[i].name
+					&& (lookahead().kind == TokenKind::Comma || lookahead().kind == TokenKind::Greater
+						|| lookahead().kind == TokenKind::ShiftRight)) {
+					parameter = static_cast<int>(i);
+				}
+			}
+			if (parameter >= 0) {
+				advance();
+				++parameterCount[parameter];
+				TemplateArgument placeholder;
+				placeholder.isType = specialization.parameters[parameter].isType;
+				specialization.pattern.push_back(placeholder);
+			} else {
+				// A parameter inside the argument: up to the "," or ">" that ends it.
+				size_t depth = 0;
+				for (size_t i = 0;; ++i) {
+					const Token& token = lookahead(i);
+					if (token.kind == TokenKind::EndOfFile
+						|| (depth == 0 && (token.kind == TokenKind::Comma || token.kind == TokenKind::Greater
+							|| token.kind == TokenKind::ShiftRight))
+						|| (depth == 1 && token.kind == TokenKind::ShiftRight)) {
+						break;
+					}
+					depth += token.kind == TokenKind::Less || token.kind == TokenKind::LParen ? 1 : 0;
+					depth -= (token.kind == TokenKind::Greater || token.kind == TokenKind::RParen) && depth > 0 ? 1 : 0;
+					depth -= token.kind == TokenKind::ShiftRight && depth > 1 ? 2 : 0;
+					for (const TemplateParameter& each: specialization.parameters) {
+						if (token.kind == TokenKind::Identifier && token.text == each.name) {
+							throw CompileError("an argument of " + what + " of " + quoted + " that is built from the template "
+								"parameter \"" + each.name + "\" is not lowered; an argument is a concrete type or constant, or "
+								"a parameter alone");
+						}
+					}
+				}
+				specialization.pattern.push_back(parseTemplateArgument());
+				if (mentionsChar(specialization.pattern.back())) {
+					throw CompileError("an argument of " + what + " of " + quoted + " that is or contains char or signed char "
+						"is not lowered: mslc does not tell the two types apart, which C++ does");
+				}
+			}
+			specialization.patternParameter.push_back(parameter);
+		} while (match(TokenKind::Comma));
+	}
+	closeAngle(("to close the arguments of " + what + " of " + quoted).c_str());
+	if (specialization.pattern.size() != primary->parameters.size()) {
+		throw CompileError(what + " of " + quoted + " gives " + std::to_string(specialization.pattern.size())
+			+ " arguments, and the template takes " + std::to_string(primary->parameters.size())
+			+ "; spell them all, as a default is not applied");
+	}
+	size_t concrete = 0;
+	for (size_t i = 0; i < specialization.pattern.size(); ++i) {
+		if (specialization.pattern[i].isType != primary->parameters[i].isType) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of " + what + " of " + quoted
+				+ " has to be " + (primary->parameters[i].isType ? "a type" : "a constant"));
+		}
+		concrete += specialization.patternParameter[i] < 0;
+	}
+	for (size_t i = 0; i < parameterCount.size(); ++i) {
+		if (parameterCount[i] != 1) {
+			throw CompileError("the template parameter \"" + specialization.parameters[i].name + "\" of a partial "
+				"specialization of " + quoted + " has to be an argument of it, once");
+		}
+	}
+	if (partial && concrete == 0) {
+		throw CompileError("a partial specialization of " + quoted + " whose arguments are all template parameters "
+			"is not more specialized than the template");
+	}
+
+	if (at(TokenKind::Semicolon)) {
+		throw CompileError(what + " of " + quoted + " is declared and not defined here; a declaration without a body "
+			"is not lowered");
+	}
+	if (!at(TokenKind::LBrace)) {
+		throw CompileError("expected the body of " + what + " of " + quoted + "; a base list is not lowered");
+	}
+	const size_t body = _position;
+	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+	if (!at(TokenKind::Semicolon)) {
+		throw CompileError("a declarator after the body of " + what + " of " + quoted + " is not lowered");
+	}
+	advance();
+
+	// The arguments, as "Name<float, 4>" or with "?" for a parameter, name it among the others.
+	const auto spell = [&](const ClassTemplate& each) {
+		std::string text = each.spelled + "<";
+		for (size_t i = 0; i < each.pattern.size(); ++i) {
+			const TemplateArgument& argument = each.pattern[i];
+			text += (i ? ", " : "") + (each.patternParameter[i] >= 0 ? each.parameters[each.patternParameter[i]].name
+				: argument.isType ? typeName(argument.type) : std::to_string(argument.value));
+		}
+		return text + ">";
+	};
+	const auto shape = [&](const ClassTemplate& each) {
+		std::string text;
+		for (size_t i = 0; i < each.pattern.size(); ++i) {
+			text += (each.patternParameter[i] >= 0 ? "?"
+				: each.pattern[i].isType ? typeName(each.pattern[i].type) : std::to_string(each.pattern[i].value)) + ",";
+		}
+		return text;
+	};
+	for (const auto& earlier: primary->specializations) {
+		if (shape(*earlier) == shape(specialization)) {
+			throw CompileError("redefinition of the " + what.substr(what.find(' ') + 1) + " \"" + spell(specialization) + "\"");
+		}
+	}
+	for (const StructDecl& made: _unit.structs) {
+		if (made.classTemplate == primary->name && specializationMatches(specialization, made.classArguments, nullptr)) {
+			throw CompileError(what.substr(what.find(' ') + 1) + " \"" + spell(specialization) + "\" is declared after an "
+				"instance of it was made (\"" + made.name + "\"); mslc makes an instance where the code that names it is read "
+				"and does not lower a specialization that comes after, so it refuses this order rather than use the "
+				"primary template; declare the specialization before the first use");
+		}
+	}
+	// The definition reads as the primary's does: "struct Name { ... };", the arguments left out.
+	specialization.name = primary->name;
+	specialization.tokens.assign(_tokens.begin() + first, _tokens.begin() + first + 2);
+	specialization.tokens.insert(specialization.tokens.end(), _tokens.begin() + body, _tokens.begin() + _position);
+	specialization.tokens.emplace_back();
+	describeClassTemplate(specialization);
+	ClassTemplate updated = *primary;
+	updated.specializations.push_back(std::make_shared<const ClassTemplate>(std::move(specialization)));
+	_classTemplates[primary->name] = std::make_shared<const ClassTemplate>(std::move(updated));
+}
+
+// Whether the arguments are those a specialization is for, and what its parameters then stand for (in the order of its
+// parameters) when bound is given.
+bool Parser::specializationMatches(const ClassTemplate& specialization, const std::vector<TemplateArgument>& arguments,
+	std::vector<TemplateArgument>* bound) const {
+	std::vector<TemplateArgument> taken(specialization.parameters.size());
+	for (size_t i = 0; i < arguments.size(); ++i) {
+		const int parameter = specialization.patternParameter[i];
+		if (parameter >= 0) {
+			taken[parameter] = arguments[i];
+			continue;
+		}
+		const TemplateArgument& wanted = specialization.pattern[i];
+		if (arguments[i].isType != wanted.isType || (wanted.isType ? typeName(arguments[i].type) != typeName(wanted.type)
+			: arguments[i].value != wanted.value)) {
+			return false;
+		}
+	}
+	if (bound) {
+		*bound = std::move(taken);
+	}
+	return true;
+}
+
+template <typename T> const T* Parser::templateNamed(const std::map<std::string, std::shared_ptr<const T>>& templates,
+	const std::vector<std::string>& parts, bool global) const {
+	if (templates.empty()) {
 		return nullptr;
 	}
 	std::string resolved;
@@ -97,12 +357,20 @@ const ClassTemplate* Parser::classTemplateNamed(const std::vector<std::string>& 
 			return nullptr;
 		}
 	}
-	const auto found = _classTemplates.find(resolved);
-	return found == _classTemplates.end() ? nullptr : found->second.get();
+	const auto found = templates.find(resolved);
+	return found == templates.end() ? nullptr : found->second.get();
 }
 
-// "<" arguments ">" after the name of a class template, the "<" being the current token.
-std::vector<TemplateArgument> Parser::parseClassTemplateArguments(const ClassTemplate& declaration) {
+const ClassTemplate* Parser::classTemplateNamed(const std::vector<std::string>& parts, bool global) const {
+	return templateNamed(_classTemplates, parts, global);
+}
+
+const AliasTemplate* Parser::aliasTemplateNamed(const std::vector<std::string>& parts, bool global) const {
+	return templateNamed(_aliasTemplates, parts, global);
+}
+
+// "<" arguments ">" after the name of a class or alias template, the "<" being the current token.
+std::vector<TemplateArgument> Parser::parseTemplateArguments(const std::string& owner) {
 	expect(TokenKind::Less, "to open template arguments");
 	std::vector<TemplateArgument> arguments;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
@@ -110,8 +378,99 @@ std::vector<TemplateArgument> Parser::parseClassTemplateArguments(const ClassTem
 			arguments.push_back(parseTemplateArgument());
 		} while (match(TokenKind::Comma));
 	}
-	closeAngle(("to close the template arguments of \"" + declaration.name + "\"").c_str());
+	closeAngle(("to close the template arguments of \"" + owner + "\"").c_str());
 	return arguments;
+}
+
+// "using Name = type;" after "template <...>", the "using" being the current token. The type is kept as tokens: what
+// it means is known only with the arguments bound.
+void Parser::parseAliasTemplate(std::vector<TemplateParameter> parameters) {
+	advance();
+	if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+		throw CompileError("expected \"name = type\" after \"using\" in an alias template");
+	}
+	AliasTemplate alias;
+	alias.line = line();
+	alias.spelled = std::string(advance().text);
+	advance();
+	alias.parameters = std::move(parameters);
+	for (const TemplateParameter& parameter: alias.parameters) {
+		if (parameter.hasDefault) {
+			throw CompileError("a default argument of the alias template \"" + alias.spelled + "\" is not lowered");
+		}
+	}
+	const size_t first = _position;
+	while (!at(TokenKind::Semicolon)) {
+		if (at(TokenKind::EndOfFile)) {
+			throw CompileError("expected ';' after the alias template \"" + alias.spelled + "\"");
+		}
+		advance();
+	}
+	if (_position == first) {
+		throw CompileError("expected a type after the alias template \"" + alias.spelled + " =\"");
+	}
+	alias.tokens.assign(_tokens.begin() + first, _tokens.begin() + _position);
+	alias.tokens.emplace_back();
+	advance();
+	alias.name = qualify(alias.spelled);
+	alias.namespacePath = _namespacePath;
+	for (const auto& entry: _declared) {
+		alias.declaredBefore.insert(entry.first);
+	}
+	alias.declaredBefore.insert(alias.name);
+	declareName(alias.name, "alias template");
+	const std::string name = alias.name;
+	_aliasTemplates[name] = std::make_shared<const AliasTemplate>(std::move(alias));
+}
+
+// The typedef "Name<arguments>", declared as the alias's type read with the arguments bound, the first time it is
+// named. An alias over the parameters of a function template whose signature is being read gets a type that is
+// still to be deduced, which a member of an instance cannot be taken from (DependentClassInstance).
+std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments) {
+	const std::string quoted = "the alias template \"" + alias.name + "\"";
+	if (arguments.size() != alias.parameters.size()) {
+		throw ClassTemplateError(quoted + " takes " + std::to_string(alias.parameters.size()) + " arguments, and "
+			+ std::to_string(arguments.size()) + " are given");
+	}
+	for (const TemplateArgument& argument: arguments) {
+		if (argument.unbound) {
+			throw DependentClassInstance("a use of " + quoted + " that depends on a constant template parameter of a "
+				"function template is not lowered yet");
+		}
+	}
+	const auto [spelled, instance] = instanceName(alias, arguments);
+	if (_typedefs.count(instance)) {
+		return instance;
+	}
+	// An alias that names itself, directly or through others, would never end.
+	if (_classDepth >= 64) {
+		throw ClassTemplateError("the use of " + quoted + " nests deeper than 64 levels, at \"" + instance + "\"");
+	}
+	++_classDepth;
+	const struct Leave {
+		size_t& depth;
+		~Leave() { --depth; }
+	} leave { _classDepth };
+	Type target;
+	try {
+		const TemplateRead read(*this, alias.tokens, alias, alias.parameters, alias.parameters.size(), arguments);
+		target = parseAliasTarget();
+		if (!at(TokenKind::EndOfFile)) {
+			throw CompileError("unexpected \"" + std::string(current().text) + "\" after the type");
+		}
+	} catch (const SubstitutionFailure&) {
+		throw;
+	} catch (const DependentTrait&) {
+		throw;
+	} catch (const ClassTemplateError&) {
+		throw;
+	} catch (const CompileError& error) {
+		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(alias.line) + "), used as \""
+			+ spelled + "\": " + error.what());
+	}
+	_typedefs[instance] = target;
+	_declared[instance] = "typedef";
+	return instance;
 }
 
 // Makes each seed whose class template and argument structs exist and that is not made yet, in order, at the
@@ -123,6 +482,9 @@ void Parser::makeSeeds() {
 			continue;
 		}
 		const ClassInstanceSeed& seed = _seeds[i];
+		if (_position < seed.notBefore) {
+			continue;
+		}
 		const auto found = _classTemplates.find(seed.className);
 		if (found == _classTemplates.end()) {
 			break;
@@ -143,6 +505,109 @@ void Parser::makeSeeds() {
 				"template: " + error.what());
 		}
 	}
+}
+
+Parser::TemplateRead::TemplateRead(Parser& owner, std::vector<Token> tokens, const TemplateText& definition,
+	const std::vector<TemplateParameter>& parameters, size_t count, const std::vector<TemplateArgument>& arguments)
+	: parser(owner), definedNames(owner._definedNames) {
+	// Before anything changes: a constructor that throws leaves nothing to put back.
+	if (arguments.size() != count) {
+		throw CompileError("the template \"" + definition.name + "\" takes " + std::to_string(count)
+			+ " arguments, and " + std::to_string(arguments.size()) + " are bound");
+	}
+	for (size_t i = 0; i < count; ++i) {
+		if (arguments[i].isType != parameters[i].isType) {
+			throw CompileError("the template argument for \"" + parameters[i].name + "\" of \"" + definition.name
+				+ "\" has to be " + (parameters[i].isType ? "a type" : "a constant"));
+		}
+	}
+	for (const TemplateParameter& parameter: parameters) {
+		Saved entry;
+		entry.key = "<template " + parameter.name + ">";
+		if (const auto type = parser._typedefs.find(entry.key); type != parser._typedefs.end()) {
+			entry.type = type->second;
+		}
+		if (const auto constant = parser._enumConstants.find(entry.key); constant != parser._enumConstants.end()) {
+			entry.constant = constant->second;
+		}
+		saved.push_back(std::move(entry));
+	}
+	parser._definedNames = &definition.declaredBefore;
+	context.tokens = std::move(tokens);
+	reserveSplits(context.tokens);
+	context.namespacePath = definition.namespacePath;
+	context.blocks.emplace_back();
+	parser.swapContext(context);
+	parser.bindParameters(definition.name, std::vector<TemplateParameter>(parameters.begin(), parameters.begin() + count),
+		arguments);
+}
+
+Parser::TemplateRead::~TemplateRead() {
+	parser.swapContext(context);
+	parser._definedNames = definedNames;
+	for (const Saved& entry: saved) {
+		entry.type ? void(parser._typedefs[entry.key] = *entry.type) : void(parser._typedefs.erase(entry.key));
+		entry.constant ? void(parser._enumConstants[entry.key] = *entry.constant)
+			: void(parser._enumConstants.erase(entry.key));
+	}
+}
+
+// The spelling "Name<arguments>" of an instance and its qualified name. "::" separates a struct's namespace from its
+// members everywhere, so an argument's own is not spelled.
+std::pair<std::string, std::string> Parser::instanceName(const TemplateText& declaration,
+	const std::vector<TemplateArgument>& arguments) const {
+	std::string key;
+	for (size_t i = 0; i < arguments.size(); ++i) {
+		const TemplateArgument& argument = arguments[i];
+		std::string text = argument.isType ? typeName(argument.type) : std::to_string(argument.value);
+		for (size_t at = text.find("::"); at != std::string::npos; at = text.find("::", at + 1)) {
+			text.replace(at, 2, "$");
+		}
+		key += (i ? "," : "") + text;
+	}
+	const std::string spelled = declaration.spelled + "<" + key + ">";
+	return { spelled, declaration.name.substr(0, declaration.name.size() - declaration.spelled.size()) + spelled };
+}
+
+// The definition an instance over these arguments reads: the most specialized of the specializations whose arguments
+// they match, and the primary template when none does. Null when that is only declared. bound takes what the chosen
+// definition's own parameters stand for.
+std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplate& primary,
+	const std::vector<TemplateArgument>& arguments, std::vector<TemplateArgument>* bound) const {
+	// One is more specialized than another when it is concrete wherever the other is: of the ones that match, the
+	// one that is concrete at every position another is.
+	const auto concreteAt = [](const ClassTemplate& each, size_t i) { return each.patternParameter[i] < 0; };
+	std::vector<const ClassTemplate*> matching;
+	for (const auto& specialization: primary.specializations) {
+		if (specializationMatches(*specialization, arguments, nullptr)) {
+			matching.push_back(specialization.get());
+		}
+	}
+	for (const ClassTemplate* candidate: matching) {
+		bool best = true;
+		for (const ClassTemplate* other: matching) {
+			for (size_t i = 0; i < arguments.size(); ++i) {
+				best = best && (!concreteAt(*other, i) || concreteAt(*candidate, i));
+			}
+		}
+		if (best) {
+			for (const auto& specialization: primary.specializations) {
+				if (specialization.get() == candidate) {
+					specializationMatches(*candidate, arguments, bound);
+					return specialization;
+				}
+			}
+		}
+	}
+	if (!matching.empty()) {
+		throw CompileError("the instance \"" + instanceName(primary, arguments).second + "\" matches " + std::to_string(matching.size())
+			+ " specializations of \"" + primary.name + "\", and none of them is more specialized than the others");
+	}
+	const std::shared_ptr<const ClassTemplate>& own = _classTemplates.at(primary.name);
+	if (bound) {
+		*bound = arguments;
+	}
+	return own->defined ? own : nullptr;
 }
 
 // The struct "Name<arguments>", declared as the template's tokens read with the arguments bound. It is
@@ -170,60 +635,6 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			"template and leaves an argument to its default is not lowered yet");
 	}
 
-	// Saves what the binding of a parameter replaces, and puts it back.
-	struct Bindings {
-		Parser& parser;
-		struct Saved {
-			std::string key;
-			std::optional<Type> type;
-			std::optional<EnumConstant> constant;
-		};
-		std::vector<Saved> saved;
-		Bindings(Parser& owner, const std::vector<TemplateParameter>& parameters): parser(owner) {
-			for (const TemplateParameter& parameter: parameters) {
-				Saved entry;
-				entry.key = "<template " + parameter.name + ">";
-				if (const auto type = parser._typedefs.find(entry.key); type != parser._typedefs.end()) {
-					entry.type = type->second;
-				}
-				if (const auto constant = parser._enumConstants.find(entry.key); constant != parser._enumConstants.end()) {
-					entry.constant = constant->second;
-				}
-				saved.push_back(std::move(entry));
-			}
-		}
-		~Bindings() {
-			for (const Saved& entry: saved) {
-				entry.type ? void(parser._typedefs[entry.key] = *entry.type) : void(parser._typedefs.erase(entry.key));
-				entry.constant ? void(parser._enumConstants[entry.key] = *entry.constant)
-					: void(parser._enumConstants.erase(entry.key));
-			}
-		}
-	};
-	struct Guard {
-		Parser& parser;
-		Context saved;
-		Guard(Parser& owner, Context&& next): parser(owner), saved(std::move(next)) { parser.swapContext(saved); }
-		~Guard() { parser.swapContext(saved); }
-	};
-
-	struct Defined {
-		Parser& parser;
-		const std::set<std::string>* saved;
-		Defined(Parser& owner, const std::set<std::string>* names): parser(owner), saved(owner._definedNames) {
-			parser._definedNames = names;
-		}
-		~Defined() { parser._definedNames = saved; }
-	};
-	const auto fresh = [&](std::vector<Token> tokens) {
-		Context next;
-		next.tokens = std::move(tokens);
-		reserveSplits(next.tokens);
-		next.namespacePath = declaration.namespacePath;
-		next.blocks.emplace_back();
-		return next;
-	};
-
 	try {
 		for (size_t index = arguments.size(); index < parameters.size(); ++index) {
 			const TemplateParameter& parameter = parameters[index];
@@ -232,11 +643,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 					+ "\" has no default");
 			}
 			// Only the parameters before this one are in scope.
-			const Bindings bindings(*this, parameters);
-			const Defined defined(*this, &declaration.declaredBefore);
-			const Guard guard(*this, fresh(parameter.defaultTokens));
-			bindParameters(declaration.name, std::vector<TemplateParameter>(parameters.begin(), parameters.begin() + index),
-				arguments);
+			const TemplateRead read(*this, parameter.defaultTokens, declaration, parameters, index, arguments);
 			TemplateArgument argument;
 			argument.isType = parameter.isType;
 			if (parameter.isType) {
@@ -265,19 +672,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			+ error.what());
 	}
 
-	// "::" separates a struct's namespace from its members everywhere, so an argument's own is not spelled.
-	std::string key;
-	for (size_t i = 0; i < arguments.size(); ++i) {
-		const TemplateArgument& argument = arguments[i];
-		std::string text = argument.isType ? typeName(argument.type)
-			: std::to_string(argument.value);
-		for (size_t at = text.find("::"); at != std::string::npos; at = text.find("::", at + 1)) {
-			text.replace(at, 2, "$");
-		}
-		key += (i ? "," : "") + text;
-	}
-	const std::string spelled = declaration.spelled + "<" + key + ">";
-	const std::string instance = declaration.name.substr(0, declaration.name.size() - declaration.spelled.size()) + spelled;
+	const auto [spelled, instance] = instanceName(declaration, arguments);
 	if (dependent) {
 		// While a function template's signature is read to deduce its parameters, an instance over one of them
 		// is a marker type, like the parameter itself; deduction matches an argument's struct against what it
@@ -293,16 +688,24 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		return instance;
 	}
 	if (_frozenClasses) {
-		if (_seedKeys.count(instance)) {
+		if (const auto seeded = _seedKeys.find(instance); seeded != _seedKeys.end() && seeded->second <= _frozenAt) {
 			throw ClassTemplateError("the instance \"" + instance + "\" of " + quoted + " is named inside a function "
 				"template, but its argument types are declared after the template; declare them above it");
 		}
-		throw NeedClassInstance({ declaration.name, arguments, instance });
+		// Another function template, declared after this one, asked for it first: it is made earlier now.
+		throw NeedClassInstance({ declaration.name, arguments, instance, _frozenAt });
 	}
+	std::vector<TemplateArgument> bound;
+	const std::shared_ptr<const ClassTemplate> chosen = selectDefinition(declaration, arguments, &bound);
+	if (!chosen) {
+		throw ClassTemplateError(quoted + " is declared and not defined, and no specialization of it matches \""
+			+ instance + "\"");
+	}
+	const ClassTemplate& definition = *chosen;
 	// clang reads a name from the definition, and a function again by argument-dependent lookup where the
 	// instance is made. Neither is modelled for what was declared after the template, so a program that
 	// could tell the two apart is refused rather than given another function's or constant's value.
-	if (usingCount(declaration.namespacePath, declaration.mentioned, declaration.aliasTargets) != declaration.usingsBefore) {
+	if (usingCount(definition.namespacePath, definition.mentioned, definition.aliasTargets) != definition.usingsBefore) {
 		throw ClassTemplateError("a using declaration or directive is made after " + quoted + " in a scope it reads "
 			"names from; write it above the template");
 	}
@@ -310,23 +713,23 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		// An unqualified call that is not a member call or a declarator (a member of this is one too) of a name the file declares
 		// a function of above the template (a library function is not found this way). Whether anything of that
 		// name comes later is known only at the end of the file.
-		for (size_t i = 0; i + 1 < declaration.tokens.size(); ++i) {
-			if (declaration.tokens[i].kind != TokenKind::Identifier || declaration.tokens[i + 1].kind != TokenKind::LParen
-				|| (i > 0 && declaration.tokens[i - 1].kind == TokenKind::Identifier
-					&& !std::set<std::string_view>{ "return", "else", "case", "do", "throw", "sizeof", "new" }.count(declaration.tokens[i - 1].text))
-				|| (i > 0 && (declaration.tokens[i - 1].kind == TokenKind::Dot || declaration.tokens[i - 1].kind == TokenKind::Arrow
-					|| declaration.tokens[i - 1].kind == TokenKind::ColonColon))) {
+		for (size_t i = 0; i + 1 < definition.tokens.size(); ++i) {
+			if (definition.tokens[i].kind != TokenKind::Identifier || definition.tokens[i + 1].kind != TokenKind::LParen
+				|| (i > 0 && definition.tokens[i - 1].kind == TokenKind::Identifier
+					&& !std::set<std::string_view>{ "return", "else", "case", "do", "throw", "sizeof", "new" }.count(definition.tokens[i - 1].text))
+				|| (i > 0 && (definition.tokens[i - 1].kind == TokenKind::Dot || definition.tokens[i - 1].kind == TokenKind::Arrow
+					|| definition.tokens[i - 1].kind == TokenKind::ColonColon))) {
 				continue;
 			}
-			const std::string call(declaration.tokens[i].text);
+			const std::string call(definition.tokens[i].text);
 			bool declaredAbove = false;
-			for (const std::string& key: declaration.declaredBefore) {
+			for (const std::string& key: definition.declaredBefore) {
 				const auto kind = _declared.find(key);
 				declaredAbove = declaredAbove || (kind != _declared.end() && kind->second == "function"
 					&& unqualifiedName(key) == call);
 			}
 			if (declaredAbove) {
-				_adlChecks.push_back({ declaration.name, declaration.order, call });
+				_adlChecks.push_back({ definition.name, definition.order, call, chosen });
 			}
 		}
 	}
@@ -337,13 +740,13 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 
 	_spellings->push_back(spelled);
 	const std::string_view view = _spellings->back();
-	std::vector<Token> tokens = declaration.tokens;
+	std::vector<Token> tokens = definition.tokens;
 	tokens[1].text = view;
 	// The name inside the body means the instance (the injected class name), and is what a constructor is
 	// declared by.
 	for (size_t i = 2; i + 1 < tokens.size(); ++i) {
 		const TokenKind before = tokens[i - 1].kind;
-		if (tokens[i].kind == TokenKind::Identifier && tokens[i].text == declaration.spelled
+		if (tokens[i].kind == TokenKind::Identifier && tokens[i].text == definition.spelled
 			&& before != TokenKind::Dot && before != TokenKind::Arrow && before != TokenKind::ColonColon
 			&& tokens[i + 1].kind != TokenKind::Less) {
 			tokens[i].text = view;
@@ -364,16 +767,13 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 	} done { *this, instance };
 	try {
-		const Bindings bindings(*this, parameters);
-		const Defined defined(*this, &declaration.declaredBefore);
-		const Guard guard(*this, fresh(std::move(tokens)));
-		bindParameters(declaration.name, parameters, arguments);
+		const TemplateRead read(*this, std::move(tokens), definition, definition.parameters, definition.parameters.size(), bound);
 		parseDeclaration();
 		if (!at(TokenKind::EndOfFile)) {
 			throw CompileError("unexpected \"" + std::string(current().text) + "\" after the template's struct");
 		}
 	} catch (const CompileError& error) {
-		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(declaration.line)
+		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(definition.line)
 			+ "), instantiated as \"" + spelled + "\": " + error.what());
 	}
 	_functionOrder = orderBefore;
@@ -382,7 +782,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	}
 	for (StructDecl& made: _unit.structs) {
 		if (made.name == instance) {
-			made.classTemplate = declaration.name;
+			made.classTemplate = definition.name;
 			made.classArguments = arguments;
 		}
 	}
@@ -393,18 +793,18 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
-		member.order = declaration.order;
-		member.globalsBefore = declaration.globalsBefore;
+		member.order = definition.order;
+		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
 	// class template's parameters as the instance bound them.
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		if (member.memberOf == instance) {
-			member.order = member.bodyOrder = declaration.order;
-			member.globalsBefore = declaration.globalsBefore;
-			member.ownerTemplate = _classTemplates.at(declaration.name);
-			member.ownerArguments = arguments;
+			member.order = member.bodyOrder = definition.order;
+			member.globalsBefore = definition.globalsBefore;
+			member.ownerTemplate = chosen;
+			member.ownerArguments = bound;
 		}
 	}
 	return instance;

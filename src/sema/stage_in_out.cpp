@@ -115,11 +115,7 @@ void Emitter::decorateInterpolation(Id variable, Interpolation interpolation) {
 			return;
 		case Interpolation::SamplePerspective:
 		case Interpolation::SampleNoPerspective:
-			if (!_sampleRateShadingDeclared) {
-				_builder.emit(spirv::OpCapability,
-					{ static_cast<uint32_t>(spirv::Capability::SampleRateShading) });
-				_sampleRateShadingDeclared = true;
-			}
+			_types.requireCapability(spirv::Capability::SampleRateShading);
 			decorate(spirv::Decoration::Sample);
 			if (interpolation == Interpolation::SampleNoPerspective) {
 				decorate(spirv::Decoration::NoPerspective);

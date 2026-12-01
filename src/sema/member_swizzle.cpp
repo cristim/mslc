@@ -460,12 +460,23 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	const StructDecl* memberOwner = nullptr;
 	size_t memberField = 0;
 
+	// A helper's element pointer takes its first index as a byte-exact element
+	// step rather than an access-chain operand: Metal's element is wider than
+	// the SPIR-V type where a float3 is padded to a register.
+	bool elementStepped = false;
+	const Expression* elementIndex = nullptr;
+
 	for (const AccessStep& step: steps) {
 		if (inMember && current.isPointer) {
 			throw CompileError("the pointer member \"" + memberOwner->fields[memberField].name
 				+ "\" is only lowered when indexed or dereferenced, as in s.p[i] or *s.p");
 		}
 		if (step.isIndex) {
+			if (binding.elementPointer && !elementStepped) {
+				elementStepped = true;
+				elementIndex = step.index;
+				continue;
+			}
 			// An element of an array member: one more step of the same chain, in
 			// whichever storage class the struct lives.
 			if (inMember && current.arrayLength) {
@@ -567,8 +578,14 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 		? spirv::StorageClass::PhysicalStorageBuffer : binding.storageClass;
 
 	// The base is the address the chain starts from: the buffer's own pointer,
-	// loaded from the binding-0 block, or the variable itself.
-	operands.insert(operands.begin(), fromBuffer ? bufferBase(binding) : binding.id);
+	// loaded from the binding-0 block, the variable itself, or a helper's
+	// element pointer moved to the element the first index named.
+	Id chainBase = fromBuffer ? bufferBase(binding) : binding.id;
+	if (elementStepped) {
+		chainBase = elementStep(binding.id, *elementIndex, binding.pointeeType,
+			_types.blockStride(binding.pointeeType, binding.pointeeMsl.isPacked));
+	}
+	operands.insert(operands.begin(), chainBase);
 
 	// A packed member of a laid-out struct is stored as an array of its
 	// components, and is viewed as the vector once it has an address.

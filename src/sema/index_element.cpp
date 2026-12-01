@@ -120,7 +120,7 @@ const StructDecl* Emitter::indexOperatorOwner(const Expression& expression) {
 	if (expression.kind != ExpressionKind::Index || expression.isDereference) return nullptr;
 	if (expression.left->kind == ExpressionKind::Identifier && !expression.left->fileScope) {
 		const auto it = _bindings.find(expression.left->name);
-		if (it != _bindings.end() && it->second.isBuffer) return nullptr;
+		if (it != _bindings.end() && (it->second.isBuffer || it->second.elementPointer)) return nullptr;
 	}
 	return arrayExpressionType(*expression.left) ? nullptr : structOf(*expression.left);
 }
@@ -160,6 +160,28 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 		const Id result = emitHelperCall(expression, *op, expression.left.get(), {});
 		_pendingObject = savedObject;
 		return result;
+	}
+
+	// A helper's device or constant pointer parameter points at one element of
+	// its buffer: an index steps it by the element's Metal size, in bytes.
+	if (expression.left->kind == ExpressionKind::Identifier) {
+		const Binding* pointed = findBinding(*expression.left);
+		if (pointed && pointed->elementPointer) {
+			if (expression.arguments.size() != 1) {
+				throw CompileError("expected exactly one index, found "
+					+ std::to_string(expression.arguments.size()));
+			}
+			const bool packed = pointed->pointeeMsl.isPacked;
+			const bool bytes = _types.isBool(pointed->pointeeType);
+			const Id stepped = elementStep(pointed->id, *expression.arguments[0],
+				packed ? _types.packedStorage(pointed->pointeeMsl.scalar, pointed->pointeeMsl.vectorWidth)
+					: bytes ? _types.boolStorage(pointed->pointeeType)
+					: pointed->pointeeType,
+				_types.blockStride(pointed->pointeeType, packed));
+			const Id address = packed ? packedVectorAddress(stepped, pointed->pointeeType)
+				: bytes ? boolAddress(stepped, pointed->pointeeType) : stepped;
+			return asAddress ? address : loadFromBuffer(address, pointed->pointeeType);
+		}
 	}
 
 	size_t depth = 0;

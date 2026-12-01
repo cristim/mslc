@@ -251,6 +251,7 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "thread_position_in_threadgroup") { return Builtin::ThreadPositionInThreadgroup; }
 	if (name == "thread_index_in_threadgroup") { return Builtin::ThreadIndexInThreadgroup; }
 	if (name == "threads_per_threadgroup") { return Builtin::ThreadsPerThreadgroup; }
+	if (name == "threadgroups_per_grid") { return Builtin::ThreadgroupsPerGrid; }
 	if (name == "vertex_id") { return Builtin::VertexID; }
 	if (name == "instance_id") { return Builtin::InstanceID; }
 	if (name == "base_vertex") { return Builtin::BaseVertex; }
@@ -258,6 +259,7 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "position") { return Builtin::Position; }
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
+	if (name == "sample_id") { return Builtin::SampleID; }
 
 	return std::nullopt;
 }
@@ -313,6 +315,7 @@ bool isMSLBuiltinName(std::string_view name) {
 		"position",
 		"frag_coord",
 		"front_facing",
+		"sample_id",
 		"threadgroups_per_grid",
 		"threads_per_threadgroup",
 	};
