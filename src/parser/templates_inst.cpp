@@ -397,7 +397,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const std::string name = named ? peekResolved(nameTokens) : std::string();
 	const bool localHides = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && isLocal(name);
 	size_t vecTokens = 0;
-	const bool isTypeArgument = (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
+	const bool isTypeArgument = atKeyword("typename") || (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
 		|| atTraitType(vecTokens);
