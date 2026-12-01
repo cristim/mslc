@@ -139,6 +139,21 @@ void Parser::checkSameParameters(const ClassTemplate& earlier, ClassTemplate& la
 	}
 }
 
+// Whether the argument is char or signed char, or an instance of a class template over one, at any depth.
+bool Parser::mentionsChar(const TemplateArgument& argument) const {
+	if (!argument.isType) {
+		return false;
+	}
+	const Type& type = argument.type;
+	if (type.scalar == ScalarKind::Char && type.vectorWidth == 0 && type.matrixColumns == 0 && type.namedType.empty()
+		&& type.enumName.empty()) {
+		return true;
+	}
+	const StructDecl* instance = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
+	return instance && std::any_of(instance->classArguments.begin(), instance->classArguments.end(),
+		[&](const TemplateArgument& inner) { return mentionsChar(inner); });
+}
+
 // The arguments after the name in "template <> struct Name<arguments> { ... };", or the pattern after it in
 // "template <typename T> struct Name<T, 4> { ... };", the "<" being the current token. A specialization is a class
 // template of its own, kept in its primary template: an instance reads the one whose arguments it matches, and the
@@ -204,11 +219,9 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 					}
 				}
 				specialization.pattern.push_back(parseTemplateArgument());
-				const Type& type = specialization.pattern.back().type;
-				if (specialization.pattern.back().isType && type.scalar == ScalarKind::Char && type.vectorWidth == 0
-					&& type.matrixColumns == 0 && type.namedType.empty() && type.enumName.empty()) {
-					throw CompileError("an argument of " + what + " of " + quoted + " that is char or signed char is not "
-						"lowered: mslc does not tell the two types apart, which C++ does");
+				if (mentionsChar(specialization.pattern.back())) {
+					throw CompileError("an argument of " + what + " of " + quoted + " that is or contains char or signed char "
+						"is not lowered: mslc does not tell the two types apart, which C++ does");
 				}
 			}
 			specialization.patternParameter.push_back(parameter);

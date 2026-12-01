@@ -1,4 +1,4 @@
-// EXPECT: error that is char or signed char is not lowered: mslc does not tell the two types apart
+// EXPECT: error that is or contains char or signed char is not lowered: mslc does not tell the two types apart
 // Refs #416: S<char> and S<signed char> are different types in C++ and one here, so a specialization for either is refused.
 #include <metal_stdlib>
 using namespace metal;

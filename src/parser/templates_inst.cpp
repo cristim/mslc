@@ -354,6 +354,9 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
 	const Parser::LocalScope scope(parser);
+	if (!declaration.memberOf.empty()) {
+		parser.bindMemberTypes(declaration.memberOf);
+	}
 	if (const ClassTemplate* owner = declaration.ownerTemplate.get()) {
 		parser._definedNames = &owner->declaredBefore;
 		parser.bindParameters(owner->name, owner->parameters, declaration.ownerArguments);

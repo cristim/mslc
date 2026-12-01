@@ -404,6 +404,7 @@ private:
 		const std::vector<TemplateArgument>& arguments) const;
 	std::shared_ptr<const ClassTemplate> selectDefinition(const ClassTemplate& primary,
 		const std::vector<TemplateArgument>& arguments, std::vector<TemplateArgument>* bound) const;
+	bool mentionsChar(const TemplateArgument& argument) const;
 	bool specializationMatches(const ClassTemplate& specialization, const std::vector<TemplateArgument>& arguments,
 		std::vector<TemplateArgument>* bound) const;
 	// The class template a name spelled by parts names, or null; a local of the name hides it.
