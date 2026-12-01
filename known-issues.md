@@ -6,11 +6,19 @@
 same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgreater`/`isless` and kin,
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
-name, though Apple accepts them: `copysign`, `ldexp`, `frexp`, `modf`, `fdim`,
-`exp10`, `log10`, `tanpi`, `nextafter`, `isnan`/`isinf`/`isfinite`/`isnormal`/`signbit`/`isordered`/`isunordered`,
-`ilogb`, `length_squared`, `distance_squared`; the
-attributes `thread_index_in_simdgroup`, `sample_id` and `threadgroups_per_grid`; the `simd_*` and `quad_*`
-functions; `enum class`; a threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
+`distance_squared`; the attribute `thread_index_in_simdgroup`; the `simd_*` and `quad_*` functions; a
+threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+
+`isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
+(probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
+Kernel capability); an integer argument is refused, as Apple refuses it as ambiguous. `log10`, `exp10`,
+`tanpi`, `copysign` and `fdim`, `[[threadgroups_per_grid]]`, `[[sample_id]]` and `enum class` lower too; see the
+sections below.
+
+On lavapipe, `sinh` and `cosh` overflow to infinity for an argument of 89 (the float result is finite, about
+2.2e38, up to 89.4), because the driver forms the two exponentials separately; GLSL.std.450 allows that error, so
+a value check against Apple at the top of the range can differ for that reason.
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
