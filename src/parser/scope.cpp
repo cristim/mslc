@@ -482,6 +482,13 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 				} catch (const ClassTemplateError&) {
 					self._position = saved;
 					throw;
+				} catch (const SubstitutionFailure&) {
+					// A substitution that fails is for overload resolution to take, as it is outside the arguments.
+					self._position = saved;
+					throw;
+				} catch (const DependentTrait&) {
+					self._position = saved;
+					throw;
 				} catch (const CompileError& error) {
 					self._position = saved;
 					throw ClassTemplateError(std::string("in the template arguments of \"") + named->name + "\": " + error.what());

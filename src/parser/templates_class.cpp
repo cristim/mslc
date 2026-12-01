@@ -188,7 +188,8 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 					const Token& token = lookahead(i);
 					if (token.kind == TokenKind::EndOfFile
 						|| (depth == 0 && (token.kind == TokenKind::Comma || token.kind == TokenKind::Greater
-							|| token.kind == TokenKind::ShiftRight))) {
+							|| token.kind == TokenKind::ShiftRight))
+						|| (depth == 1 && token.kind == TokenKind::ShiftRight)) {
 						break;
 					}
 					depth += token.kind == TokenKind::Less || token.kind == TokenKind::LParen ? 1 : 0;
@@ -420,6 +421,15 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	if (_typedefs.count(instance)) {
 		return instance;
 	}
+	// An alias that names itself, directly or through others, would never end.
+	if (_classDepth >= 64) {
+		throw ClassTemplateError("the use of " + quoted + " nests deeper than 64 levels, at \"" + instance + "\"");
+	}
+	++_classDepth;
+	const struct Leave {
+		size_t& depth;
+		~Leave() { --depth; }
+	} leave { _classDepth };
 	Type target;
 	try {
 		const TemplateRead read(*this, alias.tokens, alias, alias.parameters, alias.parameters.size(), arguments);
@@ -479,6 +489,17 @@ void Parser::makeSeeds() {
 Parser::TemplateRead::TemplateRead(Parser& owner, std::vector<Token> tokens, const TemplateText& definition,
 	const std::vector<TemplateParameter>& parameters, size_t count, const std::vector<TemplateArgument>& arguments)
 	: parser(owner), definedNames(owner._definedNames) {
+	// Before anything changes: a constructor that throws leaves nothing to put back.
+	if (arguments.size() != count) {
+		throw CompileError("the template \"" + definition.name + "\" takes " + std::to_string(count)
+			+ " arguments, and " + std::to_string(arguments.size()) + " are bound");
+	}
+	for (size_t i = 0; i < count; ++i) {
+		if (arguments[i].isType != parameters[i].isType) {
+			throw CompileError("the template argument for \"" + parameters[i].name + "\" of \"" + definition.name
+				+ "\" has to be " + (parameters[i].isType ? "a type" : "a constant"));
+		}
+	}
 	for (const TemplateParameter& parameter: parameters) {
 		Saved entry;
 		entry.key = "<template " + parameter.name + ">";
