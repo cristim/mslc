@@ -50,6 +50,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/fold_scalar.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/globals_expr.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_call.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_emit_int.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_emit_math.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_validate.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/index_element.cpp

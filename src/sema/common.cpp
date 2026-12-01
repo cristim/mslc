@@ -262,6 +262,13 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "round", 1, MathShape::RoundHalfAway, 3, kNoInstruction, kNoInstruction },
 	{ "rint", 1, MathShape::Componentwise, 2, kNoInstruction, kNoInstruction },
 	{ "sign", 1, MathShape::SignExact, 6, kNoInstruction, kNoInstruction, false },
+	{ "isnan", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "isinf", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "isfinite", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "isnormal", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "signbit", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "isordered", 2, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "isunordered", 2, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "sin", 1, MathShape::Componentwise, 13, kNoInstruction, kNoInstruction },
 	{ "cos", 1, MathShape::Componentwise, 14, kNoInstruction, kNoInstruction },
 	{ "tan", 1, MathShape::Componentwise, 15, kNoInstruction, kNoInstruction },
@@ -272,12 +279,23 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "pow", 2, MathShape::Componentwise, 26, kNoInstruction, kNoInstruction },
 	// powr is pow for x >= 0 (MSL 6.6); GLSL.std.450 Pow is undefined for x < 0 too.
 	{ "powr", 2, MathShape::Componentwise, 26, kNoInstruction, kNoInstruction },
+	{ "sinh", 1, MathShape::Componentwise, 19, kNoInstruction, kNoInstruction },
+	{ "cosh", 1, MathShape::Componentwise, 20, kNoInstruction, kNoInstruction },
+	{ "tanh", 1, MathShape::Componentwise, 21, kNoInstruction, kNoInstruction },
+	{ "asinh", 1, MathShape::Componentwise, 22, kNoInstruction, kNoInstruction },
+	{ "acosh", 1, MathShape::Componentwise, 23, kNoInstruction, kNoInstruction },
+	{ "atanh", 1, MathShape::Componentwise, 24, kNoInstruction, kNoInstruction },
 	{ "exp", 1, MathShape::Componentwise, 27, kNoInstruction, kNoInstruction },
 	{ "log", 1, MathShape::Componentwise, 28, kNoInstruction, kNoInstruction },
 	{ "exp2", 1, MathShape::Componentwise, 29, kNoInstruction, kNoInstruction },
 	{ "log2", 1, MathShape::Componentwise, 30, kNoInstruction, kNoInstruction },
 	{ "sqrt", 1, MathShape::Componentwise, 31, kNoInstruction, kNoInstruction },
 	{ "rsqrt", 1, MathShape::Componentwise, 32, kNoInstruction, kNoInstruction },
+	{ "log10", 1, MathShape::Log10, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "exp10", 1, MathShape::Exp10, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "tanpi", 1, MathShape::TanPi, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "copysign", 2, MathShape::Copysign, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "fdim", 2, MathShape::Fdim, kNoInstruction, kNoInstruction, kNoInstruction },
 	// NMin and NMax (79, 80) return the other operand when one is a NaN, as Metal does;
 	// FMin and FMax leave that case open.
 	{ "min", 2, MathShape::Componentwise, 79, 39, 38 },
@@ -302,6 +320,20 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "fwidth", 1, MathShape::Fwidth, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "dfdx", 1, MathShape::Dfdx, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "dfdy", 1, MathShape::Dfdy, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	// The three-operand and integer builtins lower in emitIntegerBuiltin, which picks its own
+	// instructions; a non-zero integer field only says the builtin takes integers.
+	{ "min3", 3, MathShape::Min3, 79, 39, 38, false },
+	{ "max3", 3, MathShape::Max3, 80, 42, 41, false },
+	{ "median3", 3, MathShape::Median3, 79, 39, 38, false },
+	{ "fmin3", 3, MathShape::Min3, 79, kNoInstruction, kNoInstruction },
+	{ "fmax3", 3, MathShape::Max3, 80, kNoInstruction, kNoInstruction },
+	{ "fmedian3", 3, MathShape::Median3, 79, kNoInstruction, kNoInstruction },
+	{ "absdiff", 2, MathShape::AbsDiff, kNoInstruction, 1, 1, false },
+	{ "addsat", 2, MathShape::AddSat, kNoInstruction, 1, 1, false },
+	{ "subsat", 2, MathShape::SubSat, kNoInstruction, 1, 1, false },
+	{ "ctz", 1, MathShape::Ctz, kNoInstruction, 1, 1, false },
+	{ "mul24", 2, MathShape::Mul24, kNoInstruction, 1, 1, false },
+	{ "mad24", 3, MathShape::Mad24, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {

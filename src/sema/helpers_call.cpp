@@ -53,7 +53,8 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 			}
 			argument.binding = binding;
 			argument.pointerLike = argument.kind == OverloadArgument::Kind::Variable
-				&& (binding->pointeeMsl.isPointer || binding->pointeeMsl.arrayLength || binding->isBuffer);
+				&& (binding->pointeeMsl.isPointer || binding->pointeeMsl.arrayLength || binding->isBuffer
+					|| binding->elementPointer);
 		}
 	} else if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
 		argument.pointerLike = true;
@@ -93,9 +94,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
-		const bool buffer = argument.kind == OverloadArgument::Kind::Variable && !argument.expression->fileScope
-			&& argument.binding && argument.binding->isPointer && argument.binding->isBuffer
-			&& argument.binding->bufferPointeeType != InvalidId;
+		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
 				|| argument.binding->pointeeMsl.addressSpace != type.addressSpace) {
@@ -104,7 +103,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			const Type& given = argument.binding->pointeeMsl;
 			const bool canWrite = type.addressSpace == AddressSpace::Device && !type.isConst;
 			return given.isAtomic != type.isAtomic || given.enumName != type.enumName
-				|| argument.binding->bufferPointeeType != bufferParamTypes(type).second
+				|| (argument.binding->elementPointer
+					? argument.binding->pointeeType != bufferParamTypes(type).first
+					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
 				|| (argument.binding->readOnly && canWrite)
 				? none : exact(type.isConst && !argument.binding->readOnly ? 1 : 0);
 		}
@@ -485,8 +486,10 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			} else if (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
-				helper.parameterTypes.push_back(
-					_types.bufferPointer(bufferParamTypes(parameter.type).second));
+				// The parameter is a pointer to one element, so p[i] is a byte step
+				// from the argument's element 0 or n.
+				helper.parameterTypes.push_back(_types.pointer(
+					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function,
@@ -658,48 +661,152 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 	return result;
 }
 
-// A device or constant pointer argument names a whole buffer: an entry point's
-// own buffer parameter, or the pointer parameter of the calling helper. Apple
-// also takes &b[i] and b + n, pointers into the middle of one, and pointer
-// values copied or compared; none of those is a name the helper's parameter
-// can hold, so each is refused.
+// A device or constant pointer argument is a pointer to one element the
+// helper can index: a whole buffer named by an entry point's parameter or by
+// the calling helper's own pointer parameter, &b[i], or pointer arithmetic
+// p + n, n + p and p - n over one of those. Pointer values copied, compared
+// or kept in a local, and pointers to members (&b[i].m), are not names the
+// helper's parameter can hold, so each is refused.
 Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
-	if (argument.kind != ExpressionKind::Identifier) {
-		throw CompileError(what + " has to name a whole buffer, because parameter \"" + parameter.name
-			+ "\" is a pointer in the " + space + " address space, and &b[i] and other pointers "
-			"into the middle of one are not lowered yet");
-	}
-	if (argument.fileScope) {
-		// A file-scope object is a constant, a sampler or a struct, never a buffer; without
-		// this a "::data" spelled past a kernel buffer of the same name would silently bind
-		// the buffer, because this path never calls emitExpression's file-scope correction.
-		throw CompileError(what + " is \"" + argument.name + "\", which names a file-scope object, "
-			+ "and a file-scope object is not a buffer; parameter \"" + parameter.name + "\" is a "
-			+ "pointer in the " + space + " address space and takes one");
-	}
-	const auto binding = _bindings.find(argument.name);
-	if (binding == _bindings.end() || !binding->second.isPointer || !binding->second.isBuffer
-		|| binding->second.bufferPointeeType == InvalidId) {
-		throw CompileError(what + " is \"" + argument.name + "\", which is not a buffer; parameter \""
-			+ parameter.name + "\" is a pointer in the " + space + " address space and takes one");
-	}
-	if (binding->second.pointeeMsl.addressSpace != parameter.type.addressSpace) {
+	// The buffer the pointer is taken from, and how far into it the element
+	// sits: a bare name with no offset, an &b[i] address, or an arithmetic
+	// step over one of those.
+	const Binding* root = nullptr;
+	const Expression* offset = nullptr;
+	bool negate = false;
+	const std::function<bool(const Expression&)> isPointerForm =
+		[&](const Expression& expression) {
+		if (expression.kind == ExpressionKind::Identifier) {
+			if (expression.fileScope) {
+				return false;
+			}
+			const auto binding = _bindings.find(expression.name);
+			return binding != _bindings.end()
+				&& (binding->second.elementPointer
+					|| (binding->second.isPointer && binding->second.isBuffer
+						&& binding->second.bufferPointeeType != InvalidId));
+		}
+		if (expression.kind == ExpressionKind::Unary
+			&& expression.unaryOperator == UnaryOperator::AddressOf) {
+			const Expression& element = *expression.left;
+			return element.kind == ExpressionKind::Index && !element.isDereference
+				&& element.left->kind == ExpressionKind::Identifier
+				&& element.arguments.size() == 1
+				&& isPointerForm(*element.left);
+		}
+		if (expression.kind == ExpressionKind::Binary
+			&& (expression.binaryOperator == BinaryOperator::Add
+				|| expression.binaryOperator == BinaryOperator::Subtract)) {
+			return (isPointerForm(*expression.left) && !isPointerForm(*expression.right))
+				|| (expression.binaryOperator == BinaryOperator::Add
+					&& isPointerForm(*expression.right) && !isPointerForm(*expression.left));
+		}
+		return false;
+	};
+	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
+		if (expression.kind == ExpressionKind::Identifier) {
+			if (expression.fileScope) {
+				// A file-scope object is a constant, a sampler or a struct, never a
+				// buffer; without this a "::data" spelled past a kernel buffer of the
+				// same name would silently bind the buffer, because this path never
+				// calls emitExpression's file-scope correction.
+				throw CompileError(what + " is \"" + expression.name + "\", which names a "
+					+ "file-scope object, and a file-scope object is not a buffer; parameter \""
+					+ parameter.name + "\" is a pointer in the " + space + " address space "
+					+ "and takes one");
+			}
+			const auto binding = _bindings.find(expression.name);
+			if (binding == _bindings.end()) {
+				throw CompileError(what + " is \"" + expression.name + "\", which is not a "
+					+ "buffer or a pointer; parameter \"" + parameter.name + "\" is a pointer "
+					+ "in the " + space + " address space and takes one");
+			}
+			if (binding->second.elementPointer) {
+				// A pointer parameter of the calling helper, already at an element.
+				root = &binding->second;
+				return;
+			}
+			if (!binding->second.isPointer || !binding->second.isBuffer
+				|| binding->second.bufferPointeeType == InvalidId) {
+				throw CompileError(what + " is \"" + expression.name + "\", which is not a buffer; "
+					+ "parameter \"" + parameter.name + "\" is a pointer in the " + space
+					+ " address space and takes one");
+			}
+			root = &binding->second;
+			return;
+		}
+		if (expression.kind == ExpressionKind::Unary
+			&& expression.unaryOperator == UnaryOperator::AddressOf) {
+			// &b[i]: the address of one element of a whole buffer. A pointer to a
+			// member (&b[i].m) has no stride of its own to walk later, and &p on a
+			// pointer is a pointer to a pointer, so neither is lowered.
+			const Expression& element = *expression.left;
+			if (element.kind != ExpressionKind::Index || element.isDereference
+				|| element.left->kind != ExpressionKind::Identifier
+				|| element.arguments.size() != 1) {
+				throw CompileError(what + " is & of something that is not a whole buffer or one "
+					+ "of its elements; &b[i] is the form a pointer argument takes, and &b[i].m "
+					+ "is not lowered yet");
+			}
+			resolve(*element.left);
+			if (offset) {
+				throw CompileError(what + " is & of an element of something that is already an "
+					+ "addressed element, which is not lowered yet");
+			}
+			offset = element.arguments[0].get();
+			return;
+		}
+		if (expression.kind == ExpressionKind::Binary
+			&& (expression.binaryOperator == BinaryOperator::Add
+				|| expression.binaryOperator == BinaryOperator::Subtract)) {
+			// p + n, n + p and p - n: a step from a pointer the forms above name.
+			if (!isPointerForm(*expression.left) && !isPointerForm(*expression.right)) {
+				throw CompileError(what + " is arithmetic on a pointer mslc does not lower; "
+					+ "a pointer plus or minus an integer is the form that is lowered");
+			}
+			const bool leftIsPointer = isPointerForm(*expression.left);
+			const Expression* pointerSide = leftIsPointer
+				? expression.left.get() : expression.right.get();
+			const Expression* integerSide = leftIsPointer
+				? expression.right.get() : expression.left.get();
+			if (!leftIsPointer
+				&& expression.binaryOperator != BinaryOperator::Add) {
+				throw CompileError(what + " subtracts a pointer from an integer, which is not "
+					+ "lowered; p - n is the form that is lowered");
+			}
+			negate = expression.binaryOperator == BinaryOperator::Subtract;
+			resolve(*pointerSide);
+			if (offset) {
+				throw CompileError(what + " steps a pointer that is already at an element of a "
+					+ "buffer, which is not lowered yet; step from &b[0] or the buffer itself");
+			}
+			offset = integerSide;
+			return;
+		}
+		throw CompileError(what + " is not a form that names a buffer or one of its elements; "
+			+ "a whole buffer, &b[i] or p + n is what a pointer parameter takes");
+	};
+	resolve(argument);
+
+	if (root->pointeeMsl.addressSpace != parameter.type.addressSpace) {
 		throw CompileError(what + " is in the "
-			+ addressSpaceName(binding->second.pointeeMsl.addressSpace) + " address space, but "
+			+ addressSpaceName(root->pointeeMsl.addressSpace) + " address space, but "
 			+ "parameter \"" + parameter.name + "\" takes a pointer in the " + space
 			+ " one, and Metal does not convert between address spaces");
 	}
-	// The pointee has to be the type the parameter names, as the source spells it and
-	// as it is laid out: an atomic_uint buffer and a uint one share a block struct, an
-	// enum and its underlying type share the scalar, and a float3 buffer and a
-	// packed_float3 one share a vector type but stride 16 and 12. Ordinary loads and
-	// stores through the parameter would read or write the wrong thing, so only a
-	// difference in const qualification is allowed.
-	const Type& given = binding->second.pointeeMsl;
+	// The pointee has to be the type the parameter names, as the source spells it
+	// and as it is laid out: an atomic_uint buffer and a uint one share a block
+	// struct, an enum and its underlying type share the scalar, and a float3
+	// buffer and a packed_float3 one share a vector type but stride 16 and 12.
+	// Ordinary loads and stores through the parameter would read or write the
+	// wrong thing, so only a difference in const qualification is allowed.
+	const Type& given = root->pointeeMsl;
 	if (given.isAtomic != parameter.type.isAtomic || given.enumName != parameter.type.enumName
-		|| binding->second.bufferPointeeType != bufferParamTypes(parameter.type).second) {
+		|| (root->elementPointer
+			? root->pointeeType != bufferParamTypes(parameter.type).first
+			: root->bufferPointeeType != bufferParamTypes(parameter.type).second)) {
 		throw CompileError(what + " is a buffer of " + typeName(given) + ", and parameter \""
 			+ parameter.name + "\" points at " + typeName(parameter.type)
 			+ ", which is not the same element type");
@@ -708,11 +815,39 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// only a device pointer that is not const could change a const buffer.
 	const bool canWrite = parameter.type.addressSpace == AddressSpace::Device
 		&& !parameter.type.isConst;
-	if (binding->second.readOnly && canWrite) {
+	if (root->readOnly && canWrite) {
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a pointer that can change it");
 	}
-	return bufferBase(binding->second);
+
+	// The value: a pointer to the element the helper starts at. A pointer
+	// parameter of the calling helper is the value itself; a whole buffer's
+	// pointer is stepped to element 0 of its runtime array, and &b[i] and
+	// p + n step it further, in bytes.
+	if (root->elementPointer && !offset) {
+		return root->id;
+	}
+	const bool packed = root->pointeeMsl.isPacked;
+	const bool bytes = _types.isBool(root->pointeeType);
+	const Id pointee = packed
+		? _types.packedStorage(root->pointeeMsl.scalar, root->pointeeMsl.vectorWidth)
+		: bytes ? _types.boolStorage(root->pointeeType) : root->pointeeType;
+	Id stepped = root->elementPointer
+		? root->id
+		: _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, pointee),
+			{ bufferBase(*root), constantU32(0), constantU32(0) });
+	if (offset) {
+		stepped = elementStep(stepped, *offset, pointee,
+			_types.blockStride(root->pointeeType, packed), negate);
+	}
+	if (packed) {
+		return packedVectorAddress(stepped, root->pointeeType);
+	}
+	if (bytes) {
+		return boolAddress(stepped, root->pointeeType);
+	}
+	return stepped;
 }
 
 // A thread pointer parameter takes a local array of its element type. Vulkan

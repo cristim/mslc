@@ -63,7 +63,37 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	Classify,
+	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
+	Log10,
+	Exp10,
+	TanPi,
+	Copysign,
+	Fdim,
+	Min3,
+	Max3,
+	Median3,
+	// Integer only: the shapes below have no float form.
+	AbsDiff,
+	AddSat,
+	SubSat,
+	Ctz,
+	Mul24,
+	Mad24,
 };
+
+inline bool isComposedMathShape(MathShape shape) {
+	return shape >= MathShape::Log10 && shape <= MathShape::Fdim;
+}
+
+// The shapes from Min3 on are lowered by emitIntegerBuiltin; keep them last in MathShape.
+inline bool isIntegerBuiltinShape(MathShape shape) {
+	return shape >= MathShape::Min3;
+}
+
+inline bool isIntegerOnlyShape(MathShape shape) {
+	return shape >= MathShape::AbsDiff;
+}
 
 constexpr uint32_t kNoInstruction = 0;
 
@@ -165,6 +195,11 @@ struct Binding {
 	bool readOnly = false;
 	bool isAddress = false;
 	bool ownAddress = false;
+	// True for a helper's device or constant pointer parameter bound as a pointer
+	// to one element (the argument's element, or element 0 of the buffer it
+	// named): indexing steps with a byte-exact element step, and a bare use is a
+	// pointer value, which is refused.
+	bool elementPointer = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the

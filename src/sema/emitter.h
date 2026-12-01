@@ -138,7 +138,6 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
-	bool _sampleRateShadingDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
@@ -247,6 +246,7 @@ public:
 private:
 	void emitEntryPoint(spirv::Id functionType);
 	Id constantU32(uint32_t value);
+	Id constantU64(uint64_t value);
 // indium splits descriptor sets by stage: set 0 from the vertex function,
 // set 1 from the fragment function. A kernel has one set.
 uint32_t descriptorSet() const {
@@ -258,6 +258,11 @@ uint32_t descriptorSet() const {
 	// the { T runtime_array[] } struct the pointer is to: what an entry point's
 	// own buffer parameter binds and what such a helper parameter takes.
 	std::pair<Id, Id> bufferParamTypes(const Type& type);
+	// One element step of a pointer into a buffer, in bytes: Metal's element is
+	// its own size there, which a float3 padded to a register makes wider than
+	// the SPIR-V type, so a pointer's own scaling would walk the wrong elements.
+	Id elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
+		bool negateOffset = false);
 	void loadThreadsPerThreadgroup();
 	void declareGridMaskInput();
 	void emitGridMask();
@@ -507,6 +512,8 @@ uint32_t descriptorSet() const {
 	void validateConstexprInitializer(const VariableDeclaration& declaration, const Type& type);
 	std::optional<std::string> enumOf(const Expression& expression);
 	bool isComponentValue(const Expression& expression);
+	// The tag of the scoped enum an expression has the type of (component included), or empty.
+	std::string scopedEnumOf(const Expression& expression);
 	void checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right);
 	void checkConditionalOperands(const Expression& condition, const Expression& whenTrue,
 		const Expression& whenFalse);
@@ -653,6 +660,12 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
+		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
+		// parameter of the calling helper.
+		bool buffer() const {
+			return kind == Kind::Variable && !expression->fileScope && binding && binding->isPointer
+				&& ((binding->isBuffer && binding->bufferPointeeType != InvalidId) || binding->elementPointer);
+		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
@@ -698,6 +711,9 @@ uint32_t descriptorSet() const {
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
+	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
+	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
+	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitAtomicCompareExchange(const Expression& expression);
