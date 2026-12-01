@@ -161,7 +161,6 @@ std::string stageFieldTypeName(Type type) {
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 	std::set<uint32_t> claimed;
 	std::set<std::string> names;
-	std::set<std::string> varyingNames;
 	for (const StructField& field: decl.fields) {
 		if (field.attributes.userName) {
 			if (!names.insert(*field.attributes.userName).second) {
@@ -172,15 +171,6 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 				? std::nullopt : locnLocation(*field.attributes.userName);
 			if (location) {
 				claimed.insert(*location);
-			}
-		}
-		// Apple pairs a vertex output with a fragment input by name, so two varyings cannot share one,
-		// whether it is a field name or a [[user(...)]] name.
-		if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.colorIndex) {
-			const std::string& varyingName = field.attributes.userName ? *field.attributes.userName : field.name;
-			if (!varyingNames.insert(varyingName).second) {
-				throw CompileError("duplicated stage interface name \"" + varyingName
-					+ "\" in struct \"" + decl.name + "\"");
 			}
 		}
 	}
