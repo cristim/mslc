@@ -23,9 +23,12 @@ Specializations are matched by exact arguments (explicit) or by concrete argumen
 refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
 instance a function template names is made where that function template ends, so a specialization declared
 after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
-using or enum member of a struct is found by its bare name in the struct's fields and member functions, but not in
-a member function template of it, and `typedef V Self;` naming a class template's own instance is refused. Non-type
-arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`).
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates, but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
+`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
+ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
+does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
+arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization for `char` or `signed char` is refused because mslc has one type for both.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 

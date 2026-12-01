@@ -706,6 +706,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->constructors = _constructors;
 	names->classTemplates = _classTemplates;
 	names->aliasTemplates = _aliasTemplates;
+	names->memberTypeNames = _memberTypeNames;
 	names->constantInts = _constantInts;
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
@@ -731,6 +732,7 @@ void Parser::restoreNames(const Names& names) {
 	_constructors = names.constructors;
 	_classTemplates = names.classTemplates;
 	_aliasTemplates = names.aliasTemplates;
+	_memberTypeNames = names.memberTypeNames;
 	_constantInts = names.constantInts;
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;

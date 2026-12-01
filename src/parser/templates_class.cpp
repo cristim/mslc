@@ -204,6 +204,12 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 					}
 				}
 				specialization.pattern.push_back(parseTemplateArgument());
+				const Type& type = specialization.pattern.back().type;
+				if (specialization.pattern.back().isType && type.scalar == ScalarKind::Char && type.vectorWidth == 0
+					&& type.matrixColumns == 0 && type.namedType.empty() && type.enumName.empty()) {
+					throw CompileError("an argument of " + what + " of " + quoted + " that is char or signed char is not "
+						"lowered: mslc does not tell the two types apart, which C++ does");
+				}
 			}
 			specialization.patternParameter.push_back(parameter);
 		} while (match(TokenKind::Comma));
@@ -273,7 +279,9 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 	for (const StructDecl& made: _unit.structs) {
 		if (made.classTemplate == primary->name && specializationMatches(specialization, made.classArguments, nullptr)) {
 			throw CompileError(what.substr(what.find(' ') + 1) + " \"" + spell(specialization) + "\" is declared after an "
-				"instance of it was made (\"" + made.name + "\"), which C++ refuses; declare it before the first use");
+				"instance of it was made (\"" + made.name + "\"); mslc makes an instance where the code that names it is read "
+				"and does not lower a specialization that comes after, so it refuses this order rather than use the "
+				"primary template; declare the specialization before the first use");
 		}
 	}
 	// The definition reads as the primary's does: "struct Name { ... };", the arguments left out.

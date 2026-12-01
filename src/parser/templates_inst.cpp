@@ -10,6 +10,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	_inInstance = true;
 	const bool member = !declaration.memberOf.empty();
 	if (member) {
+		// The struct's own typedefs, usings and enumerators hide a file-scope name of the same spelling.
+		bindMemberTypes(declaration.memberOf);
 		_memberFields = &declaration.memberFields;
 		_memberFunctions = declaration.memberFunctions;
 		_memberStruct = declaration.memberOf;

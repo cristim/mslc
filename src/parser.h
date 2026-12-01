@@ -262,6 +262,7 @@ private:
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
 		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
+		std::map<std::string, std::vector<std::pair<std::string, std::string>>> memberTypeNames;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, ConstantIntArray> constantIntArrays;
 		std::map<std::string, ConstructorInfo> constructors;
