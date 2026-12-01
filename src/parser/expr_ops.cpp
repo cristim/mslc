@@ -452,6 +452,7 @@ ExpressionPtr Parser::parseNamedCast() {
 	auto expression = std::make_unique<Expression>();
 	expression->kind = ExpressionKind::Construct;
 	expression->line = line();
+	expression->convertsOnly = true;
 
 	advance();
 	advance();
