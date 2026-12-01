@@ -64,7 +64,26 @@ enum class MathShape {
 	SignExact,
 	FloatRemainder,
 	Classify,
+	Min3,
+	Max3,
+	Median3,
+	// Integer only: the shapes below have no float form.
+	AbsDiff,
+	AddSat,
+	SubSat,
+	Ctz,
+	Mul24,
+	Mad24,
 };
+
+// The shapes from Min3 on are lowered by emitIntegerBuiltin; keep them last in MathShape.
+inline bool isIntegerBuiltinShape(MathShape shape) {
+	return shape >= MathShape::Min3;
+}
+
+inline bool isIntegerOnlyShape(MathShape shape) {
+	return shape >= MathShape::AbsDiff;
+}
 
 constexpr uint32_t kNoInstruction = 0;
 

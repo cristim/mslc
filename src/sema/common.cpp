@@ -315,6 +315,20 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "fwidth", 1, MathShape::Fwidth, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "dfdx", 1, MathShape::Dfdx, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "dfdy", 1, MathShape::Dfdy, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	// The three-operand and integer builtins lower in emitIntegerBuiltin, which picks its own
+	// instructions; a non-zero integer field only says the builtin takes integers.
+	{ "min3", 3, MathShape::Min3, 79, 39, 38, false },
+	{ "max3", 3, MathShape::Max3, 80, 42, 41, false },
+	{ "median3", 3, MathShape::Median3, 79, 39, 38, false },
+	{ "fmin3", 3, MathShape::Min3, 79, kNoInstruction, kNoInstruction },
+	{ "fmax3", 3, MathShape::Max3, 80, kNoInstruction, kNoInstruction },
+	{ "fmedian3", 3, MathShape::Median3, 79, kNoInstruction, kNoInstruction },
+	{ "absdiff", 2, MathShape::AbsDiff, kNoInstruction, 1, 1, false },
+	{ "addsat", 2, MathShape::AddSat, kNoInstruction, 1, 1, false },
+	{ "subsat", 2, MathShape::SubSat, kNoInstruction, 1, 1, false },
+	{ "ctz", 1, MathShape::Ctz, kNoInstruction, 1, 1, false },
+	{ "mul24", 2, MathShape::Mul24, kNoInstruction, 1, 1, false },
+	{ "mad24", 3, MathShape::Mad24, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {
