@@ -875,7 +875,9 @@ Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values,
 	return _builder.emitTyped(spirv::OpLogicalAnd, boolType, { below, atLeast });
 }
 
-// log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. A half is widened to
+// log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. sinh and cosh have one, but a driver
+// may form the two exponentials separately: that overflows before the result does (an argument of 89 gives
+// infinity where sinh(89) is 2.2e38) and cancels near zero, so they are composed too. A half is widened to
 // float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
 // half range from overflowing in the intermediate.
 Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
@@ -920,6 +922,44 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 				{ atPole, binary(spirv::OpFMul, reduced, constant(INFINITY)), rawTangent });
 			const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
 			result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], tangent });
+			break;
+		}
+		case MathShape::Sinh:
+		case MathShape::Cosh: {
+			// For |x| >= 1, sinh and cosh are E -+ 1 / (4 E) with E = e^|x| / 2, formed as e^(|x| - ln2_hi) times
+			// e^-(ln2 - ln2_hi): ln2_hi has few bits, so the subtraction is exact, and the product stays finite until
+			// the result itself overflows (|x| about 89.4). Below 1 the Taylor series is used, since the difference
+			// of two nearly equal exponentials loses all digits near zero (sinh(1e-7) would come out 19% off);
+			// sinh keeps the sign of its argument, a zero included.
+			constexpr uint32_t kFAbs = 4;
+			constexpr uint32_t kExp = 27;
+			const bool hyperbolicSine = shape == MathShape::Sinh;
+			const Id magnitude = glslInstruction(kFAbs, wide, { v[0] });
+			const Id halfExp = binary(spirv::OpFMul,
+				glslInstruction(kExp, wide, { binary(spirv::OpFSub, magnitude, constant(0.693145751953125f)) }),
+				constant(0.9999985713932f));
+			const Id inverse = binary(spirv::OpFDiv, constant(0.25f), halfExp);
+			Id large = binary(hyperbolicSine ? spirv::OpFSub : spirv::OpFAdd, halfExp, inverse);
+			if (hyperbolicSine) {
+				const Id negative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[0], constant(0.0f) });
+				large = _builder.emitTyped(spirv::OpSelect, wide,
+					{ negative, _builder.emitTyped(spirv::OpFNegate, wide, { large }), large });
+			}
+			const Id square = binary(spirv::OpFMul, v[0], v[0]);
+			// Horner form of the series: sinh x = x (1 + t/6 (1 + t/20 (1 + ...))), cosh x = 1 + t/2 (1 + t/12 (1 + ...))
+			// with t = x * x; the divisors are the products of consecutive pairs of factorial factors
+			const float sineDivisors[] = { 110.0f, 72.0f, 42.0f, 20.0f, 6.0f };
+			const float cosineDivisors[] = { 132.0f, 90.0f, 56.0f, 30.0f, 12.0f, 2.0f };
+			const float* divisors = hyperbolicSine ? sineDivisors : cosineDivisors;
+			const size_t count = hyperbolicSine ? 5 : 6;
+			Id series = constant(1.0f);
+			for (size_t i = 0; i < count; ++i) {
+				series = binary(spirv::OpFAdd, constant(1.0f), binary(spirv::OpFMul, binary(spirv::OpFMul, square, constant(1.0f / divisors[i])), series));
+			}
+			// the loop's first step wraps the innermost 1; the outermost factor multiplies x for sinh
+			const Id small = hyperbolicSine ? binary(spirv::OpFMul, v[0], series) : series;
+			const Id isSmall = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { magnitude, constant(1.0f) });
+			result = _builder.emitTyped(spirv::OpSelect, wide, { isSmall, small, large });
 			break;
 		}
 		case MathShape::Copysign: {

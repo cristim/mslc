@@ -16,9 +16,11 @@ Kernel capability); an integer argument is refused, as Apple refuses it as ambig
 `tanpi`, `copysign` and `fdim`, `[[threadgroups_per_grid]]`, `[[sample_id]]` and `enum class` lower too; see the
 sections below.
 
-On lavapipe, `sinh` and `cosh` overflow to infinity for an argument of 89 (the float result is finite, about
-2.2e38, up to 89.4), because the driver forms the two exponentials separately; GLSL.std.450 allows that error, so
-a value check against Apple at the top of the range can differ for that reason.
+`sinh` and `cosh` are composed from `Exp` (an overflow-free form above 1, the Taylor series below), not lowered to
+the GLSL.std.450 instructions: a driver forms the two exponentials separately, so the instructions overflow to
+infinity for an argument of 89 (the float result is finite, about 2.2e38, up to 89.4) and are not accurate near zero
+(sinh(1e-7) came back 19% off on lavapipe). `tanh`, `asinh`, `acosh` and `atanh` still use the instructions, and
+differ from Apple by a few ULP on NVIDIA and, on lavapipe, near zero and for arguments near the float maximum.
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
