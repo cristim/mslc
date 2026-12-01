@@ -525,9 +525,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				continue;
 			}
 			const OverloadArgument& arg = arguments[i];
-			const bool buffer = arg.kind == OverloadArgument::Kind::Variable && !arg.expression->fileScope
-				&& arg.binding && arg.binding->isPointer && arg.binding->isBuffer
-				&& arg.binding->bufferPointeeType != InvalidId;
+			const bool buffer = arg.buffer();
 			if (arg.kind == OverloadArgument::Kind::Array || buffer) {
 				pointerInValueParameter = true;
 				pointerArgIndex = i;
@@ -624,9 +622,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					}
 				}
 			}
-			const bool buffer = arg.kind == OverloadArgument::Kind::Variable && !arg.expression->fileScope
-				&& arg.binding && arg.binding->isPointer && arg.binding->isBuffer
-				&& arg.binding->bufferPointeeType != InvalidId;
+			const bool buffer = arg.buffer();
 			if ((arg.kind == OverloadArgument::Kind::Array || buffer) && !candidate->pattern->parameters[i].type.isPointer) {
 				deferredCosts.push_back({ kExact, 0 });
 			} else {
