@@ -512,6 +512,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				if (builtin->shape == MathShape::VectorToScalar || builtin->shape == MathShape::Dot) {
 					return scalarOf(type.scalar);
 				}
+				if (builtin->shape == MathShape::Classify) {
+					type.scalar = ScalarKind::Bool;
+				}
 				type.isConst = false;
 				type.addressSpace = AddressSpace::None;
 				return type;

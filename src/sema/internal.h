@@ -63,6 +63,7 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	Classify,
 };
 
 constexpr uint32_t kNoInstruction = 0;

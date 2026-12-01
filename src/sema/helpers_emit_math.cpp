@@ -418,7 +418,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	const bool takesScalars = builtin.shape == MathShape::Componentwise
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
-		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder;
+		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
+		|| builtin.shape == MathShape::Classify;
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
 	// 32 bits.
 	if (isFloat ? bits > 32 : !takesIntegers) {
@@ -460,6 +461,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 				"of refraction, not a vector");
 		}
 		values[2] = convert(values[2], _builder.typeOf(values[2]), component);
+	}
+
+	if (builtin.shape == MathShape::Classify) {
+		return emitClassify(name, values, type);
 	}
 
 	if (builtin.shape == MathShape::Dot) {
@@ -813,6 +818,55 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	const Id isNaN = _builder.emitTyped(spirv::OpIsNan, boolType, { value });
 	const Id keptZero = _builder.emitTyped(spirv::OpSelect, type, { isZero, value, sign });
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
+}
+
+// isnan and kin: bool or boolN. isfinite, isnormal and signbit are taken in float, where a half widens
+// exactly: finite is |x| < inf, normal is also |x| >= the least normal of the argument's own type (a
+// half denormal is a normal float once widened), and signbit tests the sign bit of the float's bits.
+Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values, Id type) {
+	const uint32_t width = _types.vectorWidth(type);
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	if (name == "isnan") { return _builder.emitTyped(spirv::OpIsNan, boolType, { values[0] }); }
+	if (name == "isinf") { return _builder.emitTyped(spirv::OpIsInf, boolType, { values[0] }); }
+	if (name == "isordered" || name == "isunordered") {
+		// OpOrdered and OpUnordered need the Kernel capability, which Vulkan has not.
+		const Id first = _builder.emitTyped(spirv::OpIsNan, boolType, { values[0] });
+		const Id second = _builder.emitTyped(spirv::OpIsNan, boolType, { values[1] });
+		const Id either = _builder.emitTyped(spirv::OpLogicalOr, boolType, { first, second });
+		return name == "isunordered" ? either : _builder.emitTyped(spirv::OpLogicalNot, boolType, { either });
+	}
+
+	const Id wide = width > 1 ? _types.vector(ScalarKind::Float, width) : _types.scalar(ScalarKind::Float);
+	const Id value = convert(values[0], type, wide);
+	const auto splat = [&](Id element, Id vectorType, uint32_t word) {
+		Id constant = _builder.emitDeclTyped(spirv::OpConstant, element, { word });
+		return width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, vectorType,
+			std::vector<uint32_t>(width, constant)) : constant;
+	};
+	if (name == "signbit") {
+		const Id uintType = width > 1 ? _types.vector(ScalarKind::UInt, width) : _types.scalar(ScalarKind::UInt);
+		const Id bitsOf = _builder.emitTyped(spirv::OpBitcast, uintType, { value });
+		const Id sign = splat(_types.scalar(ScalarKind::UInt), uintType, 0x80000000u);
+		const Id masked = _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { bitsOf, sign });
+		return _builder.emitTyped(spirv::OpINotEqual, boolType, { masked, splat(_types.scalar(ScalarKind::UInt), uintType, 0u) });
+	}
+
+	if (_glslSet == InvalidId) {
+		std::vector<uint32_t> setName;
+		spirv::Builder::appendString(setName, "GLSL.std.450");
+		_glslSet = _builder.emitDecl(spirv::OpExtInstImport, setName);
+	}
+	constexpr uint32_t kFAbs = 4;
+	const Id magnitude = _builder.emitTyped(spirv::OpExtInst, wide, { _glslSet, kFAbs, value });
+	const Id floatElement = _types.scalar(ScalarKind::Float);
+	const Id infinity = splat(floatElement, wide, 0x7F800000u);
+	const Id below = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { magnitude, infinity });
+	if (name == "isfinite") { return below; }
+
+	// 2^-14 is a half's least normal, 2^-126 a float's.
+	const Id least = splat(floatElement, wide, _types.bitWidth(type) == 16 ? 0x38800000u : 0x00800000u);
+	const Id atLeast = _builder.emitTyped(spirv::OpFOrdGreaterThanEqual, boolType, { magnitude, least });
+	return _builder.emitTyped(spirv::OpLogicalAnd, boolType, { below, atLeast });
 }
 
 } // namespace mslc
