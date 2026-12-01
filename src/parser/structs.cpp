@@ -39,7 +39,16 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 	expect(TokenKind::LBrace, "to open a struct body");
 
+	// Holds the bare names of the member types, once there is one, so the fields after it can spell them.
+	std::optional<LocalScope> memberScope;
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+		if (atStructMemberType()) {
+			if (!memberScope) {
+				memberScope.emplace(*this);
+			}
+			parseStructMemberType(decl);
+			continue;
+		}
 		if (parseStructFunction(decl)) {
 			continue;
 		}
@@ -117,6 +126,82 @@ void Parser::parseStructBody(StructDecl& decl) {
 	}
 
 	expect(TokenKind::RBrace, "to close a struct body");
+}
+
+bool Parser::atStructMemberType() const {
+	if (atKeyword("typedef") || atKeyword("using")) {
+		return true;
+	}
+	// "enum E x;" is a field of an enum type; only a body declares the enum.
+	return atKeyword("enum") && (lookahead().kind == TokenKind::LBrace
+		|| (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LBrace));
+}
+
+// "typedef T N;", "using N = T;" or "enum [E] { ... };" in a struct body. The names are the struct's own, declared
+// as "Struct::N" (where "Struct::N" in an expression or a type finds them) and bound to "N" in the scope that is open.
+void Parser::parseStructMemberType(StructDecl& decl) {
+	if (decl.name.empty()) {
+		throw CompileError("a typedef, using declaration or enum in the body of an unnamed struct is not lowered");
+	}
+	const std::string prefix = decl.name + "::";
+	std::vector<std::pair<std::string, std::string>>& names = _memberTypeNames[decl.name];
+	const auto bind = [&](const std::string& key) {
+		const std::string bare = key.substr(prefix.size());
+		_blocks.back().names[bare] = key;
+		names.emplace_back(bare, key);
+	};
+	if (atKeyword("enum")) {
+		bool hadBody = false;
+		const std::string tag = parseEnumDeclaration(hadBody, decl.name);
+		expect(TokenKind::Semicolon, ("after an enum in the body of \"" + decl.name
+			+ "\"; a field declared with it is not supported").c_str());
+		if (!tag.empty()) {
+			bind(tag);
+		}
+		for (auto constant = _enumConstants.lower_bound(prefix);
+			constant != _enumConstants.end() && constant->first.compare(0, prefix.size(), prefix) == 0; ++constant) {
+			if (constant->first.find("::", prefix.size()) == std::string::npos && constant->first != tag) {
+				bind(constant->first);
+			}
+		}
+		return;
+	}
+	const bool alias = atKeyword("using");
+	advance();
+	std::string name;
+	Type target;
+	if (alias) {
+		if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+			throw CompileError("expected \"name = type\" after \"using\" in the body of \"" + decl.name + "\"");
+		}
+		name = std::string(advance().text);
+		advance();
+		target = parseAliasTarget();
+	} else {
+		target = parseAliasTarget();
+		if (target.isPointer) {
+			throw CompileError("a typedef of a pointer type is not supported");
+		}
+		if (target.arrayLength && !target.isStdArray) {
+			throw CompileError("a typedef of an array type is not supported");
+		}
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
+		}
+		name = std::string(advance().text);
+	}
+	expect(TokenKind::Semicolon, "after a type alias in a struct body");
+	registerTypedef(prefix + name, target);
+	bind(prefix + name);
+}
+
+// The member types of a struct, by their bare names, in the innermost scope.
+void Parser::bindMemberTypes(const std::string& structName) {
+	if (const auto found = _memberTypeNames.find(structName); found != _memberTypeNames.end()) {
+		for (const auto& [bare, key]: found->second) {
+			_blocks.back().names[bare] = key;
+		}
+	}
 }
 
 // "template <...> R f(...) const {...}" in a struct body. Like a member function it is read once the struct
@@ -345,6 +430,11 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 	const size_t resume = _position;
 	const size_t helpersBefore = _unit.helpers.size();
 	_memberFields = &fields;
+	std::optional<LocalScope> memberScope;
+	if (_memberTypeNames.count(decl.name)) {
+		memberScope.emplace(*this);
+		bindMemberTypes(decl.name);
+	}
 	for (const size_t start: starts) {
 		parseStructMember(decl, start);
 	}

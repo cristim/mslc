@@ -426,6 +426,24 @@ void Parser::parseNamespaceAlias() {
 	}
 }
 
+// The type a "using N = type;" names, up to the ";".
+Type Parser::parseAliasTarget() {
+	if (atKeyword("struct") || atKeyword("enum")) {
+		throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
+	}
+	const Type target = parseType();
+	if (target.isPointer && target.arrayLength) {
+		throw CompileError("a type alias of an array of pointers is not supported");
+	}
+	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
+		throw CompileError("a type alias of a type with an address space is not supported");
+	}
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
+		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
+	}
+	return target;
+}
+
 // "using" is consumed: "using namespace N;" or "using N::x;".
 void Parser::parseUsing() {
 	const std::string scope = namespacePrefix(_namespacePath.size());
@@ -472,19 +490,7 @@ void Parser::parseUsing() {
 		const std::string spelled(current().text);
 		const std::string alias = qualify(std::string(advance().text));
 		advance();
-		if (atKeyword("struct") || atKeyword("enum")) {
-			throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
-		}
-		const Type target = parseType();
-		if (target.isPointer && target.arrayLength) {
-			throw CompileError("a type alias of an array of pointers is not supported");
-		}
-		if (target.addressSpace != AddressSpace::None && !target.isPointer) {
-			throw CompileError("a type alias of a type with an address space is not supported");
-		}
-		if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
-			throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
-		}
+		const Type target = parseAliasTarget();
 		expect(TokenKind::Semicolon, "after a type alias");
 		if (!_blocks.empty()) {
 			// Only a name nothing else has: one that hid or redefined another would need the

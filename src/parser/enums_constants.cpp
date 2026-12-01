@@ -2,7 +2,8 @@
 
 namespace mslc {
 
-std::string Parser::parseEnumDeclaration(bool& hadBody) {
+std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope) {
+	const auto declared = [&](const std::string& name) { return scope.empty() ? qualify(name) : scope + "::" + name; };
 	expectKeyword("enum", "to start an enum");
 
 	if (atKeyword("class") || atKeyword("struct")) {
@@ -23,7 +24,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 	if (!tag.empty()) {
 		QualifiedName spelled;
 		spelled.parts = {tag};
-		tag = hadBody ? qualify(tag) : resolveName(spelled);
+		tag = hadBody ? declared(tag) : resolveName(spelled);
 	}
 	if (!hadBody) {
 		return tag;
@@ -54,7 +55,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody) {
 			throw CompileError("expected an enumerator name, found " + std::string(tokenKindName(kind())));
 		}
 
-		const std::string name = qualify(std::string(advance().text));
+		const std::string name = declared(std::string(advance().text));
 		int64_t value = next;
 		ScalarKind kind = nextKind;
 		if (match(TokenKind::Assign)) {

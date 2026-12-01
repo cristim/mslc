@@ -220,6 +220,12 @@ private:
 	bool parseStructFunction(StructDecl& decl);
 	void finishStructFunctions(const StructDecl& decl);
 	void parseStructMember(const StructDecl& decl, size_t start);
+	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
+	// in the struct's own fields and member functions (bindMemberTypes).
+	bool atStructMemberType() const;
+	void parseStructMemberType(StructDecl& decl);
+	void bindMemberTypes(const std::string& structName);
+	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
 	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
@@ -391,7 +397,8 @@ private:
 	// "enum Tag { A, B = 2 }" up to and including the closing brace, or just
 	// "enum Tag" when there is no brace, which says so in hadBody. Returns the
 	// tag, empty for an enum without one.
-	std::string parseEnumDeclaration(bool& hadBody);
+	// A non-empty scope is the struct whose body the enum is in: its names are "scope::name".
+	std::string parseEnumDeclaration(bool& hadBody, const std::string& scope = std::string());
 	void seedStdlibEnums();
 
 	// Records a file-scope name, or throws when it is already taken by something
@@ -475,6 +482,7 @@ private:
 	// The library's resource type name that a library prefix qualifies, or 0.
 	size_t libraryResourcePrefixTokens() const;
 	void parseUsing();
+	Type parseAliasTarget();
 	std::string parseStaticAssert(bool inStatement);
 
 	bool peekQualifiedName(QualifiedName& out) const;
