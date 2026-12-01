@@ -259,6 +259,7 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "position") { return Builtin::Position; }
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
+	if (name == "sample_id") { return Builtin::SampleID; }
 
 	return std::nullopt;
 }
@@ -314,6 +315,7 @@ bool isMSLBuiltinName(std::string_view name) {
 		"position",
 		"frag_coord",
 		"front_facing",
+		"sample_id",
 		"threadgroups_per_grid",
 		"threads_per_threadgroup",
 	};

@@ -138,7 +138,6 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
-	bool _sampleRateShadingDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared

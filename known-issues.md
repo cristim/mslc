@@ -45,6 +45,15 @@ as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count 
 dispatches more for a non-uniform grid. diffcheck dispatches
 the same group count on both sides, so it cannot catch this.
 
+## [[sample_id]] needs the sampleRateShading feature and is not value-checked (#406)
+
+`[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the
+same one `[[sample_perspective]]` varyings already declared; both now share one `OpCapability`). A Vulkan
+device must enable the `sampleRateShading` feature when creating the device, and the pipeline needs
+`sampleShadingEnable` for the fragment to run per sample. diffcheck's graphics pairs do not cover
+multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
+same sources, not by produced values.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or
