@@ -13,7 +13,7 @@ You need CMake 3.16 or newer, a C++17 compiler and [SPIRV-Tools](https://github.
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+(cd build && ctest --output-on-failure)
 ```
 
 The tests that validate SPIR-V fail when `spirv-val` isn't found. To include indium's corpus, pass `-DMSLC_INDIUM_DIR=<path to an indium checkout>`, and without it that test is skipped.
@@ -32,10 +32,13 @@ That compiles a small compute kernel (`tests/compute_buffer_clear.metal`), runs 
 | `--reflect <path>` | Also write reflection JSON |
 | `--stage <stage>` | `kernel`, `vertex` or `fragment`, inferred when omitted |
 | `--local-size <x> <y> <z>` | Workgroup size for a kernel (default 1 1 1) |
+| `--mask-grid-size` | Kernels without barriers skip threads outside a grid size set by specialization constants, for non-uniform dispatches |
 | `-I <dir>` | Extra search directory for quoted `#include`, repeatable |
+| `-D <name>[=<value>]` | Define a macro before the source, repeatable; a name alone is 1 |
 | `-E` | Print the preprocessed source and exit |
 | `--dump-tokens` | Print the token stream and exit |
-| `--compile-library` | Compile an empty translation unit to a Universal SPIR-V 1.5 Linkage library |
+| `--compile-library` | Compile to a Universal SPIR-V 1.5 Linkage object: helpers are exported and declared helpers are imported, instead of a Vulkan executable |
+| `--version` | Print the library version |
 
 ## Use the library
 
