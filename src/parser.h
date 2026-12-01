@@ -261,6 +261,7 @@ private:
 		std::set<std::string> entryTemplateNames;
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
+		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, ConstantIntArray> constantIntArrays;
 		std::map<std::string, ConstructorInfo> constructors;
@@ -356,6 +357,26 @@ private:
 		std::vector<std::string> namespacePath;
 	};
 	void swapContext(Context& other);
+	// Reads tokens as a template's definition does: in its namespace, finding only the names declared above it, with
+	// its first count parameters bound to the arguments. What the binding replaced is put back when it ends.
+	class TemplateRead {
+		Parser& parser;
+		struct Saved {
+			std::string key;
+			std::optional<Type> type;
+			std::optional<EnumConstant> constant;
+		};
+		std::vector<Saved> saved;
+		const std::set<std::string>* definedNames;
+		Context context;
+
+	public:
+		TemplateRead(Parser& owner, std::vector<Token> tokens, const TemplateText& definition,
+			const std::vector<TemplateParameter>& parameters, size_t count, const std::vector<TemplateArgument>& arguments);
+		~TemplateRead();
+		TemplateRead(const TemplateRead&) = delete;
+		TemplateRead& operator=(const TemplateRead&) = delete;
+	};
 	// Room for every ">>" to become two tokens, so that splitting one while a name is peeked never moves
 	// the tokens a caller holds a reference to.
 	static void reserveSplits(std::vector<Token>& tokens);
@@ -378,7 +399,7 @@ private:
 	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
 	void parseClassSpecialization(ClassTemplate& specialization, size_t first);
 	// "Name<arguments>" and the qualified name of the instance over these arguments.
-	std::pair<std::string, std::string> instanceName(const ClassTemplate& declaration,
+	std::pair<std::string, std::string> instanceName(const TemplateText& declaration,
 		const std::vector<TemplateArgument>& arguments) const;
 	std::shared_ptr<const ClassTemplate> selectDefinition(const ClassTemplate& primary,
 		const std::vector<TemplateArgument>& arguments, std::vector<TemplateArgument>* bound) const;
@@ -386,7 +407,16 @@ private:
 		std::vector<TemplateArgument>* bound) const;
 	// The class template a name spelled by parts names, or null; a local of the name hides it.
 	const ClassTemplate* classTemplateNamed(const std::vector<std::string>& parts, bool global) const;
-	std::vector<TemplateArgument> parseClassTemplateArguments(const ClassTemplate& declaration);
+	const AliasTemplate* aliasTemplateNamed(const std::vector<std::string>& parts, bool global) const;
+	template <typename T> const T* templateNamed(const std::map<std::string, std::shared_ptr<const T>>& templates,
+		const std::vector<std::string>& parts, bool global) const;
+	// "<" arguments ">" after the name of a class or alias template, the "<" being the current token.
+	std::vector<TemplateArgument> parseTemplateArguments(const std::string& owner);
+	// "using Name = type;" after the header of an alias template, which is declared; and the name of the typedef
+	// that one use of it declares.
+	void parseAliasTemplate(std::vector<TemplateParameter> parameters);
+	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
+	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();

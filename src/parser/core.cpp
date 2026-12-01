@@ -440,7 +440,7 @@ Type Parser::parseAliasTarget() {
 	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
 		throw CompileError("a type alias of a type with an address space is not supported");
 	}
-	if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)) {
 		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
 	}
 	return target;
@@ -705,6 +705,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->helperNames = _helperNames;
 	names->constructors = _constructors;
 	names->classTemplates = _classTemplates;
+	names->aliasTemplates = _aliasTemplates;
 	names->constantInts = _constantInts;
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
@@ -729,6 +730,7 @@ void Parser::restoreNames(const Names& names) {
 	_helperNames = names.helperNames;
 	_constructors = names.constructors;
 	_classTemplates = names.classTemplates;
+	_aliasTemplates = names.aliasTemplates;
 	_constantInts = names.constantInts;
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;
