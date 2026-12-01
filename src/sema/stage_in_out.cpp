@@ -145,6 +145,13 @@ static std::optional<uint32_t> locnLocation(const std::string& name) {
 	return static_cast<uint32_t>(std::stoul(digits));
 }
 
+// A stage field's type as the other stage sees it: a top-level const is not part of the interface, so a
+// const field pairs with a plain one.
+std::string stageFieldTypeName(Type type) {
+	type.isConst = false;
+	return typeName(type);
+}
+
 // The Location of each field of a struct that crosses from the vertex to the
 // fragment stage, nullopt for [[position]]. A [[user(locnN)]] field is at N;
 // every other field takes the first Location no locnN field of the struct
@@ -155,17 +162,16 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 	std::set<uint32_t> claimed;
 	std::set<std::string> names;
 	for (const StructField& field: decl.fields) {
-		if (!field.attributes.userName) {
-			continue;
-		}
-		if (!names.insert(*field.attributes.userName).second) {
-			throw CompileError("duplicated user-defined name \"" + *field.attributes.userName
-				+ "\" in struct \"" + decl.name + "\"");
-		}
-		const auto location = field.attributes.position
-			? std::nullopt : locnLocation(*field.attributes.userName);
-		if (location) {
-			claimed.insert(*location);
+		if (field.attributes.userName) {
+			if (!names.insert(*field.attributes.userName).second) {
+				throw CompileError("duplicated user-defined name \"" + *field.attributes.userName
+					+ "\" in struct \"" + decl.name + "\"");
+			}
+			const auto location = field.attributes.position
+				? std::nullopt : locnLocation(*field.attributes.userName);
+			if (location) {
+				claimed.insert(*location);
+			}
 		}
 	}
 
@@ -304,7 +310,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			// names, types and Locations.
 			addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
 				+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
-				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + typeName(field.type) + "\" }");
+				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
 
 			if (integral && interpolation != Interpolation::None && interpolation != Interpolation::Flat) {
 				throw CompileError(what + " is " + typeName(field.type) + ", which requires [[flat]]; "

@@ -311,7 +311,7 @@ void Emitter::checkStageInterfacesAgree() const {
 				const StructField& field = decl->fields[index];
 				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.colorIndex) {
 					fields.push_back({ field.attributes.userName.value_or(field.name),
-						typeName(field.type), *locations[index] });
+						stageFieldTypeName(field.type), *locations[index] });
 				}
 			}
 		}
