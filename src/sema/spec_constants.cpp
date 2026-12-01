@@ -364,8 +364,8 @@ Id Emitter::emitSpecConstantExpression(const Expression& expression, const std::
 				_types.scalar(target));
 		}
 		case ExpressionKind::Unary: {
-			if (isComponentValue(*expression.left)) {
-				throw CompileError("unary operator does not accept a value of scoped enum metal::component without a cast");
+			if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
+				throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
 			}
 			const Id operand = emitSpecConstantExpression(*expression.left, constant);
 			switch (expression.unaryOperator) {

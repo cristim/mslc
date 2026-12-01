@@ -545,7 +545,7 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (resolveTypeName(ownerName, ownerType) && !ownerType.enumName.empty()) {
 			const std::string& tag = ownerType.enumName;
 			const size_t enclosing = tag.rfind("::");
-			const std::string key = tag == "metal::component" ? tag + "::" + last
+			const std::string key = _unit.scopedEnums.count(tag) ? tag + "::" + last
 				: enclosing == std::string::npos ? last : tag.substr(0, enclosing + 2) + last;
 			const auto constant = _enumConstants.find(key);
 			if (constant != _enumConstants.end() && constant->second.owner == tag) {

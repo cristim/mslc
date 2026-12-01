@@ -752,6 +752,10 @@ struct TranslationUnit {
 	// The file's helper functions, prototypes and definitions, in source order.
 	std::vector<FunctionDecl> helpers;
 
+	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
+	// only as Tag::name, and a value of one converts to nothing without a cast.
+	std::set<std::string> scopedEnums;
+
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;
 	// The qualified names of the inline namespaces, which argument-dependent lookup follows outward and inward.

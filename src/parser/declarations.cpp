@@ -544,6 +544,7 @@ void Parser::registerTypedef(const std::string& name, const Type& target) {
 }
 
 void Parser::seedStdlibEnums() {
+	_unit.scopedEnums.insert("metal::component");
 	_enumTypes["metal::component"] = "metal::component";
 	_enumUnderlying["metal::component"] = ScalarKind::Int;
 	_enumConstants["metal::component::x"] = { 0, ScalarKind::Int, "metal::component" };
