@@ -70,6 +70,8 @@ enum class MathShape {
 	TanPi,
 	Copysign,
 	Fdim,
+	Sinh,
+	Cosh,
 	Min3,
 	Max3,
 	Median3,
@@ -83,7 +85,7 @@ enum class MathShape {
 };
 
 inline bool isComposedMathShape(MathShape shape) {
-	return shape >= MathShape::Log10 && shape <= MathShape::Fdim;
+	return shape >= MathShape::Log10 && shape <= MathShape::Cosh;
 }
 
 // The shapes from Min3 on are lowered by emitIntegerBuiltin; keep them last in MathShape.
