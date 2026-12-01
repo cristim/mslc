@@ -1,4 +1,4 @@
-// EXPECT: error a partial specialization of the class template "P" is not lowered
+// EXPECT: error an argument of a partial specialization of the class template "P" that is built from the template parameter "T" is not lowered
 // Refs #341
 #include <metal_stdlib>
 using namespace metal;

@@ -1,4 +1,4 @@
-// EXPECT: error argument 2 of the explicit specialization of the class template "Box" has to be a constant
+// EXPECT: error argument 2 of an explicit specialization of the class template "Box" has to be a constant
 // Refs #416
 #include <metal_stdlib>
 using namespace metal;

@@ -380,7 +380,9 @@ private:
 	std::pair<std::string, std::string> instanceName(const ClassTemplate& declaration,
 		const std::vector<TemplateArgument>& arguments) const;
 	std::shared_ptr<const ClassTemplate> selectDefinition(const ClassTemplate& primary,
-		const std::vector<TemplateArgument>& arguments) const;
+		const std::vector<TemplateArgument>& arguments, std::vector<TemplateArgument>* bound) const;
+	bool specializationMatches(const ClassTemplate& specialization, const std::vector<TemplateArgument>& arguments,
+		std::vector<TemplateArgument>* bound) const;
 	// The class template a name spelled by parts names, or null; a local of the name hides it.
 	const ClassTemplate* classTemplateNamed(const std::vector<std::string>& parts, bool global) const;
 	std::vector<TemplateArgument> parseClassTemplateArguments(const ClassTemplate& declaration);

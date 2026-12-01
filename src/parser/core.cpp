@@ -113,7 +113,7 @@ TranslationUnit Parser::parse() {
 		if (!_seeded[i]) {
 			continue;
 		}
-		const ClassTemplate& declaration = *selectDefinition(*_classTemplates.at(_seeds[i].className), _seeds[i].arguments);
+		const ClassTemplate& declaration = *selectDefinition(*_classTemplates.at(_seeds[i].className), _seeds[i].arguments, nullptr);
 		if (usingCount(declaration.namespacePath, declaration.mentioned, declaration.aliasTargets) != declaration.usingsBefore) {
 			throw CompileError("a using declaration or directive is made after the class template \"" + declaration.name
 				+ "\" in a scope it reads names from, and a function template names its instance \""

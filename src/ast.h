@@ -672,8 +672,11 @@ struct ClassTemplate {
 	// False for a primary template that is only declared; an instance of it needs a specialization.
 	bool defined = true;
 	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
-	// per parameter of the primary, each a concrete argument. The primary lists its specializations as declared.
+	// per parameter of the primary, each a concrete argument or a parameter of the specialization (patternParameter).
+	// The primary lists its specializations as declared.
 	std::vector<TemplateArgument> pattern;
+	// Per argument: the index of the parameter of the specialization that is the argument, or -1 for a concrete one.
+	std::vector<int> patternParameter;
 	std::vector<std::shared_ptr<const ClassTemplate>> specializations;
 	// Qualified, and the name as written.
 	std::string name;
