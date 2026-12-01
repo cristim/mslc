@@ -128,6 +128,27 @@ void Parser::parseStructBody(StructDecl& decl) {
 	expect(TokenKind::RBrace, "to close a struct body");
 }
 
+// The number of tokens of the attribute that starts "offset" tokens ahead, "__attribute__((...))" or "[[...]]", or
+// zero when none does.
+size_t Parser::attributeTokensAhead(size_t offset) const {
+	const bool gnu = lookahead(offset).kind == TokenKind::Identifier && lookahead(offset).text == "__attribute__"
+		&& lookahead(offset + 1).kind == TokenKind::LParen;
+	const bool standard = lookahead(offset).kind == TokenKind::LBracket && lookahead(offset + 1).kind == TokenKind::LBracket;
+	if (!gnu && !standard) {
+		return 0;
+	}
+	const TokenKind open = gnu ? TokenKind::LParen : TokenKind::LBracket;
+	const TokenKind close = gnu ? TokenKind::RParen : TokenKind::RBracket;
+	int depth = 0;
+	for (size_t i = offset + (gnu ? 1 : 0); lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		depth += lookahead(i).kind == open ? 1 : lookahead(i).kind == close ? -1 : 0;
+		if (depth == 0) {
+			return i + 1 - offset;
+		}
+	}
+	return 0;
+}
+
 bool Parser::atStructMemberType() const {
 	if (atKeyword("typedef") || atKeyword("using")) {
 		return true;
@@ -327,10 +348,16 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 
 	const size_t start = _position;
 	size_t ahead = 0;
-	while (lookahead(ahead).kind == TokenKind::Identifier
-		&& (lookahead(ahead).text == "explicit" || lookahead(ahead).text == "inline"
-			|| lookahead(ahead).text == "constexpr" || lookahead(ahead).text == "static")) {
-		++ahead;
+	for (;;) {
+		if (const size_t attribute = attributeTokensAhead(ahead)) {
+			ahead += attribute;
+		} else if (lookahead(ahead).kind == TokenKind::Identifier
+			&& (lookahead(ahead).text == "explicit" || lookahead(ahead).text == "inline"
+				|| lookahead(ahead).text == "constexpr" || lookahead(ahead).text == "static")) {
+			++ahead;
+		} else {
+			break;
+		}
 	}
 
 	const std::string unqualified = unqualifiedName(decl.name);
@@ -472,9 +499,18 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	_position = start;
 	const std::string tag = unqualifiedName(decl.name);
 	bool isStatic = false;
-	while (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
-		isStatic = isStatic || atKeyword("static");
-		advance();
+	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
+	for (;;) {
+		if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+			skipFunctionAttribute();
+		} else if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			skipStandardFunctionAttribute(false);
+		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
+			isStatic = isStatic || atKeyword("static");
+			advance();
+		} else {
+			break;
+		}
 	}
 
 	FunctionDecl fn;
