@@ -113,7 +113,7 @@ TranslationUnit Parser::parse() {
 		if (!_seeded[i]) {
 			continue;
 		}
-		const ClassTemplate& declaration = *_classTemplates.at(_seeds[i].className);
+		const ClassTemplate& declaration = *selectDefinition(*_classTemplates.at(_seeds[i].className), _seeds[i].arguments);
 		if (usingCount(declaration.namespacePath, declaration.mentioned, declaration.aliasTargets) != declaration.usingsBefore) {
 			throw CompileError("a using declaration or directive is made after the class template \"" + declaration.name
 				+ "\" in a scope it reads names from, and a function template names its instance \""
@@ -156,7 +156,7 @@ TranslationUnit Parser::parse() {
 				refuse("function template");
 			}
 		}
-		if (usingDeclarationsOf(check.call) > _classTemplates.at(check.templateName)->usingDeclarationsBefore.at(check.call)) {
+		if (usingDeclarationsOf(check.call) > check.definition->usingDeclarationsBefore.at(check.call)) {
 			refuse("using declaration of");
 		}
 	}

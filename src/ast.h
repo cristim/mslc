@@ -666,6 +666,8 @@ struct ExplicitSpecialization {
 // ";", and an end-of-file token. A use that names it with arguments has the tokens re-parsed in place with the
 // arguments bound, which declares an ordinary struct under the instance's name ("Name<float,4>").
 struct ClassTemplate {
+	// False for a primary template that is only declared; an instance of it needs a specialization.
+	bool defined = true;
 	// Qualified, and the name as written.
 	std::string name;
 	std::string spelled;

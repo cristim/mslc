@@ -364,10 +364,19 @@ private:
 		std::string templateName;
 		size_t order = 0;
 		std::string call;
+		// The definition that reads the call: the primary or one of its specializations.
+		std::shared_ptr<const ClassTemplate> definition;
 	};
 	size_t usingDeclarationsOf(const std::string& name) const;
 	std::vector<AdlCheck> _adlChecks;
 	void parseClassTemplate(ClassTemplate& declaration);
+	void describeClassTemplate(ClassTemplate& declaration);
+	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
+	// "Name<arguments>" and the qualified name of the instance over these arguments.
+	std::pair<std::string, std::string> instanceName(const ClassTemplate& declaration,
+		const std::vector<TemplateArgument>& arguments) const;
+	std::shared_ptr<const ClassTemplate> selectDefinition(const ClassTemplate& primary,
+		const std::vector<TemplateArgument>& arguments) const;
 	// The class template a name spelled by parts names, or null; a local of the name hides it.
 	const ClassTemplate* classTemplateNamed(const std::vector<std::string>& parts, bool global) const;
 	std::vector<TemplateArgument> parseClassTemplateArguments(const ClassTemplate& declaration);
