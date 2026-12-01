@@ -66,6 +66,20 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
 - Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
 
+## Class template specializations, alias templates and member types: what is not lowered (#416)
+
+Specializations are matched by exact arguments (explicit) or by concrete arguments plus parameters standing alone
+(partial: `W<T, 4>`, `W<int, N>`); a pattern built from a parameter (`W<T*>`, `W<Box<T>>`, `W<T, N + 1>`) is
+refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
+instance a function template names is made where that function template ends, so a specialization declared
+after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
+`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
+ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
+does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
+arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or

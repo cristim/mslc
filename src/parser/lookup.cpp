@@ -535,6 +535,11 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (ownerName.empty()) {
 			ownerName = resolveName(owner);
 		}
+		// A member of an instance over a function template's parameters has no type before they are deduced.
+		if (Type dependent; resolveTypeName(ownerName, dependent) && _dependentInstances.count(dependent.namedType)) {
+			throw DependentClassInstance("a member of the instance \"" + ownerName + "\", which depends on a function "
+				"template parameter that is not deduced yet, is not lowered");
+		}
 		// "S::member": a member function of a struct is named by the struct.
 		if (!name.global && _unit.findStruct(ownerName)) {
 			return ownerName + "::" + last;

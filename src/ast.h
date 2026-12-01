@@ -608,6 +608,9 @@ struct ClassInstanceSeed {
 	std::vector<TemplateArgument> arguments;
 	// The instance's struct name, as a use spells it.
 	std::string instance;
+	// The instance is made once the file is read this far (the end of the function template that names it), so
+	// that a specialization of the class template declared in between is found. Zero: as soon as it can be.
+	size_t notBefore = 0;
 };
 
 // A function template, kept as tokens and the parser's name state where it was declared, so
@@ -664,10 +667,9 @@ struct ExplicitSpecialization {
 	std::vector<TemplateArgument> given;
 };
 
-// A class template: "template <...> struct Name { ... };" kept as tokens, from the "struct" keyword to the
-// ";", and an end-of-file token. A use that names it with arguments has the tokens re-parsed in place with the
-// arguments bound, which declares an ordinary struct under the instance's name ("Name<float,4>").
-struct ClassTemplate {
+// What a class template and an alias template keep of their declaration: the tokens that are read again where the
+// template is used, with the parameters bound to the arguments.
+struct TemplateText {
 	// Qualified, and the name as written.
 	std::string name;
 	std::string spelled;
@@ -675,13 +677,33 @@ struct ClassTemplate {
 	std::vector<TemplateParameter> parameters;
 	std::vector<Token> tokens;
 	size_t line = 0;
+	// The file-scope names declared above the template: a name its instances resolve to that is not here
+	// was declared after it, which clang does not find from the definition.
+	std::set<std::string> declaredBefore;
+};
+
+// An alias template: "template <...> using Name = type;", kept as the tokens of the type and an end-of-file token. A
+// use that names it with arguments declares a typedef under the instance's name ("Name<float,4>"), the type read with
+// the arguments bound.
+struct AliasTemplate: TemplateText {};
+
+// A class template: "template <...> struct Name { ... };" kept as tokens, from the "struct" keyword to the
+// ";", and an end-of-file token. A use that names it with arguments has the tokens re-parsed in place with the
+// arguments bound, which declares an ordinary struct under the instance's name ("Name<float,4>").
+struct ClassTemplate: TemplateText {
+	// False for a primary template that is only declared; an instance of it needs a specialization.
+	bool defined = true;
+	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
+	// per parameter of the primary, each a concrete argument or a parameter of the specialization (patternParameter).
+	// The primary lists its specializations as declared.
+	std::vector<TemplateArgument> pattern;
+	// Per argument: the index of the parameter of the specialization that is the argument, or -1 for a concrete one.
+	std::vector<int> patternParameter;
+	std::vector<std::shared_ptr<const ClassTemplate>> specializations;
 	// What the member functions of every instance count as declared above: where the template is, since
 	// a function written after it is not one a name in its body can find at the definition.
 	size_t order = 0;
 	size_t globalsBefore = 0;
-	// The file-scope names declared above the template: a name its instances resolve to that is not here
-	// was declared after it, which clang does not find from the definition.
-	std::set<std::string> declaredBefore;
 	// How many using directives and declarations the template's namespaces hold where it is declared.
 	size_t usingsBefore = 0;
 	std::vector<std::string> aliasTargets;
