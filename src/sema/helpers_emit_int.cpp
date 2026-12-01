@@ -60,7 +60,19 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 		if (builtin.shape == MathShape::Median3) {
 			const Id low = pick(false, values[0], values[1]);
 			const Id high = pick(true, values[0], values[1]);
-			return pick(true, low, pick(false, high, values[2]));
+			const Id median = pick(true, low, pick(false, high, values[2]));
+			if (!isFloat) {
+				return median;
+			}
+			// QUIRK: a float median3 whose third operand is NaN is the smaller of the first two, where the plain
+			// formula above (NMin and NMax answer the other operand for a NaN) gives the larger. A NaN first or
+			// second operand already agrees: it is ignored. Not documented. Evidence: black-box observation of
+			// median3 and fmedian3 on an Apple M2 GPU, macOS 27.0.1 (tier 2): for each of the 26 pairs of finite,
+			// infinite, denormal and signed-zero values tried as the first two operands with NaN as the third, the
+			// result is their minimum (a probe kernel on that GPU, slot median3_f); other GPUs were not observed.
+			// Test: the guest test msl_math_builtin_edges (darling-metal), median3 with a NaN third operand.
+			const Id thirdIsNaN = _builder.emitTyped(spirv::OpIsNan, boolShape(), { values[2] });
+			return _builder.emitTyped(spirv::OpSelect, type, { thirdIsNaN, low, median });
 		}
 		const bool larger = builtin.shape == MathShape::Max3;
 		return pick(larger, pick(larger, values[0], values[1]), values[2]);
