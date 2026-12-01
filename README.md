@@ -13,7 +13,7 @@ You need CMake 3.16 or newer, a C++17 compiler and [SPIRV-Tools](https://github.
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+(cd build && ctest --output-on-failure)
 ```
 
 The tests that validate SPIR-V fail when `spirv-val` isn't found. To include indium's corpus, pass `-DMSLC_INDIUM_DIR=<path to an indium checkout>`, and without it that test is skipped.
