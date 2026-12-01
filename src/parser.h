@@ -264,7 +264,7 @@ private:
 		std::map<std::string, ConstantIntArray> constantIntArrays;
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
-		std::set<std::string> seedKeys;
+		std::map<std::string, size_t> seedKeys;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -320,7 +320,10 @@ private:
 	// The seeds this parse was given, which are made once their class template and arguments exist.
 	std::vector<ClassInstanceSeed> _seeds;
 	std::vector<bool> _seeded;
-	std::set<std::string> _seedKeys;
+	// The instances the seeds make, each with the point in the file it is made at.
+	std::map<std::string, size_t> _seedKeys;
+	// The end of the function template whose instance this parser reads, in the file; zero for a parser that is not one.
+	size_t _frozenAt = 0;
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> _seedList;
 	void makeSeeds();
 	void parseTopLevel() {
@@ -372,6 +375,7 @@ private:
 	void parseClassTemplate(ClassTemplate& declaration);
 	void describeClassTemplate(ClassTemplate& declaration);
 	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
+	void parseClassSpecialization(ClassTemplate& specialization, size_t first);
 	// "Name<arguments>" and the qualified name of the instance over these arguments.
 	std::pair<std::string, std::string> instanceName(const ClassTemplate& declaration,
 		const std::vector<TemplateArgument>& arguments) const;

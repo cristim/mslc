@@ -327,6 +327,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments, bool withBody) {
 	Parser parser(declaration.tokens);
+	parser._frozenAt = declaration.endAt;
 	try {
 		return parser.parseInstance(declaration, arguments, withBody);
 	} catch (const SubstitutionFailure& failure) {
@@ -348,6 +349,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
 	Parser parser(parameter.defaultTokens);
+	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
 	const Parser::LocalScope scope(parser);
 	if (const ClassTemplate* owner = declaration.ownerTemplate.get()) {

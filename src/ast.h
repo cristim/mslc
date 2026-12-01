@@ -606,6 +606,9 @@ struct ClassInstanceSeed {
 	std::vector<TemplateArgument> arguments;
 	// The instance's struct name, as a use spells it.
 	std::string instance;
+	// The instance is made once the file is read this far (the end of the function template that names it), so
+	// that a specialization of the class template declared in between is found. Zero: as soon as it can be.
+	size_t notBefore = 0;
 };
 
 // A function template, kept as tokens and the parser's name state where it was declared, so
@@ -668,6 +671,10 @@ struct ExplicitSpecialization {
 struct ClassTemplate {
 	// False for a primary template that is only declared; an instance of it needs a specialization.
 	bool defined = true;
+	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
+	// per parameter of the primary, each a concrete argument. The primary lists its specializations as declared.
+	std::vector<TemplateArgument> pattern;
+	std::vector<std::shared_ptr<const ClassTemplate>> specializations;
 	// Qualified, and the name as written.
 	std::string name;
 	std::string spelled;

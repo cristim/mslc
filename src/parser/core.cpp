@@ -91,7 +91,7 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 	_seeded.assign(_seeds.size(), false);
 	_seedKeys.clear();
 	for (const ClassInstanceSeed& seed: _seeds) {
-		_seedKeys.insert(seed.instance);
+		_seedKeys[seed.instance] = seed.notBefore;
 	}
 	_seedList = std::make_shared<const std::vector<ClassInstanceSeed>>(_seeds);
 }
@@ -255,6 +255,8 @@ void Parser::parseDeclaration() {
 	if (atKeyword("template")) {
 		parseTemplateDeclaration();
 		if (_position == _stopAt) {
+			// The instances a function template names are made where it ends, which is where its instance reads them.
+			makeSeeds();
 			throw StopParsing();
 		}
 		return;

@@ -1,4 +1,4 @@
-// EXPECT: error the class template "P" is declared and not defined, and "P<float>" needs a definition
+// EXPECT: error the class template "P" is declared and not defined, and no explicit specialization of it is for "P<float>"
 // Refs #341, #416: a class template that is only declared has no instance of its own.
 #include <metal_stdlib>
 using namespace metal;

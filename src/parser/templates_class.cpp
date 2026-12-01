@@ -2,7 +2,7 @@
 
 namespace mslc {
 
-// What a definition of a class template reads and what was declared above it, which
+// What a definition of a class template (the primary, or a specialization) reads and what was declared above it, which
 // decide whether an instance made later sees the names clang would find from the definition.
 void Parser::describeClassTemplate(ClassTemplate& declaration) {
 	declaration.namespacePath = _namespacePath;
@@ -55,8 +55,12 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.spelled = std::string(advance().text);
 	const std::string quoted = "the class template \"" + declaration.spelled + "\"";
 	if (at(TokenKind::Less)) {
-		throw CompileError("a partial or explicit specialization of " + quoted + " is not lowered; Apple accepts "
-			"it, and mslc refuses it so that the primary template is never silently used in its place");
+		parseClassSpecialization(declaration, first);
+		return;
+	}
+	if (declaration.parameters.empty()) {
+		throw CompileError("\"template <>\" before " + quoted + " has to be followed by the arguments it is specialized "
+			"for, as in \"" + declaration.spelled + "<int>\"");
 	}
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
@@ -86,8 +90,10 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.tokens.emplace_back();
 
 	if (earlier != _classTemplates.end() && !earlier->second->defined) {
-		// The definition of a template that was declared: it takes the defaults the declaration gave.
+		// The definition of a template that was declared: it takes the defaults the declaration gave, and the
+		// specializations declared before it.
 		checkSameParameters(*earlier->second, declaration, true);
+		declaration.specializations = earlier->second->specializations;
 	}
 	describeClassTemplate(declaration);
 	if (earlier == _classTemplates.end() || earlier->second->defined) {
@@ -131,6 +137,70 @@ void Parser::checkSameParameters(const ClassTemplate& earlier, ClassTemplate& la
 		parameter.hasDefault = true;
 		parameter.defaultTokens = before.defaultTokens;
 	}
+}
+
+// "<arguments>" after the name in "template <> struct Name<arguments> { ... };", the "<" being the current token: an
+// explicit specialization, a class template of its own that an instance with exactly those arguments reads.
+void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t first) {
+	const std::string quoted = "the class template \"" + specialization.spelled + "\"";
+	if (!specialization.parameters.empty()) {
+		throw CompileError("a partial specialization of " + quoted + " is not lowered; Apple accepts it, and mslc "
+			"refuses it so that the primary template is never silently used in its place");
+	}
+	const std::vector<std::string> spelled { specialization.spelled };
+	const ClassTemplate* primary = classTemplateNamed(spelled, false);
+	if (!primary) {
+		throw CompileError("an explicit specialization of " + quoted + " needs the class template declared above it");
+	}
+	if (primary->namespacePath != _namespacePath) {
+		throw CompileError("an explicit specialization of " + quoted + " has to be in the namespace of the template");
+	}
+	const std::vector<TemplateArgument> arguments = parseClassTemplateArguments(*primary);
+	if (arguments.size() != primary->parameters.size()) {
+		throw CompileError("an explicit specialization of " + quoted + " gives " + std::to_string(arguments.size())
+			+ " arguments, and the template takes " + std::to_string(primary->parameters.size())
+			+ "; spell them all, as a default is not applied");
+	}
+	for (size_t i = 0; i < arguments.size(); ++i) {
+		if (arguments[i].isType != primary->parameters[i].isType) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of the explicit specialization of " + quoted
+				+ " has to be " + (primary->parameters[i].isType ? "a type" : "a constant"));
+		}
+	}
+	if (at(TokenKind::Semicolon)) {
+		throw CompileError("an explicit specialization of " + quoted + " is declared and not defined here; a "
+			"declaration without a body is not lowered");
+	}
+	if (!at(TokenKind::LBrace)) {
+		throw CompileError("expected the body of the explicit specialization of " + quoted + "; a base list is not lowered");
+	}
+	const size_t body = _position;
+	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+	if (!at(TokenKind::Semicolon)) {
+		throw CompileError("a declarator after the body of the explicit specialization of " + quoted + " is not lowered");
+	}
+	advance();
+
+	const std::string instance = instanceName(*primary, arguments).second;
+	if (_unit.findStruct(instance) || _classInProgress.count(instance)) {
+		throw CompileError("the explicit specialization \"" + instance + "\" is declared after an instance of it was "
+			"made, which C++ refuses; declare it before the first use");
+	}
+	for (const auto& earlier: primary->specializations) {
+		if (instanceName(*primary, earlier->pattern).second == instance) {
+			throw CompileError("redefinition of the explicit specialization \"" + instance + "\"");
+		}
+	}
+	// The definition reads as the primary's does: "struct Name { ... };", the arguments left out.
+	specialization.name = primary->name;
+	specialization.pattern = arguments;
+	specialization.tokens.assign(_tokens.begin() + first, _tokens.begin() + first + 2);
+	specialization.tokens.insert(specialization.tokens.end(), _tokens.begin() + body, _tokens.begin() + _position);
+	specialization.tokens.emplace_back();
+	describeClassTemplate(specialization);
+	ClassTemplate updated = *primary;
+	updated.specializations.push_back(std::make_shared<const ClassTemplate>(std::move(specialization)));
+	_classTemplates[primary->name] = std::make_shared<const ClassTemplate>(std::move(updated));
 }
 
 const ClassTemplate* Parser::classTemplateNamed(const std::vector<std::string>& parts, bool global) const {
@@ -184,6 +254,9 @@ void Parser::makeSeeds() {
 			continue;
 		}
 		const ClassInstanceSeed& seed = _seeds[i];
+		if (_position < seed.notBefore) {
+			continue;
+		}
 		const auto found = _classTemplates.find(seed.className);
 		if (found == _classTemplates.end()) {
 			break;
@@ -223,9 +296,16 @@ std::pair<std::string, std::string> Parser::instanceName(const ClassTemplate& de
 	return { spelled, declaration.name.substr(0, declaration.name.size() - declaration.spelled.size()) + spelled };
 }
 
-// The definition an instance over these arguments reads: the primary template, or null when it is only declared.
+// The definition an instance over these arguments reads: the explicit specialization for exactly them, and the primary
+// template otherwise. Null when the primary is only declared and no specialization is for the arguments.
 std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplate& primary,
 	const std::vector<TemplateArgument>& arguments) const {
+	const std::string wanted = instanceName(primary, arguments).second;
+	for (const auto& specialization: primary.specializations) {
+		if (instanceName(primary, specialization->pattern).second == wanted) {
+			return specialization;
+		}
+	}
 	const std::shared_ptr<const ClassTemplate>& own = _classTemplates.at(primary.name);
 	return own->defined ? own : nullptr;
 }
@@ -366,18 +446,21 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		return instance;
 	}
 	if (_frozenClasses) {
-		if (_seedKeys.count(instance)) {
+		if (const auto seeded = _seedKeys.find(instance); seeded != _seedKeys.end() && seeded->second <= _frozenAt) {
 			throw ClassTemplateError("the instance \"" + instance + "\" of " + quoted + " is named inside a function "
 				"template, but its argument types are declared after the template; declare them above it");
 		}
-		throw NeedClassInstance({ declaration.name, arguments, instance });
+		// Another function template, declared after this one, asked for it first: it is made earlier now.
+		throw NeedClassInstance({ declaration.name, arguments, instance, _frozenAt });
 	}
 	const std::shared_ptr<const ClassTemplate> chosen = selectDefinition(declaration, arguments);
 	if (!chosen) {
-		throw ClassTemplateError(quoted + " is declared and not defined, and \"" + instance + "\" needs a definition");
+		throw ClassTemplateError(quoted + " is declared and not defined, and no explicit specialization of it is for \""
+			+ instance + "\"");
 	}
 	const ClassTemplate& definition = *chosen;
-	const std::vector<TemplateArgument>& bound = arguments;
+	// An explicit specialization has no parameters: what it reads is spelled in its own tokens.
+	const std::vector<TemplateArgument> bound = definition.parameters.empty() ? std::vector<TemplateArgument>() : arguments;
 	// clang reads a name from the definition, and a function again by argument-dependent lookup where the
 	// instance is made. Neither is modelled for what was declared after the template, so a program that
 	// could tell the two apart is refused rather than given another function's or constant's value.
