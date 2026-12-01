@@ -873,6 +873,7 @@ Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values,
 	const Id least = splat(floatElement, wide, _types.bitWidth(type) == 16 ? 0x38800000u : 0x00800000u);
 	const Id atLeast = _builder.emitTyped(spirv::OpFOrdGreaterThanEqual, boolType, { magnitude, least });
 	return _builder.emitTyped(spirv::OpLogicalAnd, boolType, { below, atLeast });
+}
 
 // log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. A half is widened to
 // float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
