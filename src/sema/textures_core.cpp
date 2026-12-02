@@ -88,6 +88,39 @@ void Emitter::emitTextureFence(const Expression& call, const Binding& texture) {
 	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048) });
 }
 
+// calculate_clamped_lod(sampler, coordinate) and calculate_unclamped_lod(sampler, coordinate): the
+// mip level the hardware would pick for the coordinate's derivatives, as one float. Apple defines both on
+// texture2d, texture2d_array, texture3d, texturecube, texturecube_array and the depth forms of the
+// 2d, 2d_array, cube and cube_array, with no array index in the call. OpImageQueryLod is Vulkan-legal on
+// the sampled image only, and needs derivatives, so a fragment function; its x is the level that would
+// be accessed (clamped to the image's levels) and its y the unclamped level.
+Id Emitter::emitTextureLod(const Expression& call, const Binding& texture, bool clamped) {
+	const ResourceKind kind = texture.pointeeMsl.resource;
+	const std::string name = clamped ? "calculate_clamped_lod" : "calculate_unclamped_lod";
+	if (call.arguments.size() != 2) {
+		throw CompileError(name + " takes a sampler and a coordinate (no array index); this call passes "
+			+ std::to_string(call.arguments.size()));
+	}
+	if (_entryPoint->stage != Stage::Fragment) {
+		throw StageError(name + " is only available in fragment functions");
+	}
+	const Binding& sampler = samplerArgument(*call.arguments[0], kind, name);
+	if (sampler.unnormalizedSampler) {
+		throw CompileError(name + " through a coord::pixel sampler is not lowered: Vulkan allows no lod "
+			"query on an unnormalized sampler");
+	}
+	const Id coordinate = samplingCoordinate(*call.arguments[1], kind, nullptr, name);
+	if (!_imageQueryDeclared) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
+		_imageQueryDeclared = true;
+	}
+	const Id combined = _builder.emitTyped(spirv::OpSampledImage,
+		_types.sampledImage(kind, textureSampledKind(texture.pointeeMsl.scalar), texture.pointeeMsl.isDepth, false),
+		{ loadFrom(texture.id, texture.pointeeType), loadFrom(sampler.id, sampler.pointeeType) });
+	const Id levels = _builder.emitTyped(spirv::OpImageQueryLod, _types.vector(ScalarKind::Float, 2), { combined, coordinate });
+	return _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::Float), { levels, clamped ? 0u : 1u });
+}
+
 Id Emitter::emitTextureCall(const Expression& call) {
 	const Binding& texture = textureReceiver(call);
 	const std::string& method = call.left->memberName;
@@ -140,6 +173,13 @@ Id Emitter::emitTextureCall(const Expression& call) {
 	}
 	if (method == "gather_compare" && access == TextureAccess::Sample && texture.pointeeMsl.isDepth) {
 		return emitTextureGather(call, texture, true);
+	}
+	if ((method == "calculate_clamped_lod" || method == "calculate_unclamped_lod") && access == TextureAccess::Sample) {
+		if (isOneDimensional(kind) || kind == ResourceKind::TextureBuffer) {
+			throw CompileError(std::string("a ") + resourceKindName(kind) + " has no " + method + "; it is defined on "
+				"texture2d, texture2d_array, texture3d, texturecube, texturecube_array and the depth forms of the 2d and cube ones");
+		}
+		return emitTextureLod(call, texture, method == "calculate_clamped_lod");
 	}
 	if (method == "get_num_mip_levels" && !texture.pointeeMsl.isStorageTexture()) {
 		if (!call.arguments.empty()) {
