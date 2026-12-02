@@ -698,6 +698,7 @@ uint32_t descriptorSet() const {
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
+	Id emitNextAfter(Id x, Id y, Id type);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitAtomicCompareExchange(const Expression& expression);

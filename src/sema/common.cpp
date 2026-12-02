@@ -298,6 +298,15 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "step", 2, MathShape::Componentwise, 48, kNoInstruction, kNoInstruction, false },
 	{ "smoothstep", 3, MathShape::Componentwise, 49, kNoInstruction, kNoInstruction, false },
 	{ "fma", 3, MathShape::Componentwise, 50, kNoInstruction, kNoInstruction },
+	{ "fmin3", 3, MathShape::Fold3, 79, kNoInstruction, kNoInstruction },
+	{ "fmax3", 3, MathShape::Fold3, 80, kNoInstruction, kNoInstruction },
+	{ "min3", 3, MathShape::Fold3, 79, 39, 38 },
+	{ "max3", 3, MathShape::Fold3, 80, 42, 41 },
+	{ "fmedian3", 3, MathShape::Median3, 79, kNoInstruction, kNoInstruction },
+	{ "median3", 3, MathShape::Median3, 79, 39, 38 },
+	{ "nextafter", 2, MathShape::NextAfter, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "length_squared", 1, MathShape::LengthSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "distance_squared", 2, MathShape::DistanceSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "length", 1, MathShape::VectorToScalar, 66, kNoInstruction, kNoInstruction },
 	{ "distance", 2, MathShape::VectorToScalar, 67, kNoInstruction, kNoInstruction },
 	{ "cross", 2, MathShape::Cross, 68, kNoInstruction, kNoInstruction, false },
@@ -438,6 +447,8 @@ bool isStdlibSignature(const std::string& name, const std::vector<std::optional<
 		case MathShape::VectorToScalar:
 		case MathShape::Vector:
 		case MathShape::Dot:
+		case MathShape::LengthSquared:
+		case MathShape::DistanceSquared:
 			return isFloat && first.width >= 2 && first.width <= 4 && same(operands.size());
 		case MathShape::Cross:
 			return isFloat && first.width == 3 && same(operands.size());

@@ -416,7 +416,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	const bool isSigned = _types.isSignedInt(type);
 	const uint32_t bits = _types.bitWidth(type);
 
-	const bool takesScalars = builtin.shape == MathShape::Componentwise
+	const bool takesScalars = builtin.shape == MathShape::Componentwise || builtin.shape == MathShape::Fold3
+		|| builtin.shape == MathShape::Median3 || builtin.shape == MathShape::NextAfter
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
 		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder;
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
@@ -465,6 +466,28 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	if (builtin.shape == MathShape::Dot) {
 		return _builder.emitTyped(spirv::OpDot, component, { values[0], values[1] });
 	}
+	if (builtin.shape == MathShape::LengthSquared) {
+		return _builder.emitTyped(spirv::OpDot, component, { values[0], values[0] });
+	}
+	if (builtin.shape == MathShape::DistanceSquared) {
+		const Id difference = _builder.emitTyped(spirv::OpFSub, type, { values[0], values[1] });
+		return _builder.emitTyped(spirv::OpDot, component, { difference, difference });
+	}
+	if (builtin.shape == MathShape::NextAfter) {
+		if (!isFloat) {
+			throw CompileError("nextafter takes float or half scalars or vectors");
+		}
+		return emitNextAfter(values[0], values[1], type);
+	}
+	if (builtin.shape == MathShape::Median3) {
+		// max(min(x, y), min(max(x, y), z)). With NMin and NMax a NaN is passed over, which is
+		// the specified fmedian3: NaN is missing data, and all three NaN stays NaN.
+		const uint32_t smallest = isFloat ? 79 : isSigned ? 39 : 38;
+		const uint32_t largest = isFloat ? 80 : isSigned ? 42 : 41;
+		const Id low = glslInstruction(smallest, type, { values[0], values[1] });
+		const Id high = glslInstruction(largest, type, { values[0], values[1] });
+		return glslInstruction(largest, type, { low, glslInstruction(smallest, type, { high, values[2] }) });
+	}
 
 	if (builtin.shape == MathShape::Saturate) {
 		Id zero = _builder.emitDeclTyped(spirv::OpConstant, component, { 0u });
@@ -512,6 +535,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		std::vector<uint32_t> setName;
 		spirv::Builder::appendString(setName, "GLSL.std.450");
 		_glslSet = _builder.emitDecl(spirv::OpExtInstImport, setName);
+	}
+
+	if (builtin.shape == MathShape::Fold3) {
+		return glslInstruction(instruction, type, { values[0], glslInstruction(instruction, type, { values[1], values[2] }) });
 	}
 
 	const Id result = builtin.shape == MathShape::VectorToScalar ? component : type;
@@ -813,6 +840,80 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	const Id isNaN = _builder.emitTyped(spirv::OpIsNan, boolType, { value });
 	const Id keptZero = _builder.emitTyped(spirv::OpSelect, type, { isZero, value, sign });
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
+}
+
+// nextafter, in the bits: one step away from x toward y, or toward zero when y is on that side. A zero
+// goes to the smallest denormal with y's sign; x == y answers y, and a NaN in either answers NaN. A
+// half has no 16-bit integer here (that would need Int16), so its bits come from PackHalf2x16, which
+// holds the half's pattern in the low 16 bits.
+Id Emitter::emitNextAfter(Id x, Id y, Id type) {
+	constexpr uint32_t kPackHalf2x16 = 58;
+	constexpr uint32_t kUnpackHalf2x16 = 62;
+	const uint32_t width = _types.vectorWidth(type);
+	const bool isHalf = _types.bitWidth(type) == 16;
+	const Id floatType = width > 1 ? _types.vector(ScalarKind::Float, width) : _types.scalar(ScalarKind::Float);
+	const Id uintScalar = _types.scalar(ScalarKind::UInt);
+	const Id uintType = width > 1 ? _types.vector(ScalarKind::UInt, width) : uintScalar;
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	const Id fx = isHalf ? convert(x, type, floatType) : x;
+	const Id fy = isHalf ? convert(y, type, floatType) : y;
+	const auto splat = [&](uint32_t word) {
+		const Id one = _builder.emitDeclTyped(spirv::OpConstant, uintScalar, { word });
+		return width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, uintType,
+			std::vector<uint32_t>(width, one)) : one;
+	};
+	const Id floatZero = packFloatConstant(floatType, 0.0f);
+	const auto toBits = [&](Id value) {
+		if (!isHalf) {
+			return _builder.emitTyped(spirv::OpBitcast, uintType, { value });
+		}
+		std::vector<Id> lanes;
+		const Id vec2 = _types.vector(ScalarKind::Float, 2);
+		for (uint32_t lane = 0; lane < width; ++lane) {
+			const Id scalar = width > 1 ? _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::Float), { value, lane }) : value;
+			const Id pair = _builder.emitTyped(spirv::OpCompositeConstruct, vec2,
+				{ scalar, packFloatConstant(_types.scalar(ScalarKind::Float), 0.0f) });
+			lanes.push_back(glslInstruction(kPackHalf2x16, uintScalar, { pair }));
+		}
+		return width > 1 ? _builder.emitTyped(spirv::OpCompositeConstruct, uintType, lanes) : lanes[0];
+	};
+	const auto fromBits = [&](Id bits) {
+		if (!isHalf) {
+			return _builder.emitTyped(spirv::OpBitcast, type, { bits });
+		}
+		std::vector<Id> lanes;
+		const Id vec2 = _types.vector(ScalarKind::Float, 2);
+		for (uint32_t lane = 0; lane < width; ++lane) {
+			const Id word = width > 1 ? _builder.emitTyped(spirv::OpCompositeExtract, uintScalar, { bits, lane }) : bits;
+			lanes.push_back(_builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::Float),
+				{ glslInstruction(kUnpackHalf2x16, vec2, { word }), 0u }));
+		}
+		const Id assembled = width > 1 ? _builder.emitTyped(spirv::OpCompositeConstruct, floatType, lanes) : lanes[0];
+		return convert(assembled, floatType, type);
+	};
+
+	const uint32_t signMask = isHalf ? 0x8000u : 0x80000000u;
+	const Id bitsX = toBits(fx);
+	const Id bitsY = toBits(fy);
+	const Id positive = _builder.emitTyped(spirv::OpIEqual, boolType,
+		{ _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { bitsX, splat(signMask) }), splat(0) });
+	const Id greater = _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { fy, fx });
+	// Away from zero when the sign of x and the direction agree.
+	const Id away = _builder.emitTyped(spirv::OpLogicalEqual, boolType, { positive, greater });
+	const Id stepped = _builder.emitTyped(spirv::OpSelect, uintType, { away,
+		_builder.emitTyped(spirv::OpIAdd, uintType, { bitsX, splat(1) }),
+		_builder.emitTyped(spirv::OpISub, uintType, { bitsX, splat(1) }) });
+	const Id fromZero = _builder.emitTyped(spirv::OpBitwiseOr, uintType,
+		{ _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { bitsY, splat(signMask) }), splat(1) });
+	const Id xIsZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { fx, floatZero });
+	const Id moved = _builder.emitTyped(spirv::OpSelect, uintType, { xIsZero, fromZero, stepped });
+	const Id result = fromBits(moved);
+	const Id equal = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { fx, fy });
+	const Id eitherNaN = _builder.emitTyped(spirv::OpLogicalOr, boolType,
+		{ _builder.emitTyped(spirv::OpIsNan, boolType, { fx }), _builder.emitTyped(spirv::OpIsNan, boolType, { fy }) });
+	const Id sum = _builder.emitTyped(spirv::OpFAdd, type, { x, y });
+	return _builder.emitTyped(spirv::OpSelect, type, { eitherNaN, sum,
+		_builder.emitTyped(spirv::OpSelect, type, { equal, y, result }) });
 }
 
 } // namespace mslc

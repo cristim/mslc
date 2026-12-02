@@ -63,7 +63,29 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	// min3, max3 and their f-prefixed forms: the instruction applied as I(x, I(y, z)).
+	Fold3,
+	// The middle of three, from the min and max instructions.
+	Median3,
+	// No GLSL.std.450 instruction: lowered by emitNextAfter.
+	NextAfter,
+	// dot(x, x) and dot(x - y, x - y), on vectors only.
+	LengthSquared,
+	DistanceSquared,
 };
+
+// A shape that takes vectors only (Metal declares no scalar overload).
+inline bool takesVectorsOnly(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Vector || shape == MathShape::Dot
+		|| shape == MathShape::Refract || shape == MathShape::Cross || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
+}
+
+// A shape that answers the scalar the vector's components are.
+inline bool returnsComponent(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Dot || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
+}
 
 constexpr uint32_t kNoInstruction = 0;
 
