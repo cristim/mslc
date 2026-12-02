@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpULessThan
+// DISASM-MATCH: OpULessThan %
 // DISASM: OpUGreaterThanEqual
 // Every comparison between pointer locals, against a pointer that is below, equal to and above.
 #include <metal_stdlib>
