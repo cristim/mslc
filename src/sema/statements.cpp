@@ -26,6 +26,7 @@ void Emitter::branchUnlessTerminated(Id label) {
 // rather than loaded.
 Id Emitter::emitPlaceAddress(const Expression& left) {
 	Id address = InvalidId;
+	rejectAtomicMemberUse(left);
 	if (left.kind == ExpressionKind::Index) {
 		address = emitIndex(left, true);
 	} else if (left.kind == ExpressionKind::Member) {

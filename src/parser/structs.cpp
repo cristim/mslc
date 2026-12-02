@@ -66,10 +66,6 @@ void Parser::parseStructBody(StructDecl& decl) {
 				field.type = base;
 				parseDeclaratorStars(field.type);
 			}
-			if (field.type.isAtomic && !field.type.isPointer) {
-				throw CompileError("an atomic member of a struct (\"" + decl.name + "\") is not lowered yet; "
-					"mslc lowers a device atomic_uint or atomic_int pointer parameter");
-			}
 			expectFieldName(field.name);
 			if (field.type.resource != ResourceKind::None && !isResourcePointer(field.type)) {
 				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" is a texture or sampler "

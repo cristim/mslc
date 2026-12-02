@@ -528,6 +528,9 @@ uint32_t descriptorSet() const {
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
 	bool isStructValue(const Expression& expression);
+	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
+	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
+	void rejectAtomicMemberUse(const Expression& place);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);
@@ -714,6 +717,7 @@ uint32_t descriptorSet() const {
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
+	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitAtomicCompareExchange(const Expression& expression);
