@@ -1,7 +1,10 @@
 // EXPECT: valid
-// cosh is the GLSL.std.450 Cosh instruction, on a float and on a half vector.
-// DISASM-MATCH: OpExtInst %float %[0-9]+ Cosh %
-// DISASM-MATCH: OpExtInst %v4half %[0-9]+ Cosh %
+// cosh is composed from Exp (an overflow-free exponential and the Taylor series near zero, see emitComposedMath), on a
+// float and, widened to float and narrowed, on a half vector.
+// DISASM-MATCH: OpExtInst %float %[0-9]+ Exp %
+// DISASM-MATCH: OpSelect %float %[0-9]+ %[0-9]+ %[0-9]+
+// DISASM-MATCH: OpExtInst %v4float %[0-9]+ Exp %
+// DISASM-MATCH: OpFConvert %v4half %[0-9]+
 kernel void math_cosh(
     device const float* f [[buffer(0)]],
     device const half4* h [[buffer(1)]],

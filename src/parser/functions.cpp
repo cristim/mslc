@@ -294,6 +294,8 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("a struct field has more than one [[point_size]] attribute");
 			}
 			attributes.pointSize = true;
+		} else if (name == "clip_distance") {
+			attributes.clipDistance = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");
@@ -386,6 +388,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			}
 			if (name == "point_size") {
 				throw CompileError("[[point_size]] takes no argument");
+			}
+			if (name == "clip_distance") {
+				throw CompileError("[[clip_distance]] takes no argument");
 			}
 			if (name == "invariant") {
 				throw CompileError("[[invariant]] takes no argument");

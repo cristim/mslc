@@ -441,7 +441,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					|| builtin->shape == MathShape::Dfdx || builtin->shape == MathShape::Dfdy);
 				// ldexp, frexp, modf and sincos take an exponent or an out parameter beside the value.
 				if ((isSelect ? expression.arguments.size() != 3 : (!builtin || expression.arguments.size() != builtin->arity
-						|| builtin->shape >= MathShape::Ldexp))
+						|| isOutParameterShape(builtin->shape)))
 					|| (isDerivative && (!_entryPoint || _entryPoint->stage != Stage::Fragment))) {
 					return std::nullopt;
 				}
@@ -495,7 +495,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				const bool takesScalars = builtin->shape != MathShape::VectorToScalar
 					&& builtin->shape != MathShape::Vector && builtin->shape != MathShape::Dot
 					&& builtin->shape != MathShape::Refract && builtin->shape != MathShape::Cross;
-				if ((isDerivative ? !isFloatKind(type.scalar)
+				if ((isIntegerOnlyShape(builtin->shape) && isFloatKind(type.scalar))
+					|| (isDerivative ? !isFloatKind(type.scalar)
 						: (!isFloatKind(type.scalar) && (!takesIntegers
 							|| (!isSignedInteger(type.scalar) && builtin->unsignedInstruction == kNoInstruction))))
 					|| (!takesScalars && !type.isVector())
@@ -513,6 +514,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 				if (builtin->shape == MathShape::VectorToScalar || builtin->shape == MathShape::Dot) {
 					return scalarOf(type.scalar);
+				}
+				if (builtin->shape == MathShape::Classify) {
+					type.scalar = ScalarKind::Bool;
+				}
+				if (builtin->shape == MathShape::AbsDiff && isSignedInteger(type.scalar)) {
+					type.scalar = *integerKind(mappingFor(type.scalar).width, false);
 				}
 				type.isConst = false;
 				type.addressSpace = AddressSpace::None;

@@ -8,9 +8,42 @@ StatementPtr Parser::parseIfStatement() {
 	statement->line = line();
 
 	expectKeyword("if", "at the start of an if");
+	const bool constexprIf = matchIdentifier("constexpr");
 	expect(TokenKind::LParen, "after 'if'");
 	statement->expression = parseExpression();
 	expect(TokenKind::RParen, "after an if condition");
+
+	// The condition of if constexpr is a constant expression ([stmt.if]). In a template instance (of a function, or a member
+	// function of a class template instance) the branch it does not take is not instantiated, so it is skipped unread (it may name what only the other branch can, such as
+	// the recursion's last step). Outside a template both branches are checked, and read as a plain if.
+	if (constexprIf) {
+		int64_t value = 0;
+		try {
+			value = evaluateConstant(*statement->expression, false);
+		} catch (const CompileError& error) {
+			throw CompileError(std::string("the condition of an if constexpr is not a constant expression: ") + error.what());
+		}
+		if (_inInstance || _classMemberInstance || _classDepth > 0) {
+			StatementPtr taken;
+			if (value != 0) {
+				taken = parseBody();
+				if (matchIdentifier("else")) {
+					skipStatement();
+				}
+			} else {
+				skipStatement();
+				if (matchIdentifier("else")) {
+					taken = parseBody();
+				}
+			}
+			if (!taken) {
+				taken = std::make_unique<Statement>();
+				taken->kind = StatementKind::Compound;
+				taken->line = statement->line;
+			}
+			return taken;
+		}
+	}
 
 	statement->thenBranch = parseBody();
 
@@ -44,7 +77,9 @@ StatementPtr Parser::parseForStatement() {
 		const bool looksLikeType = (kind() == TokenKind::Identifier
 				&& (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
-				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || (_unit.findStruct(name) != nullptr && !localHidesStruct)))
+				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
+					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
+			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 			|| atLibraryVec(vecTokens) || atTraitType(vecTokens);
 
 		if (looksLikeType) {

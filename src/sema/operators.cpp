@@ -7,8 +7,8 @@ Id Emitter::emitUnary(const Expression& expression) {
 		throw CompileError("taking an address with '&' is not supported; only an atomic_*_explicit "
 			"function takes the address of an element");
 	}
-	if (isComponentValue(*expression.left)) {
-		throw CompileError("unary operator does not accept a value of scoped enum metal::component without a cast");
+	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
 	}
 	const Id operand = emitExpression(*expression.left);
 	const Id type = _builder.typeOf(operand);

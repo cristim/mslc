@@ -115,11 +115,7 @@ void Emitter::decorateInterpolation(Id variable, Interpolation interpolation) {
 			return;
 		case Interpolation::SamplePerspective:
 		case Interpolation::SampleNoPerspective:
-			if (!_sampleRateShadingDeclared) {
-				_builder.emit(spirv::OpCapability,
-					{ static_cast<uint32_t>(spirv::Capability::SampleRateShading) });
-				_sampleRateShadingDeclared = true;
-			}
+			_types.requireCapability(spirv::Capability::SampleRateShading);
 			decorate(spirv::Decoration::Sample);
 			if (interpolation == Interpolation::SampleNoPerspective) {
 				decorate(spirv::Decoration::NoPerspective);
@@ -149,6 +145,13 @@ static std::optional<uint32_t> locnLocation(const std::string& name) {
 	return static_cast<uint32_t>(std::stoul(digits));
 }
 
+// A stage field's type as the other stage sees it: a top-level const is not part of the interface, so a
+// const field pairs with a plain one.
+std::string stageFieldTypeName(Type type) {
+	type.isConst = false;
+	return typeName(type);
+}
+
 // The Location of each field of a struct that crosses from the vertex to the
 // fragment stage, nullopt for [[position]]. A [[user(locnN)]] field is at N;
 // every other field takes the first Location no locnN field of the struct
@@ -159,17 +162,16 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 	std::set<uint32_t> claimed;
 	std::set<std::string> names;
 	for (const StructField& field: decl.fields) {
-		if (!field.attributes.userName) {
-			continue;
-		}
-		if (!names.insert(*field.attributes.userName).second) {
-			throw CompileError("duplicated user-defined name \"" + *field.attributes.userName
-				+ "\" in struct \"" + decl.name + "\"");
-		}
-		const auto location = field.attributes.position
-			? std::nullopt : locnLocation(*field.attributes.userName);
-		if (location) {
-			claimed.insert(*location);
+		if (field.attributes.userName) {
+			if (!names.insert(*field.attributes.userName).second) {
+				throw CompileError("duplicated user-defined name \"" + *field.attributes.userName
+					+ "\" in struct \"" + decl.name + "\"");
+			}
+			const auto location = field.attributes.position
+				? std::nullopt : locnLocation(*field.attributes.userName);
+			if (location) {
+				claimed.insert(*location);
+			}
 		}
 	}
 
@@ -181,7 +183,7 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 		} else if (const auto named = field.attributes.userName
 			? locnLocation(*field.attributes.userName) : std::nullopt) {
 			locations.emplace_back(*named);
-		} else if (field.attributes.pointSize) {
+		} else if (field.attributes.pointSize || field.attributes.clipDistance) {
 			locations.emplace_back(std::nullopt);
 		} else {
 			while (claimed.count(next) != 0) {
@@ -206,6 +208,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 	const std::vector<std::optional<uint32_t>> locations = stageLocations(decl);
 	bool hasPosition = false;
 	bool hasPointSize = false;
+	bool hasClipDistance = false;
 
 	for (size_t index = 0; index < decl.fields.size(); ++index) {
 		const StructField& field = decl.fields[index];
@@ -263,6 +266,44 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			hasPointSize = true;
 		}
 
+		if (field.attributes.clipDistance) {
+			if (isInput) {
+				throw CompileError(what + " has [[clip_distance]], which Apple's compiler does not allow in a "
+					"fragment function's [[stage_in]] struct");
+			}
+			if (field.attributes.position || field.attributes.pointSize || field.attributes.userName
+				|| interpolation != Interpolation::None) {
+				throw CompileError(what + " has [[clip_distance]], which cannot also carry another attribute");
+			}
+			if (hasClipDistance) {
+				throw CompileError("struct \"" + decl.name + "\" has more than one [[clip_distance]] field");
+			}
+			const Type& type = field.type;
+			if (type.scalar != ScalarKind::Float || !type.isScalar() || type.isPointer || !type.namedType.empty()
+				|| type.isPacked || !type.innerArrayLengths.empty()) {
+				throw CompileError(what + " has [[clip_distance]], which has to be a float or an array of float");
+			}
+			// Vulkan guarantees 8 clip distances, and spirv-val does not check the limit, so a longer
+			// array that Apple accepts would be a module no device is promised to run.
+			constexpr uint32_t maxClipDistances = 8;
+			const uint32_t count = type.arrayLength.value_or(1);
+			if (count > maxClipDistances) {
+				throw CompileError(what + " has [[clip_distance]] with " + std::to_string(count)
+					+ " entries, and Vulkan guarantees only " + std::to_string(maxClipDistances));
+			}
+			hasClipDistance = true;
+			_types.requireCapability(spirv::Capability::ClipDistance);
+			const Id interfaceType = _types.array(_types.scalar(ScalarKind::Float), count);
+			const Id variable = _builder.emitDeclTyped(spirv::OpVariable, _types.pointer(storageClass, interfaceType),
+				{ static_cast<uint32_t>(storageClass) });
+			_interface.push_back(variable);
+			_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+				static_cast<uint32_t>(spirv::BuiltIn::ClipDistance) });
+			variables.push_back({ variable, interfaceType,
+				type.arrayLength ? arrayTypeOf(type) : _types.scalar(ScalarKind::Float) });
+			continue;
+		}
+
 		if (!isInput && !field.type.enumName.empty()) {
 			throw CompileError(what + " has the enum type " + field.type.enumName + ", which Apple's "
 				"compiler does not allow in a vertex function's returned struct");
@@ -308,7 +349,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			// names, types and Locations.
 			addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
 				+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
-				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + typeName(field.type) + "\" }");
+				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
 
 			if (integral && interpolation != Interpolation::None && interpolation != Interpolation::Flat) {
 				throw CompileError(what + " is " + typeName(field.type) + ", which requires [[flat]]; "
@@ -377,6 +418,10 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 		}
 		if (field.attributes.pointSize) {
 			throw CompileError(what + " has [[point_size]], which a vertex function's [[stage_in]] "
+				"struct cannot carry");
+		}
+		if (field.attributes.clipDistance) {
+			throw CompileError(what + " has [[clip_distance]], which a vertex function's [[stage_in]] "
 				"struct cannot carry");
 		}
 		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex) {
@@ -532,6 +577,9 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		}
 		if (field.attributes.pointSize) {
 			throw CompileError(what + " has [[point_size]], which is only valid on a vertex output");
+		}
+		if (field.attributes.clipDistance) {
+			throw CompileError(what + " has [[clip_distance]], which is only valid on a vertex output");
 		}
 		if (!field.attributes.colorIndex) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "

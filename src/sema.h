@@ -50,6 +50,9 @@ private:
 	// array of that struct steps by.
 	std::map<spirv::Id, uint32_t> _structSizes;
 	std::map<std::pair<spirv::Id, bool>, spirv::Id> _blockStructs;
+	// The stride each block struct's runtime array was decorated with, in bytes:
+	// the Metal size of the element, which pointer arithmetic scales by.
+	std::map<std::pair<spirv::Id, bool>, uint32_t> _blockStrides;
 	std::map<spirv::Id, spirv::Id> _matrixReferenceStructs;
 	std::map<spirv::Id, spirv::Id> _bufferPointers;
 
@@ -60,7 +63,7 @@ private:
 	std::map<std::tuple<ResourceKind, ScalarKind, bool, bool>, spirv::Id> _images;
 	std::map<std::tuple<ResourceKind, ScalarKind, bool, bool>, spirv::Id> _sampledImages;
 	spirv::Id _samplerType = spirv::InvalidId;
-	std::map<std::pair<ResourceKind, ScalarKind>, spirv::Id> _storageImages;
+	std::map<std::tuple<ResourceKind, ScalarKind, bool>, spirv::Id> _storageImages;
 	std::map<ScalarKind, spirv::Id> _subpassImages;
 	bool _storageReadDeclared = false;
 	bool _storageWriteDeclared = false;
@@ -105,12 +108,15 @@ public:
 	spirv::Id image(ResourceKind kind, ScalarKind sampledType, bool depth, bool multisampled);
 	// Declares a capability once, whichever image type first needs it.
 	void requireCapability(spirv::CapabilityValue capability);
-	spirv::Id imageOf(ResourceKind kind, ScalarKind sampledType, uint32_t sampled, bool depth, bool multisampled);
+	spirv::Id imageOf(ResourceKind kind, ScalarKind sampledType, uint32_t sampled, bool depth, bool multisampled,
+		spirv::ImageFormatValue format = spirv::ImageFormat::Unknown);
 	// The storage image (Sampled 2, format Unknown) a texture of any access but
 	// sample is declared as, with a uint or a float sampled type; a half texture
 	// is a float image narrowed after the read, as for a sampled one. Iridium
 	// declares every non-sample texture this way (indium src/iridium/air.cpp:772).
-	spirv::Id storageImage(ResourceKind kind, TextureAccess access, ScalarKind element);
+	// With atomic, the image has the one-channel 32-bit format (R32ui or R32i) Vulkan requires of an image an
+	// atomic reaches, so the view bound to it has to have that format.
+	spirv::Id storageImage(ResourceKind kind, TextureAccess access, ScalarKind element, bool atomic = false);
 	// An input attachment of the given sampled scalar, which is how Vulkan reads the
 	// framebuffer at the fragment's own pixel.
 	spirv::Id subpassImage(ScalarKind element);
@@ -219,6 +225,7 @@ public:
 	// element type and layout. A packed vector element steps by its components'
 	// total size, and an unpacked one by Metal's rule, which rounds a 3-vector up.
 	spirv::Id blockStructFor(spirv::Id elementType, bool packed);
+	uint32_t blockStride(spirv::Id elementType, bool packed);
 	// { matrix m; } as a Block: a matrix reached by reference, since its layout
 	// decorations belong to a struct member.
 	spirv::Id matrixReferenceStruct(spirv::Id matrixType);

@@ -157,7 +157,7 @@ namespace {
 
 	// A function template's instance can name an instance of a class template that nothing made before (see
 	// NeedClassInstance): the file is compiled again with that instance made up front. Each round adds one,
-	// and a repeat is an error in the parser, so the rounds end.
+	// and a repeat is an error, so the rounds end; one asked for again by an earlier function template is made earlier.
 	void compile(const char* source, size_t sourceLength, const MslcOptions& effective,
 		ArtifactKind kind, std::vector<uint8_t>& module, std::string& reflection) {
 		constexpr size_t kMaxSeedRounds = 64;
@@ -171,7 +171,18 @@ namespace {
 					throw mslc::CompileError("function templates name more than " + std::to_string(kMaxSeedRounds)
 						+ " class template instances that nothing else names (at \"" + need.seed.instance + "\")");
 				}
-				seeds.push_back(need.seed);
+				const auto seeded = std::find_if(seeds.begin(), seeds.end(), [&](const mslc::ClassInstanceSeed& each) {
+					return each.instance == need.seed.instance;
+				});
+				if (seeded == seeds.end()) {
+					seeds.push_back(need.seed);
+				} else if (need.seed.notBefore < seeded->notBefore) {
+					// A function template declared earlier names it too: it is made where that one ends.
+					seeded->notBefore = need.seed.notBefore;
+				} else {
+					throw mslc::CompileError("the class template instance \"" + need.seed.instance + "\" is asked for again "
+						"where it was already made");
+				}
 			}
 		}
 	}

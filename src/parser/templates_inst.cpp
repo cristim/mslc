@@ -10,6 +10,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	_inInstance = true;
 	const bool member = !declaration.memberOf.empty();
 	if (member) {
+		// The struct's own typedefs, usings and enumerators hide a file-scope name of the same spelling.
+		bindMemberTypes(declaration.memberOf);
 		_memberFields = &declaration.memberFields;
 		_memberFunctions = declaration.memberFunctions;
 		_memberStruct = declaration.memberOf;
@@ -327,6 +329,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments, bool withBody) {
 	Parser parser(declaration.tokens);
+	parser._frozenAt = declaration.endAt;
 	try {
 		return parser.parseInstance(declaration, arguments, withBody);
 	} catch (const SubstitutionFailure& failure) {
@@ -348,8 +351,12 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
 	Parser parser(parameter.defaultTokens);
+	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
 	const Parser::LocalScope scope(parser);
+	if (!declaration.memberOf.empty()) {
+		parser.bindMemberTypes(declaration.memberOf);
+	}
 	if (const ClassTemplate* owner = declaration.ownerTemplate.get()) {
 		parser._definedNames = &owner->declaredBefore;
 		parser.bindParameters(owner->name, owner->parameters, declaration.ownerArguments);
@@ -395,7 +402,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const std::string name = named ? peekResolved(nameTokens) : std::string();
 	const bool localHides = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && isLocal(name);
 	size_t vecTokens = 0;
-	const bool isTypeArgument = (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
+	const bool isTypeArgument = atKeyword("typename") || (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
 		|| atTraitType(vecTokens);

@@ -391,8 +391,12 @@ void Parser::parseTemplateDeclaration() {
 		parseClassTemplate(classDeclaration);
 		return;
 	}
-	if (atKeyword("using") || atKeyword("template")) {
-		throw CompileError("an alias template is not lowered");
+	if (atKeyword("using")) {
+		parseAliasTemplate(std::move(declaration.parameters));
+		return;
+	}
+	if (atKeyword("template")) {
+		throw CompileError("a template template declaration is not lowered");
 	}
 
 	declaration.stage = kind() == TokenKind::Identifier ? stageForKeyword(current().text) : Stage::None;
@@ -443,8 +447,10 @@ void Parser::parseExplicitSpecialization(size_t headerStart) {
 	advance();
 	advance();
 	if (atKeyword("struct") || atKeyword("class") || atKeyword("union")) {
-		throw CompileError("an explicit specialization of a class template is not lowered; Apple accepts it, and "
-			"mslc refuses it so that the primary template is never silently used in its place");
+		ClassTemplate specialization;
+		specialization.line = line();
+		parseClassTemplate(specialization);
+		return;
 	}
 	if (atKeyword("template")) {
 		throw CompileError("an explicit specialization of a member template is not lowered");
