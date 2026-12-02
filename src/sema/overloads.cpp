@@ -143,7 +143,8 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))) {
+			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))
+				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
 				continue;
 			}
 			if (_unit.findFunction(declaration->name)) {
@@ -261,7 +262,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))) {
+		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))
+			&& !(_helper && _unit.sameClassTemplate(_helper->name, entry->definition->name))) {
 			continue;
 		}
 		visible.push_back(entry);
