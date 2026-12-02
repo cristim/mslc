@@ -91,6 +91,8 @@ enum class MathShape {
 	Rhadd,
 	Mulhi,
 	Madhi,
+	Madsat,
+	Rotate,
 };
 
 inline bool isComposedMathShape(MathShape shape) {

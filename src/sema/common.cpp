@@ -344,6 +344,8 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "rhadd", 2, MathShape::Rhadd, kNoInstruction, 1, 1, false },
 	{ "mulhi", 2, MathShape::Mulhi, kNoInstruction, 1, 1, false },
 	{ "madhi", 3, MathShape::Madhi, kNoInstruction, 1, 1, false },
+	{ "madsat", 3, MathShape::Madsat, kNoInstruction, 1, 1, false },
+	{ "rotate", 2, MathShape::Rotate, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {

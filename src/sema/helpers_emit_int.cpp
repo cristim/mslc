@@ -277,7 +277,7 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 			{ _builder.emitTyped(spirv::OpBitwiseOr, type, { values[0], values[1] }), half });
 	}
 
-	if (builtin.shape == MathShape::Mulhi || builtin.shape == MathShape::Madhi) {
+	if (builtin.shape == MathShape::Mulhi || builtin.shape == MathShape::Madhi || builtin.shape == MathShape::Madsat) {
 		const Id word = shaped(ScalarKind::UInt);
 		// A 32-bit extended multiply: the high word of the 64-bit product.
 		const auto high32 = [&](Id a, Id b, bool signedProduct, Id operandType) {
@@ -347,8 +347,63 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 			result = _builder.emitTyped(spirv::OpISub, unsignedType, { result, whenNegative(a, b) });
 			return bitcast(_builder.emitTyped(spirv::OpISub, unsignedType, { result, whenNegative(b, a) }), type);
 		};
+		if (builtin.shape == MathShape::Madsat) {
+			if (bits < 32) {
+				// The product and the sum fit in 32 bits; clamp to the narrow range.
+				const ScalarKind wideKind = isSigned ? ScalarKind::Int : ScalarKind::UInt;
+				const Id wideType = shaped(wideKind);
+				const auto widen = [&](Id value) { return convert(value, type, wideType); };
+				const Id product = _builder.emitTyped(spirv::OpIMul, wideType, { widen(values[0]), widen(values[1]) });
+				const Id sum = _builder.emitTyped(spirv::OpIAdd, wideType, { product, widen(values[2]) });
+				const uint64_t max = (1ull << (isSigned ? bits - 1 : bits)) - 1;
+				const Id low = constant(wideType, wideKind, isSigned ? ~max : 0);
+				const Id clamped = isSigned
+					? ext(wideType, 45, { sum, low, constant(wideType, wideKind, max) })
+					: ext(wideType, 38, { sum, constant(wideType, wideKind, max) });
+				return convert(clamped, wideType, type);
+			}
+			// The product's low and high words are added to the addend with the carry, and the result
+			// holds only if the high word is what the low one sign-extends to (zero for unsigned).
+			const Id low = _builder.emitTyped(spirv::OpIMul, type, { values[0], values[1] });
+			const Id highWordOfProduct = mulhi(values[0], values[1]);
+			const Id sum = _builder.emitTyped(spirv::OpIAdd, type, { low, values[2] });
+			const Id wrapped = _builder.emitTyped(spirv::OpULessThan, boolShape(), { sum, low });
+			const Id carry = _builder.emitTyped(spirv::OpSelect, type,
+				{ wrapped, constant(type, kind, 1), constant(type, kind, 0) });
+			if (!isSigned) {
+				const Id overflow = _builder.emitTyped(spirv::OpINotEqual, boolShape(),
+					{ _builder.emitTyped(spirv::OpIAdd, type, { highWordOfProduct, carry }), constant(type, kind, 0) });
+				return _builder.emitTyped(spirv::OpSelect, type, { overflow, constant(type, kind, ~0ull), sum });
+			}
+			const Id shift = constant(type, kind, bits - 1);
+			const Id addendSign = _builder.emitTyped(spirv::OpShiftRightArithmetic, type, { values[2], shift });
+			const Id high = _builder.emitTyped(spirv::OpIAdd, type,
+				{ _builder.emitTyped(spirv::OpIAdd, type, { highWordOfProduct, addendSign }), carry });
+			const Id fits = _builder.emitTyped(spirv::OpIEqual, boolShape(),
+				{ high, _builder.emitTyped(spirv::OpShiftRightArithmetic, type, { sum, shift }) });
+			const uint64_t max = (1ull << (bits - 1)) - 1;
+			const Id negative = _builder.emitTyped(spirv::OpSLessThan, boolShape(), { high, constant(type, kind, 0) });
+			const Id limit = _builder.emitTyped(spirv::OpSelect, type,
+				{ negative, constant(type, kind, max + 1), constant(type, kind, max) });
+			return _builder.emitTyped(spirv::OpSelect, type, { fits, sum, limit });
+		}
 		const Id high = mulhi(values[0], values[1]);
 		return builtin.shape == MathShape::Mulhi ? high : _builder.emitTyped(spirv::OpIAdd, type, { high, values[2] });
+	}
+
+	if (builtin.shape == MathShape::Rotate) {
+		// Left by the count modulo the width: x << (n & (w - 1)) | x >> (-n & (w - 1)). The right shift is
+		// logical, so the value goes through the unsigned type.
+		const Id value = isSigned ? bitcast(values[0], unsignedType) : values[0];
+		const Id count = isSigned ? bitcast(values[1], unsignedType) : values[1];
+		const Id mask = constant(unsignedType, unsignedKind, bits - 1);
+		const Id left = _builder.emitTyped(spirv::OpBitwiseAnd, unsignedType, { count, mask });
+		const Id negated = _builder.emitTyped(spirv::OpISub, unsignedType, { constant(unsignedType, unsignedKind, 0), count });
+		const Id right = _builder.emitTyped(spirv::OpBitwiseAnd, unsignedType, { negated, mask });
+		const Id rotated = _builder.emitTyped(spirv::OpBitwiseOr, unsignedType, {
+			_builder.emitTyped(spirv::OpShiftLeftLogical, unsignedType, { value, left }),
+			_builder.emitTyped(spirv::OpShiftRightLogical, unsignedType, { value, right }) });
+		return isSigned ? bitcast(rotated, type) : rotated;
 	}
 
 	if (builtin.shape == MathShape::Mul24 || builtin.shape == MathShape::Mad24) {
