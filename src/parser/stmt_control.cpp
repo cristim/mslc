@@ -44,7 +44,9 @@ StatementPtr Parser::parseForStatement() {
 		const bool looksLikeType = (kind() == TokenKind::Identifier
 				&& (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
-				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || (_unit.findStruct(name) != nullptr && !localHidesStruct)))
+				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
+					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
+			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 			|| atLibraryVec(vecTokens) || atTraitType(vecTokens);
 
 		if (looksLikeType) {
