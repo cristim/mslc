@@ -716,6 +716,7 @@ uint32_t descriptorSet() const {
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
+	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

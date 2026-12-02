@@ -382,6 +382,7 @@ private:
 
 bool containsBranchingOperator(const Expression& expression);
 bool isAtomicFunction(const std::string& name);
+bool isSimdFunction(const std::string& name);
 std::string builtinCalleeName(const std::string& name);
 void collectMemFlags(const Expression& flags, const std::string& function,
 	uint32_t& semantics, bool& crossesWorkgroup);
