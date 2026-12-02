@@ -211,6 +211,14 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (atKeyword("struct") && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::Semicolon) {
+		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
+		advance();
+		_forwardStructs.insert(qualify(std::string(advance().text)));
+		advance();
+		return;
+	}
+
 	if (matchIdentifier("struct")) {
 		StructDecl decl = parseStructDeclaration();
 		declareName(decl.name, "struct");

@@ -66,6 +66,7 @@ class Parser {
 	// type is reported as what it is.
 	std::map<std::string, Type> _typedefs;
 	std::map<std::string, std::string> _enumTypes; // name or typedef name -> tag
+	std::set<std::string> _forwardStructs; // struct tags declared without a definition
 	struct EnumConstant {
 		int64_t value;
 		ScalarKind kind; // the underlying type of the enum it belongs to

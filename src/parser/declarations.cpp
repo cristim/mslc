@@ -422,6 +422,13 @@ void Parser::parseTypedef() {
 				declareName(tag, "struct");
 			}
 			definedStruct = std::move(decl);
+		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
+			&& current().kind == TokenKind::Identifier) {
+			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
+			_forwardStructs.insert(tag);
+			advance();
+			advance();
+			return;
 		} else if (tag.empty() || !_unit.findStruct(tag)) {
 			throw CompileError("typedef of the struct \"" + tag + "\", which is not declared");
 		} else if (_declared[tag] == kAnonymousStructTypedef) {
