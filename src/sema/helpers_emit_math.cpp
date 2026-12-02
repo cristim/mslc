@@ -349,7 +349,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
 		// A bool is one bit wide and a struct or pointer has no width at all.
-		if (!_types.isFloat(type) && _types.bitWidth(type) < 8) {
+		// (a bool offset or width of extract_bits and insert_bits converts to uint, as in Apple's compiler)
+		const bool bitFieldCount = (builtin.shape == MathShape::ExtractBits || builtin.shape == MathShape::InsertBits)
+			&& values.size() >= (builtin.shape == MathShape::ExtractBits ? 1u : 2u);
+		if (!_types.isFloat(type) && _types.bitWidth(type) < 8 && !(bitFieldCount && _types.isBool(type))) {
 			throw CompileError(name + " takes numeric scalars or vectors");
 		}
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
@@ -531,7 +534,7 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	const uint32_t instruction = isFloat ? builtin.floatInstruction
 		: isSigned ? builtin.signedInstruction : builtin.unsignedInstruction;
-	if (instruction == kNoInstruction && name == "abs" && !isFloat) {
+	if (instruction == kIdentityInstruction) {
 		return values[0];
 	}
 	if (instruction == kNoInstruction) {
