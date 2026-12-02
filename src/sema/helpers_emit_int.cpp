@@ -280,8 +280,15 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 	if (builtin.shape == MathShape::Mulhi || builtin.shape == MathShape::Madhi || builtin.shape == MathShape::Madsat) {
 		const Id word = shaped(ScalarKind::UInt);
 		// A 32-bit extended multiply: the high word of the 64-bit product.
+		const auto pairOf = [&](Id operandType) {
+			Id& pair = _mulExtendedPairs[operandType];
+			if (pair == InvalidId) {
+				pair = _builder.emitDecl(spirv::OpTypeStruct, { operandType, operandType });
+			}
+			return pair;
+		};
 		const auto high32 = [&](Id a, Id b, bool signedProduct, Id operandType) {
-			const Id pair = _builder.emitDecl(spirv::OpTypeStruct, { operandType, operandType });
+			const Id pair = pairOf(operandType);
 			const Id product = _builder.emitTyped(signedProduct ? spirv::OpSMulExtended : spirv::OpUMulExtended, pair, { a, b });
 			return _builder.emitTyped(spirv::OpCompositeExtract, operandType, { product, 1u });
 		};
@@ -308,8 +315,7 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 					{ value, constant(unsignedType, unsignedKind, 32) }));
 			};
 			const auto extended = [&](Id x, Id y) {
-				const Id pair = _builder.emitDecl(spirv::OpTypeStruct, { word, word });
-				return _builder.emitTyped(spirv::OpUMulExtended, pair, { x, y });
+				return _builder.emitTyped(spirv::OpUMulExtended, pairOf(word), { x, y });
 			};
 			const auto part = [&](Id product, uint32_t index) {
 				return _builder.emitTyped(spirv::OpCompositeExtract, word, { product, index });
