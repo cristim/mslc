@@ -502,20 +502,26 @@ bool Parser::atSpecializationOf(const ClassTemplate& declaration) const {
 // the same refusals of a name or a using declaration the class template did not see.
 void Parser::makeSeeds() {
 	const size_t templatesBefore = _unit.templates.size();
-	// The member templates of the instances made here read the names as they stand when the last of them is made,
-	// so that one instance can name another that is made after it (Pow<N> calling Pow<N-1>).
+	const size_t structsBefore = _unit.structs.size();
+	// The member templates of the instances seeds made read the names as they stand when the last of them is made,
+	// so that one instance can name another that is made after it (Pow<N> calling Pow<N-1>), also when a seed
+	// that waited for its argument struct is made at a later declaration.
 	struct Refresh {
 		Parser& parser;
 		size_t from;
+		size_t structsFrom;
 		~Refresh() {
-			if (parser._unit.templates.size() > from && std::uncaught_exceptions() == 0) {
-				const std::shared_ptr<const void> names = parser.captureNames();
+			if (parser._unit.structs.size() > structsFrom && std::uncaught_exceptions() == 0) {
 				for (size_t i = from; i < parser._unit.templates.size(); ++i) {
-					parser._unit.templates[i].names = names;
+					parser._seedMemberTemplates.push_back(i);
+				}
+				const std::shared_ptr<const void> names = parser.captureNames();
+				for (const size_t index: parser._seedMemberTemplates) {
+					parser._unit.templates[index].names = names;
 				}
 			}
 		}
-	} refresh { *this, templatesBefore };
+	} refresh { *this, templatesBefore, structsBefore };
 	for (size_t i = 0; i < _seeds.size(); ++i) {
 		if (_seeded[i]) {
 			continue;
@@ -526,7 +532,7 @@ void Parser::makeSeeds() {
 		}
 		const auto found = _classTemplates.find(seed.className);
 		if (found == _classTemplates.end() || atSpecializationOf(*found->second)) {
-			continue;
+			break;
 		}
 		bool known = true;
 		for (const TemplateArgument& argument: seed.arguments) {
@@ -534,7 +540,7 @@ void Parser::makeSeeds() {
 				: true);
 		}
 		if (!known) {
-			continue;
+			break;
 		}
 		_seeded[i] = true;
 		try {
