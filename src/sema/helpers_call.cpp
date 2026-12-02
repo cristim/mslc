@@ -431,9 +431,9 @@ Id Emitter::helperParameterType(const Type& type) {
 	return _types.pointer(spirv::StorageClass::UniformConstant, resourcePointee(type));
 }
 
-Id Emitter::resourcePointee(const Type& type) {
+Id Emitter::resourcePointee(const Type& type, bool atomic) {
 	if (type.isStorageTexture()) {
-		return _types.storageImage(type.resource, type.textureAccess, textureSampledKind(type.scalar));
+		return _types.storageImage(type.resource, type.textureAccess, textureSampledKind(type.scalar), atomic);
 	}
 	return type.isTexture() ? _types.image(type.isFetchedCube() ? ResourceKind::Texture2DArray : type.resource,
 		textureSampledKind(type.scalar), type.isDepth, type.isMultisampled) : _types.samplerType();

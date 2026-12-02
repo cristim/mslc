@@ -702,7 +702,8 @@ uint32_t descriptorSet() const {
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
-	Id resourcePointee(const Type& type);
+	Id resourcePointee(const Type& type, bool atomic = false);
+	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);

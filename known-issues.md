@@ -44,6 +44,26 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
   other `quad_*` reductions and votes (no single SPIR-V instruction), and `simd_shuffle_rotate_*`,
   `simd_shuffle_and_fill_*`, `simd_active_threads_mask`.
 
+## Texture atomics
+
+`atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
+`atomic_store` lower on an `access::read_write` texture of `int` or `uint` (every kind but a depth, multisampled or
+cube-array one), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
+the value first in `atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
+They return `(old, 0, 0, 1)` and `compare_exchange_weak` keeps the other three channels of `expected`; both matched
+Apple on a `texture_buffer`.
+
+- Vulkan wants the image of an atomic to be R32ui or R32i, so a texture an atomic is called on is declared with that
+  format (the other textures stay `Unknown`) and its reflection entry has `"storage_format": "R32ui"` or `"R32i"`. The
+  host has to bind a view of that format; Apple takes whatever format the texture has.
+- Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
+  call is refused.
+- Values were compared against Apple's GPU on lavapipe for `texture_buffer` only (`--grid 1`). `diffcheck` seeds an RGBA32
+  image for a 2D, 3D or array texture, which is not the R32 image the atomic declares, so the coordinate and layer
+  arguments of those kinds, and a cube face, are checked by `spirv-val` and the disassembly, not by values. Several
+  threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
+- A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
@@ -1027,8 +1047,7 @@ format-less OpImageRead and OpImageWrite) with a scalar uint or ushort index and
 get_width. Probes pin the SPIR-V and the `TextureBuffer` reflection kind (descriptor_type
 UniformTexelBuffer or StorageTexelBuffer). Neither diffcheck host (metalhost.mm, vkhost.c) binds a
 texel buffer, and kernel mode skips textures altogether (#366; texel buffers are #378), so no value has been compared with
-Apple's. Refused, though Apple accepts them: texture atomics on a texture_buffer, and an array of
-them. Refused like Apple: access::sample, an int or float index, a lod, get_height,
+Apple's. Refused, though Apple accepts them: an array of them (texture atomics on one lower; see "Texture atomics"). Refused like Apple: access::sample, an int or float index, a lod, get_height,
 get_num_mip_levels, sample and the other sampling methods, and a char or vector element type.
 
 ## Texture and sampler locals are names, not values (#358)
