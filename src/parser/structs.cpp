@@ -66,10 +66,6 @@ void Parser::parseStructBody(StructDecl& decl) {
 				field.type = base;
 				parseDeclaratorStars(field.type);
 			}
-			if (field.type.isAtomic && !field.type.isPointer) {
-				throw CompileError("an atomic member of a struct (\"" + decl.name + "\") is not lowered yet; "
-					"mslc lowers a device atomic_uint or atomic_int pointer parameter");
-			}
 			expectFieldName(field.name);
 			if (field.type.resource != ResourceKind::None && !isResourcePointer(field.type)) {
 				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" is a texture or sampler "
@@ -113,8 +109,20 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 			// An attribute list and an array suffix both open with a bracket, but an
 			// attribute list opens with two, which is what tells them apart.
+			const bool arrayBeforeAttributes = field.type.arrayLength.has_value();
 			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 				field.attributes = parseFieldAttributes();
+				// Apple's grammar puts the length of a [[clip_distance]] array after the attribute and
+				// refuses "float c[2] [[clip_distance]]" ("attribute cannot be applied to types").
+				if (arrayBeforeAttributes && field.attributes.clipDistance) {
+					throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
+						+ "\" has [[clip_distance]] after its length; write the length after the attribute, "
+						"as float " + field.name + " [[clip_distance]] [N]");
+				}
+				if (!arrayBeforeAttributes && parseArrayDimensions(field.type)) {
+					throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
+						+ "\" needs a length: a member cannot be an array of unknown size");
+				}
 			}
 			decl.fields.push_back(std::move(field));
 			if (!match(TokenKind::Comma)) {
@@ -599,13 +607,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 				space = *found;
 			} else { break; }
 		}
-		if (!sawConst) {
-			throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function "
-				"that could write it is not lowered (mark it const)");
-		}
-		fn.parameters[0].type.isConst = true;
+		fn.parameters[0].type.isConst = sawConst;
 		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant;
+		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
 	}
 
 	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;

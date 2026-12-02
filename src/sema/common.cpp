@@ -314,6 +314,7 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "distance", 2, MathShape::VectorToScalar, 67, kNoInstruction, kNoInstruction },
 	{ "cross", 2, MathShape::Cross, 68, kNoInstruction, kNoInstruction, false },
 	{ "normalize", 1, MathShape::Vector, 69, kNoInstruction, kNoInstruction },
+	{ "faceforward", 3, MathShape::Vector, 70, kNoInstruction, kNoInstruction, false },
 	{ "reflect", 2, MathShape::Vector, 71, kNoInstruction, kNoInstruction, false },
 	{ "refract", 3, MathShape::Refract, 72, kNoInstruction, kNoInstruction, false },
 	{ "dot", 2, MathShape::Dot, kNoInstruction, kNoInstruction, kNoInstruction, false },

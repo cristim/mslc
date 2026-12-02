@@ -185,6 +185,10 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 		emitTextureWrite(call, textureReceiver(call));
 		return true;
 	}
+	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "atomic_store") {
+		emitTextureAtomic(call, textureReceiver(call));
+		return true;
+	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "fence") {
 		emitTextureFence(call, textureReceiver(call));
 		return true;

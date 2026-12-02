@@ -462,6 +462,19 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		}
 	}
 
+	// C's elaborated specifier: "struct Point origin;" names the struct Point declared earlier.
+	if (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
+		advance();
+		size_t tagTokens = 0;
+		const std::string tag = peekResolved(tagTokens);
+		if (!_unit.findStruct(tag)) {
+			throw CompileError("an elaborated struct type must name a struct declared earlier in the unit (\"" + tag + "\")");
+		}
+		if (_declared[tag] == kAnonymousStructTypedef) {
+			throw CompileError("the typedef \"" + tag + "\" cannot be referenced with a struct specifier");
+		}
+	}
+
 	// "typename" before a name only ever introduces a trait's type ("typename enable_if<C>::type").
 	const bool typenameKeyword = atKeyword("typename");
 	if (typenameKeyword) {

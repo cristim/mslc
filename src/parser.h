@@ -66,6 +66,7 @@ class Parser {
 	// type is reported as what it is.
 	std::map<std::string, Type> _typedefs;
 	std::map<std::string, std::string> _enumTypes; // name or typedef name -> tag
+	std::set<std::string> _forwardStructs; // struct tags declared without a definition
 	struct EnumConstant {
 		int64_t value;
 		ScalarKind kind; // the underlying type of the enum it belongs to
@@ -636,6 +637,7 @@ private:
 	bool deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,
 		size_t given, const std::vector<Parameter>& got, std::vector<TemplateArgument>& arguments) const;
 	void skipBalanced(TokenKind open, TokenKind close);
+	void skipStatement();
 	void skipFunctionAttribute();
 	bool skipStandardFunctionAttribute(bool forTemplateInstance = false);
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded

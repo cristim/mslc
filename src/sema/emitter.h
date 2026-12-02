@@ -390,6 +390,7 @@ uint32_t descriptorSet() const {
 	Id emitTextureRead(const Expression& call, const Binding& texture);
 	Id emitMultisampledCall(const Expression& call, const Binding& texture);
 	Id emitTextureGather(const Expression& call, const Binding& texture, bool compare = false);
+	Id emitTextureLod(const Expression& call, const Binding& texture, bool clamped);
 	Binding samplerArgument(const Expression& argument, ResourceKind kind, const std::string& callName);
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
@@ -528,6 +529,9 @@ uint32_t descriptorSet() const {
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
 	bool isStructValue(const Expression& expression);
+	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
+	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
+	void rejectAtomicMemberUse(const Expression& place);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);
@@ -687,7 +691,7 @@ uint32_t descriptorSet() const {
 	void linkageAttributes(Id function, const std::string& name, uint32_t type);
 	Id helperParameterType(const Type& type);
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
-		size_t first);
+		size_t first, const Expression* receiver);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
@@ -698,7 +702,8 @@ uint32_t descriptorSet() const {
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
-	Id resourcePointee(const Type& type);
+	Id resourcePointee(const Type& type, bool atomic = false);
+	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);
@@ -714,8 +719,10 @@ uint32_t descriptorSet() const {
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
+	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
+	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

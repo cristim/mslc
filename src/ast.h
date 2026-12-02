@@ -240,6 +240,10 @@ struct ParameterAttributes {
 		FragCoord,
 		FrontFacing,
 		SampleID,
+		ThreadIndexInSimdgroup,
+		SimdgroupIndexInThreadgroup,
+		ThreadsPerSimdgroup,
+		SimdgroupsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
 
@@ -572,6 +576,9 @@ struct FieldAttributes {
 
 	// [[point_size]]: the field is the vertex output's BuiltIn PointSize.
 	bool pointSize = false;
+
+	// [[clip_distance]]: the field, a float or a float[N], is the vertex output's BuiltIn ClipDistance.
+	bool clipDistance = false;
 
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
