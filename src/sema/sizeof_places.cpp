@@ -489,7 +489,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					if (!isFloatKind(type.scalar) && isFloatKind(args[i].scalar)) { type = args[i]; }
 				}
 				const bool takesScalars = !takesVectorsOnly(builtin->shape);
-				if ((isDerivative ? !isFloatKind(type.scalar)
+				if ((isIntegerOnlyShape(builtin->shape) && isFloatKind(type.scalar))
+					|| (isDerivative ? !isFloatKind(type.scalar)
 						: (!isFloatKind(type.scalar) && (!takesIntegers
 							|| (!isSignedInteger(type.scalar) && builtin->unsignedInstruction == kNoInstruction))))
 					|| (!takesScalars && !type.isVector())
@@ -507,6 +508,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 				if (returnsComponent(builtin->shape)) {
 					return scalarOf(type.scalar);
+				}
+				if (builtin->shape == MathShape::Classify) {
+					type.scalar = ScalarKind::Bool;
+				}
+				if (builtin->shape == MathShape::AbsDiff && isSignedInteger(type.scalar)) {
+					type.scalar = *integerKind(mappingFor(type.scalar).width, false);
 				}
 				type.isConst = false;
 				type.addressSpace = AddressSpace::None;

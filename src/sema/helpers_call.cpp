@@ -53,7 +53,8 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 			}
 			argument.binding = binding;
 			argument.pointerLike = argument.kind == OverloadArgument::Kind::Variable
-				&& (binding->pointeeMsl.isPointer || binding->pointeeMsl.arrayLength || binding->isBuffer);
+				&& (binding->pointeeMsl.isPointer || binding->pointeeMsl.arrayLength || binding->isBuffer
+					|| binding->elementPointer);
 		}
 	} else if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
 		argument.pointerLike = true;
@@ -93,9 +94,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
-		const bool buffer = argument.kind == OverloadArgument::Kind::Variable && !argument.expression->fileScope
-			&& argument.binding && argument.binding->isPointer && argument.binding->isBuffer
-			&& argument.binding->bufferPointeeType != InvalidId;
+		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
 				|| argument.binding->pointeeMsl.addressSpace != type.addressSpace) {
@@ -104,7 +103,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			const Type& given = argument.binding->pointeeMsl;
 			const bool canWrite = type.addressSpace == AddressSpace::Device && !type.isConst;
 			return given.isAtomic != type.isAtomic || given.enumName != type.enumName
-				|| argument.binding->bufferPointeeType != bufferParamTypes(type).second
+				|| (argument.binding->elementPointer
+					? argument.binding->pointeeType != bufferParamTypes(type).first
+					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
 				|| (argument.binding->readOnly && canWrite)
 				? none : exact(type.isConst && !argument.binding->readOnly ? 1 : 0);
 		}
@@ -389,6 +390,39 @@ Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::str
 // A texture or sampler parameter is a pointer to the UniformConstant variable
 // the caller's own parameter or sampler is, because Vulkan SPIR-V passes an
 // opaque object by reference. Any other parameter is the value it names.
+// A struct with an atomic member (directly or through a nested struct) cannot be copied: Apple deletes its
+// default and copy constructors, and a copy here would read the atomics as plain values.
+bool Emitter::structHoldsAtomic(const std::string& name, int depth) const {
+	const StructDecl* decl = _unit.findStruct(name);
+	if (!decl || depth > 32) {
+		return false;
+	}
+	return std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
+		return !field.type.isPointer && (field.type.isAtomic
+			|| (!field.type.namedType.empty() && structHoldsAtomic(field.type.namedType, depth + 1)));
+	});
+}
+
+void Emitter::rejectAtomicStructCopy(const Type& type, const std::string& what) const {
+	if (!type.isPointer && !type.namedType.empty() && structHoldsAtomic(type.namedType)) {
+		throw CompileError(what + " is the struct \"" + type.namedType + "\", which holds an atomic and cannot be "
+			"copied (Apple deletes its copy constructor); take a pointer or a non-const reference to it");
+	}
+}
+
+// An atomic member is read and written only by the atomic functions; Apple rejects "p->n", "p->n = 1" and
+// "p->n += 1" (no viable operator, or no conversion from the atomic type).
+void Emitter::rejectAtomicMemberUse(const Expression& place) {
+	if (place.kind != ExpressionKind::Member && !(place.kind == ExpressionKind::Index && !place.isDereference
+			&& place.left->kind != ExpressionKind::Identifier)) {
+		return;
+	}
+	if (const std::optional<Type> type = placeType(place); type && type->isAtomic && !type->isPointer) {
+		throw CompileError("the atomic member \"" + (place.kind == ExpressionKind::Member ? place.memberName
+			: std::string("element")) + "\" cannot be used as an ordinary value or place; use the atomic functions");
+	}
+}
+
 Id Emitter::helperParameterType(const Type& type) {
 	if (type.resource == ResourceKind::None) {
 		return declaredTypeOf(type);
@@ -397,9 +431,9 @@ Id Emitter::helperParameterType(const Type& type) {
 	return _types.pointer(spirv::StorageClass::UniformConstant, resourcePointee(type));
 }
 
-Id Emitter::resourcePointee(const Type& type) {
+Id Emitter::resourcePointee(const Type& type, bool atomic) {
 	if (type.isStorageTexture()) {
-		return _types.storageImage(type.resource, type.textureAccess, textureSampledKind(type.scalar));
+		return _types.storageImage(type.resource, type.textureAccess, textureSampledKind(type.scalar), atomic);
 	}
 	return type.isTexture() ? _types.image(type.isFetchedCube() ? ResourceKind::Texture2DArray : type.resource,
 		textureSampledKind(type.scalar), type.isDepth, type.isMultisampled) : _types.samplerType();
@@ -466,6 +500,9 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			"deduced");
 	}
 	if (helper.type == InvalidId) {
+		if (!deduce && !returnsVoid(definition)) {
+			rejectAtomicStructCopy(returnTypeOf(definition), "the return type of \"" + definition.name + "\"");
+		}
 		helper.returnType = deduce || returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
 		std::vector<Id> signature { helper.returnType };
 		for (size_t i = 0; i < definition.parameters.size(); ++i) {
@@ -485,15 +522,18 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			} else if (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
-				helper.parameterTypes.push_back(
-					_types.bufferPointer(bufferParamTypes(parameter.type).second));
+				// The parameter is a pointer to one element, so p[i] is a byte step
+				// from the argument's element 0 or n.
+				helper.parameterTypes.push_back(_types.pointer(
+					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function,
 						arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])))
 					: parameter.isMutableReference()
 					? _types.pointer(spirv::StorageClass::Function, declaredTypeOf(parameter.type))
-					: helperParameterType(parameter.type));
+					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
+						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
 			signature.push_back(helper.parameterTypes.back());
 		}
@@ -563,7 +603,7 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 		return std::nullopt;
 	};
 	const size_t first = receiver ? 1 : 0;
-	rejectAliasedReferenceArguments(call, definition, first);
+	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	if (first) {
 		if (!validMemberReceiver(definition, *receiver)) {
 			throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
@@ -571,9 +611,44 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 				: "the member function \"" + definition.name + "\" is called on an object in device, constant or threadgroup memory, "
 					"which Apple rejects (mark it constant, or copy the object to a local first)");
 		}
-		const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
-		_pendingObject = InvalidId;
-		operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+		if (definition.parameters[0].isMutableReference()) {
+			// A non-const member function writes the object it is called on, so "this" is a reference
+			// parameter: the receiver goes the way a non-const reference argument does (the variable's own
+			// pointer, or a temporary copied back after the call).
+			const auto pure = [](const auto& self, const Expression& e) -> bool {
+				switch (e.kind) {
+					case ExpressionKind::Identifier: case ExpressionKind::IntLiteral: case ExpressionKind::BoolLiteral:
+					case ExpressionKind::FloatLiteral: return true;
+					case ExpressionKind::Member: return self(self, *e.left);
+					case ExpressionKind::Index:
+						return self(self, *e.left) && std::all_of(e.arguments.begin(), e.arguments.end(),
+							[&](const ExpressionPtr& a) { return self(self, *a); });
+					case ExpressionKind::Binary: return self(self, *e.left) && self(self, *e.right);
+					case ExpressionKind::Unary:
+						return (e.unaryOperator == UnaryOperator::Negate || e.unaryOperator == UnaryOperator::Plus
+							|| e.unaryOperator == UnaryOperator::Not || e.unaryOperator == UnaryOperator::BitNot)
+							&& self(self, *e.left);
+					default: return false;
+				}
+			};
+			if ((receiver->kind != ExpressionKind::Identifier && receiver->kind != ExpressionKind::Index
+					&& receiver->kind != ExpressionKind::Member) || bindsTemporary(*receiver)) {
+				throw CompileError("the member function \"" + definition.name + "\" is not const, and the object it is "
+					"called on is a temporary, which cannot bind its \"this\" as a reference");
+			}
+			// The receiver was already loaded once to find its struct; it is named again as a place, so an
+			// index with a side effect would run twice.
+			if (!pure(pure, *receiver)) {
+				throw CompileError("the object \"" + definition.name + "\" writes is named by an expression with a "
+					"side effect, which is not lowered; name it with a variable first");
+			}
+			_pendingObject = InvalidId;
+			operands.push_back(referenceArgument(*receiver, definition.parameters[0], definition.name, 0, copyOuts));
+		} else {
+			const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
+			_pendingObject = InvalidId;
+			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+		}
 	}
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -658,48 +733,152 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 	return result;
 }
 
-// A device or constant pointer argument names a whole buffer: an entry point's
-// own buffer parameter, or the pointer parameter of the calling helper. Apple
-// also takes &b[i] and b + n, pointers into the middle of one, and pointer
-// values copied or compared; none of those is a name the helper's parameter
-// can hold, so each is refused.
+// A device or constant pointer argument is a pointer to one element the
+// helper can index: a whole buffer named by an entry point's parameter or by
+// the calling helper's own pointer parameter, &b[i], or pointer arithmetic
+// p + n, n + p and p - n over one of those. Pointer values copied, compared
+// or kept in a local, and pointers to members (&b[i].m), are not names the
+// helper's parameter can hold, so each is refused.
 Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
-	if (argument.kind != ExpressionKind::Identifier) {
-		throw CompileError(what + " has to name a whole buffer, because parameter \"" + parameter.name
-			+ "\" is a pointer in the " + space + " address space, and &b[i] and other pointers "
-			"into the middle of one are not lowered yet");
-	}
-	if (argument.fileScope) {
-		// A file-scope object is a constant, a sampler or a struct, never a buffer; without
-		// this a "::data" spelled past a kernel buffer of the same name would silently bind
-		// the buffer, because this path never calls emitExpression's file-scope correction.
-		throw CompileError(what + " is \"" + argument.name + "\", which names a file-scope object, "
-			+ "and a file-scope object is not a buffer; parameter \"" + parameter.name + "\" is a "
-			+ "pointer in the " + space + " address space and takes one");
-	}
-	const auto binding = _bindings.find(argument.name);
-	if (binding == _bindings.end() || !binding->second.isPointer || !binding->second.isBuffer
-		|| binding->second.bufferPointeeType == InvalidId) {
-		throw CompileError(what + " is \"" + argument.name + "\", which is not a buffer; parameter \""
-			+ parameter.name + "\" is a pointer in the " + space + " address space and takes one");
-	}
-	if (binding->second.pointeeMsl.addressSpace != parameter.type.addressSpace) {
+	// The buffer the pointer is taken from, and how far into it the element
+	// sits: a bare name with no offset, an &b[i] address, or an arithmetic
+	// step over one of those.
+	const Binding* root = nullptr;
+	const Expression* offset = nullptr;
+	bool negate = false;
+	const std::function<bool(const Expression&)> isPointerForm =
+		[&](const Expression& expression) {
+		if (expression.kind == ExpressionKind::Identifier) {
+			if (expression.fileScope) {
+				return false;
+			}
+			const auto binding = _bindings.find(expression.name);
+			return binding != _bindings.end()
+				&& (binding->second.elementPointer
+					|| (binding->second.isPointer && binding->second.isBuffer
+						&& binding->second.bufferPointeeType != InvalidId));
+		}
+		if (expression.kind == ExpressionKind::Unary
+			&& expression.unaryOperator == UnaryOperator::AddressOf) {
+			const Expression& element = *expression.left;
+			return element.kind == ExpressionKind::Index && !element.isDereference
+				&& element.left->kind == ExpressionKind::Identifier
+				&& element.arguments.size() == 1
+				&& isPointerForm(*element.left);
+		}
+		if (expression.kind == ExpressionKind::Binary
+			&& (expression.binaryOperator == BinaryOperator::Add
+				|| expression.binaryOperator == BinaryOperator::Subtract)) {
+			return (isPointerForm(*expression.left) && !isPointerForm(*expression.right))
+				|| (expression.binaryOperator == BinaryOperator::Add
+					&& isPointerForm(*expression.right) && !isPointerForm(*expression.left));
+		}
+		return false;
+	};
+	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
+		if (expression.kind == ExpressionKind::Identifier) {
+			if (expression.fileScope) {
+				// A file-scope object is a constant, a sampler or a struct, never a
+				// buffer; without this a "::data" spelled past a kernel buffer of the
+				// same name would silently bind the buffer, because this path never
+				// calls emitExpression's file-scope correction.
+				throw CompileError(what + " is \"" + expression.name + "\", which names a "
+					+ "file-scope object, and a file-scope object is not a buffer; parameter \""
+					+ parameter.name + "\" is a pointer in the " + space + " address space "
+					+ "and takes one");
+			}
+			const auto binding = _bindings.find(expression.name);
+			if (binding == _bindings.end()) {
+				throw CompileError(what + " is \"" + expression.name + "\", which is not a "
+					+ "buffer or a pointer; parameter \"" + parameter.name + "\" is a pointer "
+					+ "in the " + space + " address space and takes one");
+			}
+			if (binding->second.elementPointer) {
+				// A pointer parameter of the calling helper, already at an element.
+				root = &binding->second;
+				return;
+			}
+			if (!binding->second.isPointer || !binding->second.isBuffer
+				|| binding->second.bufferPointeeType == InvalidId) {
+				throw CompileError(what + " is \"" + expression.name + "\", which is not a buffer; "
+					+ "parameter \"" + parameter.name + "\" is a pointer in the " + space
+					+ " address space and takes one");
+			}
+			root = &binding->second;
+			return;
+		}
+		if (expression.kind == ExpressionKind::Unary
+			&& expression.unaryOperator == UnaryOperator::AddressOf) {
+			// &b[i]: the address of one element of a whole buffer. A pointer to a
+			// member (&b[i].m) has no stride of its own to walk later, and &p on a
+			// pointer is a pointer to a pointer, so neither is lowered.
+			const Expression& element = *expression.left;
+			if (element.kind != ExpressionKind::Index || element.isDereference
+				|| element.left->kind != ExpressionKind::Identifier
+				|| element.arguments.size() != 1) {
+				throw CompileError(what + " is & of something that is not a whole buffer or one "
+					+ "of its elements; &b[i] is the form a pointer argument takes, and &b[i].m "
+					+ "is not lowered yet");
+			}
+			resolve(*element.left);
+			if (offset) {
+				throw CompileError(what + " is & of an element of something that is already an "
+					+ "addressed element, which is not lowered yet");
+			}
+			offset = element.arguments[0].get();
+			return;
+		}
+		if (expression.kind == ExpressionKind::Binary
+			&& (expression.binaryOperator == BinaryOperator::Add
+				|| expression.binaryOperator == BinaryOperator::Subtract)) {
+			// p + n, n + p and p - n: a step from a pointer the forms above name.
+			if (!isPointerForm(*expression.left) && !isPointerForm(*expression.right)) {
+				throw CompileError(what + " is arithmetic on a pointer mslc does not lower; "
+					+ "a pointer plus or minus an integer is the form that is lowered");
+			}
+			const bool leftIsPointer = isPointerForm(*expression.left);
+			const Expression* pointerSide = leftIsPointer
+				? expression.left.get() : expression.right.get();
+			const Expression* integerSide = leftIsPointer
+				? expression.right.get() : expression.left.get();
+			if (!leftIsPointer
+				&& expression.binaryOperator != BinaryOperator::Add) {
+				throw CompileError(what + " subtracts a pointer from an integer, which is not "
+					+ "lowered; p - n is the form that is lowered");
+			}
+			negate = expression.binaryOperator == BinaryOperator::Subtract;
+			resolve(*pointerSide);
+			if (offset) {
+				throw CompileError(what + " steps a pointer that is already at an element of a "
+					+ "buffer, which is not lowered yet; step from &b[0] or the buffer itself");
+			}
+			offset = integerSide;
+			return;
+		}
+		throw CompileError(what + " is not a form that names a buffer or one of its elements; "
+			+ "a whole buffer, &b[i] or p + n is what a pointer parameter takes");
+	};
+	resolve(argument);
+
+	if (root->pointeeMsl.addressSpace != parameter.type.addressSpace) {
 		throw CompileError(what + " is in the "
-			+ addressSpaceName(binding->second.pointeeMsl.addressSpace) + " address space, but "
+			+ addressSpaceName(root->pointeeMsl.addressSpace) + " address space, but "
 			+ "parameter \"" + parameter.name + "\" takes a pointer in the " + space
 			+ " one, and Metal does not convert between address spaces");
 	}
-	// The pointee has to be the type the parameter names, as the source spells it and
-	// as it is laid out: an atomic_uint buffer and a uint one share a block struct, an
-	// enum and its underlying type share the scalar, and a float3 buffer and a
-	// packed_float3 one share a vector type but stride 16 and 12. Ordinary loads and
-	// stores through the parameter would read or write the wrong thing, so only a
-	// difference in const qualification is allowed.
-	const Type& given = binding->second.pointeeMsl;
+	// The pointee has to be the type the parameter names, as the source spells it
+	// and as it is laid out: an atomic_uint buffer and a uint one share a block
+	// struct, an enum and its underlying type share the scalar, and a float3
+	// buffer and a packed_float3 one share a vector type but stride 16 and 12.
+	// Ordinary loads and stores through the parameter would read or write the
+	// wrong thing, so only a difference in const qualification is allowed.
+	const Type& given = root->pointeeMsl;
 	if (given.isAtomic != parameter.type.isAtomic || given.enumName != parameter.type.enumName
-		|| binding->second.bufferPointeeType != bufferParamTypes(parameter.type).second) {
+		|| (root->elementPointer
+			? root->pointeeType != bufferParamTypes(parameter.type).first
+			: root->bufferPointeeType != bufferParamTypes(parameter.type).second)) {
 		throw CompileError(what + " is a buffer of " + typeName(given) + ", and parameter \""
 			+ parameter.name + "\" points at " + typeName(parameter.type)
 			+ ", which is not the same element type");
@@ -708,11 +887,39 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// only a device pointer that is not const could change a const buffer.
 	const bool canWrite = parameter.type.addressSpace == AddressSpace::Device
 		&& !parameter.type.isConst;
-	if (binding->second.readOnly && canWrite) {
+	if (root->readOnly && canWrite) {
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a pointer that can change it");
 	}
-	return bufferBase(binding->second);
+
+	// The value: a pointer to the element the helper starts at. A pointer
+	// parameter of the calling helper is the value itself; a whole buffer's
+	// pointer is stepped to element 0 of its runtime array, and &b[i] and
+	// p + n step it further, in bytes.
+	if (root->elementPointer && !offset) {
+		return root->id;
+	}
+	const bool packed = root->pointeeMsl.isPacked;
+	const bool bytes = _types.isBool(root->pointeeType);
+	const Id pointee = packed
+		? _types.packedStorage(root->pointeeMsl.scalar, root->pointeeMsl.vectorWidth)
+		: bytes ? _types.boolStorage(root->pointeeType) : root->pointeeType;
+	Id stepped = root->elementPointer
+		? root->id
+		: _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, pointee),
+			{ bufferBase(*root), constantU32(0), constantU32(0) });
+	if (offset) {
+		stepped = elementStep(stepped, *offset, pointee,
+			_types.blockStride(root->pointeeType, packed), negate);
+	}
+	if (packed) {
+		return packedVectorAddress(stepped, root->pointeeType);
+	}
+	if (bytes) {
+		return boolAddress(stepped, root->pointeeType);
+	}
+	return stepped;
 }
 
 // A thread pointer parameter takes a local array of its element type. Vulkan
@@ -835,21 +1042,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 // the same storage would have its write overwritten by the stale copy. Two
 // bare variables are the same pointer and alias as C++ does.
 void Emitter::rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
-	size_t first) {
+	size_t first, const Expression* receiver) {
 	struct Passed { const Expression* rootExpr; std::string root; bool temporary; std::vector<AccessStep> steps; };
 	std::vector<Passed> passed;
-	for (size_t i = 0; i < call.arguments.size(); ++i) {
-		if (!definition.parameters[first + i].isMutableReference()) {
-			continue;
-		}
-		const Expression& argument = *call.arguments[i];
+	const auto consider = [&](const Expression& argument) {
 		if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 			&& argument.kind != ExpressionKind::Member) {
-			continue;
+			return;
 		}
 		const Expression& root = storeRoot(argument);
 		if (root.kind != ExpressionKind::Identifier || isComputedValue(argument)) {
-			continue;
+			return;
 		}
 		const Binding* bound = findBinding(root);
 		std::string rootName;
@@ -857,6 +1060,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		accessChain(argument, rootName, steps);
 		passed.push_back({ &root, root.name, argument.kind != ExpressionKind::Identifier
 			|| (bound && bound->isAddress), std::move(steps) });
+	};
+	if (first && receiver && definition.parameters[0].isMutableReference()) {
+		consider(*receiver);
+	}
+	for (size_t i = 0; i < call.arguments.size(); ++i) {
+		if (definition.parameters[first + i].isMutableReference()) {
+			consider(*call.arguments[i]);
+		}
 	}
 
 	// A copied-in element or member is stale for anything else that reads or writes the same

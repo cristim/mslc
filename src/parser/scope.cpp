@@ -462,23 +462,36 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 	while (lookahead(at).kind == TokenKind::Identifier) {
 		out.parts.emplace_back(lookahead(at).text);
 		++at;
-		// "Name<arguments>": the name of a class template instance, which the first use declares.
-		if (!_classTemplates.empty() && lookahead(at).kind == TokenKind::Less) {
-			if (const ClassTemplate* declaration = classTemplateNamed(out.parts, out.global)) {
+		// "Name<arguments>": the name of a class template instance or of an alias template's typedef, which the first
+		// use declares.
+		if ((!_classTemplates.empty() || !_aliasTemplates.empty()) && lookahead(at).kind == TokenKind::Less) {
+			const ClassTemplate* declaration = _classTemplates.empty() ? nullptr : classTemplateNamed(out.parts, out.global);
+			const AliasTemplate* alias = declaration || _aliasTemplates.empty() ? nullptr
+				: aliasTemplateNamed(out.parts, out.global);
+			if (const TemplateText* named = declaration ? static_cast<const TemplateText*>(declaration)
+				: static_cast<const TemplateText*>(alias)) {
 				Parser& self = const_cast<Parser&>(*this);
 				const size_t saved = _position;
 				self._position = saved + at;
 				try {
-					std::vector<TemplateArgument> arguments = self.parseClassTemplateArguments(*declaration);
+					std::vector<TemplateArgument> arguments = self.parseTemplateArguments(named->name);
 					at = self._position - saved;
-					const std::string instance = self.instantiateClass(*declaration, std::move(arguments));
-					out.parts.back() = instance.substr(declaration->name.size() - declaration->spelled.size());
+					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments))
+						: self.instantiateAlias(*alias, std::move(arguments));
+					out.parts.back() = instance.substr(named->name.size() - named->spelled.size());
 				} catch (const ClassTemplateError&) {
+					self._position = saved;
+					throw;
+				} catch (const SubstitutionFailure&) {
+					// A substitution that fails is for overload resolution to take, as it is outside the arguments.
+					self._position = saved;
+					throw;
+				} catch (const DependentTrait&) {
 					self._position = saved;
 					throw;
 				} catch (const CompileError& error) {
 					self._position = saved;
-					throw ClassTemplateError(std::string("in the template arguments of \"") + declaration->name + "\": " + error.what());
+					throw ClassTemplateError(std::string("in the template arguments of \"") + named->name + "\": " + error.what());
 				}
 				self._position = saved;
 			}

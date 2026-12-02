@@ -259,7 +259,17 @@ spirv::Id TypeTable::blockStructFor(spirv::Id elementType, bool packed) {
 	decorateMatrixMember(structure, 0, elementType);
 
 	_blockStructs.emplace(std::make_pair(elementType, packed), structure);
+	_blockStrides.emplace(std::make_pair(elementType, packed), stride);
 	return structure;
+}
+
+// The stride a buffer of the element steps, in bytes: the Metal size of the
+// element, which pointer arithmetic has to scale by (a float3 is 16 bytes in
+// Metal and 12 in SPIR-V). The struct is declared on demand, which is where
+// the stride comes from.
+uint32_t TypeTable::blockStride(spirv::Id elementType, bool packed) {
+	blockStructFor(elementType, packed);
+	return _blockStrides.at(std::make_pair(elementType, packed));
 }
 
 spirv::Id TypeTable::matrixReferenceStruct(spirv::Id matrixType) {

@@ -99,7 +99,8 @@ void TypeTable::requireCapability(spirv::CapabilityValue capability) {
 
 // The Dim, Arrayed flag and capability a texture kind's image type takes; the
 // sampled and the storage image of a kind differ only in the Sampled operand.
-Id TypeTable::imageOf(ResourceKind kind, ScalarKind sampledType, uint32_t sampled, bool depth, bool multisampled) {
+Id TypeTable::imageOf(ResourceKind kind, ScalarKind sampledType, uint32_t sampled, bool depth, bool multisampled,
+	spirv::ImageFormatValue format) {
 	const bool cube = kind == ResourceKind::TextureCube || kind == ResourceKind::TextureCubeArray;
 	const bool oneD = kind == ResourceKind::Texture1D || kind == ResourceKind::Texture1DArray;
 	const bool arrayed = kind == ResourceKind::Texture2DArray || kind == ResourceKind::Texture1DArray
@@ -121,7 +122,7 @@ Id TypeTable::imageOf(ResourceKind kind, ScalarKind sampledType, uint32_t sample
 		cube ? spirv::Dim::Cube : kind == ResourceKind::Texture3D ? spirv::Dim::Dim3D
 			: buffer ? spirv::Dim::Buffer : oneD ? spirv::Dim::Dim1D : spirv::Dim::Dim2D,
 		depth ? 1u : sampled == 2 ? 0u : 2u, arrayed ? 1u : 0u, multisampled ? 1u : 0u, sampled,
-		static_cast<uint32_t>(spirv::ImageFormat::Unknown) });
+		static_cast<uint32_t>(format) });
 }
 
 Id TypeTable::image(ResourceKind kind, ScalarKind sampledType, bool depth, bool multisampled) {
@@ -133,7 +134,7 @@ Id TypeTable::image(ResourceKind kind, ScalarKind sampledType, bool depth, bool 
 	return cached;
 }
 
-Id TypeTable::storageImage(ResourceKind kind, TextureAccess access, ScalarKind element) {
+Id TypeTable::storageImage(ResourceKind kind, TextureAccess access, ScalarKind element, bool atomic) {
 	if (access != TextureAccess::Write && !_storageReadDeclared) {
 		_storageReadDeclared = true;
 		_builder.emit(spirv::OpCapability,
@@ -144,9 +145,11 @@ Id TypeTable::storageImage(ResourceKind kind, TextureAccess access, ScalarKind e
 		_builder.emit(spirv::OpCapability,
 			{ static_cast<uint32_t>(spirv::Capability::StorageImageWriteWithoutFormat) });
 	}
-	Id& cached = _storageImages[{ kind, element }];
+	Id& cached = _storageImages[{ kind, element, atomic }];
 	if (cached == InvalidId) {
-		cached = imageOf(kind, element, 2u, false, false);
+		cached = imageOf(kind, element, 2u, false, false,
+			!atomic ? spirv::ImageFormat::Unknown
+				: element == ScalarKind::Int ? spirv::ImageFormat::R32i : spirv::ImageFormat::R32ui);
 	}
 	return cached;
 }

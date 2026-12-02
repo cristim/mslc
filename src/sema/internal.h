@@ -63,16 +63,44 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
-	// min3, max3 and their f-prefixed forms: the instruction applied as I(x, I(y, z)).
-	Fold3,
-	// The middle of three, from the min and max instructions.
-	Median3,
+	Classify,
 	// No GLSL.std.450 instruction: lowered by emitNextAfter.
 	NextAfter,
 	// dot(x, x) and dot(x - y, x - y), on vectors only.
 	LengthSquared,
 	DistanceSquared,
+	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
+	Log10,
+	Exp10,
+	TanPi,
+	Copysign,
+	Fdim,
+	Sinh,
+	Cosh,
+	Min3,
+	Max3,
+	Median3,
+	// Integer only: the shapes below have no float form.
+	AbsDiff,
+	AddSat,
+	SubSat,
+	Ctz,
+	Mul24,
+	Mad24,
 };
+
+inline bool isComposedMathShape(MathShape shape) {
+	return shape >= MathShape::Log10 && shape <= MathShape::Cosh;
+}
+
+// The shapes from Min3 on are lowered by emitIntegerBuiltin; keep them last in MathShape.
+inline bool isIntegerBuiltinShape(MathShape shape) {
+	return shape >= MathShape::Min3;
+}
+
+inline bool isIntegerOnlyShape(MathShape shape) {
+	return shape >= MathShape::AbsDiff;
+}
 
 // A shape that takes vectors only (Metal declares no scalar overload).
 inline bool takesVectorsOnly(MathShape shape) {
@@ -153,6 +181,7 @@ std::string unqualifiedName(const std::string& name);
 using ReferenceSlots = std::set<std::pair<std::string, size_t>>;
 void collectWritten(const Expression& expression, const ReferenceSlots& references, std::set<std::string>& names);
 void collectWritten(const Statement& statement, const ReferenceSlots& references, std::set<std::string>& names);
+std::set<std::string> atomicTextureReceivers(const Statement& body);
 bool callsBarrier(const Expression& expression);
 bool callsBarrier(const Statement& statement);
 using ScopeStack = std::vector<std::set<std::string>>;
@@ -187,6 +216,11 @@ struct Binding {
 	bool readOnly = false;
 	bool isAddress = false;
 	bool ownAddress = false;
+	// True for a helper's device or constant pointer parameter bound as a pointer
+	// to one element (the argument's element, or element 0 of the buffer it
+	// named): indexing steps with a byte-exact element step, and a bare use is a
+	// pointer value, which is refused.
+	bool elementPointer = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
@@ -367,6 +401,7 @@ private:
 
 bool containsBranchingOperator(const Expression& expression);
 bool isAtomicFunction(const std::string& name);
+bool isSimdFunction(const std::string& name);
 std::string builtinCalleeName(const std::string& name);
 void collectMemFlags(const Expression& flags, const std::string& function,
 	uint32_t& semantics, bool& crossesWorkgroup);
@@ -392,5 +427,6 @@ uint32_t textureSizeWidth(ResourceKind kind);
 bool literalInteger(const Expression& expression, int32_t& value);
 Type boundArray(const Type& parameter, uint32_t length);
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl);
+std::string stageFieldTypeName(Type type);
 
 } // namespace mslc
