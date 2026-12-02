@@ -175,14 +175,29 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
 	const Id semantics = constantU32(0);  // Relaxed
 
+	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
+	// atomic feature; only the add does (atomicFloatOperation).
+	const bool onBits = isFloat && (isLoad || isStore || name == "atomic_exchange_explicit");
+	const Id bitsAddress = onBits
+		? _builder.emitTyped(spirv::OpBitcast,
+			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address })
+		: address;
 	if (isLoad) {
-		return _builder.emitTyped(spirv::OpAtomicLoad, type, { address, scope, semantics });
+		const Id loaded = _builder.emitTyped(spirv::OpAtomicLoad, onBits ? _uintType : type,
+			{ bitsAddress, scope, semantics });
+		return onBits ? _builder.emitTyped(spirv::OpBitcast, type, { loaded }) : loaded;
 	}
 
 	const Id value = convertImplicit(emitNonComponent(*expression.arguments[1], name), type);
+	const Id bits = onBits ? _builder.emitTyped(spirv::OpBitcast, _uintType, { value }) : value;
 	if (isStore) {
-		_builder.emit(spirv::OpAtomicStore, { address, scope, semantics, value });
+		_builder.emit(spirv::OpAtomicStore, { bitsAddress, scope, semantics, bits });
 		return InvalidId;
+	}
+	if (onBits) {
+		const Id old = _builder.emitTyped(spirv::OpAtomicExchange, _uintType,
+			{ bitsAddress, scope, semantics, bits });
+		return _builder.emitTyped(spirv::OpBitcast, type, { old });
 	}
 
 	if (isFloat) {
@@ -199,14 +214,11 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	return _builder.emitTyped(opcode, type, { address, scope, semantics, value });
 }
 
-// The read-modify-write functions Metal 3 gives an atomic_float: exchange, add and sub. Add is
+// The read-modify-write functions of an atomic_float that need a float atomic: add and sub. Add is
 // OpAtomicFAddEXT (VK_EXT_shader_atomic_float, shaderBufferFloat32AtomicAdd), sub the add of the negated
 // value. Apple does not declare min, max, and, or or xor for it.
 Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value) {
 	const Id type = _types.scalar(ScalarKind::Float);
-	if (name == "atomic_exchange_explicit") {
-		return _builder.emitTyped(spirv::OpAtomicExchange, type, { address, scope, semantics, value });
-	}
 	if (name != "atomic_fetch_add_explicit" && name != "atomic_fetch_sub_explicit") {
 		throw CompileError(name + " does not take an atomic_float; Metal 3 has load, store, exchange, "
 			"compare_exchange_weak, fetch_add and fetch_sub for it");
