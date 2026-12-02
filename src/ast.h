@@ -687,6 +687,19 @@ struct ClassTemplate {
 	std::set<std::string> mentioned;
 	// How many using declarations of each such name exist, in every scope, where the template is declared.
 	std::map<std::string, size_t> usingDeclarationsBefore;
+	// False for a forward declaration "template <...> struct Name;": the name exists, no primary body does yet.
+	bool defined = true;
+	// An argument of a specialization's pattern ("T" in X<T, 4>, or the concrete "4"): a parameter of the
+	// specialization, by index, or a fixed type or constant.
+	struct PatternArgument {
+		bool isParameter = false;
+		size_t parameter = 0;
+		TemplateArgument fixed;
+	};
+	// A specialization is a ClassTemplate of its own (its parameters, its tokens without the pattern) with the
+	// pattern, kept by the primary it specializes; an explicit one has no parameters.
+	std::vector<PatternArgument> pattern;
+	std::vector<std::shared_ptr<const ClassTemplate>> specializations;
 };
 
 // An instance of a class template over the type parameters of a function template ("Box<T>"), as the

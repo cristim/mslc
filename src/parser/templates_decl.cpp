@@ -443,8 +443,10 @@ void Parser::parseExplicitSpecialization(size_t headerStart) {
 	advance();
 	advance();
 	if (atKeyword("struct") || atKeyword("class") || atKeyword("union")) {
-		throw CompileError("an explicit specialization of a class template is not lowered; Apple accepts it, and "
-			"mslc refuses it so that the primary template is never silently used in its place");
+		ClassTemplate classDeclaration;
+		classDeclaration.line = line();
+		parseClassTemplate(classDeclaration, true);
+		return;
 	}
 	if (atKeyword("template")) {
 		throw CompileError("an explicit specialization of a member template is not lowered");
