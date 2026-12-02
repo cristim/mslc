@@ -687,6 +687,60 @@ void Parser::skipBalanced(TokenKind open, TokenKind close) {
 	throw CompileError("unbalanced brackets in a template declaration");
 }
 
+// Skips one statement without reading it: a block, a control statement with its body (and else), or tokens up
+// to the next ';' outside brackets. For the branch "if constexpr" discards, which is not instantiated.
+void Parser::skipStatement() {
+	if (at(TokenKind::LBrace)) {
+		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+		return;
+	}
+	const auto skipCondition = [&] {
+		if (matchIdentifier("constexpr")) {}
+		if (!at(TokenKind::LParen)) {
+			throw CompileError("expected ( in a statement that an if constexpr discards");
+		}
+		skipBalanced(TokenKind::LParen, TokenKind::RParen);
+	};
+	if (atKeyword("if")) {
+		advance();
+		skipCondition();
+		skipStatement();
+		if (matchIdentifier("else")) {
+			skipStatement();
+		}
+		return;
+	}
+	if (atKeyword("for") || atKeyword("while") || atKeyword("switch")) {
+		advance();
+		skipCondition();
+		skipStatement();
+		return;
+	}
+	if (atKeyword("do")) {
+		advance();
+		skipStatement();
+		if (!matchIdentifier("while")) {
+			throw CompileError("expected while after the body of a do statement that an if constexpr discards");
+		}
+		skipCondition();
+		expect(TokenKind::Semicolon, "after do-while");
+		return;
+	}
+	int depth = 0;
+	while (!at(TokenKind::EndOfFile)) {
+		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)) {
+			++depth;
+		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
+			--depth;
+		} else if (at(TokenKind::Semicolon) && depth == 0) {
+			advance();
+			return;
+		}
+		advance();
+	}
+	throw CompileError("unterminated statement that an if constexpr discards");
+}
+
 std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	auto names = std::make_shared<Names>();
 	names->typedefs = _typedefs;

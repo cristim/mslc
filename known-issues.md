@@ -76,6 +76,18 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
 - Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
 
+## if constexpr (#431)
+
+`if constexpr (cond)` needs a constant condition (a local variable or a builtin is refused, as Apple does). In a
+function template instance, a member function of a class template instance and a member function template, the
+branch not taken is skipped unread, so it can name what only the other branch can (the last step of a recursion).
+Outside a template both branches are read and checked, and lowered as a plain `if`.
+
+Still refused after this: a class template that recurses through an explicit specialization from a member
+function template (`Pow<N>::eval` calling `Pow<N-1>::eval`, ended by `template <> struct Pow<0>`; the shader corpus
+file `templates.metal`). The instance is named while the class template is still being read, so it cannot be made
+there; see "Class template specializations" above (#416).
+
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
 Specializations are matched by exact arguments (explicit) or by concrete arguments plus parameters standing alone

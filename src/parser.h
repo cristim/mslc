@@ -636,6 +636,7 @@ private:
 	bool deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,
 		size_t given, const std::vector<Parameter>& got, std::vector<TemplateArgument>& arguments) const;
 	void skipBalanced(TokenKind open, TokenKind close);
+	void skipStatement();
 	void skipFunctionAttribute();
 	bool skipStandardFunctionAttribute(bool forTemplateInstance = false);
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded
