@@ -91,6 +91,10 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			throw CompileError(function + " takes the threadgroup atomic pointer \"" + pointer->name
 				+ "\" itself, or &" + pointer->name + "[i]");
 		}
+		if (binding.readOnly) {
+			throw CompileError(function + " changes the atomic, and \"" + pointer->name
+				+ "\" points at a const one; Apple has no overload that takes it");
+		}
 		isSigned = binding.pointeeMsl.scalar == ScalarKind::Int;
 		return _builder.emitTyped(spirv::OpAccessChain,
 			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(binding.pointeeType)),
