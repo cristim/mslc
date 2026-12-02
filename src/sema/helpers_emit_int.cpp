@@ -121,27 +121,147 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 		return _builder.emitTyped(spirv::OpSelect, type, { overflow, limit, result });
 	}
 
-	if (builtin.shape == MathShape::Ctz) {
-		if (bits > 32) {
-			throw CompileError(name + " of a 64-bit integer is not lowered yet");
-		}
-		// FindILsb takes 32-bit operands only, so a narrower value is zero-extended and given a set bit
-		// just past its width, which makes ctz(0) the width, as Metal defines it.
-		const ScalarKind wide = ScalarKind::UInt;
-		const Id wideType = shaped(wide);
-		Id operand = isSigned ? bitcast(values[0], unsignedType) : values[0];
-		if (bits < 32) {
-			operand = _builder.emitTyped(spirv::OpUConvert, wideType, { operand });
-			operand = _builder.emitTyped(spirv::OpBitwiseOr, wideType, { operand, constant(wideType, wide, 1ull << bits) });
-		}
-		Id result = ext(wideType, 73, { operand });
+	// Vulkan allows OpBitCount, OpBitReverse, OpBitFieldInsert and the extracts, FindILsb and FindUMsb on
+	// 32-bit operands only. A narrower value is widened, and a 64-bit one is split into 32-bit words.
+	const ScalarKind wide = ScalarKind::UInt;
+	const Id wideType = shaped(wide);
+	const auto wideConstant = [&](uint64_t value) { return constant(wideType, wide, value); };
+	const auto toUnsigned = [&](Id value) { return isSigned ? bitcast(value, unsignedType) : value; };
+	const auto toResult = [&](Id value) { return isSigned ? bitcast(value, type) : value; };
+	const auto lowWord = [&](Id value) { return _builder.emitTyped(spirv::OpUConvert, wideType, { value }); };
+	const auto highWord = [&](Id value) {
+		return lowWord(_builder.emitTyped(spirv::OpShiftRightLogical, unsignedType,
+			{ value, constant(unsignedType, unsignedKind, 32) }));
+	};
+	const auto joinWords = [&](Id low, Id high) {
+		const Id upper = _builder.emitTyped(spirv::OpShiftLeftLogical, unsignedType,
+			{ _builder.emitTyped(spirv::OpUConvert, unsignedType, { high }), constant(unsignedType, unsignedKind, 32) });
+		return _builder.emitTyped(spirv::OpBitwiseOr, unsignedType,
+			{ upper, _builder.emitTyped(spirv::OpUConvert, unsignedType, { low }) });
+	};
+	const auto narrowed = [&](Id value) { return toResult(_builder.emitTyped(spirv::OpUConvert, unsignedType, { value })); };
+
+	if (builtin.shape == MathShape::Popcount) {
 		if (bits == 32) {
-			const Id isZero = _builder.emitTyped(spirv::OpIEqual, boolShape(), { operand, constant(wideType, wide, 0) });
-			result = _builder.emitTyped(spirv::OpSelect, wideType, { isZero, constant(wideType, wide, 32), result });
-		} else {
-			result = _builder.emitTyped(spirv::OpUConvert, unsignedType, { result });
+			return _builder.emitTyped(spirv::OpBitCount, type, { values[0] });
 		}
-		return isSigned ? bitcast(result, type) : result;
+		const Id operand = toUnsigned(values[0]);
+		if (bits < 32) {
+			return narrowed(_builder.emitTyped(spirv::OpBitCount, wideType, { lowWord(operand) }));
+		}
+		const Id low = _builder.emitTyped(spirv::OpBitCount, wideType, { lowWord(operand) });
+		const Id high = _builder.emitTyped(spirv::OpBitCount, wideType, { highWord(operand) });
+		return narrowed(_builder.emitTyped(spirv::OpIAdd, wideType, { low, high }));
+	}
+
+	if (builtin.shape == MathShape::ReverseBits) {
+		if (bits == 32) {
+			return _builder.emitTyped(spirv::OpBitReverse, type, { values[0] });
+		}
+		const Id operand = toUnsigned(values[0]);
+		if (bits < 32) {
+			const Id reversed = _builder.emitTyped(spirv::OpBitReverse, wideType, { lowWord(operand) });
+			return narrowed(_builder.emitTyped(spirv::OpShiftRightLogical, wideType, { reversed, wideConstant(32 - bits) }));
+		}
+		const Id low = _builder.emitTyped(spirv::OpBitReverse, wideType, { lowWord(operand) });
+		const Id high = _builder.emitTyped(spirv::OpBitReverse, wideType, { highWord(operand) });
+		return toResult(joinWords(high, low));
+	}
+
+	if (builtin.shape == MathShape::ExtractBits || builtin.shape == MathShape::InsertBits) {
+		const bool extracting = builtin.shape == MathShape::ExtractBits;
+		const Id offset = values[extracting ? 1 : 2];
+		const Id count = values[extracting ? 2 : 3];
+		const auto emit32 = [&](Id operandType, std::vector<Id> operands) {
+			operands.push_back(offset);
+			operands.push_back(count);
+			return _builder.emitTyped(extracting ? (isSigned ? spirv::OpBitFieldSExtract : spirv::OpBitFieldUExtract)
+				: spirv::OpBitFieldInsert, operandType, operands);
+		};
+		if (bits == 32) {
+			return emit32(type, extracting ? std::vector<Id> { values[0] } : std::vector<Id> { values[0], values[1] });
+		}
+		if (bits < 32) {
+			// The field lies inside the narrow value, so the low bits of the 32-bit result are the answer.
+			const Id signedWide = shaped(isSigned ? ScalarKind::Int : ScalarKind::UInt);
+			std::vector<Id> operands { convert(values[0], type, signedWide) };
+			if (!extracting) {
+				operands.push_back(convert(values[1], type, signedWide));
+			}
+			return convert(emit32(signedWide, operands), signedWide, type);
+		}
+		// 64 bits: shifts and a mask. A shift by the full width is undefined, so each is selected away
+		// where it would happen (a zero-wide field).
+		const auto laneWide = [&](Id value) {
+			const Id word = width > 1 ? broadcast(value, wideType) : value;
+			return _builder.emitTyped(spirv::OpUConvert, unsignedType, { word });
+		};
+		const Id fieldCount = laneWide(count);
+		const Id fieldOffset = laneWide(offset);
+		const Id zero = constant(unsignedType, unsignedKind, 0);
+		const Id sixtyFour = constant(unsignedType, unsignedKind, 64);
+		const Id countIsZero = _builder.emitTyped(spirv::OpIEqual, boolShape(), { fieldCount, zero });
+		if (extracting) {
+			const Id left = _builder.emitTyped(spirv::OpISub, unsignedType,
+				{ sixtyFour, _builder.emitTyped(spirv::OpIAdd, unsignedType, { fieldOffset, fieldCount }) });
+			const Id right = _builder.emitTyped(spirv::OpISub, unsignedType, { sixtyFour, fieldCount });
+			const Id shifted = _builder.emitTyped(spirv::OpShiftLeftLogical, type, { values[0], left });
+			const Id field = _builder.emitTyped(isSigned ? spirv::OpShiftRightArithmetic : spirv::OpShiftRightLogical,
+				type, { shifted, right });
+			return _builder.emitTyped(spirv::OpSelect, type, { countIsZero, constant(type, kind, 0), field });
+		}
+		const Id one = constant(unsignedType, unsignedKind, 1);
+		const Id allOnes = constant(unsignedType, unsignedKind, ~0ull);
+		const Id fullWidth = _builder.emitTyped(spirv::OpIEqual, boolShape(), { fieldCount, sixtyFour });
+		const Id lowMask = _builder.emitTyped(spirv::OpSelect, unsignedType, { fullWidth, allOnes,
+			_builder.emitTyped(spirv::OpISub, unsignedType,
+				{ _builder.emitTyped(spirv::OpShiftLeftLogical, unsignedType, { one, fieldCount }), one }) });
+		const Id shift = _builder.emitTyped(spirv::OpBitwiseAnd, unsignedType,
+			{ fieldOffset, constant(unsignedType, unsignedKind, 63) });
+		const Id mask = _builder.emitTyped(spirv::OpShiftLeftLogical, unsignedType, { lowMask, shift });
+		const Id inserted = _builder.emitTyped(spirv::OpShiftLeftLogical, unsignedType, { toUnsigned(values[1]), shift });
+		const Id kept = _builder.emitTyped(spirv::OpBitwiseAnd, unsignedType,
+			{ toUnsigned(values[0]), _builder.emitTyped(spirv::OpNot, unsignedType, { mask }) });
+		return toResult(_builder.emitTyped(spirv::OpBitwiseOr, unsignedType,
+			{ kept, _builder.emitTyped(spirv::OpBitwiseAnd, unsignedType, { inserted, mask }) }));
+	}
+
+	if (builtin.shape == MathShape::Ctz || builtin.shape == MathShape::Clz) {
+		const bool trailing = builtin.shape == MathShape::Ctz;
+		const auto isNonZero = [&](Id value) {
+			return _builder.emitTyped(spirv::OpINotEqual, boolShape(), { value, wideConstant(0) });
+		};
+		// The count for a 32-bit value: FindUMsb(0) is -1, which gives 32 for a leading count (31 - -1);
+		// FindILsb(0) is -1 too, so a trailing count needs a select.
+		const auto count32 = [&](Id value) {
+			if (!trailing) {
+				return _builder.emitTyped(spirv::OpISub, wideType, { wideConstant(31), ext(wideType, 75, { value }) });
+			}
+			return _builder.emitTyped(spirv::OpSelect, wideType, { isNonZero(value), ext(wideType, 73, { value }),
+				wideConstant(32) });
+		};
+		const Id operand = toUnsigned(values[0]);
+		if (bits == 32) {
+			return toResult(count32(operand));
+		}
+		if (bits < 32) {
+			Id widened = lowWord(operand);
+			if (trailing) {
+				// A set bit just past the width makes ctz(0) the width, as Metal defines it.
+				widened = _builder.emitTyped(spirv::OpBitwiseOr, wideType, { widened, wideConstant(1ull << bits) });
+			}
+			Id result = count32(widened);
+			if (!trailing) {
+				result = _builder.emitTyped(spirv::OpISub, wideType, { result, wideConstant(32 - bits) });
+			}
+			return narrowed(result);
+		}
+		const Id low = lowWord(operand);
+		const Id high = highWord(operand);
+		const Id first = trailing ? low : high;
+		const Id second = trailing ? high : low;
+		const Id inSecond = _builder.emitTyped(spirv::OpIAdd, wideType, { count32(second), wideConstant(32) });
+		return narrowed(_builder.emitTyped(spirv::OpSelect, wideType, { isNonZero(first), count32(first), inSecond }));
 	}
 
 	if (builtin.shape == MathShape::Mul24 || builtin.shape == MathShape::Mad24) {

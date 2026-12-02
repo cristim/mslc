@@ -89,7 +89,9 @@ differ from Apple by a few ULP on NVIDIA and, on lavapipe, near zero and for arg
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
-types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `ctz`/`addsat` (`ctz` refuses it).
+types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `addsat`.
+
+`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as

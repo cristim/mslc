@@ -335,6 +335,11 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "ctz", 1, MathShape::Ctz, kNoInstruction, 1, 1, false },
 	{ "mul24", 2, MathShape::Mul24, kNoInstruction, 1, 1, false },
 	{ "mad24", 3, MathShape::Mad24, kNoInstruction, 1, 1, false },
+	{ "popcount", 1, MathShape::Popcount, kNoInstruction, 1, 1, false },
+	{ "clz", 1, MathShape::Clz, kNoInstruction, 1, 1, false },
+	{ "reverse_bits", 1, MathShape::ReverseBits, kNoInstruction, 1, 1, false },
+	{ "extract_bits", 3, MathShape::ExtractBits, kNoInstruction, 1, 1, false },
+	{ "insert_bits", 4, MathShape::InsertBits, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {

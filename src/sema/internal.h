@@ -82,6 +82,11 @@ enum class MathShape {
 	Ctz,
 	Mul24,
 	Mad24,
+	Popcount,
+	Clz,
+	ReverseBits,
+	ExtractBits,
+	InsertBits,
 };
 
 inline bool isComposedMathShape(MathShape shape) {
