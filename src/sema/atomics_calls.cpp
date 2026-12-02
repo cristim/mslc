@@ -352,6 +352,9 @@ Id Emitter::emitCall(const Expression& expression) {
 		}
 		return emitAtomicCall(expression);
 	}
+	if (isSimdFunction(name)) {
+		return emitSimdCall(expression, name);
+	}
 	// The fast and precise scopes declare float overloads only: a scalar of another type converts to float
 	// (Apple types metal::fast::clamp(5, 0, 3) as float), and a vector of another type matches nothing.
 	const bool floatOnly = !floatVariantFunction(expression.left->name).empty();

@@ -721,6 +721,7 @@ uint32_t descriptorSet() const {
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
+	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

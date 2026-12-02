@@ -12,6 +12,21 @@ either. Apple takes the four in one function in a single type, uint or ushort, a
 Apple's rule that `[[thread_position_in_grid]]` and its siblings agree in width ("all scalar or all vectors of the same
 size") is not checked by mslc.
 
+## simd_* reductions, scans, votes and broadcasts
+
+`simd_sum`, `simd_product`, `simd_min`, `simd_max`, `simd_and`, `simd_or`, `simd_xor`, the four `simd_prefix_*` forms,
+`simd_all`, `simd_any`, `simd_is_first`, `simd_broadcast` and `simd_broadcast_first` lower to the SPIR-V
+GroupNonUniform instructions over the Subgroup scope, each declaring only the capability it needs. They take 8, 16
+and 32-bit integers, half and float, and their vectors, as Apple does; a bool and a 64-bit type are refused, as Apple
+refuses them. Differences from Apple, none of which `spirv-val` can see:
+
+- The subgroup is the device's, not Apple's 32 lanes. A reduction sums the lanes of the device's subgroup, so a kernel
+  whose result depends on there being 32 gets a different answer on a narrower or wider one. The probes were compared
+  with `--grid 4 --local 4`, which keeps every thread in one subgroup on both sides.
+- The first lane of `simd_prefix_exclusive_sum` of a float is -0.0 on Apple and +0.0 here. An integer one is 0 on both.
+- Not compared: a NaN operand of `simd_min` and `simd_max`, and calls under divergent control flow (Vulkan's
+  reconvergence guarantees are the device's).
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
@@ -19,7 +34,7 @@ same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgrea
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
 name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; the `simd_*` and `quad_*` functions; a
+`distance_squared`; the `simd_shuffle*`, `simd_ballot` and `quad_*` functions; a
 threadgroup atomic parameter. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
