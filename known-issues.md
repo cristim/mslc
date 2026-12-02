@@ -3,8 +3,9 @@
 ## Texture atomics
 
 `atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
-`atomic_store` lower on an `access::read_write` texture of `int` or `uint` (every kind but a depth, multisampled or
-cube-array one), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
+`atomic_store` lower on an `access::read_write` texture of `int` or `uint` (texture1d, texture1d_array, texture2d,
+texture2d_array, texture3d and texture_buffer; not a depth, multisampled or cube kind, which Apple's library has no
+atomics for), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
 the value first in `atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
 They return `(old, 0, 0, 1)` and `compare_exchange_weak` keeps the other three channels of `expected`; both matched
 Apple on a `texture_buffer`.
@@ -16,7 +17,7 @@ Apple on a `texture_buffer`.
   call is refused.
 - Values were compared against Apple's GPU on lavapipe for `texture_buffer` only (`--grid 1`). `diffcheck` seeds an RGBA32
   image for a 2D, 3D or array texture, which is not the R32 image the atomic declares, so the coordinate and layer
-  arguments of those kinds, and a cube face, are checked by `spirv-val` and the disassembly, not by values. Several
+  arguments of those kinds are checked by `spirv-val` and the disassembly, not by values. Several
   threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 

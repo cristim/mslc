@@ -101,6 +101,12 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		throw CompileError("\"" + method + "\" is a method of an access::read_write texture of int or uint only, "
 			"as Apple's library declares it");
 	}
+	// Apple's library declares the atomics on the 1D, 2D and 3D kinds, their arrays and texture_buffer: a cube or a
+	// cube array has none (tier 2: Apple's compiler reports "no member named atomic_fetch_add" for texturecube).
+	if (kind == ResourceKind::TextureCube || kind == ResourceKind::TextureCubeArray) {
+		throw CompileError("\"" + method + "\" is not a method of " + resourceKindName(kind) + "; texture atomics are "
+			"declared on texture1d, texture1d_array, texture2d, texture2d_array, texture3d and texture_buffer only");
+	}
 	if (texture.pointeeType != _types.storageImage(kind, textureType.textureAccess, element, true)) {
 		throw CompileError("\"" + method + "\" needs a texture parameter of the entry point itself: a texture "
 			"an atomic reaches is declared with the format R32ui or R32i, which a helper function's parameter is not");
