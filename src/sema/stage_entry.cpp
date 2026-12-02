@@ -272,7 +272,9 @@ void Emitter::emitReturn(const Statement& statement) {
 				written = _builder.emitTyped(spirv::OpSelect, output.valueType,
 					{ gateValue(attributes.functionConstant), field, constantU32(0xFFFFFFFFu) });
 			}
-			const Id stored = attributes.sampleMask
+			const bool wrapsScalar = attributes.sampleMask
+				|| (attributes.clipDistance && !structValue(_entryPoint->returnType)->fields[i].type.arrayLength);
+			const Id stored = wrapsScalar
 				? _builder.emitTyped(spirv::OpCompositeConstruct, output.interfaceType, { written })
 				: convert(written, output.valueType, output.interfaceType);
 			_builder.emit(spirv::OpStore, { output.variable, stored });
@@ -309,7 +311,8 @@ void Emitter::checkStageInterfacesAgree() const {
 			const auto locations = stageLocations(*decl);
 			for (size_t index = 0; index < decl->fields.size(); ++index) {
 				const StructField& field = decl->fields[index];
-				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.colorIndex) {
+				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.clipDistance
+					&& !field.attributes.colorIndex) {
 					fields.push_back({ field.attributes.userName.value_or(field.name),
 						stageFieldTypeName(field.type), *locations[index] });
 				}
