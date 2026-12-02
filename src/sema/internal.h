@@ -163,6 +163,7 @@ std::string unqualifiedName(const std::string& name);
 using ReferenceSlots = std::set<std::pair<std::string, size_t>>;
 void collectWritten(const Expression& expression, const ReferenceSlots& references, std::set<std::string>& names);
 void collectWritten(const Statement& statement, const ReferenceSlots& references, std::set<std::string>& names);
+std::set<std::string> atomicTextureReceivers(const Statement& body);
 bool callsBarrier(const Expression& expression);
 bool callsBarrier(const Statement& statement);
 using ScopeStack = std::vector<std::set<std::string>>;

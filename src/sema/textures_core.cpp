@@ -96,6 +96,12 @@ Id Emitter::emitTextureCall(const Expression& call) {
 	if (method == "write") {
 		throw CompileError("texture write returns void and has no value");
 	}
+	if (method.rfind("atomic_", 0) == 0) {
+		if (method == "atomic_store") {
+			throw CompileError("atomic_store returns void and has no value");
+		}
+		return emitTextureAtomic(call, texture);
+	}
 	if (method == "fence") {
 		if (texture.pointeeMsl.isDepth || texture.pointeeMsl.isMultisampled) {
 			throw CompileError("the " + typeName(texture.pointeeMsl) + " method \"fence\" is not lowered: "
