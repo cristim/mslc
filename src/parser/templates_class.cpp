@@ -793,7 +793,8 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
-		member.order = definition.order;
+		// A specialization is ordered with its primary: instances call each other, whichever of them made the callee.
+		member.order = declaration.order;
 		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
@@ -801,7 +802,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		if (member.memberOf == instance) {
-			member.order = member.bodyOrder = definition.order;
+			member.order = member.bodyOrder = declaration.order;
 			member.globalsBefore = definition.globalsBefore;
 			member.ownerTemplate = chosen;
 			member.ownerArguments = bound;

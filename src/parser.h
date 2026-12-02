@@ -442,6 +442,7 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	void declareAlias(const std::string& spelled, const Type& target);
 
 	// "enum Tag { A, B = 2 }" up to and including the closing brace, or just
 	// "enum Tag" when there is no brace, which says so in hadBody. Returns the
