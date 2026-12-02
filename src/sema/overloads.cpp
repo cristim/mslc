@@ -262,8 +262,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))
-			&& !(_helper && _unit.sameClassTemplate(_helper->name, entry->definition->name))) {
+		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))) {
 			continue;
 		}
 		visible.push_back(entry);
