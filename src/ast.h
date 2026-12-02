@@ -240,6 +240,10 @@ struct ParameterAttributes {
 		FragCoord,
 		FrontFacing,
 		SampleID,
+		ThreadIndexInSimdgroup,
+		SimdgroupIndexInThreadgroup,
+		ThreadsPerSimdgroup,
+		SimdgroupsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
 

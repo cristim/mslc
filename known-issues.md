@@ -1,5 +1,17 @@
 # Known issues
 
+## Simdgroup attributes see the device's subgroup, not Apple's 32
+
+`[[thread_index_in_simdgroup]]`, `[[simdgroup_index_in_threadgroup]]`, `[[threads_per_simdgroup]]` and
+`[[simdgroups_per_threadgroup]]` lower to the Vulkan builtins SubgroupLocalInvocationId, SubgroupId, SubgroupSize and
+NumSubgroups, with the GroupNonUniform capability declared only when one is used. Apple's simdgroup is always 32 wide;
+Vulkan's subgroup is whatever the device runs (lavapipe reports 16). A kernel that assumes 32 lanes reads the device's
+width. Compare `group * width + lane`, not `width`, across the two: that is the thread's index in its threadgroup on
+either. Apple takes the four in one function in a single type, uint or ushort, and mslc diagnoses a mix. Apple takes
+`thread_index_in_simdgroup` and `threads_per_simdgroup` in a fragment function too; the other two are kernel only.
+Apple's rule that `[[thread_position_in_grid]]` and its siblings agree in width ("all scalar or all vectors of the same
+size") is not checked by mslc.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
@@ -7,7 +19,7 @@ same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgrea
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
 name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; the attribute `thread_index_in_simdgroup`; the `simd_*` and `quad_*` functions; a
+`distance_squared`; the `simd_*` and `quad_*` functions; a
 threadgroup atomic parameter. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
