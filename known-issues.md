@@ -389,6 +389,23 @@ lvalue-like value in Apple and can bind a non-const reference parameter; the ove
 thread prvalue. Such an argument is refused whenever the call has more than one candidate by arity, qualified
 or not (`N::f(c ? la : lb)`, `::f(...)` included). With one candidate it is accepted (by value or through ADL).
 
+## A non-const member function writes its object through a reference "this" (#427)
+
+A member function without `const` takes `this` as a `thread S &` parameter, and the call passes the receiver the way
+a non-const reference argument is passed: the variable's own pointer when the receiver is a plain local, and a
+temporary copied in before the call and back after it when the receiver is a member or an element (the existing
+reference-argument lowering, `referenceArgument`). A `const` member function still takes the object by value.
+Compared with Apple by value (diffcheck) for a local, a member, an element with a dynamic index, a call chain
+through "this" and a class template instance. What is not lowered:
+
+- A receiver that is not a place (`make().add(1.0f)`, a non-const call on a returned value) is refused; Apple accepts it.
+- A receiver whose expression has a side effect (`a[next(i)].add(1.0f)`) is refused, because the receiver is named
+  twice by the lowering; Apple accepts it.
+- A non-const member function template (`template <typename T> T g(T)`) is still refused as "is not const".
+- A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
+- The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root
+  through a pointer, or writes it, is refused).
+
 ## A const member function's receiver aliases a member reference argument (found 2026-11-15, pre-existing)
 
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7

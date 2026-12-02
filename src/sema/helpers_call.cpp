@@ -566,7 +566,7 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 		return std::nullopt;
 	};
 	const size_t first = receiver ? 1 : 0;
-	rejectAliasedReferenceArguments(call, definition, first);
+	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	if (first) {
 		if (!validMemberReceiver(definition, *receiver)) {
 			throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
@@ -574,9 +574,44 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 				: "the member function \"" + definition.name + "\" is called on an object in device, constant or threadgroup memory, "
 					"which Apple rejects (mark it constant, or copy the object to a local first)");
 		}
-		const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
-		_pendingObject = InvalidId;
-		operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+		if (definition.parameters[0].isMutableReference()) {
+			// A non-const member function writes the object it is called on, so "this" is a reference
+			// parameter: the receiver goes the way a non-const reference argument does (the variable's own
+			// pointer, or a temporary copied back after the call).
+			const auto pure = [](const auto& self, const Expression& e) -> bool {
+				switch (e.kind) {
+					case ExpressionKind::Identifier: case ExpressionKind::IntLiteral: case ExpressionKind::BoolLiteral:
+					case ExpressionKind::FloatLiteral: return true;
+					case ExpressionKind::Member: return self(self, *e.left);
+					case ExpressionKind::Index:
+						return self(self, *e.left) && std::all_of(e.arguments.begin(), e.arguments.end(),
+							[&](const ExpressionPtr& a) { return self(self, *a); });
+					case ExpressionKind::Binary: return self(self, *e.left) && self(self, *e.right);
+					case ExpressionKind::Unary:
+						return (e.unaryOperator == UnaryOperator::Negate || e.unaryOperator == UnaryOperator::Plus
+							|| e.unaryOperator == UnaryOperator::Not || e.unaryOperator == UnaryOperator::BitNot)
+							&& self(self, *e.left);
+					default: return false;
+				}
+			};
+			if ((receiver->kind != ExpressionKind::Identifier && receiver->kind != ExpressionKind::Index
+					&& receiver->kind != ExpressionKind::Member) || bindsTemporary(*receiver)) {
+				throw CompileError("the member function \"" + definition.name + "\" is not const, and the object it is "
+					"called on is a temporary, which cannot bind its \"this\" as a reference");
+			}
+			// The receiver was already loaded once to find its struct; it is named again as a place, so an
+			// index with a side effect would run twice.
+			if (!pure(pure, *receiver)) {
+				throw CompileError("the object \"" + definition.name + "\" writes is named by an expression with a "
+					"side effect, which is not lowered; name it with a variable first");
+			}
+			_pendingObject = InvalidId;
+			operands.push_back(referenceArgument(*receiver, definition.parameters[0], definition.name, 0, copyOuts));
+		} else {
+			const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
+			_pendingObject = InvalidId;
+			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+		}
 	}
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -970,21 +1005,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 // the same storage would have its write overwritten by the stale copy. Two
 // bare variables are the same pointer and alias as C++ does.
 void Emitter::rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
-	size_t first) {
+	size_t first, const Expression* receiver) {
 	struct Passed { const Expression* rootExpr; std::string root; bool temporary; std::vector<AccessStep> steps; };
 	std::vector<Passed> passed;
-	for (size_t i = 0; i < call.arguments.size(); ++i) {
-		if (!definition.parameters[first + i].isMutableReference()) {
-			continue;
-		}
-		const Expression& argument = *call.arguments[i];
+	const auto consider = [&](const Expression& argument) {
 		if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 			&& argument.kind != ExpressionKind::Member) {
-			continue;
+			return;
 		}
 		const Expression& root = storeRoot(argument);
 		if (root.kind != ExpressionKind::Identifier || isComputedValue(argument)) {
-			continue;
+			return;
 		}
 		const Binding* bound = findBinding(root);
 		std::string rootName;
@@ -992,6 +1023,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		accessChain(argument, rootName, steps);
 		passed.push_back({ &root, root.name, argument.kind != ExpressionKind::Identifier
 			|| (bound && bound->isAddress), std::move(steps) });
+	};
+	if (first && receiver && definition.parameters[0].isMutableReference()) {
+		consider(*receiver);
+	}
+	for (size_t i = 0; i < call.arguments.size(); ++i) {
+		if (definition.parameters[first + i].isMutableReference()) {
+			consider(*call.arguments[i]);
+		}
 	}
 
 	// A copied-in element or member is stale for anything else that reads or writes the same

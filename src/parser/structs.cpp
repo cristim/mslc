@@ -599,13 +599,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 				space = *found;
 			} else { break; }
 		}
-		if (!sawConst) {
-			throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function "
-				"that could write it is not lowered (mark it const)");
-		}
-		fn.parameters[0].type.isConst = true;
+		fn.parameters[0].type.isConst = sawConst;
 		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant;
+		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
 	}
 
 	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;

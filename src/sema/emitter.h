@@ -687,7 +687,7 @@ uint32_t descriptorSet() const {
 	void linkageAttributes(Id function, const std::string& name, uint32_t type);
 	Id helperParameterType(const Type& type);
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
-		size_t first);
+		size_t first, const Expression* receiver);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
