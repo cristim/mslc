@@ -422,11 +422,15 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 	}
 
 	if (builtin.shape == MathShape::Mul24 || builtin.shape == MathShape::Mad24) {
-		if (bits != 32) {
-			throw CompileError(name + " takes 32-bit integers");
+		if (bits == 64) {
+			throw CompileError(name + " takes 8, 16 or 32-bit integers");
 		}
-		// Only the low 24 bits of each factor count; a signed factor is sign-extended from bit 23.
+		// Only the low 24 bits of each factor count; a signed factor is sign-extended from bit 23. An 8 or
+		// 16-bit factor is already inside 24 bits, so its product just wraps at the operand width.
 		const auto low24 = [&](Id value) {
+			if (bits < 32) {
+				return value;
+			}
 			if (isSigned) {
 				const Id eight = constant(type, kind, 8);
 				const Id shifted = _builder.emitTyped(spirv::OpShiftLeftLogical, type, { value, eight });
