@@ -820,15 +820,9 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			made.classArguments = arguments;
 		}
 	}
-	// A specialization's members are where it is declared, so they can call what is declared above it. The
-	// primary's members are declared after every specialization written so far, so that Pow<1> can call the
-	// explicit Pow<0> declared below the primary.
-	size_t instanceOrder = definition.order;
-	if (&definition == &declaration) {
-		for (const auto& specialization: declaration.specializations) {
-			instanceOrder = std::max(instanceOrder, specialization->order);
-		}
-	}
+	// An instance's members are where its definition (the primary or the specialization) is declared, so they
+	// call what is declared above it; instances of one class template call each other whichever came first (sema).
+	const size_t instanceOrder = definition.order;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.
 		if (!_instanceHelpers.insert(i).second) {

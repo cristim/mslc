@@ -814,6 +814,8 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether both functions are members of instances of one class template, which call each other in any order.
+	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };
 
 }
