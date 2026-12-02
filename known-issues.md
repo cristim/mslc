@@ -65,6 +65,16 @@ Apple on a `texture_buffer`.
   threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
+## atomic_float needs VK_EXT_shader_atomic_float
+
+`device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
+memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
+`SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
+needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
+(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
