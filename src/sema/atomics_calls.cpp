@@ -331,6 +331,10 @@ Id Emitter::emitCall(const Expression& expression) {
 		return emitAllAnyCall(expression, name);
 	}
 
+	if (name == "determinant" || name == "transpose") {
+		return emitMatrixCall(expression, name);
+	}
+
 	if (const PackBuiltin* pack = findPackBuiltin(name)) {
 		return emitPackBuiltin(*pack, expression.arguments);
 	}
@@ -439,6 +443,30 @@ Id Emitter::emitAllAnyCall(const Expression& expression, const std::string& name
 		throw CompileError(name + " takes a bool vector, and a numeric vector does not convert to one");
 	}
 	return _builder.emitTyped(name == "all" ? spirv::OpAll : spirv::OpAny, _boolType, { value });
+}
+
+// determinant and transpose, the standard library's two matrix functions. They live in metal::, not in
+// metal::fast or metal::precise (Apple: "no member named 'determinant' in namespace 'metal::precise'").
+Id Emitter::emitMatrixCall(const Expression& expression, const std::string& name) {
+	constexpr uint32_t kDeterminant = 33;
+	if (expression.arguments.size() != 1) {
+		throw CompileError(name + " takes 1 argument, and this call passes "
+			+ std::to_string(expression.arguments.size()));
+	}
+	const Id value = emitNonComponent(*expression.arguments[0], name);
+	const Id type = _builder.typeOf(value);
+	const TypeTable::MatrixInfo* info = _types.matrixInfo(type);
+	if (!info) {
+		throw CompileError(name + " takes a float or half matrix");
+	}
+	if (name == "transpose") {
+		return _builder.emitTyped(spirv::OpTranspose, _types.matrix(info->scalar, info->rows, info->columns), { value });
+	}
+	if (info->columns != info->rows) {
+		throw CompileError("determinant takes a square matrix, and this one has "
+			+ std::to_string(info->columns) + " columns of " + std::to_string(info->rows));
+	}
+	return glslInstruction(kDeterminant, _types.componentOf(info->column), { value });
 }
 
 // The helper a call names. A call through "." is a member function when the
