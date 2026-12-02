@@ -473,7 +473,23 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 					at = self._position - saved;
 					const std::string instance = self.instantiateClass(*declaration, std::move(arguments));
 					out.parts.back() = instance.substr(declaration->name.size() - declaration->spelled.size());
-					if (declaration->alias) {
+					const auto marker = _typedefs.find(instance);
+					if (marker != _typedefs.end() && _dependentInstances.count(marker->second.namedType)) {
+						// An instance over a parameter of the function template whose signature is read to deduce it:
+						// its member type is a marker no argument deduces anything from (a non-deduced context).
+						std::string member = declaration->alias ? kAliasMember : std::string();
+						if (member.empty() && lookahead(0).kind == TokenKind::ColonColon && lookahead(1).kind == TokenKind::Identifier) {
+							member = std::string(lookahead(1).text);
+							at += 2;
+						}
+						if (!member.empty()) {
+							out.parts.back() += "::" + member;
+							Type dependentMember;
+							dependentMember.namedType = "<" + out.parts.back() + ">";
+							self._typedefs[out.parts.back()] = dependentMember;
+							self._declared[out.parts.back()] = "typedef";
+						}
+					} else if (declaration->alias) {
 						out.parts.emplace_back(kAliasMember);
 					}
 				} catch (const ClassTemplateError&) {

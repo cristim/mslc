@@ -268,7 +268,8 @@ void Parser::makeSeeds() {
 			known = known && (argument.isType ? argument.type.namedType.empty() || _unit.findStruct(argument.type.namedType)
 				: true);
 		}
-		if (!known) {
+		std::vector<TemplateArgument> unused;
+		if (!known || (!found->second->defined && !selectSpecialization(*found->second, seed.arguments, unused))) {
 			break;
 		}
 		_seeded[i] = true;
@@ -470,6 +471,12 @@ std::string Parser::instantiateClass(const ClassTemplate& primary, std::vector<T
 		_dependentInstances[marker.namedType] = DependentInstance { primary.name, arguments };
 		return instance;
 	}
+	std::vector<TemplateArgument> bound = arguments;
+	const std::shared_ptr<const ClassTemplate> chosen = selectSpecialization(primary, arguments, bound);
+	if (!chosen && !primary.defined) {
+		throw ClassTemplateError(quoted + " is declared and not defined, and no specialization matches \"" + spelled + "\"");
+	}
+	const ClassTemplate& declaration = chosen ? *chosen : primary;
 	if (_unit.findStruct(instance) || _classInProgress.count(instance)) {
 		return instance;
 	}
@@ -480,12 +487,6 @@ std::string Parser::instantiateClass(const ClassTemplate& primary, std::vector<T
 		}
 		throw NeedClassInstance({ primary.name, arguments, instance });
 	}
-	std::vector<TemplateArgument> bound = arguments;
-	const std::shared_ptr<const ClassTemplate> chosen = selectSpecialization(primary, arguments, bound);
-	if (!chosen && !primary.defined) {
-		throw ClassTemplateError(quoted + " is declared and not defined, and no specialization matches \"" + spelled + "\"");
-	}
-	const ClassTemplate& declaration = chosen ? *chosen : primary;
 	// clang reads a name from the definition, and a function again by argument-dependent lookup where the
 	// instance is made. Neither is modelled for what was declared after the template, so a program that
 	// could tell the two apart is refused rather than given another function's or constant's value.

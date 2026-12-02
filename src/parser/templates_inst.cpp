@@ -201,7 +201,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	}
 	const auto declared = [&](const Type& type) {
 		if (!type.namedType.empty() && !_unit.findStruct(type.namedType) && !bound.count(type.namedType)
-			&& !_dependentInstances.count(type.namedType)) {
+			&& !_dependentInstances.count(type.namedType) && !isDeductionMarker(type)) {
 			throw CompileError("unknown type name \"" + type.namedType + "\" in the declaration of " + quoted);
 		}
 	};
@@ -398,7 +398,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const bool isTypeArgument = (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
-		|| atTraitType(vecTokens);
+		|| atTraitType(vecTokens) || atKeyword("typename");
 	// A texture or sampler type ("TextureEnv<metal::texture2d<float>>"): what the template makes of it, a pointer
 	// or a reference, is a compile-time name for a descriptor, as anywhere else.
 	const std::string_view unqualified = std::string_view(name).substr(name.compare(0, 7, "metal::") == 0 ? 7 : 0);

@@ -275,6 +275,18 @@ StatementPtr Parser::parseStatement() {
 	// that starts with "enum" would declare a type.
 	const bool elaboratedEnumLocal = atKeyword("enum") && lookahead().kind == TokenKind::Identifier
 		&& _enumTypes.count(std::string(lookahead().text)) && lookahead(2).kind == TokenKind::Identifier;
+	// "typedef type Name;" in a block is the alias "using Name = type;".
+	if (atKeyword("typedef") && lookahead().kind == TokenKind::Identifier && lookahead().text != "struct"
+		&& lookahead().text != "enum") {
+		advance();
+		const Type target = parseType();
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
+		}
+		declareAlias(std::string(advance().text), target);
+		statement->kind = StatementKind::ExpressionStatement;
+		return statement;
+	}
 	if (atKeyword("typedef") || (atKeyword("enum") && !elaboratedEnumLocal)) {
 		throw CompileError("\"" + std::string(current().text) + "\" inside a function is not supported; "
 			"declare it at file scope");
