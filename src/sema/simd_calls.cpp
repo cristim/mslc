@@ -12,8 +12,8 @@ constexpr uint32_t kReduce = 0;
 constexpr uint32_t kInclusiveScan = 1;
 constexpr uint32_t kExclusiveScan = 2;
 
-enum class SimdKind { Arithmetic, All, Any, IsFirst, Broadcast, BroadcastFirst };
-enum class SimdOperator { Sum, Product, Min, Max, And, Or, Xor };
+enum class SimdKind { Arithmetic, All, Any, IsFirst, Broadcast, BroadcastFirst, Shuffle, Ballot, QuadBroadcast, QuadSwap };
+enum class SimdOperator { Sum, Product, Min, Max, And, Or, Xor, Direct, Up, Down, Xored };
 
 struct SimdFunction {
 	const char* name;
@@ -39,6 +39,13 @@ constexpr SimdFunction kSimdFunctions[] = {
 	{ "simd_is_first", SimdKind::IsFirst, SimdOperator::Sum, kReduce },
 	{ "simd_broadcast", SimdKind::Broadcast, SimdOperator::Sum, kReduce },
 	{ "simd_broadcast_first", SimdKind::BroadcastFirst, SimdOperator::Sum, kReduce },
+	{ "simd_shuffle", SimdKind::Shuffle, SimdOperator::Direct, kReduce },
+	{ "simd_shuffle_up", SimdKind::Shuffle, SimdOperator::Up, kReduce },
+	{ "simd_shuffle_down", SimdKind::Shuffle, SimdOperator::Down, kReduce },
+	{ "simd_shuffle_xor", SimdKind::Shuffle, SimdOperator::Xored, kReduce },
+	{ "simd_ballot", SimdKind::Ballot, SimdOperator::Sum, kReduce },
+	{ "quad_broadcast", SimdKind::QuadBroadcast, SimdOperator::Sum, kReduce },
+	{ "quad_shuffle_xor", SimdKind::QuadSwap, SimdOperator::Sum, kReduce },
 };
 
 const SimdFunction* findSimdFunction(const std::string& name) {
@@ -61,7 +68,8 @@ bool isSimdFunction(const std::string& name) {
 Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) {
 	const SimdFunction& function = *findSimdFunction(name);
 	const size_t arity = function.kind == SimdKind::IsFirst ? 0
-		: function.kind == SimdKind::Broadcast ? 2 : 1;
+		: function.kind == SimdKind::Broadcast || function.kind == SimdKind::Shuffle
+			|| function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap ? 2 : 1;
 	if (expression.arguments.size() != arity) {
 		throw CompileError(name + " takes " + std::to_string(arity) + " argument"
 			+ (arity == 1 ? "" : "s") + ", and this call passes " + std::to_string(expression.arguments.size()));
@@ -81,6 +89,23 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 			: spirv::OpGroupNonUniformAny, _boolType, { scope, predicate });
 	}
 
+	if (function.kind == SimdKind::Ballot) {
+		// A bit per active thread whose argument holds, in the 64-bit mask Apple's simd_vote converts to.
+		const Id predicate = emitCondition(*expression.arguments[0]);
+		_types.requireCapability(spirv::Capability::GroupNonUniformBallot);
+		_types.requireCapability(spirv::Capability::Int64);
+		const Id words = _types.vector(ScalarKind::UInt, 4);
+		const Id ballot = _builder.emitTyped(spirv::OpGroupNonUniformBallot, words, { scope, predicate });
+		const Id ulongType = _types.scalar(ScalarKind::ULong);
+		const auto word = [&](uint32_t index) {
+			const Id part = _builder.emitTyped(spirv::OpCompositeExtract, _uintType, { ballot, index });
+			return _builder.emitTyped(spirv::OpUConvert, ulongType, { part });
+		};
+		const Id high = _builder.emitTyped(spirv::OpShiftLeftLogical, ulongType,
+			{ word(1), _builder.emitDeclTyped(spirv::OpConstant, ulongType, { 32u, 0u }) });
+		return _builder.emitTyped(spirv::OpBitwiseOr, ulongType, { word(0), high });
+	}
+
 	const Id value = emitNonComponent(*expression.arguments[0], name);
 	const Id type = _builder.typeOf(value);
 	const Id component = _types.vectorWidth(type) > 1 ? _types.componentOf(type) : type;
@@ -92,6 +117,41 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 			"type, which this argument is not");
 	}
 
+	if (function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap) {
+		// SPIR-V takes the quad lane and the swap direction as constants, so only a literal is lowered.
+		// ushort(1), the spelling Apple's own overloads invite, is a literal in a cast.
+		const Expression* laneExpression = expression.arguments[1].get();
+		while (laneExpression->kind == ExpressionKind::Construct && laneExpression->constructType
+			&& laneExpression->constructType->vectorWidth == 0 && laneExpression->arguments.size() == 1) {
+			laneExpression = laneExpression->arguments[0].get();
+		}
+		int32_t lane = 0;
+		if (!literalInteger(*laneExpression, lane) || lane < 0 || lane > 3) {
+			throw CompileError(name + " takes an integer literal from 0 to 3 as its second argument; mslc lowers it "
+				"to an instruction that takes a constant");
+		}
+		_types.requireCapability(spirv::Capability::GroupNonUniformQuad);
+		if (function.kind == SimdKind::QuadBroadcast) {
+			return _builder.emitTyped(spirv::OpGroupNonUniformQuadBroadcast, type,
+				{ scope, value, constantU32(static_cast<uint32_t>(lane)) });
+		}
+		// Swapping with the lane whose index is this one xor 1, 2 or 3 is the horizontal, vertical or diagonal swap.
+		return lane == 0 ? value : _builder.emitTyped(spirv::OpGroupNonUniformQuadSwap, type,
+			{ scope, value, constantU32(static_cast<uint32_t>(lane - 1)) });
+	}
+	if (function.kind == SimdKind::Shuffle) {
+		// The lane, delta or mask is any value that converts to ushort, and differs per thread.
+		const Id operand = emitNonComponent(*expression.arguments[1], name);
+		const Id index = convert(operand, _builder.typeOf(operand), _uintType);
+		const bool relative = function.op == SimdOperator::Up || function.op == SimdOperator::Down;
+		_types.requireCapability(relative ? spirv::Capability::GroupNonUniformShuffleRelative
+			: spirv::Capability::GroupNonUniformShuffle);
+		const uint16_t opcode = function.op == SimdOperator::Direct ? spirv::OpGroupNonUniformShuffle
+			: function.op == SimdOperator::Up ? spirv::OpGroupNonUniformShuffleUp
+			: function.op == SimdOperator::Down ? spirv::OpGroupNonUniformShuffleDown
+			: spirv::OpGroupNonUniformShuffleXor;
+		return _builder.emitTyped(opcode, type, { scope, value, index });
+	}
 	if (function.kind == SimdKind::Broadcast) {
 		_types.requireCapability(spirv::Capability::GroupNonUniformBallot);
 		// The lane is any value that converts to ushort, and has to be the same in every active thread.
