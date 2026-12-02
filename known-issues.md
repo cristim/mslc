@@ -27,6 +27,23 @@ refuses them. Differences from Apple, none of which `spirv-val` can see:
 - Not compared: a NaN operand of `simd_min` and `simd_max`, and calls under divergent control flow (Vulkan's
   reconvergence guarantees are the device's).
 
+## simd_shuffle*, simd_ballot, quad_broadcast, quad_shuffle_xor
+
+`simd_shuffle`, `simd_shuffle_up`, `simd_shuffle_down`, `simd_shuffle_xor` and `simd_ballot` lower to
+GroupNonUniformShuffle, ShuffleRelative and Ballot over the Subgroup scope; `quad_broadcast` and `quad_shuffle_xor`
+lower to OpGroupNonUniformQuadBroadcast and QuadSwap (Quad capability) and need an integer literal from 0 to 3 for the
+lane, because those instructions take a constant (`quad_shuffle_xor` of 0 is the value itself). Values matched Apple's
+GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffles. Known differences:
+
+- `simd_shuffle_up` and `simd_shuffle_down` of a lane whose source lies outside the subgroup: Apple returned the
+  thread's own value in the cases tried; Vulkan leaves it undefined, and mslc does not emulate Apple's. Not compared.
+- `simd_ballot` returns `ulong` here; Apple returns `simd_vote`, which converts to `ulong` only by an explicit cast, so
+  `ulong b = simd_ballot(p);` (the form in `simd.metal`) is rejected by Apple and accepted by mslc. The mask has 64 bits
+  but only the device's subgroup width of them can be set.
+- Not lowered, and refused by name: `quad_shuffle`, `quad_shuffle_up/down`, `quad_broadcast_first`, `quad_sum` and the
+  other `quad_*` reductions and votes (no single SPIR-V instruction), and `simd_shuffle_rotate_*`,
+  `simd_shuffle_and_fill_*`, `simd_active_threads_mask`.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
@@ -34,7 +51,7 @@ same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgrea
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
 name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; the `simd_shuffle*`, `simd_ballot` and `quad_*` functions; a
+`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`; a
 threadgroup atomic parameter. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
