@@ -420,7 +420,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
 		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
 		|| builtin.shape == MathShape::Log10 || builtin.shape == MathShape::Exp10
-		|| builtin.shape == MathShape::TanPi || builtin.shape == MathShape::Copysign
+		|| builtin.shape == MathShape::TanPi || builtin.shape == MathShape::SinPi
+		|| builtin.shape == MathShape::CosPi || builtin.shape == MathShape::Copysign
 		|| builtin.shape == MathShape::Fdim;
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
 	// 32 bits.
@@ -826,6 +827,10 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 // half range from overflowing in the intermediate.
 Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
 	constexpr uint32_t kRoundEven = 2;
+	constexpr uint32_t kFAbs = 4;
+	constexpr uint32_t kFSign = 6;
+	constexpr uint32_t kSin = 13;
+	constexpr uint32_t kCos = 14;
 	constexpr uint32_t kTan = 15;
 	constexpr uint32_t kExp2 = 29;
 	constexpr uint32_t kLog2 = 30;
@@ -866,6 +871,35 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 				{ atPole, binary(spirv::OpFMul, reduced, constant(INFINITY)), rawTangent });
 			const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
 			result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], tangent });
+			break;
+		}
+		case MathShape::SinPi:
+		case MathShape::CosPi: {
+			// The argument is reduced to r in [-1, 1] (the period is 2, and the halving and
+			// doubling are exact), then folded onto [0, 0.5] where multiplying by pi is accurate.
+			const Id half = constant(0.5f);
+			const Id reduced = binary(spirv::OpFSub, v[0], binary(spirv::OpFMul, constant(2.0f),
+				glslInstruction(kRoundEven, wide, { binary(spirv::OpFMul, v[0], half) })));
+			const Id magnitude = glslInstruction(kFAbs, wide, { reduced });
+			const Id folded = _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { magnitude, half });
+			if (shape == MathShape::SinPi) {
+				// sin(pi r) = sin(pi (sign(r) - r)) past a half; a zero keeps its sign.
+				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
+					binary(spirv::OpFSub, glslInstruction(kFSign, wide, { reduced }), reduced), reduced });
+				const Id sine = glslInstruction(kSin, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
+				const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
+				result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], sine });
+			} else {
+				// cos(pi r) = -cos(pi (1 - |r|)) past a half. Exactly a half the answer is 0, where
+				// cos of the float nearest pi / 2 is not.
+				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
+					binary(spirv::OpFSub, constant(1.0f), magnitude), magnitude });
+				const Id cosine = glslInstruction(kCos, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
+				const Id signed_ = _builder.emitTyped(spirv::OpSelect, wide,
+					{ folded, binary(spirv::OpFSub, constant(0.0f), cosine), cosine });
+				const Id atHalf = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, half });
+				result = _builder.emitTyped(spirv::OpSelect, wide, { atHalf, constant(0.0f), signed_ });
+			}
 			break;
 		}
 		case MathShape::Copysign: {

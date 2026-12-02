@@ -287,6 +287,8 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "log10", 1, MathShape::Log10, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "exp10", 1, MathShape::Exp10, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "tanpi", 1, MathShape::TanPi, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "sinpi", 1, MathShape::SinPi, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "cospi", 1, MathShape::CosPi, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "copysign", 2, MathShape::Copysign, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "fdim", 2, MathShape::Fdim, kNoInstruction, kNoInstruction, kNoInstruction },
 	// NMin and NMax (79, 80) return the other operand when one is a NaN, as Metal does;

@@ -67,6 +67,8 @@ enum class MathShape {
 	Log10,
 	Exp10,
 	TanPi,
+	SinPi,
+	CosPi,
 	Copysign,
 	Fdim,
 };
