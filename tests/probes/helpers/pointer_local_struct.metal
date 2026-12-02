@@ -16,6 +16,5 @@ kernel void pointer_local_struct(device Segment* segments [[buffer(0)]], device 
     device Segment* s2 = segment;
     s2 = s2 - 1;
     s2++;
-    s2->w = 2.0f * s2->value.w;
-    out[gid + 16] = s2->w;
+    out[gid + 64] = 2.0f * s2->value.w;
 }

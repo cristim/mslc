@@ -1260,7 +1260,7 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 	if (type.arrayLength || !type.innerArrayLengths.empty()) {
 		throw CompileError("an array of pointers (\"" + declaration.name + "\") is not lowered yet");
 	}
-	if (type.scalar == ScalarKind::Bool && type.isScalar() && type.namedType.empty()) {
+	if (type.scalar == ScalarKind::Bool && type.namedType.empty()) {
 		throw CompileError("a bool pointer local (\"" + declaration.name + "\") is not lowered yet");
 	}
 	const Id pointee = bufferParamTypes(type).first;
@@ -1277,6 +1277,7 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 	bound.structType = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
 	bound.elementPointer = true;
 	bound.pointerVariable = true;
+	bound.pointerConst = type.isPointerConst;
 	bound.readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
 	bound.pointeeMsl = type;
 	bound.pointeeMsl.isPointer = false;
@@ -1308,6 +1309,9 @@ bool Emitter::assignPointerLocal(const Expression& left, const Expression& right
 		return false;
 	}
 	const Binding binding = *found;
+	if (binding.pointerConst) {
+		throw CompileError("cannot assign to the pointer \"" + left.name + "\", which is const");
+	}
 	Id value = InvalidId;
 	if (!compound) {
 		Parameter parameter;

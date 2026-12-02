@@ -473,7 +473,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 				+ "\" is only lowered when indexed or dereferenced, as in s.p[i] or *s.p");
 		}
 		if (step.isIndex) {
-			if (binding.elementPointer && !elementStepped) {
+			if (binding.elementPointer && !elementStepped && !inMember) {
 				elementStepped = true;
 				elementIndex = step.index;
 				continue;

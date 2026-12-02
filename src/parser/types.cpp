@@ -130,6 +130,9 @@ bool Parser::parseQualifier(Type& type, bool afterPointer) {
 	if (text == "const" && !afterPointer) {
 		type.isConst = true;
 	}
+	if (text == "const" && afterPointer) {
+		type.isPointerConst = true;
+	}
 	if (text == "volatile" && !afterPointer) {
 		type.isVolatile = true;
 	}
