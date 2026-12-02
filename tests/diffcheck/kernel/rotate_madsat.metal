@@ -5,7 +5,7 @@ using namespace metal;
 
 #define ALL(T) \
     out_##T[i] = rotate(a_##T[i], a_##T[i + 64]); \
-    out_##T[i + 64] = rotate(a_##T[i], a_##T[i + 64]); \
+    out_##T[i + 64] = rotate(a_##T[i], a_##T[i + 128]); \
     out_##T[i + 128] = madsat(a_##T[i], a_##T[i + 64], a_##T[i + 128]); \
     out_##T[i + 192] = madsat(a_##T[i + 64], a_##T[i + 128], a_##T[i]);
 

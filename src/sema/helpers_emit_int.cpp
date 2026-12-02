@@ -370,8 +370,17 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 			}
 			// The product's low and high words are added to the addend with the carry, and the result
 			// holds only if the high word is what the low one sign-extends to (zero for unsigned).
-			const Id low = _builder.emitTyped(spirv::OpIMul, type, { values[0], values[1] });
-			const Id highWordOfProduct = mulhi(values[0], values[1]);
+			Id low;
+			Id highWordOfProduct;
+			if (bits == 32) {
+				const Id product = _builder.emitTyped(isSigned ? spirv::OpSMulExtended : spirv::OpUMulExtended,
+					pairOf(type), { values[0], values[1] });
+				low = _builder.emitTyped(spirv::OpCompositeExtract, type, { product, 0u });
+				highWordOfProduct = _builder.emitTyped(spirv::OpCompositeExtract, type, { product, 1u });
+			} else {
+				low = _builder.emitTyped(spirv::OpIMul, type, { values[0], values[1] });
+				highWordOfProduct = mulhi(values[0], values[1]);
+			}
 			const Id sum = _builder.emitTyped(spirv::OpIAdd, type, { low, values[2] });
 			const Id wrapped = _builder.emitTyped(spirv::OpULessThan, boolShape(), { sum, low });
 			const Id carry = _builder.emitTyped(spirv::OpSelect, type,
