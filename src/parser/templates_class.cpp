@@ -820,6 +820,15 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			made.classArguments = arguments;
 		}
 	}
+	// A specialization's members are where it is declared, so they can call what is declared above it. The
+	// primary's members are declared after every specialization written so far, so that Pow<1> can call the
+	// explicit Pow<0> declared below the primary.
+	size_t instanceOrder = definition.order;
+	if (&definition == &declaration) {
+		for (const auto& specialization: declaration.specializations) {
+			instanceOrder = std::max(instanceOrder, specialization->order);
+		}
+	}
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.
 		if (!_instanceHelpers.insert(i).second) {
@@ -827,8 +836,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
-		// A specialization is ordered with its primary: instances call each other, whichever of them made the callee.
-		member.order = declaration.order;
+		member.order = instanceOrder;
 		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
@@ -836,7 +844,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		if (member.memberOf == instance) {
-			member.order = member.bodyOrder = declaration.order;
+			member.order = member.bodyOrder = instanceOrder;
 			member.globalsBefore = definition.globalsBefore;
 			member.ownerTemplate = chosen;
 			member.ownerArguments = bound;

@@ -1,4 +1,4 @@
-// EXPECT: error "Missing" is not a type in the class template instance named by "typename
+// EXPECT: error "Missing" is not a type in the one named by "typename
 // Refs #416
 #include <metal_stdlib>
 using namespace metal;
