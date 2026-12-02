@@ -330,6 +330,7 @@ private:
 	size_t _frozenAt = 0;
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> _seedList;
 	void makeSeeds();
+	bool atSpecializationOf(const ClassTemplate& declaration) const;
 	void parseTopLevel() {
 		makeSeeds();
 		parseDeclaration();
