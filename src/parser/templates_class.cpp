@@ -473,28 +473,33 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	return instance;
 }
 
-// Makes each seed whose class template and argument structs exist and that is not made yet, in order, at the
-// start of a declaration. The instance is read as if the program had spelled it here: the same order and
-// the same refusals of a name or a using declaration the class template did not see.
 // Whether the declaration that starts here is "template <...> struct Name<...>", a specialization of the class
 // template: an instance made before it would use the primary where the specialization is meant.
 bool Parser::atSpecializationOf(const ClassTemplate& declaration) const {
 	if (!atKeyword("template") || lookahead().kind != TokenKind::Less) {
 		return false;
 	}
+	// The parameter list ends at the ">" that closes the "<" (a ">>" closes two; a ">" inside parentheses is a
+	// comparison in a default argument).
 	size_t ahead = 1;
-	for (int depth = 0; lookahead(ahead).kind != TokenKind::EndOfFile; ++ahead) {
-		depth += lookahead(ahead).kind == TokenKind::Less ? 1 : lookahead(ahead).kind == TokenKind::Greater ? -1 : 0;
-		if (depth == 0) {
-			++ahead;
-			break;
+	int angles = 0;
+	int parentheses = 0;
+	do {
+		const TokenKind token = lookahead(ahead).kind;
+		parentheses += token == TokenKind::LParen ? 1 : token == TokenKind::RParen ? -1 : 0;
+		if (parentheses == 0) {
+			angles += token == TokenKind::Less ? 1 : token == TokenKind::Greater ? -1 : token == TokenKind::ShiftRight ? -2 : 0;
 		}
-	}
+		++ahead;
+	} while (angles > 0 && lookahead(ahead).kind != TokenKind::EndOfFile);
 	return lookahead(ahead).kind == TokenKind::Identifier && lookahead(ahead).text == "struct"
 		&& lookahead(ahead + 1).kind == TokenKind::Identifier && lookahead(ahead + 1).text == declaration.spelled
 		&& lookahead(ahead + 2).kind == TokenKind::Less;
 }
 
+// Makes each seed whose class template and argument structs exist and that is not made yet, in order, at the
+// start of a declaration. The instance is read as if the program had spelled it here: the same order and
+// the same refusals of a name or a using declaration the class template did not see.
 void Parser::makeSeeds() {
 	const size_t templatesBefore = _unit.templates.size();
 	// The member templates of the instances made here read the names as they stand when the last of them is made,
@@ -504,7 +509,7 @@ void Parser::makeSeeds() {
 		size_t from;
 		~Refresh() {
 			if (parser._unit.templates.size() > from && std::uncaught_exceptions() == 0) {
-								const std::shared_ptr<const void> names = parser.captureNames();
+				const std::shared_ptr<const void> names = parser.captureNames();
 				for (size_t i = from; i < parser._unit.templates.size(); ++i) {
 					parser._unit.templates[i].names = names;
 				}
