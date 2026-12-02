@@ -23,6 +23,11 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::FragCoord: return "frag_coord";
 		case ParameterAttributes::Builtin::FrontFacing: return "front_facing";
 		case ParameterAttributes::Builtin::SampleID: return "sample_id";
+		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup: return "thread_index_in_simdgroup";
+		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
+			return "simdgroup_index_in_threadgroup";
+		case ParameterAttributes::Builtin::ThreadsPerSimdgroup: return "threads_per_simdgroup";
+		case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup: return "simdgroups_per_threadgroup";
 		case ParameterAttributes::Builtin::None: break;
 	}
 
@@ -41,7 +46,13 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::ThreadIndexInThreadgroup:
 		case ParameterAttributes::Builtin::ThreadsPerThreadgroup:
 		case ParameterAttributes::Builtin::ThreadgroupsPerGrid:
+		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
+		case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup:
 			return stage == Stage::Kernel;
+		// Apple takes these two in a fragment function as well, and rejects them in a vertex one.
+		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
+		case ParameterAttributes::Builtin::ThreadsPerSimdgroup:
+			return stage == Stage::Kernel || stage == Stage::Fragment;
 		case ParameterAttributes::Builtin::VertexID:
 		case ParameterAttributes::Builtin::InstanceID:
 		case ParameterAttributes::Builtin::BaseVertex:
@@ -160,6 +171,8 @@ void Emitter::declareParameters() {
 		}
 	}
 
+	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
+	std::optional<ScalarKind> subgroupScalar;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
 		const ParameterAttributes& attributes = parameter.attributes;
@@ -295,6 +308,15 @@ void Emitter::declareParameters() {
 						return spirv::BuiltIn::FrontFacing;
 					case ParameterAttributes::Builtin::SampleID:
 						return spirv::BuiltIn::SampleId;
+					// Vulkan's subgroup is Metal's simdgroup. The size is the device's, not Apple's 32.
+					case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
+						return spirv::BuiltIn::SubgroupLocalInvocationId;
+					case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
+						return spirv::BuiltIn::SubgroupId;
+					case ParameterAttributes::Builtin::ThreadsPerSimdgroup:
+						return spirv::BuiltIn::SubgroupSize;
+					case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup:
+						return spirv::BuiltIn::NumSubgroups;
 					default:
 						throw CompileError("this builtin is recognised but not lowered yet");
 				}
@@ -310,6 +332,10 @@ void Emitter::declareParameters() {
 				case spirv::BuiltIn::BaseVertex:
 				case spirv::BuiltIn::BaseInstance:
 				case spirv::BuiltIn::SampleId:
+				case spirv::BuiltIn::SubgroupLocalInvocationId:
+				case spirv::BuiltIn::SubgroupId:
+				case spirv::BuiltIn::SubgroupSize:
+				case spirv::BuiltIn::NumSubgroups:
 					typeId = _types.scalar(ScalarKind::UInt);
 					break;
 				// A scalar, unlike the compute ids above: LocalInvocationIndex
@@ -401,9 +427,25 @@ void Emitter::declareParameters() {
 
 			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
+			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
+				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
+				|| spvBuiltin == spirv::BuiltIn::NumSubgroups;
+			if (subgroupParameter && !subgroupBuiltinsSeen.insert(spvBuiltin).second) {
+				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
+					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+			}
+			// Apple takes the simdgroup attributes of one function in a single type, uint or ushort.
+			if (subgroupParameter && subgroupScalar && *subgroupScalar != parameter.type.scalar) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[" +
+					builtinName(*parameter.attributes.builtin) + "]], which has to be the same type as the "
+					"function's other simdgroup attributes");
+			}
+			if (subgroupParameter) {
+				subgroupScalar = parameter.type.scalar;
+			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
-				|| spvBuiltin == spirv::BuiltIn::SampleId;
+				|| spvBuiltin == spirv::BuiltIn::SampleId || subgroupParameter;
 			if (drawParameter) {
 				// Apple's sample_id is a uint only; ushort is rejected.
 				if (spvBuiltin == spirv::BuiltIn::SampleId && parameter.type.scalar == ScalarKind::UShort) {
@@ -418,7 +460,9 @@ void Emitter::declareParameters() {
 						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint or ushort "
 						"scalar");
 				}
-				if (spvBuiltin == spirv::BuiltIn::SampleId) {
+				if (subgroupParameter) {
+					_types.requireCapability(spirv::Capability::GroupNonUniform);
+				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
 					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
 					_types.requireCapability(spirv::Capability::SampleRateShading);
 				} else {
