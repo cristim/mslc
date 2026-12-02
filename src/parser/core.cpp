@@ -91,7 +91,7 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 	_seeded.assign(_seeds.size(), false);
 	_seedKeys.clear();
 	for (const ClassInstanceSeed& seed: _seeds) {
-		_seedKeys.insert(seed.instance);
+		_seedKeys[seed.instance] = seed.notBefore;
 	}
 	_seedList = std::make_shared<const std::vector<ClassInstanceSeed>>(_seeds);
 }
@@ -113,7 +113,7 @@ TranslationUnit Parser::parse() {
 		if (!_seeded[i]) {
 			continue;
 		}
-		const ClassTemplate& declaration = *_classTemplates.at(_seeds[i].className);
+		const ClassTemplate& declaration = *selectDefinition(*_classTemplates.at(_seeds[i].className), _seeds[i].arguments, nullptr);
 		if (usingCount(declaration.namespacePath, declaration.mentioned, declaration.aliasTargets) != declaration.usingsBefore) {
 			throw CompileError("a using declaration or directive is made after the class template \"" + declaration.name
 				+ "\" in a scope it reads names from, and a function template names its instance \""
@@ -156,7 +156,7 @@ TranslationUnit Parser::parse() {
 				refuse("function template");
 			}
 		}
-		if (usingDeclarationsOf(check.call) > _classTemplates.at(check.templateName)->usingDeclarationsBefore.at(check.call)) {
+		if (usingDeclarationsOf(check.call) > check.definition->usingDeclarationsBefore.at(check.call)) {
 			refuse("using declaration of");
 		}
 	}
@@ -211,6 +211,14 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (atKeyword("struct") && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::Semicolon) {
+		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
+		advance();
+		_forwardStructs.insert(qualify(std::string(advance().text)));
+		advance();
+		return;
+	}
+
 	if (matchIdentifier("struct")) {
 		StructDecl decl = parseStructDeclaration();
 		declareName(decl.name, "struct");
@@ -255,6 +263,8 @@ void Parser::parseDeclaration() {
 	if (atKeyword("template")) {
 		parseTemplateDeclaration();
 		if (_position == _stopAt) {
+			// The instances a function template names are made where it ends, which is where its instance reads them.
+			makeSeeds();
 			throw StopParsing();
 		}
 		return;
@@ -426,6 +436,24 @@ void Parser::parseNamespaceAlias() {
 	}
 }
 
+// The type a "using N = type;" names, up to the ";".
+Type Parser::parseAliasTarget() {
+	if (atKeyword("struct") || atKeyword("enum")) {
+		throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
+	}
+	const Type target = parseType();
+	if (target.isPointer && target.arrayLength) {
+		throw CompileError("a type alias of an array of pointers is not supported");
+	}
+	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
+		throw CompileError("a type alias of a type with an address space is not supported");
+	}
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)) {
+		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
+	}
+	return target;
+}
+
 // "using" is consumed: "using namespace N;" or "using N::x;".
 void Parser::parseUsing() {
 	const std::string scope = namespacePrefix(_namespacePath.size());
@@ -472,19 +500,7 @@ void Parser::parseUsing() {
 		const std::string spelled(current().text);
 		const std::string alias = qualify(std::string(advance().text));
 		advance();
-		if (atKeyword("struct") || atKeyword("enum")) {
-			throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
-		}
-		const Type target = parseType();
-		if (target.isPointer && target.arrayLength) {
-			throw CompileError("a type alias of an array of pointers is not supported");
-		}
-		if (target.addressSpace != AddressSpace::None && !target.isPointer) {
-			throw CompileError("a type alias of a type with an address space is not supported");
-		}
-		if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
-			throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
-		}
+		const Type target = parseAliasTarget();
 		expect(TokenKind::Semicolon, "after a type alias");
 		if (!_blocks.empty()) {
 			// Only a name nothing else has: one that hid or redefined another would need the
@@ -679,6 +695,60 @@ void Parser::skipBalanced(TokenKind open, TokenKind close) {
 	throw CompileError("unbalanced brackets in a template declaration");
 }
 
+// Skips one statement without reading it: a block, a control statement with its body (and else), or tokens up
+// to the next ';' outside brackets. For the branch "if constexpr" discards, which is not instantiated.
+void Parser::skipStatement() {
+	if (at(TokenKind::LBrace)) {
+		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+		return;
+	}
+	const auto skipCondition = [&] {
+		if (matchIdentifier("constexpr")) {}
+		if (!at(TokenKind::LParen)) {
+			throw CompileError("expected ( in a statement that an if constexpr discards");
+		}
+		skipBalanced(TokenKind::LParen, TokenKind::RParen);
+	};
+	if (atKeyword("if")) {
+		advance();
+		skipCondition();
+		skipStatement();
+		if (matchIdentifier("else")) {
+			skipStatement();
+		}
+		return;
+	}
+	if (atKeyword("for") || atKeyword("while") || atKeyword("switch")) {
+		advance();
+		skipCondition();
+		skipStatement();
+		return;
+	}
+	if (atKeyword("do")) {
+		advance();
+		skipStatement();
+		if (!matchIdentifier("while")) {
+			throw CompileError("expected while after the body of a do statement that an if constexpr discards");
+		}
+		skipCondition();
+		expect(TokenKind::Semicolon, "after do-while");
+		return;
+	}
+	int depth = 0;
+	while (!at(TokenKind::EndOfFile)) {
+		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)) {
+			++depth;
+		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
+			--depth;
+		} else if (at(TokenKind::Semicolon) && depth == 0) {
+			advance();
+			return;
+		}
+		advance();
+	}
+	throw CompileError("unterminated statement that an if constexpr discards");
+}
+
 std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	auto names = std::make_shared<Names>();
 	names->typedefs = _typedefs;
@@ -697,6 +767,8 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->helperNames = _helperNames;
 	names->constructors = _constructors;
 	names->classTemplates = _classTemplates;
+	names->aliasTemplates = _aliasTemplates;
+	names->memberTypeNames = _memberTypeNames;
 	names->constantInts = _constantInts;
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
@@ -721,6 +793,8 @@ void Parser::restoreNames(const Names& names) {
 	_helperNames = names.helperNames;
 	_constructors = names.constructors;
 	_classTemplates = names.classTemplates;
+	_aliasTemplates = names.aliasTemplates;
+	_memberTypeNames = names.memberTypeNames;
 	_constantInts = names.constantInts;
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;

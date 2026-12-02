@@ -462,6 +462,19 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		}
 	}
 
+	// C's elaborated specifier: "struct Point origin;" names the struct Point declared earlier.
+	if (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
+		advance();
+		size_t tagTokens = 0;
+		const std::string tag = peekResolved(tagTokens);
+		if (!_unit.findStruct(tag)) {
+			throw CompileError("an elaborated struct type must name a struct declared earlier in the unit (\"" + tag + "\")");
+		}
+		if (_declared[tag] == kAnonymousStructTypedef) {
+			throw CompileError("the typedef \"" + tag + "\" cannot be referenced with a struct specifier");
+		}
+	}
+
 	// "typename" before a name only ever introduces a trait's type ("typename enable_if<C>::type").
 	const bool typenameKeyword = atKeyword("typename");
 	if (typenameKeyword) {
@@ -480,9 +493,18 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	std::string library = name.empty() ? std::string() : libraryName(name);
 	traitType = (library == "enable_if" || library == "enable_if_t" || isTransformationTrait(library))
 		&& lookahead(nameTokens).kind == TokenKind::Less;
+	// "typename Name<arguments>::Member" names a member type of a class template instance, which the name has made.
 	if (typenameKeyword && !traitType) {
-		_position = typenameAt;
-		throw CompileError("a dependent type written with \"typename\" is not lowered");
+		if (name.find('<') == std::string::npos) {
+			_position = typenameAt;
+			throw CompileError("a dependent type written with \"typename\" is not lowered unless it names a member of a "
+				"class template instance");
+		}
+		Type member;
+		if (!resolveTypeName(name, member)) {
+			throw CompileError("\"" + name.substr(name.rfind("::") + 2) + "\" is not a type in the class template "
+				"instance named by \"typename " + name.substr(0, name.rfind("::")) + "::\"");
+		}
 	}
 
 	if (traitType) {

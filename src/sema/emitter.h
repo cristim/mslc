@@ -138,7 +138,6 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
-	bool _sampleRateShadingDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
@@ -247,6 +246,7 @@ public:
 private:
 	void emitEntryPoint(spirv::Id functionType);
 	Id constantU32(uint32_t value);
+	Id constantU64(uint64_t value);
 // indium splits descriptor sets by stage: set 0 from the vertex function,
 // set 1 from the fragment function. A kernel has one set.
 uint32_t descriptorSet() const {
@@ -258,6 +258,11 @@ uint32_t descriptorSet() const {
 	// the { T runtime_array[] } struct the pointer is to: what an entry point's
 	// own buffer parameter binds and what such a helper parameter takes.
 	std::pair<Id, Id> bufferParamTypes(const Type& type);
+	// One element step of a pointer into a buffer, in bytes: Metal's element is
+	// its own size there, which a float3 padded to a register makes wider than
+	// the SPIR-V type, so a pointer's own scaling would walk the wrong elements.
+	Id elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
+		bool negateOffset = false);
 	void loadThreadsPerThreadgroup();
 	void declareGridMaskInput();
 	void emitGridMask();
@@ -385,6 +390,7 @@ uint32_t descriptorSet() const {
 	Id emitTextureRead(const Expression& call, const Binding& texture);
 	Id emitMultisampledCall(const Expression& call, const Binding& texture);
 	Id emitTextureGather(const Expression& call, const Binding& texture, bool compare = false);
+	Id emitTextureLod(const Expression& call, const Binding& texture, bool clamped);
 	Binding samplerArgument(const Expression& argument, ResourceKind kind, const std::string& callName);
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
@@ -507,6 +513,8 @@ uint32_t descriptorSet() const {
 	void validateConstexprInitializer(const VariableDeclaration& declaration, const Type& type);
 	std::optional<std::string> enumOf(const Expression& expression);
 	bool isComponentValue(const Expression& expression);
+	// The tag of the scoped enum an expression has the type of (component included), or empty.
+	std::string scopedEnumOf(const Expression& expression);
 	void checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right);
 	void checkConditionalOperands(const Expression& condition, const Expression& whenTrue,
 		const Expression& whenFalse);
@@ -521,6 +529,9 @@ uint32_t descriptorSet() const {
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
 	bool isStructValue(const Expression& expression);
+	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
+	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
+	void rejectAtomicMemberUse(const Expression& place);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);
@@ -653,6 +664,12 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
+		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
+		// parameter of the calling helper.
+		bool buffer() const {
+			return kind == Kind::Variable && !expression->fileScope && binding && binding->isPointer
+				&& ((binding->isBuffer && binding->bufferPointeeType != InvalidId) || binding->elementPointer);
+		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
@@ -674,7 +691,7 @@ uint32_t descriptorSet() const {
 	void linkageAttributes(Id function, const std::string& name, uint32_t type);
 	Id helperParameterType(const Type& type);
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
-		size_t first);
+		size_t first, const Expression* receiver);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
@@ -685,7 +702,8 @@ uint32_t descriptorSet() const {
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
-	Id resourcePointee(const Type& type);
+	Id resourcePointee(const Type& type, bool atomic = false);
+	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);
@@ -698,9 +716,13 @@ uint32_t descriptorSet() const {
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
+	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
+	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
+	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
+	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

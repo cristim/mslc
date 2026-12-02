@@ -211,9 +211,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 		const OverloadArgument& argument = arguments[i];
 		Type value;
 		if (parameter.type.isPointer) {
-			const bool buffer = argument.kind == OverloadArgument::Kind::Variable && !argument.expression->fileScope
-				&& argument.binding && argument.binding->isPointer && argument.binding->isBuffer
-				&& argument.binding->bufferPointeeType != InvalidId;
+			const bool buffer = argument.buffer();
 			if (argument.kind != OverloadArgument::Kind::Array && !buffer) {
 				if (argument.pointerLike || argument.kind == OverloadArgument::Kind::Resource) {
 					throw refuse(i, "which is a pointer or a texture and neither a local array nor a whole buffer");
@@ -280,9 +278,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				deduced[index].type = value;
 				continue;
 			}
-			const bool buffer = argument.kind == OverloadArgument::Kind::Variable && !argument.expression->fileScope
-				&& argument.binding && argument.binding->isPointer && argument.binding->isBuffer
-				&& argument.binding->bufferPointeeType != InvalidId;
+			const bool buffer = argument.buffer();
 			if ((argument.kind == OverloadArgument::Kind::Array || buffer)
 				&& (!parameter.isReference || (parameter.type.isConst && parameter.type.addressSpace == AddressSpace::Thread))
 				&& !parameter.type.isVector()) {

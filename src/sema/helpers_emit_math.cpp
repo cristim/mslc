@@ -76,19 +76,17 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		if (parameter.type.isPointer) {
 			if (parameter.type.addressSpace == AddressSpace::Device
 				|| parameter.type.addressSpace == AddressSpace::Constant) {
-				// A whole buffer, passed as the pointer value the argument gave:
-				// p[i], *p and p->field walk it like an entry point's buffer.
-				const auto [pointee, block] = bufferParamTypes(parameter.type);
+				// A pointer to one element of the buffer the argument named: p[i]
+				// steps by the element's Metal size, and *p and p->field reach
+				// element 0; the element is the laid-out form a buffer member has.
 				Binding bound;
 				bound.id = values[i];
 				bound.isPointer = true;
-				bound.pointeeType = pointee;
-				bound.bufferPointeeType = block;
+				bound.pointeeType = bufferParamTypes(parameter.type).first;
 				bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
 				bound.structType = parameter.type.namedType.empty()
 					? nullptr : _unit.findStruct(parameter.type.namedType);
-				bound.isBuffer = true;
-				bound.ownAddress = true;
+				bound.elementPointer = true;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
 				bound.pointeeMsl = parameter.type;
@@ -185,6 +183,10 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "write") {
 		emitTextureWrite(call, textureReceiver(call));
+		return true;
+	}
+	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "atomic_store") {
+		emitTextureAtomic(call, textureReceiver(call));
 		return true;
 	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "fence") {
@@ -419,10 +421,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	const bool takesScalars = builtin.shape == MathShape::Componentwise
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
 		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
-		|| builtin.shape == MathShape::Log10 || builtin.shape == MathShape::Exp10
-		|| builtin.shape == MathShape::TanPi || builtin.shape == MathShape::SinPi
-		|| builtin.shape == MathShape::CosPi || builtin.shape == MathShape::Copysign
-		|| builtin.shape == MathShape::Fdim;
+		|| builtin.shape == MathShape::Classify || isComposedMathShape(builtin.shape)
+		|| isIntegerBuiltinShape(builtin.shape);
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
 	// 32 bits.
 	if (isFloat ? bits > 32 : !takesIntegers) {
@@ -466,6 +466,14 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		values[2] = convert(values[2], _builder.typeOf(values[2]), component);
 	}
 
+	if (builtin.shape == MathShape::Classify) {
+		return emitClassify(name, values, type);
+	}
+
+	if (isIntegerBuiltinShape(builtin.shape)) {
+		return emitIntegerBuiltin(builtin, values, type);
+	}
+
 	if (builtin.shape == MathShape::Dot) {
 		return _builder.emitTyped(spirv::OpDot, component, { values[0], values[1] });
 	}
@@ -488,7 +496,7 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	if (builtin.shape == MathShape::RoundHalfAway) {
 		return emitRoundHalfAway(values[0], type, bits);
 	}
-	if (builtin.shape >= MathShape::Log10) {
+	if (isComposedMathShape(builtin.shape)) {
 		return emitComposedMath(builtin.shape, values, type);
 	}
 	if (builtin.shape == MathShape::SignExact) {
@@ -822,7 +830,58 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
 }
 
-// log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. A half is widened to
+// isnan and kin: bool or boolN. isfinite, isnormal and signbit are taken in float, where a half widens
+// exactly: finite is |x| < inf, normal is also |x| >= the least normal of the argument's own type (a
+// half denormal is a normal float once widened), and signbit tests the sign bit of the float's bits.
+Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values, Id type) {
+	const uint32_t width = _types.vectorWidth(type);
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	if (name == "isnan") { return _builder.emitTyped(spirv::OpIsNan, boolType, { values[0] }); }
+	if (name == "isinf") { return _builder.emitTyped(spirv::OpIsInf, boolType, { values[0] }); }
+	if (name == "isordered" || name == "isunordered") {
+		// OpOrdered and OpUnordered need the Kernel capability, which Vulkan has not.
+		const Id first = _builder.emitTyped(spirv::OpIsNan, boolType, { values[0] });
+		const Id second = _builder.emitTyped(spirv::OpIsNan, boolType, { values[1] });
+		const Id either = _builder.emitTyped(spirv::OpLogicalOr, boolType, { first, second });
+		return name == "isunordered" ? either : _builder.emitTyped(spirv::OpLogicalNot, boolType, { either });
+	}
+
+	const Id wide = width > 1 ? _types.vector(ScalarKind::Float, width) : _types.scalar(ScalarKind::Float);
+	const Id value = convert(values[0], type, wide);
+	const auto splat = [&](Id element, Id vectorType, uint32_t word) {
+		Id constant = _builder.emitDeclTyped(spirv::OpConstant, element, { word });
+		return width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, vectorType,
+			std::vector<uint32_t>(width, constant)) : constant;
+	};
+	if (name == "signbit") {
+		const Id uintType = width > 1 ? _types.vector(ScalarKind::UInt, width) : _types.scalar(ScalarKind::UInt);
+		const Id bitsOf = _builder.emitTyped(spirv::OpBitcast, uintType, { value });
+		const Id sign = splat(_types.scalar(ScalarKind::UInt), uintType, 0x80000000u);
+		const Id masked = _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { bitsOf, sign });
+		return _builder.emitTyped(spirv::OpINotEqual, boolType, { masked, splat(_types.scalar(ScalarKind::UInt), uintType, 0u) });
+	}
+
+	if (_glslSet == InvalidId) {
+		std::vector<uint32_t> setName;
+		spirv::Builder::appendString(setName, "GLSL.std.450");
+		_glslSet = _builder.emitDecl(spirv::OpExtInstImport, setName);
+	}
+	constexpr uint32_t kFAbs = 4;
+	const Id magnitude = _builder.emitTyped(spirv::OpExtInst, wide, { _glslSet, kFAbs, value });
+	const Id floatElement = _types.scalar(ScalarKind::Float);
+	const Id infinity = splat(floatElement, wide, 0x7F800000u);
+	const Id below = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { magnitude, infinity });
+	if (name == "isfinite") { return below; }
+
+	// 2^-14 is a half's least normal, 2^-126 a float's.
+	const Id least = splat(floatElement, wide, _types.bitWidth(type) == 16 ? 0x38800000u : 0x00800000u);
+	const Id atLeast = _builder.emitTyped(spirv::OpFOrdGreaterThanEqual, boolType, { magnitude, least });
+	return _builder.emitTyped(spirv::OpLogicalAnd, boolType, { below, atLeast });
+}
+
+// log10, exp10, tanpi, copysign and fdim have no GLSL.std.450 instruction. sinh and cosh have one, but a driver
+// may form the two exponentials separately: that overflows before the result does (an argument of 89 gives
+// infinity where sinh(89) is 2.2e38) and cancels near zero, so they are composed too. A half is widened to
 // float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
 // half range from overflowing in the intermediate.
 Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
@@ -877,29 +936,95 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 		case MathShape::CosPi: {
 			// The argument is reduced to r in [-1, 1] (the period is 2, and the halving and
 			// doubling are exact), then folded onto [0, 0.5] where multiplying by pi is accurate.
+			// cospi is even, so it reduces |x|.
 			const Id half = constant(0.5f);
-			const Id reduced = binary(spirv::OpFSub, v[0], binary(spirv::OpFMul, constant(2.0f),
-				glslInstruction(kRoundEven, wide, { binary(spirv::OpFMul, v[0], half) })));
+			const Id negativeZero = constant(-0.0f);
+			const Id positiveZero = constant(0.0f);
+			const Id argument = shape == MathShape::CosPi ? glslInstruction(kFAbs, wide, { v[0] }) : v[0];
+			const Id reduced = binary(spirv::OpFSub, argument, binary(spirv::OpFMul, constant(2.0f),
+				glslInstruction(kRoundEven, wide, { binary(spirv::OpFMul, argument, half) })));
 			const Id magnitude = glslInstruction(kFAbs, wide, { reduced });
 			const Id folded = _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { magnitude, half });
+			const Id reducedNegative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { reduced, positiveZero });
 			if (shape == MathShape::SinPi) {
-				// sin(pi r) = sin(pi (sign(r) - r)) past a half; a zero keeps its sign.
+				// sin(pi r) = sin(pi (sign(r) - r)) past a half.
 				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
 					binary(spirv::OpFSub, glslInstruction(kFSign, wide, { reduced }), reduced), reduced });
 				const Id sine = glslInstruction(kSin, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
-				const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
-				result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], sine });
+				// At an integer the sine is exactly zero, and the sign of Apple's zero was measured on the GPU.
+				// Float: negative when x < 0 differs from x being odd (sinpi(1) = -0, sinpi(-1) = +0,
+				// sinpi(-0) = +0), and always positive from |x| = 2^24 on. Half: negative when x is odd, and
+				// -0 stays -0.
+				const Id isOdd = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, constant(1.0f) });
+				const Id isEven = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, positiveZero });
+				Id zero = InvalidId;
+				if (isHalf) {
+					const Id isZeroArgument = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], positiveZero });
+					zero = _builder.emitTyped(spirv::OpSelect, wide, { isOdd, negativeZero,
+						_builder.emitTyped(spirv::OpSelect, wide, { isZeroArgument, v[0], positiveZero }) });
+				} else {
+					const Id belowLimit = _builder.emitTyped(spirv::OpFOrdLessThan, boolType,
+						{ glslInstruction(kFAbs, wide, { v[0] }), constant(16777216.0f) });
+					const Id negativeArgument = _builder.emitTyped(spirv::OpLogicalAnd, boolType, { belowLimit,
+						_builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[0], positiveZero }) });
+					zero = _builder.emitTyped(spirv::OpSelect, wide, { _builder.emitTyped(spirv::OpLogicalNotEqual,
+						boolType, { negativeArgument, isOdd }), negativeZero, positiveZero });
+				}
+				result = _builder.emitTyped(spirv::OpSelect, wide,
+					{ _builder.emitTyped(spirv::OpLogicalOr, boolType, { isOdd, isEven }), zero, sine });
 			} else {
-				// cos(pi r) = -cos(pi (1 - |r|)) past a half. Exactly a half the answer is 0, where
-				// cos of the float nearest pi / 2 is not.
+				// cos(pi r) = -cos(pi (1 - |r|)) past a half. Exactly a half the answer is a zero, where
+				// cos of the float nearest pi / 2 is not; Apple's is negative when r is.
 				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
 					binary(spirv::OpFSub, constant(1.0f), magnitude), magnitude });
 				const Id cosine = glslInstruction(kCos, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
 				const Id signed_ = _builder.emitTyped(spirv::OpSelect, wide,
 					{ folded, binary(spirv::OpFSub, constant(0.0f), cosine), cosine });
 				const Id atHalf = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, half });
-				result = _builder.emitTyped(spirv::OpSelect, wide, { atHalf, constant(0.0f), signed_ });
+				// Apple's half cospi has the opposite zero for a positive argument.
+				const Id negativeZeroAtHalf = !isHalf ? reducedNegative : _builder.emitTyped(spirv::OpLogicalNotEqual,
+					boolType, { reducedNegative, _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { v[0], positiveZero }) });
+				result = _builder.emitTyped(spirv::OpSelect, wide, { atHalf,
+					_builder.emitTyped(spirv::OpSelect, wide, { negativeZeroAtHalf, negativeZero, positiveZero }), signed_ });
 			}
+			break;
+		}
+		case MathShape::Sinh:
+		case MathShape::Cosh: {
+			// For |x| >= 1, sinh and cosh are E -+ 1 / (4 E) with E = e^|x| / 2, formed as e^(|x| - ln2_hi) times
+			// e^-(ln2 - ln2_hi): ln2_hi has few bits, so the subtraction is exact, and the product stays finite until
+			// the result itself overflows (|x| about 89.4). Below 1 the Taylor series is used, since the difference
+			// of two nearly equal exponentials loses all digits near zero (sinh(1e-7) would come out 19% off);
+			// sinh keeps the sign of its argument, a zero included.
+			constexpr uint32_t kFAbs = 4;
+			constexpr uint32_t kExp = 27;
+			const bool hyperbolicSine = shape == MathShape::Sinh;
+			const Id magnitude = glslInstruction(kFAbs, wide, { v[0] });
+			const Id halfExp = binary(spirv::OpFMul,
+				glslInstruction(kExp, wide, { binary(spirv::OpFSub, magnitude, constant(0.693145751953125f)) }),
+				constant(0.9999985713932f));
+			const Id inverse = binary(spirv::OpFDiv, constant(0.25f), halfExp);
+			Id large = binary(hyperbolicSine ? spirv::OpFSub : spirv::OpFAdd, halfExp, inverse);
+			if (hyperbolicSine) {
+				const Id negative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[0], constant(0.0f) });
+				large = _builder.emitTyped(spirv::OpSelect, wide,
+					{ negative, _builder.emitTyped(spirv::OpFNegate, wide, { large }), large });
+			}
+			const Id square = binary(spirv::OpFMul, v[0], v[0]);
+			// Horner form of the series: sinh x = x (1 + t/6 (1 + t/20 (1 + ...))), cosh x = 1 + t/2 (1 + t/12 (1 + ...))
+			// with t = x * x; the divisors are the products of consecutive pairs of factorial factors
+			const float sineDivisors[] = { 110.0f, 72.0f, 42.0f, 20.0f, 6.0f };
+			const float cosineDivisors[] = { 132.0f, 90.0f, 56.0f, 30.0f, 12.0f, 2.0f };
+			const float* divisors = hyperbolicSine ? sineDivisors : cosineDivisors;
+			const size_t count = hyperbolicSine ? 5 : 6;
+			Id series = constant(1.0f);
+			for (size_t i = 0; i < count; ++i) {
+				series = binary(spirv::OpFAdd, constant(1.0f), binary(spirv::OpFMul, binary(spirv::OpFMul, square, constant(1.0f / divisors[i])), series));
+			}
+			// the loop's first step wraps the innermost 1; the outermost factor multiplies x for sinh
+			const Id small = hyperbolicSine ? binary(spirv::OpFMul, v[0], series) : series;
+			const Id isSmall = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { magnitude, constant(1.0f) });
+			result = _builder.emitTyped(spirv::OpSelect, wide, { isSmall, small, large });
 			break;
 		}
 		case MathShape::Copysign: {

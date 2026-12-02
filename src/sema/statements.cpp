@@ -26,6 +26,7 @@ void Emitter::branchUnlessTerminated(Id label) {
 // rather than loaded.
 Id Emitter::emitPlaceAddress(const Expression& left) {
 	Id address = InvalidId;
+	rejectAtomicMemberUse(left);
 	if (left.kind == ExpressionKind::Index) {
 		address = emitIndex(left, true);
 	} else if (left.kind == ExpressionKind::Member) {
@@ -40,6 +41,10 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 		// the address to store to. A buffer parameter is a descriptor and a
 		// plain value is loaded, so only this case takes the binding.
 		const Binding* it = findBinding(left);
+		if (it && it->elementPointer) {
+			throw CompileError("assigning to the pointer \"" + left.name + "\" is not lowered yet; "
+				"Metal lets a pointer be reassigned, mslc does not");
+		}
 		if (it && it->pointeeMsl.isAtomic) {
 			throw CompileError("the atomic \"" + left.name + "\" cannot be used as an ordinary place; "
 				"use the atomic functions");
@@ -416,7 +421,7 @@ static FoldedConstant placeholderConstant(const Type& type) {
 // branches to the next for a fall-through or, through a break, to the merge.
 // A switch with no default sends every unmatched value to the merge.
 void Emitter::emitSwitch(const Statement& statement) {
-	const bool selectorComponent = isComponentValue(*statement.expression);
+	const std::string selectorScoped = scopedEnumOf(*statement.expression);
 	Id selector = emitExpression(*statement.expression);
 	const Id emittedType = _builder.typeOf(selector);
 
@@ -469,10 +474,10 @@ void Emitter::emitSwitch(const Statement& statement) {
 				}
 				defaultLabel = labels[i];
 			} else {
-				if (selectorComponent != isComponentValue(*kase.value)) {
-					throw CompileError(selectorComponent
-						? "a switch over metal::component requires case labels of type metal::component"
-						: "a value of scoped enum metal::component cannot be used as a case label for a non-component switch");
+				if (const std::string labelScoped = scopedEnumOf(*kase.value); selectorScoped != labelScoped) {
+					throw CompileError(!selectorScoped.empty()
+						? "a switch over " + selectorScoped + " requires case labels of type " + selectorScoped
+						: "a value of scoped enum " + labelScoped + " cannot be used as a case label for a switch over another type");
 				}
 				FoldedConstant folded;
 				try {

@@ -128,9 +128,15 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
 	}
 
+	const std::set<std::string> atomicReceivers = _entryPoint->body ? atomicTextureReceivers(*_entryPoint->body)
+		: std::set<std::string>();
 	for (const Entry& entry: textures) {
 		const uint32_t binding = _nextBinding++;
-		const Id imageType = resourcePointee(entry.parameter->type);
+		const Type& textureType = entry.parameter->type;
+		const bool atomic = atomicReceivers.count(entry.parameter->name) != 0
+			&& textureType.textureAccess == TextureAccess::ReadWrite
+			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
+		const Id imageType = resourcePointee(textureType, atomic);
 		const Id variable = declareDescriptorVariable(imageType, binding);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
 		if (entry.parameter->type.textureAccess == TextureAccess::Write) {
@@ -151,6 +157,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ "\", \"metal_index\": "
 			+ std::to_string(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
+			+ (atomic ? std::string(", \"storage_format\": \"") + (textureType.scalar == ScalarKind::Int ? "R32i" : "R32ui") + "\"" : std::string())
 			+ (texelBuffer ? std::string(", \"descriptor_type\": \"")
 				+ (entry.parameter->type.isStorageTexture() ? "StorageTexelBuffer" : "UniformTexelBuffer") + "\"" : std::string())
 			+ ", \"texture_access\": \""

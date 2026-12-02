@@ -174,6 +174,21 @@ Id Emitter::emitConstruct(const Expression& expression) {
 		return broadcast(value, toType);
 	}
 
+	// float3(v4) and (float3)v4. Apple's compiler refuses a vector cast between
+	// vectors of different sizes ("C-style cast from vector 'float3' to vector
+	// 'float4' of different size"), and a 3-component vector has the size of the
+	// 4-component one of its component type, so this cast is not one of those. It
+	// keeps the first three components (MSL 2.23: as_type<float3>(f) has f.xyz).
+	// static_cast<float3>(v4) and float3 v(v4) are not C-style casts, and Apple
+	// refuses them. Every other change of width, and a 4-to-3 cast that also
+	// changes the component type, stays refused in convert().
+	const Id fromComponent = _types.componentOf(fromType);
+	if (!expression.convertsOnly && _types.vectorWidth(fromType) == 4 && _types.vectorWidth(toType) == 3
+		&& fromComponent != InvalidId && fromComponent == _types.componentOf(toType)
+		&& !_types.isBool(fromType)) {
+		return _builder.emitTyped(spirv::OpVectorShuffle, toType, { value, value, 0, 1, 2 });
+	}
+
 	return convert(value, fromType, toType);
 }
 
