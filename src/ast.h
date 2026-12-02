@@ -573,6 +573,9 @@ struct FieldAttributes {
 	// [[point_size]]: the field is the vertex output's BuiltIn PointSize.
 	bool pointSize = false;
 
+	// [[clip_distance]]: the field is a float array, the vertex output's BuiltIn ClipDistance.
+	bool clipDistance = false;
+
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
 	std::optional<std::string> userName;

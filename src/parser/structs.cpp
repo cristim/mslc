@@ -106,6 +106,12 @@ void Parser::parseStructBody(StructDecl& decl) {
 				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name
 					+ "\" is a pointer to array<T, N>, which is not lowered");
 			}
+			// Apple also takes the attribute before the array suffix: "float d [[clip_distance]][4];".
+			bool attributed = false;
+			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+				field.attributes = parseFieldAttributes();
+				attributed = true;
+			}
 			if (field.type.isStdArray ? false : parseArrayDimensions(field.type)) {
 				throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
 					+ "\" needs a length: a member cannot be an array of unknown size");
@@ -113,7 +119,7 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 			// An attribute list and an array suffix both open with a bracket, but an
 			// attribute list opens with two, which is what tells them apart.
-			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			if (!attributed && at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 				field.attributes = parseFieldAttributes();
 			}
 			decl.fields.push_back(std::move(field));

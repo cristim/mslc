@@ -183,7 +183,7 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 		} else if (const auto named = field.attributes.userName
 			? locnLocation(*field.attributes.userName) : std::nullopt) {
 			locations.emplace_back(*named);
-		} else if (field.attributes.pointSize) {
+		} else if (field.attributes.pointSize || field.attributes.clipDistance) {
 			locations.emplace_back(std::nullopt);
 		} else {
 			while (claimed.count(next) != 0) {
@@ -208,6 +208,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 	const std::vector<std::optional<uint32_t>> locations = stageLocations(decl);
 	bool hasPosition = false;
 	bool hasPointSize = false;
+	bool hasClipDistance = false;
 
 	for (size_t index = 0; index < decl.fields.size(); ++index) {
 		const StructField& field = decl.fields[index];
@@ -238,6 +239,39 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				throw CompileError(what + " is [[color(n)]], which cannot also carry another attribute");
 			}
 			variables.push_back(declareFramebufferFetch(field.type, *field.attributes.colorIndex, field.name, what));
+			continue;
+		}
+		if (field.attributes.clipDistance) {
+			if (isInput) {
+				throw CompileError(what + " has [[clip_distance]] on a fragment input, which mslc does not lower yet");
+			}
+			const FieldAttributes& a = field.attributes;
+			if (a.position || a.pointSize || a.userName || a.attributeIndex || a.invariant
+				|| a.interpolation != Interpolation::None) {
+				throw CompileError(what + " is [[clip_distance]], which cannot also carry another attribute");
+			}
+			const Type& type = field.type;
+			constexpr uint32_t maxClipDistances = 8;
+			if (type.scalar != ScalarKind::Float || !type.isScalar() || type.isPointer || !type.namedType.empty()
+				|| !type.arrayLength || *type.arrayLength > maxClipDistances) {
+				throw CompileError(what + " has [[clip_distance]], which mslc lowers as a float array of at most "
+					+ std::to_string(maxClipDistances) + " elements");
+			}
+			if (hasClipDistance) {
+				throw CompileError("struct \"" + decl.name + "\" has more than one [[clip_distance]] field");
+			}
+			hasClipDistance = true;
+			_types.requireCapability(spirv::Capability::ClipDistance);
+			const Id element = _types.scalar(ScalarKind::Float);
+			const Id array = _types.array(element, *type.arrayLength);
+			const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+				_types.pointer(spirv::StorageClass::Output, array),
+				{ static_cast<uint32_t>(spirv::StorageClass::Output) });
+			_interface.push_back(variable);
+			variables.push_back({ variable, array, array });
+			_builder.emit(spirv::OpDecorate, { variable,
+				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+				static_cast<uint32_t>(spirv::BuiltIn::ClipDistance) });
 			continue;
 		}
 		const Interpolation interpolation = field.attributes.interpolation;
@@ -375,6 +409,10 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 		}
 		if (field.attributes.position) {
 			throw CompileError(what + " is [[position]], which a vertex function's [[stage_in]] "
+				"struct cannot carry");
+		}
+		if (field.attributes.clipDistance) {
+			throw CompileError(what + " has [[clip_distance]], which a vertex function's [[stage_in]] "
 				"struct cannot carry");
 		}
 		if (field.attributes.pointSize) {
@@ -531,6 +569,9 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		if (field.attributes.position || field.attributes.attributeIndex) {
 			throw CompileError(what + " has [[position]] or [[attribute(n)]], which is not valid on "
 				"a fragment output");
+		}
+		if (field.attributes.clipDistance) {
+			throw CompileError(what + " has [[clip_distance]], which is only valid on a vertex output");
 		}
 		if (field.attributes.pointSize) {
 			throw CompileError(what + " has [[point_size]], which is only valid on a vertex output");

@@ -294,6 +294,11 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("a struct field has more than one [[point_size]] attribute");
 			}
 			attributes.pointSize = true;
+		} else if (name == "clip_distance") {
+			if (attributes.clipDistance) {
+				throw CompileError("a struct field has more than one [[clip_distance]] attribute");
+			}
+			attributes.clipDistance = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");
