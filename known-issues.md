@@ -65,6 +65,17 @@ Apple on a `texture_buffer`.
   threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
+## Pointer locals: device and constant only
+
+A `device` or `constant` pointer local (`device const float* p = in + i;`, `p += n`, `++p`, `p = c ? a : b`,
+`p != end`, `p[i]`, `*p`, `p->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
+PhysicalStorageBuffer pointer to one element. Not lowered, though Apple accepts them: `thread` and
+`threadgroup` pointer locals (`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`), which would
+need a base array fixed at compile time plus a moving offset; `auto p = in + i;`, a pointer local
+without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
+comparison with `nullptr` or a null pointer, `*(p + n)`, and a pointer local used as a value other than the
+forms above (stored in a struct, returned); a `bool` pointee, and a conditional whose arms assign or can trap (both arms are evaluated).
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the

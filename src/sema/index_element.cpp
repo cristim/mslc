@@ -176,7 +176,7 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			}
 			const bool packed = pointed->pointeeMsl.isPacked;
 			const bool bytes = _types.isBool(pointed->pointeeType);
-			const Id stepped = elementStep(pointed->id, *expression.arguments[0],
+			const Id stepped = elementStep(pointerValueOf(*pointed), *expression.arguments[0],
 				packed ? _types.packedStorage(pointed->pointeeMsl.scalar, pointed->pointeeMsl.vectorWidth)
 					: bytes ? _types.boolStorage(pointed->pointeeType)
 					: pointed->pointeeType,

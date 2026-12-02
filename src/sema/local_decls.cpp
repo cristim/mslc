@@ -664,6 +664,11 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	// float 0.0 into a pointer and "float[2] v;" declared one float, both of
 	// which validate. The type is quoted as the source spelled it, so the
 	// message names "float *" rather than "float".
+	if (type.isPointer && !declaration.isReference && (type.addressSpace == AddressSpace::Device
+		|| type.addressSpace == AddressSpace::Constant)) {
+		declarePointerLocal(declaration, type);
+		return;
+	}
 	if (type.isPointer) {
 		throw CompileError("a local of type " + typeName(type)
 			+ " is not lowered yet, since a pointer is not a value mslc can declare "

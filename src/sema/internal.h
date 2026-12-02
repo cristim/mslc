@@ -203,6 +203,9 @@ struct Binding {
 	// named): indexing steps with a byte-exact element step, and a bare use is a
 	// pointer value, which is refused.
 	bool elementPointer = false;
+	// An elementPointer that is a local: id is a Function variable holding the pointer, which
+	// can be assigned, stepped and compared; the pointer is loaded at each use.
+	bool pointerVariable = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the

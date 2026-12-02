@@ -581,9 +581,10 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	// The base is the address the chain starts from: the buffer's own pointer,
 	// loaded from the binding-0 block, the variable itself, or a helper's
 	// element pointer moved to the element the first index named.
-	Id chainBase = fromBuffer ? bufferBase(binding) : binding.id;
+	Id chainBase = fromBuffer ? bufferBase(binding)
+		: binding.pointerVariable ? pointerValueOf(binding) : binding.id;
 	if (elementStepped) {
-		chainBase = elementStep(binding.id, *elementIndex, binding.pointeeType,
+		chainBase = elementStep(chainBase, *elementIndex, binding.pointeeType,
 			_types.blockStride(binding.pointeeType, binding.pointeeMsl.isPacked));
 	}
 	operands.insert(operands.begin(), chainBase);
