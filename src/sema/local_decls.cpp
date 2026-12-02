@@ -653,6 +653,9 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		emitReferenceDeclaration(declaration);
 		return;
 	}
+	if (type.addressSpace != AddressSpace::Threadgroup) {
+		rejectAtomicStructCopy(type, "the local \"" + declaration.name + "\"");
+	}
 
 	// A local has to be a value: the declaration stores an initialiser into a
 	// Function-storage variable, and declaredTypeOf answers a pointer type with

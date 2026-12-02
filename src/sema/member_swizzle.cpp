@@ -375,6 +375,7 @@ Id Emitter::emitMember(const Expression& expression) {
 			{ value, static_cast<uint32_t>(field) });
 	}
 
+	rejectAtomicMemberUse(expression);
 	const ConstantBinding* constant = constantFor(expression.left.get());
 	if (constant) {
 		std::string declName;

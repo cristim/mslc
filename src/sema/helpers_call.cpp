@@ -390,6 +390,39 @@ Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::str
 // A texture or sampler parameter is a pointer to the UniformConstant variable
 // the caller's own parameter or sampler is, because Vulkan SPIR-V passes an
 // opaque object by reference. Any other parameter is the value it names.
+// A struct with an atomic member (directly or through a nested struct) cannot be copied: Apple deletes its
+// default and copy constructors, and a copy here would read the atomics as plain values.
+bool Emitter::structHoldsAtomic(const std::string& name, int depth) const {
+	const StructDecl* decl = _unit.findStruct(name);
+	if (!decl || depth > 32) {
+		return false;
+	}
+	return std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
+		return !field.type.isPointer && (field.type.isAtomic
+			|| (!field.type.namedType.empty() && structHoldsAtomic(field.type.namedType, depth + 1)));
+	});
+}
+
+void Emitter::rejectAtomicStructCopy(const Type& type, const std::string& what) const {
+	if (!type.isPointer && !type.namedType.empty() && structHoldsAtomic(type.namedType)) {
+		throw CompileError(what + " is the struct \"" + type.namedType + "\", which holds an atomic and cannot be "
+			"copied (Apple deletes its copy constructor); take a pointer or a non-const reference to it");
+	}
+}
+
+// An atomic member is read and written only by the atomic functions; Apple rejects "p->n", "p->n = 1" and
+// "p->n += 1" (no viable operator, or no conversion from the atomic type).
+void Emitter::rejectAtomicMemberUse(const Expression& place) {
+	if (place.kind != ExpressionKind::Member && !(place.kind == ExpressionKind::Index && !place.isDereference
+			&& place.left->kind != ExpressionKind::Identifier)) {
+		return;
+	}
+	if (const std::optional<Type> type = placeType(place); type && type->isAtomic && !type->isPointer) {
+		throw CompileError("the atomic member \"" + (place.kind == ExpressionKind::Member ? place.memberName
+			: std::string("element")) + "\" cannot be used as an ordinary value or place; use the atomic functions");
+	}
+}
+
 Id Emitter::helperParameterType(const Type& type) {
 	if (type.resource == ResourceKind::None) {
 		return declaredTypeOf(type);
@@ -467,6 +500,9 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			"deduced");
 	}
 	if (helper.type == InvalidId) {
+		if (!deduce && !returnsVoid(definition)) {
+			rejectAtomicStructCopy(returnTypeOf(definition), "the return type of \"" + definition.name + "\"");
+		}
 		helper.returnType = deduce || returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
 		std::vector<Id> signature { helper.returnType };
 		for (size_t i = 0; i < definition.parameters.size(); ++i) {
@@ -496,7 +532,8 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 						arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])))
 					: parameter.isMutableReference()
 					? _types.pointer(spirv::StorageClass::Function, declaredTypeOf(parameter.type))
-					: helperParameterType(parameter.type));
+					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
+						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
 			signature.push_back(helper.parameterTypes.back());
 		}

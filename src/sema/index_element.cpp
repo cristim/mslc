@@ -145,6 +145,9 @@ bool Emitter::validMemberReceiver(const FunctionDecl& definition, const Expressi
 }
 
 Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVoid) {
+	if (!asAddress) {
+		rejectAtomicMemberUse(expression);
+	}
 	if (const StructDecl* owner = indexOperatorOwner(expression)) {
 		if (asAddress) throw CompileError("expression is not assignable");
 		HelperFunction* op = indexOperatorHelper(*owner);
