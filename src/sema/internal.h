@@ -107,6 +107,8 @@ inline bool isIntegerOnlyShape(MathShape shape) {
 }
 
 constexpr uint32_t kNoInstruction = 0;
+// An unsigned form that is the operand itself (abs of an unsigned integer).
+constexpr uint32_t kIdentityInstruction = 0xFFFFFFFFu;
 
 struct MathBuiltin {
 	const char* name;

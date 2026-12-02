@@ -253,7 +253,7 @@ uint16_t arithmeticOpcode(BinaryOperator op, bool isFloat, bool isSigned) {
 
 constexpr MathBuiltin kMathBuiltins[] = {
 	{ "trunc", 1, MathShape::Componentwise, 3, kNoInstruction, kNoInstruction },
-	{ "abs", 1, MathShape::Componentwise, 4, 5, kNoInstruction },
+	{ "abs", 1, MathShape::Componentwise, 4, 5, kIdentityInstruction },
 	{ "fabs", 1, MathShape::Componentwise, 4, kNoInstruction, kNoInstruction },
 	{ "floor", 1, MathShape::Componentwise, 8, kNoInstruction, kNoInstruction },
 	{ "ceil", 1, MathShape::Componentwise, 9, kNoInstruction, kNoInstruction },
