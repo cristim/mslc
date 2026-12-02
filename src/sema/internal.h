@@ -63,6 +63,12 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	// A second operand that is an exponent or an out parameter, not a value of the first's type;
+	// these are emitted by emitExponentBuiltin.
+	Ldexp,
+	Frexp,
+	Modf,
+	Sincos,
 };
 
 constexpr uint32_t kNoInstruction = 0;

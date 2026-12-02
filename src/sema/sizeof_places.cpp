@@ -439,7 +439,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				const std::optional<MathBuiltin> builtin = isSelect ? std::nullopt : findScopedMathBuiltin(callee);
 				const bool isDerivative = builtin && (builtin->shape == MathShape::Fwidth
 					|| builtin->shape == MathShape::Dfdx || builtin->shape == MathShape::Dfdy);
-				if ((isSelect ? expression.arguments.size() != 3 : (!builtin || expression.arguments.size() != builtin->arity))
+				// ldexp, frexp, modf and sincos take an exponent or an out parameter beside the value.
+				if ((isSelect ? expression.arguments.size() != 3 : (!builtin || expression.arguments.size() != builtin->arity
+						|| builtin->shape >= MathShape::Ldexp))
 					|| (isDerivative && (!_entryPoint || _entryPoint->stage != Stage::Fragment))) {
 					return std::nullopt;
 				}

@@ -323,6 +323,127 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 }
 
 
+// The store a builtin's out parameter makes: the argument has to be a place of exactly the type the
+// function writes, as a reference parameter binds only that (Apple rejects a swizzle, a constant
+// and a rvalue, and an int for a float).
+void Emitter::storeOutParameter(const Expression& target, Id value, const std::string& function) {
+	if (target.kind == ExpressionKind::Member && !structOf(*target.left)) {
+		throw CompileError(function + "'s out parameter has to be a variable, and a vector component "
+			"does not bind to a reference");
+	}
+	requireStorable(target);
+	if (readOnlyRoot(storeRoot(target))) {
+		throw CompileError(function + "'s out parameter is not writable: it is in the constant address space "
+			"or declared const");
+	}
+	const Id address = emitPlaceAddress(target);
+	const Id pointee = valueTypeAt(address);
+	if (pointee != _builder.typeOf(value)) {
+		throw CompileError(function + "'s out parameter has to be the same type as its first argument "
+			"(an integer vector of that width for frexp)");
+	}
+	storeToAddress(address, pointee, value);
+}
+
+// ldexp, frexp, modf and sincos. A half goes through float, which holds every half exactly, so the
+// result narrows without a second rounding.
+Id Emitter::emitExponentBuiltin(const MathBuiltin& builtin, const std::vector<ExpressionPtr>& arguments,
+	const std::string* floatVariant) {
+	constexpr uint32_t kModfStruct = 36;
+	constexpr uint32_t kFAbs = 4;
+	constexpr uint32_t kSin = 13;
+	constexpr uint32_t kCos = 14;
+	constexpr uint32_t kFrexpStruct = 52;
+	constexpr uint32_t kLdexp = 53;
+	// Past this the result is 0 or infinity whatever the value, and a driver's bit arithmetic on the
+	// exponent is not trusted beyond float's own range.
+	constexpr int32_t kExponentLimit = 300;
+
+	const std::string name = builtin.name;
+	Id value = emitNonComponent(*arguments[0], name);
+	if (floatVariant) {
+		value = floatVariantResult(value, *floatVariant);
+	}
+	const Id type = _builder.typeOf(value);
+	if (_types.matrixInfo(type) || !_types.isFloat(type) || _types.bitWidth(type) > 32) {
+		throw CompileError(name + " takes float or half scalars or vectors");
+	}
+	const uint32_t width = _types.vectorWidth(type);
+	const bool isHalf = _types.bitWidth(type) == 16;
+	const auto vectorOf = [&](ScalarKind kind) {
+		return width > 1 ? _types.vector(kind, width) : _types.scalar(kind);
+	};
+	const Id wide = isHalf ? vectorOf(ScalarKind::Float) : type;
+	const Id intType = vectorOf(ScalarKind::Int);
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	const Id widened = isHalf ? convert(value, type, wide) : value;
+	const auto narrow = [&](Id result) { return isHalf ? convert(result, wide, type) : result; };
+	const auto field = [&](Id structure, Id fieldType, uint32_t index) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, fieldType, { structure, index });
+	};
+
+	if (builtin.shape == MathShape::Sincos) {
+		const Id sine = glslInstruction(kSin, type, { value });
+		storeOutParameter(*arguments[1], glslInstruction(kCos, type, { value }), name);
+		return sine;
+	}
+
+	if (builtin.shape == MathShape::Modf) {
+		const Id pair = glslInstruction(kModfStruct, _builder.emitDecl(spirv::OpTypeStruct, { wide, wide }), { widened });
+		const Id whole = narrow(field(pair, wide, 1));
+		storeOutParameter(*arguments[1], whole, name);
+		return narrow(field(pair, wide, 0));
+	}
+
+	const auto floatConstant = [&](float constantValue) { return packFloatConstant(wide, constantValue); };
+	const auto isInfinity = [&](Id operand) { return _builder.emitTyped(spirv::OpIsInf, boolType, { operand }); };
+
+	if (builtin.shape == MathShape::Frexp) {
+		// Apple's frexp (measured on the GPU) answers a zero mantissa and exponent for an infinity,
+		// a NaN keeps its own mantissa, and a zero, or a float denormal, which the GPU flushes (a half denormal it keeps), is a
+		// positive zero: GLSL's FrexpStruct gives the exponent 129 for an infinity and -0 for -0.
+		const Id pair = glslInstruction(kFrexpStruct, _builder.emitDecl(spirv::OpTypeStruct, { wide, intType }), { widened });
+		const Id smallest = floatConstant(isHalf ? 2.98023224e-08f : 1.17549435e-38f);
+		const Id flushed = _builder.emitTyped(spirv::OpFOrdLessThan, boolType,
+			{ glslInstruction(kFAbs, wide, { widened }), smallest });
+		const Id noExponent = _builder.emitTyped(spirv::OpLogicalOr, boolType,
+			{ flushed, _builder.emitTyped(spirv::OpLogicalOr, boolType,
+				{ isInfinity(widened), _builder.emitTyped(spirv::OpIsNan, boolType, { widened }) }) });
+		const Id zeroInt = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::Int), { 0u });
+		storeOutParameter(*arguments[1], _builder.emitTyped(spirv::OpSelect, intType, { noExponent,
+			width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, intType, std::vector<uint32_t>(width, zeroInt))
+				: zeroInt, field(pair, intType, 1) }), name);
+		const Id mantissa = _builder.emitTyped(spirv::OpSelect, wide, { flushed, floatConstant(0.0f), field(pair, wide, 0) });
+		return narrow(mantissa);
+	}
+
+	Id exponent = emitNonComponent(*arguments[1], name);
+	const Id exponentType = _builder.typeOf(exponent);
+	const bool exponentIsNumber = !_types.matrixInfo(exponentType) && _types.bitWidth(exponentType) >= 8;
+	if (!exponentIsNumber || (_types.vectorWidth(exponentType) != 1 && _types.vectorWidth(exponentType) != width)) {
+		throw CompileError("ldexp's exponent has to be an integer scalar, or a vector as wide as its first argument");
+	}
+	if (_types.vectorWidth(exponentType) == 1) {
+		exponent = convert(exponent, exponentType, _types.scalar(ScalarKind::Int));
+		if (width > 1) {
+			exponent = broadcast(exponent, intType);
+		}
+	} else {
+		exponent = convert(exponent, exponentType, intType);
+	}
+	const auto limit = [&](int32_t bound) {
+		const Id scalarBound = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::Int),
+			{ static_cast<uint32_t>(bound) });
+		return width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, intType,
+			std::vector<uint32_t>(width, scalarBound)) : scalarBound;
+	};
+	constexpr uint32_t kSClamp = 45;
+	const Id clamped = glslInstruction(kSClamp, intType, { exponent, limit(-kExponentLimit), limit(kExponentLimit) });
+	// lavapipe's ldexp turns an infinity into a NaN; it stays itself.
+	return narrow(_builder.emitTyped(spirv::OpSelect, wide,
+		{ isInfinity(widened), widened, glslInstruction(kLdexp, wide, { widened, clamped }) }));
+}
+
 Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	const std::vector<ExpressionPtr>& arguments, const std::string* floatVariant) {
 
@@ -331,6 +452,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		throw CompileError(name + " takes " + std::to_string(builtin.arity) + " argument"
 			+ (builtin.arity == 1 ? "" : "s") + ", and this call passes "
 			+ std::to_string(arguments.size()));
+	}
+
+	if (builtin.shape >= MathShape::Ldexp) {
+		return emitExponentBuiltin(builtin, arguments, floatVariant);
 	}
 
 	const bool isDerivative = builtin.shape == MathShape::Fwidth || builtin.shape == MathShape::Dfdx

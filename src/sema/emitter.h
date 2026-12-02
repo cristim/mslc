@@ -423,6 +423,10 @@ uint32_t descriptorSet() const {
 	const Expression& storeRoot(const Expression& target);
 	bool readOnlyRoot(const Expression& root);
 	void requireStorable(const Expression& target);
+	void storeToAddress(Id address, Id pointeeType, Id value);
+	void storeOutParameter(const Expression& target, Id value, const std::string& function);
+	Id emitExponentBuiltin(const MathBuiltin& builtin, const std::vector<ExpressionPtr>& arguments,
+		const std::string* floatVariant);
 	void emitSwizzleStore(const Expression& target, const Expression& valueExpression,
 		std::optional<BinaryOperator> compound);
 	void emitVariableDeclaration(const VariableDeclaration& declaration, bool storageOnly = false);
