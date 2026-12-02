@@ -72,8 +72,7 @@ same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgrea
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
 name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`; a
-threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
 (probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
@@ -363,7 +362,8 @@ length per dispatch needs a pipeline per length (or a cache keyed by it). `eleme
 a `float3` element steps 16; a `packed_float3` or `bool` element may take more or fewer bytes in the
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
-Refused, though Apple accepts it: a reference (`threadgroup T &`), an atomic or `void` pointee, passing
+A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
+Refused, though Apple accepts it: a reference (`threadgroup T &`), a `void` pointee, passing
 the argument to a helper function, and pointer arithmetic on it (`p + 1`, `*(p + 1)`). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
 `[[threadgroup]]`, an array-pointer pointee, and the argument in a vertex or fragment function.
 
