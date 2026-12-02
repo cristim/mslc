@@ -87,6 +87,10 @@ enum class MathShape {
 	ReverseBits,
 	ExtractBits,
 	InsertBits,
+	Hadd,
+	Rhadd,
+	Mulhi,
+	Madhi,
 };
 
 inline bool isComposedMathShape(MathShape shape) {

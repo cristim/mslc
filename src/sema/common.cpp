@@ -340,6 +340,10 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "reverse_bits", 1, MathShape::ReverseBits, kNoInstruction, 1, 1, false },
 	{ "extract_bits", 3, MathShape::ExtractBits, kNoInstruction, 1, 1, false },
 	{ "insert_bits", 4, MathShape::InsertBits, kNoInstruction, 1, 1, false },
+	{ "hadd", 2, MathShape::Hadd, kNoInstruction, 1, 1, false },
+	{ "rhadd", 2, MathShape::Rhadd, kNoInstruction, 1, 1, false },
+	{ "mulhi", 2, MathShape::Mulhi, kNoInstruction, 1, 1, false },
+	{ "madhi", 3, MathShape::Madhi, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {
