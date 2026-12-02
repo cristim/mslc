@@ -473,6 +473,9 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 					at = self._position - saved;
 					const std::string instance = self.instantiateClass(*declaration, std::move(arguments));
 					out.parts.back() = instance.substr(declaration->name.size() - declaration->spelled.size());
+					if (declaration->alias) {
+						out.parts.emplace_back(kAliasMember);
+					}
 				} catch (const ClassTemplateError&) {
 					self._position = saved;
 					throw;

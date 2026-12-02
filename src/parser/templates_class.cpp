@@ -106,6 +106,14 @@ void Parser::parseClassTemplate(ClassTemplate& declaration, bool explicitSpecial
 		declaration.tokens.emplace_back();
 	}
 
+	registerClassTemplate(declaration, specialization);
+}
+
+// Records a class template whose tokens are read: a primary, a forward declaration or a specialization of an
+// earlier primary.
+void Parser::registerClassTemplate(ClassTemplate& declaration, bool specialization) {
+	const std::string quoted = "the class template \"" + declaration.spelled + "\"";
+	const auto earlier = _classTemplates.find(qualify(declaration.spelled));
 	declaration.name = qualify(declaration.spelled);
 	declaration.namespacePath = _namespacePath;
 	declaration.order = _functionOrder++;
@@ -162,6 +170,42 @@ void Parser::parseClassTemplate(ClassTemplate& declaration, bool explicitSpecial
 		declareName(declaration.name, "class template");
 	}
 	_classTemplates[name] = std::make_shared<const ClassTemplate>(std::move(declaration));
+}
+
+// "using Name = type;" after "template <...>": kept as the class template "struct Name { typedef type __alias; };",
+// whose instance a use names with "::__alias" after it, so that arguments, defaults and the order of
+// declarations behave as for any class template.
+void Parser::parseAliasTemplate(ClassTemplate& declaration) {
+	advance();
+	if (kind() != TokenKind::Identifier) {
+		throw CompileError("expected the name of an alias template, found " + std::string(tokenKindName(kind())));
+	}
+	const Token name = advance();
+	declaration.spelled = std::string(name.text);
+	expect(TokenKind::Assign, "after the name of an alias template");
+	const size_t from = _position;
+	while (!at(TokenKind::Semicolon)) {
+		if (at(TokenKind::EndOfFile)) {
+			throw CompileError("the alias template \"" + declaration.spelled + "\" is not terminated");
+		}
+		advance();
+	}
+	const auto punctuation = [](TokenKind kind, std::string_view text) {
+		Token token;
+		token.kind = kind;
+		token.text = text;
+		return token;
+	};
+	const auto word = [&](std::string_view text) { return punctuation(TokenKind::Identifier, text); };
+	declaration.tokens = { word("struct"), name, punctuation(TokenKind::LBrace, "{"), word("typedef") };
+	declaration.tokens.insert(declaration.tokens.end(), _tokens.begin() + from, _tokens.begin() + _position);
+	for (const Token& token: { word(kAliasMember), punctuation(TokenKind::Semicolon, ";"),
+		punctuation(TokenKind::RBrace, "}"), punctuation(TokenKind::Semicolon, ";"), Token() }) {
+		declaration.tokens.push_back(token);
+	}
+	advance();
+	declaration.alias = true;
+	registerClassTemplate(declaration, false);
 }
 
 const ClassTemplate* Parser::classTemplateNamed(const std::vector<std::string>& parts, bool global) const {

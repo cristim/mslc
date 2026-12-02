@@ -178,6 +178,9 @@ struct Type {
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
 
+// The member of an alias template's struct that holds the aliased type.
+inline constexpr const char* kAliasMember = "__alias";
+
 struct TemplateArgument {
 	bool isType = true;
 	Type type;
@@ -689,6 +692,8 @@ struct ClassTemplate {
 	std::map<std::string, size_t> usingDeclarationsBefore;
 	// False for a forward declaration "template <...> struct Name;": the name exists, no primary body does yet.
 	bool defined = true;
+	// template <...> using Name = type; kept as a struct whose typedef __alias is the type.
+	bool alias = false;
 	// An argument of a specialization's pattern ("T" in X<T, 4>, or the concrete "4"): a parameter of the
 	// specialization, by index, or a fixed type or constant.
 	struct PatternArgument {

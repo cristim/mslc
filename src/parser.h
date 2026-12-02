@@ -365,6 +365,8 @@ private:
 	size_t usingDeclarationsOf(const std::string& name) const;
 	std::vector<AdlCheck> _adlChecks;
 	void parseClassTemplate(ClassTemplate& declaration, bool explicitSpecialization = false);
+	void registerClassTemplate(ClassTemplate& declaration, bool specialization);
+	void parseAliasTemplate(ClassTemplate& declaration);
 	// The specialization of primary the arguments select (the one with most concrete pattern arguments), with the
 	// arguments its own parameters stand for in bound; null when the primary is the one to use.
 	std::shared_ptr<const ClassTemplate> selectSpecialization(const ClassTemplate& primary, const std::vector<TemplateArgument>& arguments,

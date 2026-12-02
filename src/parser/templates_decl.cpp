@@ -391,7 +391,14 @@ void Parser::parseTemplateDeclaration() {
 		parseClassTemplate(classDeclaration);
 		return;
 	}
-	if (atKeyword("using") || atKeyword("template")) {
+	if (atKeyword("using")) {
+		ClassTemplate aliasDeclaration;
+		aliasDeclaration.line = declaration.line;
+		aliasDeclaration.parameters = std::move(declaration.parameters);
+		parseAliasTemplate(aliasDeclaration);
+		return;
+	}
+	if (atKeyword("template")) {
 		throw CompileError("an alias template is not lowered");
 	}
 
