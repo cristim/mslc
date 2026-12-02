@@ -382,7 +382,7 @@ StatementPtr Parser::parseStatement() {
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
-			|| atKeyword("enum") || atKeyword("device") || atKeyword("constant")
+			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
 			|| atKeyword("threadgroup") || atKeyword("thread");
 
 		if (looksLikeType) {

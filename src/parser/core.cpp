@@ -486,7 +486,8 @@ void Parser::parseUsing() {
 			throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
 		}
 		expect(TokenKind::Semicolon, "after a type alias");
-		if (!_blocks.empty()) {
+		// An alias in a struct body belongs to the struct, even where a class template's instance is read in a block.
+		if (!_blocks.empty() && !_structBody) {
 			// Only a name nothing else has: one that hid or redefined another would need the
 			// scope rules the file-scope table does not have. The block's end removes it.
 			Type existing;

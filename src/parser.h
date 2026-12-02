@@ -218,6 +218,9 @@ private:
 	StructDecl parseStructDeclaration();
 	void parseStructBody(StructDecl& decl);
 	bool parseStructFunction(StructDecl& decl);
+	void parseStructTypeMember(const StructDecl& decl);
+	// The structs that declare a typedef, an alias or an enum: their member functions are read in their scope.
+	std::set<std::string> _typeMemberStructs;
 	void finishStructFunctions(const StructDecl& decl);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	static std::string unqualifiedName(const std::string& name);
@@ -527,6 +530,28 @@ private:
 		}
 		LocalScope(const LocalScope&) = delete;
 		LocalScope& operator=(const LocalScope&) = delete;
+	};
+
+	// Makes a named struct a scope while its body and its member functions are read, so that what it declares
+	// (a typedef, an alias, an enum) is named "S::C" and a bare "C" finds it inside.
+	class StructScope {
+		Parser& _parser;
+		bool _pushed;
+
+	public:
+		StructScope(Parser& parser, const StructDecl& decl, bool always): _parser(parser),
+			_pushed(!unqualifiedName(decl.name).empty() && (always || parser._typeMemberStructs.count(decl.name))) {
+			if (_pushed) {
+				_parser._namespacePath.push_back(unqualifiedName(decl.name));
+			}
+		}
+		~StructScope() {
+			if (_pushed) {
+				_parser._namespacePath.pop_back();
+			}
+		}
+		StructScope(const StructScope&) = delete;
+		StructScope& operator=(const StructScope&) = delete;
 	};
 
 	// Resolves a scalar, vector, matrix or typedef name to its type.

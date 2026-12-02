@@ -480,7 +480,8 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	std::string library = name.empty() ? std::string() : libraryName(name);
 	traitType = (library == "enable_if" || library == "enable_if_t" || isTransformationTrait(library))
 		&& lookahead(nameTokens).kind == TokenKind::Less;
-	if (typenameKeyword && !traitType) {
+	Type member;
+	if (typenameKeyword && !traitType && !(!name.empty() && resolveTypeName(name, member))) {
 		_position = typenameAt;
 		throw CompileError("a dependent type written with \"typename\" is not lowered");
 	}

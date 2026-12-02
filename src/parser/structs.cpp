@@ -16,6 +16,23 @@ StructDecl Parser::parseStructDeclaration() {
 	return decl;
 }
 
+// A typedef, an alias or an enum in a struct body: declared under the struct's name, as a namespace's are.
+void Parser::parseStructTypeMember(const StructDecl& decl) {
+	if (unqualifiedName(decl.name).empty()) {
+		throw CompileError("a typedef, alias or enum in an unnamed struct is not lowered");
+	}
+	_typeMemberStructs.insert(decl.name);
+	if (matchIdentifier("typedef")) {
+		parseTypedef();
+	} else if (matchIdentifier("using")) {
+		parseUsing();
+	} else {
+		bool hadBody = false;
+		parseEnumDeclaration(hadBody);
+		expect(TokenKind::Semicolon, "after an enum in a struct body; a member declared with it is not supported");
+	}
+}
+
 // From the base list to the closing brace. A typedef reads the declarator after
 // that brace, so the semicolon is the caller's.
 void Parser::parseStructBody(StructDecl& decl) {
@@ -39,7 +56,16 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 	expect(TokenKind::LBrace, "to open a struct body");
 
+	// The struct is a scope for the types and constants it declares: "S::C" and "S::kLength", and a bare "C"
+	// inside its body.
+	const StructScope scope(*this, decl, true);
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+		if (atKeyword("typedef") || atKeyword("using") || (atKeyword("enum")
+			&& (lookahead().kind == TokenKind::LBrace || (lookahead().kind == TokenKind::Identifier
+				&& lookahead(2).kind == TokenKind::LBrace)))) {
+			parseStructTypeMember(decl);
+			continue;
+		}
 		if (parseStructFunction(decl)) {
 			continue;
 		}
@@ -335,6 +361,12 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 	}
 
 	_memberStruct = decl.name;
+	if (_typeMemberStructs.count(decl.name) && decl.hasConstructors) {
+		// Inside the struct's scope its own name finds the constructor, which hides the type.
+		throw CompileError("a struct with a constructor and a typedef, alias or enum member is not lowered (\""
+			+ decl.name + "\")");
+	}
+	const StructScope scope(*this, decl, false);
 	std::set<std::string> fields;
 	std::vector<std::string> fieldOrder;
 	for (const StructField& field: decl.fields) {
