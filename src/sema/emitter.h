@@ -390,6 +390,7 @@ uint32_t descriptorSet() const {
 	Id emitTextureRead(const Expression& call, const Binding& texture);
 	Id emitMultisampledCall(const Expression& call, const Binding& texture);
 	Id emitTextureGather(const Expression& call, const Binding& texture, bool compare = false);
+	Id emitTextureLod(const Expression& call, const Binding& texture, bool clamped);
 	Binding samplerArgument(const Expression& argument, ResourceKind kind, const std::string& callName);
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
