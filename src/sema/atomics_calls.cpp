@@ -13,6 +13,39 @@ bool isAtomicFunction(const std::string& name) {
 	return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
 
+// &s.n, &p->n, &p[i].n and &s.a[j]: an atomic_uint or atomic_int member of a struct (or an element of an array
+// member), reached through a buffer or a threadgroup struct. The member is a plain uint or int in the laid-out
+// struct, so its address is the access chain to it.
+Id Emitter::atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned) {
+	const std::optional<Type> type = placeType(element);
+	if (!type || !type->isAtomic || type->isPointer || type->arrayLength) {
+		throw CompileError(function + " takes &s.member of an atomic_uint or atomic_int member of a struct, "
+			"and this place is not one");
+	}
+	if (inConstantSpace(element)) {
+		throw CompileError(function + " takes a device atomic, and this member is in the constant address space");
+	}
+	const Expression& root = storeRoot(element);
+	const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root) : nullptr;
+	if (!binding) {
+		throw CompileError(function + " takes the address of an atomic member of a buffer or a threadgroup struct, "
+			"and this one is not");
+	}
+	if (binding->readOnly && function != "atomic_load_explicit") {
+		throw CompileError(function + " changes the atomic, and \"" + root.name
+			+ "\" is const; only atomic_load_explicit reads it");
+	}
+	const bool inBuffer = binding->bufferPointeeType != InvalidId;
+	if (!inBuffer && binding->storageClass != spirv::StorageClass::Workgroup
+		&& binding->storageClass != spirv::StorageClass::PhysicalStorageBuffer) {
+		throw CompileError(function + " takes a device or threadgroup atomic, and \"" + root.name
+			+ "\" is in the function's own storage");
+	}
+	isSigned = type->scalar == ScalarKind::Int;
+	Id fieldType = InvalidId;
+	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
+}
+
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned) {
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
@@ -26,8 +59,13 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			&& element.left->kind == ExpressionKind::Identifier && element.arguments.size() == 1) {
 			pointer = element.left.get();
 			index = element.arguments[0].get();
+		} else if (element.kind == ExpressionKind::Member
+			|| (element.kind == ExpressionKind::Index && !element.isDereference
+				&& element.left->kind != ExpressionKind::Identifier)) {
+			return atomicMemberAddress(element, function, isSigned);
 		} else {
-			throw CompileError(function + " takes &local for a threadgroup atomic, or &counters[i] for an atomic buffer");
+			throw CompileError(function + " takes &local for a threadgroup atomic, &counters[i] for an atomic buffer, "
+				"or &s.member for an atomic member of a struct");
 		}
 	}
 
@@ -313,6 +351,9 @@ Id Emitter::emitCall(const Expression& expression) {
 			throw CompileError("atomic_store_explicit returns void and has no value");
 		}
 		return emitAtomicCall(expression);
+	}
+	if (isSimdFunction(name)) {
+		return emitSimdCall(expression, name);
 	}
 	// The fast and precise scopes declare float overloads only: a scalar of another type converts to float
 	// (Apple types metal::fast::clamp(5, 0, 3) as float), and a vector of another type matches nothing.

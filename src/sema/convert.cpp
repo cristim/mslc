@@ -6,6 +6,11 @@ Id Emitter::constantU32(uint32_t value) {
 	return _builder.emitDeclTyped(spirv::OpConstant, _uintType, { value });
 }
 
+Id Emitter::constantU64(uint64_t value) {
+	return _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::ULong),
+		{ static_cast<uint32_t>(value), static_cast<uint32_t>(value >> 32) });
+}
+
 Id Emitter::declaredTypeOf(const Type& type) {
 	// A pointer and an array are not one value each, and answering with the
 	// base type says something narrower than the type that was asked about. A
@@ -179,6 +184,31 @@ std::pair<Id, Id> Emitter::bufferParamTypes(const Type& type) {
 		throw CompileError("undeclared type \"" + type.namedType + "\"");
 	}
 	return { pointee, _types.blockStructFor(pointee, type.isPacked) };
+}
+
+// One element step of a pointer into a buffer: the address in bytes, plus the
+// index times the element's Metal size, back into a pointer of the same
+// pointee. The index is widened to 64 bits signed, so p - n walks backwards
+// the way two's-complement address arithmetic does.
+Id Emitter::elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
+	bool negateOffset) {
+	const Id u64 = _types.scalar(ScalarKind::ULong);
+	const Id i64 = _types.scalar(ScalarKind::Long);
+	const Id raw = emitExpression(index);
+	Id widened = convert(raw, _builder.typeOf(raw), u64);
+	if (negateOffset) {
+		// A subtracted step is a negated one: sign the value, negate it, and
+		// add it as the same 64-bit pattern, so address - n is the wraparound
+		// addition a 64-bit address space makes correct.
+		const Id signedValue = _builder.emitTyped(spirv::OpBitcast, i64, { widened });
+		widened = _builder.emitTyped(spirv::OpBitcast, u64,
+			{ _builder.emitTyped(spirv::OpSNegate, i64, { signedValue }) });
+	}
+	const Id bytes = _builder.emitTyped(spirv::OpIMul, u64, { widened, constantU64(stride) });
+	const Id address = _builder.emitTyped(spirv::OpConvertPtrToU, u64, { pointer });
+	const Id moved = _builder.emitTyped(spirv::OpIAdd, u64, { address, bytes });
+	return _builder.emitTyped(spirv::OpConvertUToPtr,
+		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, pointeeType), { moved });
 }
 
 // A struct is declared once as a value and once as a buffer's laid-out
@@ -472,6 +502,12 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	if (binding.pointeeMsl.isAtomic) {
 		throw CompileError("the atomic \"" + expression.name + "\" cannot be read as an ordinary value; "
 			"use atomic_load_explicit");
+	}
+
+	if (binding.elementPointer) {
+		throw CompileError("the pointer \"" + expression.name + "\" is used as a value (a copy, a "
+			"comparison or an arithmetic result kept in a local); mslc does not lower pointer "
+			"values yet; index it, as " + expression.name + "[i]");
 	}
 
 	if (binding.pointeeMsl.isStdArray && binding.pointeeMsl.arrayLength && binding.isPointer && !binding.isBuffer

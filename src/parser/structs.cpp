@@ -39,7 +39,16 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 	expect(TokenKind::LBrace, "to open a struct body");
 
+	// Holds the bare names of the member types, once there is one, so the fields after it can spell them.
+	std::optional<LocalScope> memberScope;
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+		if (atStructMemberType()) {
+			if (!memberScope) {
+				memberScope.emplace(*this);
+			}
+			parseStructMemberType(decl);
+			continue;
+		}
 		if (parseStructFunction(decl)) {
 			continue;
 		}
@@ -56,10 +65,6 @@ void Parser::parseStructBody(StructDecl& decl) {
 			if (!first) {
 				field.type = base;
 				parseDeclaratorStars(field.type);
-			}
-			if (field.type.isAtomic && !field.type.isPointer) {
-				throw CompileError("an atomic member of a struct (\"" + decl.name + "\") is not lowered yet; "
-					"mslc lowers a device atomic_uint or atomic_int pointer parameter");
 			}
 			expectFieldName(field.name);
 			if (field.type.resource != ResourceKind::None && !isResourcePointer(field.type)) {
@@ -104,8 +109,20 @@ void Parser::parseStructBody(StructDecl& decl) {
 
 			// An attribute list and an array suffix both open with a bracket, but an
 			// attribute list opens with two, which is what tells them apart.
+			const bool arrayBeforeAttributes = field.type.arrayLength.has_value();
 			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 				field.attributes = parseFieldAttributes();
+				// Apple's grammar puts the length of a [[clip_distance]] array after the attribute and
+				// refuses "float c[2] [[clip_distance]]" ("attribute cannot be applied to types").
+				if (arrayBeforeAttributes && field.attributes.clipDistance) {
+					throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
+						+ "\" has [[clip_distance]] after its length; write the length after the attribute, "
+						"as float " + field.name + " [[clip_distance]] [N]");
+				}
+				if (!arrayBeforeAttributes && parseArrayDimensions(field.type)) {
+					throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
+						+ "\" needs a length: a member cannot be an array of unknown size");
+				}
 			}
 			decl.fields.push_back(std::move(field));
 			if (!match(TokenKind::Comma)) {
@@ -117,6 +134,103 @@ void Parser::parseStructBody(StructDecl& decl) {
 	}
 
 	expect(TokenKind::RBrace, "to close a struct body");
+}
+
+// The number of tokens of the attribute that starts "offset" tokens ahead, "__attribute__((...))" or "[[...]]", or
+// zero when none does.
+size_t Parser::attributeTokensAhead(size_t offset) const {
+	const bool gnu = lookahead(offset).kind == TokenKind::Identifier && lookahead(offset).text == "__attribute__"
+		&& lookahead(offset + 1).kind == TokenKind::LParen;
+	const bool standard = lookahead(offset).kind == TokenKind::LBracket && lookahead(offset + 1).kind == TokenKind::LBracket;
+	if (!gnu && !standard) {
+		return 0;
+	}
+	const TokenKind open = gnu ? TokenKind::LParen : TokenKind::LBracket;
+	const TokenKind close = gnu ? TokenKind::RParen : TokenKind::RBracket;
+	int depth = 0;
+	for (size_t i = offset + (gnu ? 1 : 0); lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		depth += lookahead(i).kind == open ? 1 : lookahead(i).kind == close ? -1 : 0;
+		if (depth == 0) {
+			return i + 1 - offset;
+		}
+	}
+	return 0;
+}
+
+bool Parser::atStructMemberType() const {
+	if (atKeyword("typedef") || atKeyword("using")) {
+		return true;
+	}
+	// "enum E x;" is a field of an enum type; only a body declares the enum.
+	return atKeyword("enum") && (lookahead().kind == TokenKind::LBrace
+		|| (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LBrace));
+}
+
+// "typedef T N;", "using N = T;" or "enum [E] { ... };" in a struct body. The names are the struct's own, declared
+// as "Struct::N" (where "Struct::N" in an expression or a type finds them) and bound to "N" in the scope that is open.
+void Parser::parseStructMemberType(StructDecl& decl) {
+	if (decl.name.empty()) {
+		throw CompileError("a typedef, using declaration or enum in the body of an unnamed struct is not lowered");
+	}
+	const std::string prefix = decl.name + "::";
+	std::vector<std::pair<std::string, std::string>>& names = _memberTypeNames[decl.name];
+	const auto bind = [&](const std::string& key) {
+		const std::string bare = key.substr(prefix.size());
+		_blocks.back().names[bare] = key;
+		names.emplace_back(bare, key);
+	};
+	if (atKeyword("enum")) {
+		bool hadBody = false;
+		const std::string tag = parseEnumDeclaration(hadBody, decl.name);
+		expect(TokenKind::Semicolon, ("after an enum in the body of \"" + decl.name
+			+ "\"; a field declared with it is not supported").c_str());
+		if (!tag.empty()) {
+			bind(tag);
+		}
+		for (auto constant = _enumConstants.lower_bound(prefix);
+			constant != _enumConstants.end() && constant->first.compare(0, prefix.size(), prefix) == 0; ++constant) {
+			if (constant->first.find("::", prefix.size()) == std::string::npos && constant->first != tag) {
+				bind(constant->first);
+			}
+		}
+		return;
+	}
+	const bool alias = atKeyword("using");
+	advance();
+	std::string name;
+	Type target;
+	if (alias) {
+		if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+			throw CompileError("expected \"name = type\" after \"using\" in the body of \"" + decl.name + "\"");
+		}
+		name = std::string(advance().text);
+		advance();
+		target = parseAliasTarget();
+	} else {
+		target = parseAliasTarget();
+		if (target.isPointer) {
+			throw CompileError("a typedef of a pointer type is not supported");
+		}
+		if (target.arrayLength && !target.isStdArray) {
+			throw CompileError("a typedef of an array type is not supported");
+		}
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
+		}
+		name = std::string(advance().text);
+	}
+	expect(TokenKind::Semicolon, "after a type alias in a struct body");
+	registerTypedef(prefix + name, target);
+	bind(prefix + name);
+}
+
+// The member types of a struct, by their bare names, in the innermost scope.
+void Parser::bindMemberTypes(const std::string& structName) {
+	if (const auto found = _memberTypeNames.find(structName); found != _memberTypeNames.end()) {
+		for (const auto& [bare, key]: found->second) {
+			_blocks.back().names[bare] = key;
+		}
+	}
 }
 
 // "template <...> R f(...) const {...}" in a struct body. Like a member function it is read once the struct
@@ -242,10 +356,16 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 
 	const size_t start = _position;
 	size_t ahead = 0;
-	while (lookahead(ahead).kind == TokenKind::Identifier
-		&& (lookahead(ahead).text == "explicit" || lookahead(ahead).text == "inline"
-			|| lookahead(ahead).text == "constexpr" || lookahead(ahead).text == "static")) {
-		++ahead;
+	for (;;) {
+		if (const size_t attribute = attributeTokensAhead(ahead)) {
+			ahead += attribute;
+		} else if (lookahead(ahead).kind == TokenKind::Identifier
+			&& (lookahead(ahead).text == "explicit" || lookahead(ahead).text == "inline"
+				|| lookahead(ahead).text == "constexpr" || lookahead(ahead).text == "static")) {
+			++ahead;
+		} else {
+			break;
+		}
 	}
 
 	const std::string unqualified = unqualifiedName(decl.name);
@@ -345,6 +465,11 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 	const size_t resume = _position;
 	const size_t helpersBefore = _unit.helpers.size();
 	_memberFields = &fields;
+	std::optional<LocalScope> memberScope;
+	if (_memberTypeNames.count(decl.name)) {
+		memberScope.emplace(*this);
+		bindMemberTypes(decl.name);
+	}
 	for (const size_t start: starts) {
 		parseStructMember(decl, start);
 	}
@@ -382,9 +507,18 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	_position = start;
 	const std::string tag = unqualifiedName(decl.name);
 	bool isStatic = false;
-	while (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
-		isStatic = isStatic || atKeyword("static");
-		advance();
+	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
+	for (;;) {
+		if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+			skipFunctionAttribute();
+		} else if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			skipStandardFunctionAttribute(false);
+		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
+			isStatic = isStatic || atKeyword("static");
+			advance();
+		} else {
+			break;
+		}
 	}
 
 	FunctionDecl fn;
@@ -473,13 +607,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 				space = *found;
 			} else { break; }
 		}
-		if (!sawConst) {
-			throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function "
-				"that could write it is not lowered (mark it const)");
-		}
-		fn.parameters[0].type.isConst = true;
+		fn.parameters[0].type.isConst = sawConst;
 		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant;
+		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
 	}
 
 	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;

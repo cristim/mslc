@@ -136,6 +136,7 @@ void Parser::parseLocalInitializer(VariableDeclaration& declaration) {
 			auto construct = std::make_unique<Expression>();
 			construct->kind = ExpressionKind::Construct;
 			construct->line = atLine;
+			construct->convertsOnly = true;
 			construct->constructType = declaration.type;
 			construct->arguments = std::move(arguments);
 			measure(*construct);
