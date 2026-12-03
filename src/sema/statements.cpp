@@ -75,6 +75,29 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 	return address;
 }
 
+// Whether evaluating an expression can change state another part of the same assignment reads: a call of a
+// function of the program or an atomic, ++, -- or a nested assignment. A builtin such as sample or sin cannot.
+bool Emitter::hasSideEffects(const Expression& e) {
+	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
+		return true;
+	}
+	if (e.kind == ExpressionKind::Call && e.left) {
+		if (e.left->kind == ExpressionKind::Identifier) {
+			const std::string& name = e.left->name;
+			if (name.find("atomic_") != std::string::npos || !isMSLBuiltinName(name)) {
+				return true;
+			}
+		} else if (e.left->kind == ExpressionKind::Member && e.left->left && structOf(*e.left->left)) {
+			return true;
+		}
+	}
+	bool found = (e.left && hasSideEffects(*e.left)) || (e.right && hasSideEffects(*e.right));
+	for (const ExpressionPtr& argument: e.arguments) {
+		found = found || hasSideEffects(*argument);
+	}
+	return found;
+}
+
 // v.xy = e, s.pos.zw = e, buf[i].w = e: the lanes the swizzle names are
 // replaced in the whole vector and the vector is stored back, so the lanes it
 // does not name keep their value. The address is computed once.
@@ -102,6 +125,9 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 			? root->memberName : root->name) + "\", which is const or in constant memory");
 	}
 
+	// The right operand is sequenced before the left, as for any assignment (see emitAssignment).
+	const Id earlyValue = hasSideEffects(base) || hasSideEffects(valueExpression)
+		? emitExpression(valueExpression) : InvalidId;
 	const Id address = emitPlaceAddress(base);
 	const Id addressType = _builder.typeOf(address);
 	const Id vectorType = valueTypeAt(address);
@@ -116,7 +142,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 	}
 	requireLanesWithin(name, lanes, _types.vectorWidth(vectorType));
 
-	Id value = emitExpression(valueExpression);
+	Id value = earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression);
 	const Id component = _types.componentOf(vectorType);
 	const auto count = static_cast<uint32_t>(lanes.size());
 
@@ -381,18 +407,8 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	// *p++ = *p, q[0] = *q++ and *r++ += *r all read through the pointer as it stood before the left side's
 	// own step, or after the right side's.
 	Id earlyValue = InvalidId;
-	const std::function<bool(const Expression&)> sideEffects = [&](const Expression& e) {
-		if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
-			return true;
-		}
-		bool found = (e.left && sideEffects(*e.left)) || (e.right && sideEffects(*e.right));
-		for (const ExpressionPtr& argument: e.arguments) {
-			found = found || sideEffects(*argument);
-		}
-		return found;
-	};
 	// Only an assignment with a side effect on either side is reordered, as nothing else can tell.
-	if (right.kind != ExpressionKind::InitList && (sideEffects(left) || sideEffects(right))) {
+	if (right.kind != ExpressionKind::InitList && (hasSideEffects(left) || hasSideEffects(right))) {
 		earlyValue = emitExpression(right);
 	}
 
@@ -429,6 +445,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		value = earlyValue != InvalidId ? earlyValue : emitExpression(right);
 	}
 
+	_storedAddress = address;
 	if (storageClass && *storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
 		storeIntoBuffer(address, convertImplicit(value, pointeeType));
 		return;

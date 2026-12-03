@@ -24,6 +24,8 @@ class Emitter {
 	std::map<std::string, Binding> _bindings;
 	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
 	// statement being emitted, so a chain that is walked more than once evaluates it once.
+	// The address the last assignment stored to, which is where an assignment used as a value reads it back.
+	Id _storedAddress = InvalidId;
 	std::deque<Expression> _pointerTemps;
 	std::map<const Expression*, const Expression*> _pointerTempOf;
 	// File-scope constants, keyed by name. Separate from _bindings because a
@@ -704,6 +706,7 @@ uint32_t descriptorSet() const {
 	const Binding* pointerRoot(const Expression& expression);
 	Id pointerValueOf(const Binding& binding);
 	Binding pointerTempBinding(const Expression& expression);
+	bool hasSideEffects(const Expression& expression);
 	const Expression* pointerTailRoot(const Expression& tail);
 	std::function<const Expression*(const Expression&)> pointerTailResolver() {
 		return [this](const Expression& tail) { return pointerTailRoot(tail); };
