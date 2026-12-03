@@ -84,6 +84,21 @@ need a base array fixed at compile time plus a moving offset; `auto p = in + i;`
 without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
 comparison with `nullptr` or a null pointer, `*(p + n)`, and a pointer local used as a value other than the
 forms above (stored in a struct, returned); a `bool` pointee, and a conditional whose arms assign or can trap (both arms are evaluated).
+## atomic_float needs VK_EXT_shader_atomic_float
+
+`device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
+memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
+`SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
+needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
+(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits here. Apple's result differs for edge
+values (tools/diffcheck, expected against stored): it succeeds for `+0` against `-0` and for a stored NaN
+against any expected value, including a different NaN payload and `1.0`. That looks like a float compare in
+Apple's lowering, not a stated rule, so it is not copied; ordinary values agree (probe `atomic_float_compare_bits`
+is compile-only for that reason, not in `tests/probe-run.txt`).
 
 ## Missing math builtins found by the 2026-11-30 sweep
 

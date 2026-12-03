@@ -59,8 +59,9 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 		return true;
 	}
 
-	if (builtin == "atomic_uint" || builtin == "atomic_int") {
-		out.scalar = builtin == "atomic_uint" ? ScalarKind::UInt : ScalarKind::Int;
+	if (builtin == "atomic_uint" || builtin == "atomic_int" || builtin == "atomic_float") {
+		out.scalar = builtin == "atomic_uint" ? ScalarKind::UInt
+			: builtin == "atomic_float" ? ScalarKind::Float : ScalarKind::Int;
 		out.vectorWidth = 0;
 		out.matrixColumns = 0;
 		out.isPacked = false;

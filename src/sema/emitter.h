@@ -140,6 +140,7 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
+	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
@@ -734,7 +735,8 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
-	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
+	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
+	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitAtomicCompareExchange(const Expression& expression);

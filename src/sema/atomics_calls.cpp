@@ -18,6 +18,10 @@ bool isAtomicFunction(const std::string& name) {
 // struct, so its address is the access chain to it.
 Id Emitter::atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned) {
 	const std::optional<Type> type = placeType(element);
+	if (type && type->isAtomic && type->scalar == ScalarKind::Float) {
+		throw CompileError(function + " takes an atomic_float in a device buffer, not as a member of a struct; "
+			"mslc does not lower that yet");
+	}
 	if (!type || !type->isAtomic || type->isPointer || type->arrayLength) {
 		throw CompileError(function + " takes &s.member of an atomic_uint or atomic_int member of a struct, "
 			"and this place is not one");
@@ -46,7 +50,7 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
 
-Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned) {
+Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;
@@ -115,6 +119,9 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			+ "\" points at a constant or const one; only atomic_load_explicit reads it");
 	}
 	isSigned = binding.pointeeMsl.scalar == ScalarKind::Int;
+	if (isFloat) {
+		*isFloat = binding.pointeeMsl.scalar == ScalarKind::Float;
+	}
 	if (binding.storageClass == spirv::StorageClass::Workgroup) {
 		return binding.id;
 	}
@@ -180,21 +187,40 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	}
 
 	bool isSigned = false;
-	const Id address = atomicAddress(*expression.arguments[0], name, isSigned);
-	const Id type = isSigned ? _intType : _uintType;
+	bool isFloat = false;
+	const Id address = atomicAddress(*expression.arguments[0], name, isSigned, &isFloat);
+	const Id type = isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
 	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
 	const Id semantics = constantU32(0);  // Relaxed
 
+	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
+	// atomic feature; only the add does (atomicFloatOperation).
+	const bool onBits = isFloat && (isLoad || isStore || name == "atomic_exchange_explicit");
+	const Id bitsAddress = onBits
+		? _builder.emitTyped(spirv::OpBitcast,
+			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address })
+		: address;
 	if (isLoad) {
-		return _builder.emitTyped(spirv::OpAtomicLoad, type, { address, scope, semantics });
+		const Id loaded = _builder.emitTyped(spirv::OpAtomicLoad, onBits ? _uintType : type,
+			{ bitsAddress, scope, semantics });
+		return onBits ? _builder.emitTyped(spirv::OpBitcast, type, { loaded }) : loaded;
 	}
 
 	const Id value = convertImplicit(emitNonComponent(*expression.arguments[1], name), type);
+	const Id bits = onBits ? _builder.emitTyped(spirv::OpBitcast, _uintType, { value }) : value;
 	if (isStore) {
-		_builder.emit(spirv::OpAtomicStore, { address, scope, semantics, value });
+		_builder.emit(spirv::OpAtomicStore, { bitsAddress, scope, semantics, bits });
 		return InvalidId;
 	}
+	if (onBits) {
+		const Id old = _builder.emitTyped(spirv::OpAtomicExchange, _uintType,
+			{ bitsAddress, scope, semantics, bits });
+		return _builder.emitTyped(spirv::OpBitcast, type, { old });
+	}
 
+	if (isFloat) {
+		return atomicFloatOperation(name, address, scope, semantics, value);
+	}
 	uint16_t opcode = spirv::OpAtomicIAdd;
 	if (name == "atomic_fetch_sub_explicit") opcode = spirv::OpAtomicISub;
 	else if (name == "atomic_fetch_min_explicit") opcode = isSigned ? spirv::OpAtomicSMin : spirv::OpAtomicUMin;
@@ -204,6 +230,27 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	else if (name == "atomic_fetch_xor_explicit") opcode = spirv::OpAtomicXor;
 	else if (name == "atomic_exchange_explicit") opcode = spirv::OpAtomicExchange;
 	return _builder.emitTyped(opcode, type, { address, scope, semantics, value });
+}
+
+// The read-modify-write functions of an atomic_float that need a float atomic: add and sub. Add is
+// OpAtomicFAddEXT (VK_EXT_shader_atomic_float, shaderBufferFloat32AtomicAdd), sub the add of the negated
+// value. Apple does not declare min, max, and, or or xor for it.
+Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value) {
+	const Id type = _types.scalar(ScalarKind::Float);
+	if (name != "atomic_fetch_add_explicit" && name != "atomic_fetch_sub_explicit") {
+		throw CompileError(name + " does not take an atomic_float; Metal 3 has load, store, exchange, "
+			"compare_exchange_weak, fetch_add and fetch_sub for it");
+	}
+	if (!_atomicFloatAddDeclared) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::AtomicFloat32AddEXT) });
+		std::vector<uint32_t> extension;
+		spirv::Builder::appendString(extension, "SPV_EXT_shader_atomic_float_add");
+		_builder.emit(spirv::OpExtension, extension);
+		_atomicFloatAddDeclared = true;
+	}
+	const Id added = name == "atomic_fetch_sub_explicit"
+		? _builder.emitTyped(spirv::OpFNegate, type, { value }) : value;
+	return _builder.emitTyped(spirv::OpAtomicFAddEXT, type, { address, scope, semantics, added });
 }
 
 // bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, relaxed, relaxed).
@@ -225,8 +272,15 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	}
 
 	bool isSigned = false;
-	const Id address = atomicAddress(*expression.arguments[0], name, isSigned);
+	bool isFloat = false;
+	Id address = atomicAddress(*expression.arguments[0], name, isSigned, &isFloat);
 	const Id type = isSigned ? _intType : _uintType;
+	const Id valueType = isFloat ? _types.scalar(ScalarKind::Float) : type;
+	if (isFloat) {
+		// Metal compares an atomic_float with memcpy, so the exchange is on its bits.
+		address = _builder.emitTyped(spirv::OpBitcast,
+			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address });
+	}
 
 	const Expression& expectedArgument = *expression.arguments[1];
 	const Expression* expected = expectedArgument.kind == ExpressionKind::Unary
@@ -249,18 +303,22 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	}
 	if (expectedType.isAtomic || expectedType.isPointer || !expectedType.isScalar() || expectedType.isMatrix()
 		|| !expectedType.namedType.empty() || !expectedType.enumName.empty() || expectedType.arrayLength
-		|| expectedType.scalar != (isSigned ? ScalarKind::Int : ScalarKind::UInt)) {
-		throw CompileError(name + " takes &expected of the type the atomic holds, " + (isSigned ? "int" : "uint")
+		|| expectedType.scalar != (isFloat ? ScalarKind::Float : isSigned ? ScalarKind::Int : ScalarKind::UInt)) {
+		throw CompileError(name + " takes &expected of the type the atomic holds, " + (isFloat ? "float" : isSigned ? "int" : "uint")
 			+ ", and \"" + expected->name + "\" is not one");
 	}
 
-	const Id desired = convertImplicit(emitNonComponent(*expression.arguments[2], name), type);
-	const Id comparator = emitExpression(*expected);
+	const auto bits = [&](Id value) {
+		return isFloat ? _builder.emitTyped(spirv::OpBitcast, _uintType, { value }) : value;
+	};
+	const Id desired = bits(convertImplicit(emitNonComponent(*expression.arguments[2], name), valueType));
+	const Id comparator = bits(emitExpression(*expected));
 	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
 	const Id semantics = constantU32(0);  // Relaxed
 	const Id old = _builder.emitTyped(spirv::OpAtomicCompareExchange, type,
 		{ address, scope, semantics, semantics, desired, comparator });
-	_builder.emit(spirv::OpStore, { found->id, old });
+	_builder.emit(spirv::OpStore, { found->id,
+		isFloat ? _builder.emitTyped(spirv::OpBitcast, valueType, { old }) : old });
 	return _builder.emitTyped(spirv::OpIEqual, _boolType, { old, comparator });
 }
 

@@ -94,7 +94,7 @@ struct Type {
 	// semantic analysis.
 	std::string namedType;
 
-	// Set for atomic_uint and atomic_int: the scalar is the integer they hold, which is
+	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
 	bool isAtomic = false;
 
