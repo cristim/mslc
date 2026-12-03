@@ -530,6 +530,9 @@ uint32_t descriptorSet() const {
 	};
 	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
 	std::optional<bool> _declaresOperators;
+	std::set<const Expression*> _operatorCallNodes;
+	const Type* operatorReturnType(const Expression& call);
+	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
 	HelperFunction* indexOperatorHelper(const StructDecl& owner);
