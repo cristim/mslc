@@ -127,7 +127,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 						+ (_options.linkageObject ? "; importing an operator is not lowered" : ""));
 				}
 				if (!isInstance(_helper) && helper->firstOrder > callerOrder()) {
-					throw CompileError(std::string("invalid operands to binary")
+					throw CompileError(std::string("invalid operands to ") + (unary ? "unary" : "binary")
 						+ " expression: \"" + helper->definition->name + "\" is declared below this use");
 				}
 			}
