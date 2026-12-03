@@ -1,5 +1,14 @@
 # Known issues
 
+## determinant: overflow gives NaN where Apple gives an infinity, and the 4x4 cancellation order differs
+
+`determinant` lowers to GLSL.std.450 `Determinant`. When a product overflows (a 2x2 or 3x3 float
+matrix of values near 1e30, a half 4x4 near 1e2) Apple answers a signed infinity and mslc answers NaN
+(inf - inf). For ordinary values the two backends expand in different orders, so a result that cancels
+differs by tens of ULP (a float 4x4 by up to ~150). Both agree bit-for-bit on exactly representable
+inputs (`tests/diffcheck/determinant_transpose_kernel.metal`). Matching Apple would need Apple's own
+expansion order and operation fusing, which is not known.
+
 ## Simdgroup attributes see the device's subgroup, not Apple's 32
 
 `[[thread_index_in_simdgroup]]`, `[[simdgroup_index_in_threadgroup]]`, `[[threads_per_simdgroup]]` and

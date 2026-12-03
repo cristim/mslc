@@ -732,6 +732,7 @@ uint32_t descriptorSet() const {
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
+	Id emitMatrixCall(const Expression& expression, const std::string& name);
 	void emitBarrierCall(const Expression& expression);
 	// floatVariant: the qualified name of a metal::fast or metal::precise call, whose arguments are
 	// converted to float (see floatVariantResult).
