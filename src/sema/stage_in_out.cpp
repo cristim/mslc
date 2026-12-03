@@ -313,14 +313,15 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			if (field.attributes.renderTargetArrayIndex && field.attributes.viewportArrayIndex) {
 				throw CompileError(what + " has both [[render_target_array_index]] and [[viewport_array_index]]");
 			}
-			if (field.attributes.position || field.attributes.pointSize || field.attributes.userName
-				|| interpolation != Interpolation::None) {
+			if (field.attributes.position || field.attributes.pointSize
+				|| (interpolation != Interpolation::None && interpolation != Interpolation::Flat)) {
 				throw CompileError(what + " has " + attribute + ", which cannot also carry another attribute");
 			}
 			const Type& type = field.type;
-			if ((type.scalar != ScalarKind::UInt && type.scalar != ScalarKind::UShort) || !type.isScalar()
+			if ((type.scalar != ScalarKind::UInt && type.scalar != ScalarKind::UShort && type.scalar != ScalarKind::UChar)
+				|| !type.isScalar()
 				|| type.isPointer || type.arrayLength || !type.namedType.empty() || type.isPacked) {
-				throw CompileError(what + " has " + attribute + ", which has to be a scalar uint or ushort");
+				throw CompileError(what + " has " + attribute + ", which has to be a scalar uint, ushort or uchar");
 			}
 			bool& seen = layer ? hasLayer : hasViewportIndex;
 			if (seen) {
