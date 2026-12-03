@@ -429,6 +429,8 @@ static int drawMain(id<MTLDevice> device, id<MTLLibrary> lib, NSDictionary *m, N
     MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
     pd.vertexFunction = vfn;
     pd.fragmentFunction = ffn;
+    // Apple refuses a vertex function that writes render_target_array_index or viewport_array_index without it; every draw is triangles.
+    pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     if (lists[@"attr"].count) {
         MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
         for (NSArray *w in lists[@"attr"]) {
