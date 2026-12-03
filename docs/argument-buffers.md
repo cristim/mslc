@@ -84,7 +84,7 @@ textures and samplers in `bindings`:
 textures and texel buffers) become one UniformConstant variable of an `OpTypeArray` of N elements at
 one binding, with descriptor count N. `array_length` is N in the reflection.
 
-- A constant index (a literal, or a constant expression) lowers to an access chain with that index.
+- A literal index lowers to an access chain with that index; one past the end is an error.
 - Any other index is dynamic, and is decorated `NonUniform` (the index, the access chain, and the
   loaded image or sampler), because MSL allows a non-uniform index unless `uniform<T>` says
   otherwise, and a `[[flat]]` stage input is not dynamically uniform.
@@ -120,5 +120,6 @@ mslc refuses what Apple accepts, because flattening cannot express it:
   indexing), an argument buffer by value, or in `thread` or `threadgroup` space.
 - Using the argument buffer as a value: passing it to a helper function, copying it or a member out of
   it, or assigning into it (`dst.a = src.d`).
-- In stage 1: an array member (stage 2 lifts this). In both: a resource member that is not a
-  texture, a sampler, an array of those, or a pointer in `device` or `constant` space.
+- A C array of textures or samplers (`texture2d<float> t[4]`; write `array<T, N>`), an array of
+  pointers, and a resource member that is not a texture, a sampler, an `array<T, N>` of those, or a
+  pointer in `device` or `constant` space.
