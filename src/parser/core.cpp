@@ -698,16 +698,36 @@ void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quote
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		return;
 	}
+	// Only brackets nest. A "<" after a name that closes with a ">" before the parameter ends is template
+	// arguments, whose commas do not end the default; any other "<" or ">" is an operator.
 	int depth = 0;
 	TokenKind previous = TokenKind::Assign;
 	while (!at(TokenKind::EndOfFile) && !(depth == 0 && (at(TokenKind::Comma) || at(TokenKind::RParen)))) {
-		// A "<" opens template arguments only after a name; in "1 < 2" it compares.
-		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)
-			|| (at(TokenKind::Less) && previous == TokenKind::Identifier)) {
+		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)) {
 			++depth;
-		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)
-			|| (at(TokenKind::Greater) && depth > 0)) {
+		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
 			--depth;
+		} else if (at(TokenKind::Less) && previous == TokenKind::Identifier) {
+			int angles = 1;
+			int parentheses = 0;
+			size_t close = _position + 1;
+			for (; close < _tokens.size() && angles > 0; ++close) {
+				const TokenKind token = _tokens[close].kind;
+				if (token == TokenKind::LParen) {
+					++parentheses;
+				} else if (token == TokenKind::RParen && --parentheses < 0) {
+					break;
+				} else if (token == TokenKind::EndOfFile) {
+					break;
+				} else if (parentheses == 0) {
+					angles += token == TokenKind::Less ? 1 : 0;
+					angles -= token == TokenKind::Greater ? 1 : 0;
+					angles -= token == TokenKind::ShiftRight ? 2 : 0;
+				}
+			}
+			if (angles <= 0) {
+				_position = close - 1;
+			}
 		}
 		previous = kind();
 		advance();

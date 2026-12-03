@@ -157,8 +157,9 @@ there; see "Class template specializations" above (#416).
 
 A helper, a function template or a member function takes a default for a trailing parameter (a later declaration
 of a prototype inherits it; an explicit specialization takes the primary's). The default is read where it is
-declared and copied into each call, whose caller's scope then looks its names up: a caller's local of the same
-name as one the default names would be found first. A default on a pointer, array, texture, sampler or non-const
+declared and copied into each call (to a copy of it, so one emission never changes another), with its names looked up at
+file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
+Apple refuses. A default on a pointer, array, texture, sampler or non-const
 reference parameter and on an entry point's parameter is refused. A redeclaration that adds a default (to a
 prototype's parameter, or to an earlier parameter than the first declaration defaulted) is not merged backwards:
 `float f(float, float); float f(float a, float b = 4.0f)` then `f(1.0f)` is refused, where Apple accepts it.

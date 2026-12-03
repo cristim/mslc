@@ -9,6 +9,8 @@ float f1(float a, float b = 2.0f) { return a * b; }
 int g1(int a, int b = 1, int c = 2) { return a + b * 10 + c * 100; }
 int g1(float a, int b = 5) { return int(a) + b; }
 int f3(int a = kD + 1) { return a; }
+int fK(int x = kD) { return x; }
+int hK(int kD) { return fK() + kD; }
 int f4(int a, int b = 3);
 int f4(int a, int b) { return a - b; }
 float f2(float a, float b = f1(1.0f, 4.0f)) { return a + b; }
@@ -26,5 +28,9 @@ kernel void k(device float* o [[buffer(0)]], device int* oi [[buffer(1)]], uint 
 	oi[g * 8 + 0] = g1(int(g)) + g1(int(g), 2) + g1(int(g), 2, 3);
 	oi[g * 8 + 1] = g1(x) + g1(x, 7);
 	oi[g * 8 + 2] = f3() + f3(int(g)) + f4(int(g)) + f4(int(g), 1);
+	{
+		int kD = 100;
+		oi[g * 8 + 4] = fK() + kD + hK(int(g));
+	}
 	oi[g * 8 + 3] = s.m(1) + s.m(1, 2) + S::sm() + S::sm(2) + S::sm(2, 5);
 }
