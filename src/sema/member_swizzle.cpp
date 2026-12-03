@@ -401,7 +401,8 @@ bool Emitter::isStructValue(const Expression& expression) {
 		case ExpressionKind::Comma: return true;
 		case ExpressionKind::Binary:
 		case ExpressionKind::Unary:
-		case ExpressionKind::Assign: return structOf(expression) != nullptr;
+		// (p - 1) and (p++) of a pointer to a struct have the pointee struct, but are not a struct value.
+		case ExpressionKind::Assign: return !pointerForm(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Index: return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Member: return isStructValue(*expression.left);
 		default: return false;
