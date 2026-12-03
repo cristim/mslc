@@ -64,6 +64,17 @@ kernel void quad_ops(
     of[i * 16 + 4] = quad_min(p);
     of[i * 16 + 5] = quad_broadcast_first(p);
 
+    // Signed zeros: -0.0 survives a sum and a scan, including the first lane of an exclusive one.
+    float z = (a[i + 48] & 1) ? -0.0f : 0.0f;
+    of[i * 16 + 6] = quad_prefix_inclusive_sum(z);
+    of[i * 16 + 7] = quad_prefix_exclusive_sum(z);
+    of[i * 16 + 8] = quad_sum(z);
+    of[i * 16 + 9] = quad_prefix_inclusive_product(z);
+    if (a[i + 52] & 1) {
+        of[i * 16 + 10] = quad_prefix_inclusive_sum(z);
+        of[i * 16 + 11] = quad_prefix_exclusive_sum(z);
+    }
+
     short t = s[i];
     os[i * 8] = quad_shuffle_down(t, 1);
     os[i * 8 + 1] = quad_sum(t);

@@ -57,8 +57,8 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
   to the interface of an entry point whose module calls one of these. A modulo has to be a power of two, as Apple's
   is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
-- `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is 0 or 1 (a float sum's
-  is +0.0, Apple's -0.0).
+- `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
+  sum, as on Apple (`quad_ops.metal` compares signed zeros).
 - `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
 
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact

@@ -295,8 +295,10 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		const bool floating = _types.isFloat(type);
 		const uint16_t combine = function.op == SimdOperator::Sum ? (floating ? spirv::OpFAdd : spirv::OpIAdd)
 			: (floating ? spirv::OpFMul : spirv::OpIMul);
-		// The operator's identity: 0 for a sum, 1 for a product.
-		const uint32_t identityBits = function.op == SimdOperator::Sum ? 0u
+		// The operator's identity: 0 for a sum (-0.0 for a float one, which leaves a -0.0 term as it is, as Apple's
+		// scan does), 1 for a product.
+		const uint32_t identityBits = function.op == SimdOperator::Sum
+			? (floating ? (bits == 32 ? 0x80000000u : 0x8000u) : 0u)
 			: !floating ? 1u : bits == 32 ? 0x3f800000u : 0x3c00u;
 		Id identity = _builder.emitDeclTyped(spirv::OpConstant, component, { identityBits });
 		if (_types.vectorWidth(type) > 1) {
