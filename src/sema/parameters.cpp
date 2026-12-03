@@ -174,6 +174,7 @@ void Emitter::declareParameters() {
 	}
 
 	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
+	std::set<spirv::BuiltInValue> fragmentBuiltinsSeen;
 	std::optional<ScalarKind> subgroupScalar;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
@@ -432,6 +433,11 @@ void Emitter::declareParameters() {
 
 			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
+			if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
+				&& !fragmentBuiltinsSeen.insert(spvBuiltin).second) {
+				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
+					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+			}
 			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
 				|| spvBuiltin == spirv::BuiltIn::NumSubgroups;
