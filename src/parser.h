@@ -330,6 +330,9 @@ private:
 	size_t _frozenAt = 0;
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> _seedList;
 	void makeSeeds();
+	// The member function templates the seeds' instances have, by index in the unit.
+	std::vector<size_t> _seedMemberTemplates;
+	bool atSpecializationOf(const ClassTemplate& declaration) const;
 	void parseTopLevel() {
 		makeSeeds();
 		parseDeclaration();
