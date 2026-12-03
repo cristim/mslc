@@ -28,6 +28,8 @@ class Emitter {
 	Id _storedAddress = InvalidId;
 	std::deque<Expression> _pointerTemps;
 	std::map<const Expression*, const Expression*> _pointerTempOf;
+	std::map<const Expression*, const Expression*> _arrowIndexed;
+	const Expression* vectorArrowAsIndex(const Expression& expression);
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.

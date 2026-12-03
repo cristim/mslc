@@ -308,6 +308,34 @@ void Emitter::requireStorable(const Expression& target) {
 	}
 }
 
+// p->x on a pointer to a vector is (*p).x: the same member of the element p[0], which is how the
+// place is lowered. The rewritten node lives as long as the emitter, like a pointer temporary.
+const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
+	if (expression.kind != ExpressionKind::Member || !expression.isArrow || structOf(*expression.left)
+		|| !pointerForm(*expression.left)) {
+		return nullptr;
+	}
+	const auto known = _arrowIndexed.find(&expression);
+	if (known != _arrowIndexed.end()) {
+		return known->second;
+	}
+	_pointerTemps.push_back(std::move(*cloneExpression(expression)));
+	Expression& member = _pointerTemps.back();
+	member.isArrow = false;
+	auto element = std::make_unique<Expression>();
+	element->kind = ExpressionKind::Index;
+	element->isDereference = true;
+	element->line = expression.line;
+	element->left = std::move(member.left);
+	auto zero = std::make_unique<Expression>();
+	zero->kind = ExpressionKind::IntLiteral;
+	zero->line = expression.line;
+	element->arguments.push_back(std::move(zero));
+	member.left = std::move(element);
+	_arrowIndexed[&expression] = &member;
+	return &member;
+}
+
 void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	std::optional<BinaryOperator> compound) {
 	if (assignResourceField(left, right, compound.has_value())) {
@@ -316,12 +344,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	if (assignPointerLocal(left, right, compound)) {
 		return;
 	}
-	if (left.kind == ExpressionKind::Member && left.isArrow && left.left->kind == ExpressionKind::Identifier
-		&& !structOf(*left.left)) {
-		if (const Binding* pointed = findBinding(*left.left); pointed && pointed->elementPointer) {
-			throw CompileError("assigning to the component \"" + left.memberName + "\" through \"" + left.left->name
-				+ "->\" is not lowered yet; write " + left.left->name + "[0]." + left.memberName);
-		}
+	if (const Expression* indexed = vectorArrowAsIndex(left)) {
+		emitAssignment(*indexed, right, compound);
+		return;
 	}
 	requireStorable(left);
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
@@ -635,6 +660,7 @@ void Emitter::emitSwitch(const Statement& statement) {
 
 void Emitter::emitStatement(const Statement& statement) {
 	_pointerTempOf.clear();
+	_arrowIndexed.clear();
 	if (!statement.refusal.empty()) {
 		throw CompileError(statement.refusal);
 	}
