@@ -185,22 +185,29 @@ void Emitter::checkOperatorCallee(const Expression& call, const HelperFunction& 
 	}
 }
 
-// What a free operator call returns: the overloads' parameters are matched against the struct operands, which is all
-// that is known before the operands are emitted. Null when none matches, or an overload returns an auto type.
+// What a free operator call returns, for what has to know it before the operands are emitted. Overload
+// resolution needs the operands' types, so every overload that could be chosen, by parameter count and struct
+// operands, has to return the same struct; otherwise the call is refused rather than guessed.
 const Type* Emitter::operatorReturnType(const Expression& call) {
 	const Type* returned = nullptr;
 	for (const std::string& name: call.left->overloadNames) {
 		for (const HelperFunction* helper: helpersNamed(name)) {
 			const FunctionDecl& definition = *helper->definition;
-			bool fits = definition.parameters.size() == call.arguments.size() && !returnTypeOf(definition).isAuto;
+			bool fits = definition.parameters.size() == call.arguments.size();
 			for (size_t i = 0; fits && i < call.arguments.size(); ++i) {
 				const StructDecl* operand = structValueOf(*call.arguments[i]);
 				fits = !operand || (definition.parameters[i].type.namedType == operand->name
 					&& !definition.parameters[i].type.isPointer);
 			}
-			if (fits && !returned) {
-				returned = &returnTypeOf(definition);
+			if (!fits) {
+				continue;
 			}
+			if (returnTypeOf(definition).isAuto || (returned && returned->namedType != returnTypeOf(definition).namedType)) {
+				throw CompileError("the overloads of \"" + definition.name + "\" that this call could choose differ in "
+					"the struct they return, which is known only once the operands are emitted; assign the result "
+					"to a variable first");
+			}
+			returned = &returnTypeOf(definition);
 		}
 	}
 	return returned && !returned->isPointer && !returned->arrayLength ? returned : nullptr;
