@@ -1246,8 +1246,14 @@ refers to, as any helper that returns a reference does. Tests: `tests/diffcheck/
 Apple accepts, and mslc refuses (each a loud error):
 
 - Any other operator function (`operator=`, `->`, `,`, conversions, `new`).
-- A compound assignment or step whose value is used (`x = (a += b)`, `(a += b) += c`): only a statement or a
-  for-loop clause drops the value.
+- `(a += b) += c` and `++(++a)`: the receiver is a non-const temporary. (The value of one step or compound
+  assignment, `V c = ++a;` or `(a += b).x`, is lowered, as the copy the operator returns.)
+- An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
+- A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
+  `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
+- Two `operator()` overloads that differ only in the address space of `this` (`const` and `const constant`):
+  "call ... is ambiguous".
+- An operator only declared (a library import) or declared below its use is refused at the use.
 - A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
 - Overloaded `operator[]` members, and a member overload set whose overloads differ in the struct they return when
   the arguments do not tell them apart.

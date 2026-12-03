@@ -342,6 +342,8 @@ void Emitter::reserveFileScopeSamplers() {
 		if (entry.definition->body && name.compare(tail == std::string::npos ? 0 : tail + 2, 8, "operator") == 0)
 			subscriptHelpers.push_back(entry.definition);
 	}
+	// An operator expression is a call only once its operands' types are known, which this scan runs too early for,
+	// so a function that has one is taken to call every operator function and subscript.
 	const auto hasIdx = [](const auto& self, const Expression* e) -> bool {
 		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || e->kind == ExpressionKind::Binary || e->kind == ExpressionKind::Unary || e->kind == ExpressionKind::Assign || e->kind == ExpressionKind::Call
 			|| self(self, e->left.get()) || self(self, e->right.get())

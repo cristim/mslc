@@ -45,7 +45,8 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	return std::string("operator") + (isUnary ? " unary" : "") + symbol;
 }
 
-// A member's "this" counts as its first parameter. A free operator needs a struct or enum operand, as in C++.
+// A member's "this" counts as its first parameter. A free operator needs a struct operand: C++ also allows an enum,
+// but sema dispatches on structs only, so an enum-only operator would silently run the builtin.
 void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
 	const std::string unqualified = unqualifiedName(decl.name);
 	const bool isUnary = unqualified.compare(0, 14, "operator unary") == 0;
@@ -54,9 +55,9 @@ void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::strin
 			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
 	}
 	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
-		return !parameter.type.isPointer && (!parameter.type.namedType.empty() || !parameter.type.enumName.empty());
+		return !parameter.type.isPointer && !parameter.type.namedType.empty();
 	})) {
-		throw CompileError(quoted + " takes no struct or enum parameter; an operator overload needs one");
+		throw CompileError(quoted + " takes no struct parameter; an operator overload on an enum is not lowered");
 	}
 	const Type& step = decl.parameters.back().type;
 	if (unqualified.compare(0, 16, "operator postfix") == 0
