@@ -1321,3 +1321,9 @@ Apple accepts it. The diffcheck probe draws to a single-layer target, so the lay
 The parameter form, `uint m [[sample_mask]]`, lowers (#456) to BuiltIn `SampleMask`, read at element 0 of Vulkan's
 one-element array. A `[[sample_mask]]` field of a fragment `[[stage_in]]` struct is still refused ("not lowered
 yet"); Apple accepts it. The diffcheck probe draws to a single-sample target, so the mask it compares is 1.
+## `short`, `ushort`, `char` and `uchar` vertex attributes
+
+An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or uint component Vulkan makes of the
+matching vertex format, narrowed where used. The diffcheck graphics probe compares `short` and `ushort` (1 to 4
+components) against Apple; `char` and `uchar` compile and validate, but the diffcheck hosts have no 8-bit vertex
+formats, so they are not compared with Apple.
