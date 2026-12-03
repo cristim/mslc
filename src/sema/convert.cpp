@@ -465,6 +465,9 @@ Id Emitter::asCondition(Id value) {
 }
 
 Id Emitter::emitCondition(const Expression& expression) {
+	if (const Expression* lowered = lowerArrayPointers(expression)) {
+		return emitCondition(*lowered);
+	}
 	return asCondition(emitNonComponent(expression, "a condition"));
 }
 

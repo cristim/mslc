@@ -610,6 +610,12 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
+	if (arrayPointerValue(initializer, true)) {
+		Type pointer = declaration.type;
+		pointer.isPointer = true;
+		declareArrayPointerLocal(declaration, pointer);
+		return;
+	}
 	if (pointerForm(initializer)) {
 		// auto p = in + i: a pointer local of the pointer's own type.
 		const Binding* root = pointerRoot(initializer);
@@ -681,6 +687,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	if (type.isPointer && !declaration.isReference && (type.addressSpace == AddressSpace::Device
 		|| type.addressSpace == AddressSpace::Constant)) {
 		declarePointerLocal(declaration, type);
+		return;
+	}
+	if (type.isPointer && (type.addressSpace == AddressSpace::Thread || type.addressSpace == AddressSpace::Threadgroup)) {
+		declareArrayPointerLocal(declaration, type);
 		return;
 	}
 	if (type.isPointer) {

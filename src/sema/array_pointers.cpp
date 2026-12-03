@@ -1,0 +1,432 @@
+#include "sema/emitter.h"
+
+namespace mslc {
+
+namespace {
+
+ExpressionPtr makeNode(ExpressionKind kind, size_t line) {
+	auto node = std::make_unique<Expression>();
+	node->kind = kind;
+	node->line = line;
+	return node;
+}
+
+ExpressionPtr makeIdentifier(const std::string& name, size_t line) {
+	auto node = makeNode(ExpressionKind::Identifier, line);
+	node->name = name;
+	return node;
+}
+
+ExpressionPtr makeLiteral(uint64_t value, size_t line) {
+	auto node = makeNode(ExpressionKind::IntLiteral, line);
+	node->intValue = value;
+	return node;
+}
+
+void setHeight(Expression& node) {
+	uint32_t tallest = 0;
+	const auto take = [&](const ExpressionPtr& child) {
+		if (child) tallest = std::max(tallest, child->height);
+	};
+	take(node.left);
+	take(node.right);
+	for (const ExpressionPtr& argument: node.arguments) take(argument);
+	for (const InitializerElement& element: node.elements) take(element.value);
+	node.height = tallest + 1;
+}
+
+ExpressionPtr makeBinary(BinaryOperator op, ExpressionPtr left, ExpressionPtr right, size_t line) {
+	auto node = makeNode(ExpressionKind::Binary, line);
+	node->binaryOperator = op;
+	node->left = std::move(left);
+	node->right = std::move(right);
+	setHeight(*node);
+	return node;
+}
+
+// base[offset]: the element a pointer local points at, written as the array access the array paths lower.
+ExpressionPtr makeElement(const std::string& base, ExpressionPtr offset, size_t line) {
+	auto node = makeNode(ExpressionKind::Index, line);
+	node->left = makeIdentifier(base, line);
+	node->arguments.push_back(std::move(offset));
+	setHeight(*node);
+	return node;
+}
+
+bool isComparison(BinaryOperator op) {
+	switch (op) {
+		case BinaryOperator::Less: case BinaryOperator::LessEqual: case BinaryOperator::Greater:
+		case BinaryOperator::GreaterEqual: case BinaryOperator::Equal: case BinaryOperator::NotEqual:
+			return true;
+		default: return false;
+	}
+}
+
+} // namespace
+
+// A one-dimensional array in the function's own storage (a thread local, a threadgroup variable or a
+// threadgroup argument): the only thing a thread or threadgroup pointer local can point into.
+bool Emitter::isPointerBaseArray(const Binding& binding) const {
+	return binding.pointerBase.empty() && binding.isPointer && !binding.isBuffer
+		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass)
+		&& binding.pointeeMsl.arrayRank() == 1 && !binding.pointeeMsl.isStdArray;
+}
+
+bool Emitter::mentionsArrayPointer(const Expression& expression) const {
+	if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
+		const auto found = _bindings.find(expression.name);
+		return found != _bindings.end() && !found->second.pointerBase.empty();
+	}
+	if (expression.left && mentionsArrayPointer(*expression.left)) return true;
+	if (expression.right && mentionsArrayPointer(*expression.right)) return true;
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (mentionsArrayPointer(*argument)) return true;
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (mentionsArrayPointer(*element.value)) return true;
+	}
+	return false;
+}
+
+// The pointer an expression is, as the array it points into and the element offset: a pointer local, &a[i],
+// an array (when allowArray: it decays), p + n, n + p, p - n, p++ and the like, and a conditional of two
+// of them. Not a pointer: nullopt.
+std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expression& expression,
+	bool allowArray) {
+	const size_t line = expression.line;
+	switch (expression.kind) {
+		case ExpressionKind::Identifier: {
+			if (expression.fileScope) return std::nullopt;
+			const auto found = _bindings.find(expression.name);
+			if (found == _bindings.end()) return std::nullopt;
+			const Binding& binding = found->second;
+			if (!binding.pointerBase.empty()) {
+				return ArrayPointerValue { binding.pointerBase, makeIdentifier(binding.pointerOffset, line),
+					binding.readOnly };
+			}
+			if (allowArray && isPointerBaseArray(binding)) {
+				return ArrayPointerValue { expression.name, makeLiteral(0, line), binding.readOnly };
+			}
+			return std::nullopt;
+		}
+		case ExpressionKind::Unary: {
+			if (expression.unaryOperator == UnaryOperator::AddressOf) {
+				const Expression& element = *expression.left;
+				if (element.kind != ExpressionKind::Index || element.isDereference
+					|| element.arguments.size() != 1) {
+					return std::nullopt;
+				}
+				auto inner = arrayPointerValue(*element.left, true);
+				if (!inner) return std::nullopt;
+				inner->offset = makeBinary(BinaryOperator::Add, std::move(inner->offset),
+					rewriteArrayPointers(*element.arguments[0], false), line);
+				return inner;
+			}
+			if (isStep(expression.unaryOperator) && expression.left->kind == ExpressionKind::Identifier
+				&& !expression.left->fileScope) {
+				const auto found = _bindings.find(expression.left->name);
+				if (found == _bindings.end() || found->second.pointerBase.empty()) return std::nullopt;
+				if (found->second.pointerConst) {
+					throw CompileError("cannot step the pointer \"" + expression.left->name + "\", which is const");
+				}
+				auto step = makeNode(ExpressionKind::Unary, line);
+				step->unaryOperator = expression.unaryOperator;
+				step->left = makeIdentifier(found->second.pointerOffset, line);
+				setHeight(*step);
+				return ArrayPointerValue { found->second.pointerBase, std::move(step), found->second.readOnly };
+			}
+			return std::nullopt;
+		}
+		case ExpressionKind::Binary: {
+			if (expression.binaryOperator != BinaryOperator::Add
+				&& expression.binaryOperator != BinaryOperator::Subtract) {
+				return std::nullopt;
+			}
+			auto left = arrayPointerValue(*expression.left, true);
+			auto right = arrayPointerValue(*expression.right, true);
+			if (left && !right) {
+				left->offset = makeBinary(expression.binaryOperator, std::move(left->offset),
+					rewriteArrayPointers(*expression.right, false), line);
+				return left;
+			}
+			if (right && !left && expression.binaryOperator == BinaryOperator::Add) {
+				right->offset = makeBinary(BinaryOperator::Add, rewriteArrayPointers(*expression.left, false),
+					std::move(right->offset), line);
+				return right;
+			}
+			return std::nullopt;
+		}
+		case ExpressionKind::Conditional: {
+			auto yes = arrayPointerValue(*expression.arguments[0], true);
+			auto no = arrayPointerValue(*expression.arguments[1], true);
+			if (!yes || !no) return std::nullopt;
+			requireSamePointerBase(*yes, *no, "the two arms of a conditional");
+			auto chosen = makeNode(ExpressionKind::Conditional, line);
+			chosen->left = rewriteArrayPointers(*expression.left, false);
+			chosen->arguments.push_back(std::move(yes->offset));
+			chosen->arguments.push_back(std::move(no->offset));
+			setHeight(*chosen);
+			yes->offset = std::move(chosen);
+			return yes;
+		}
+		default:
+			return std::nullopt;
+	}
+}
+
+void Emitter::requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
+	const std::string& what) {
+	const auto a = _bindings.find(first.base);
+	const auto b = _bindings.find(second.base);
+	if (a == _bindings.end() || b == _bindings.end() || a->second.id != b->second.id) {
+		throw CompileError(what + " point into different arrays, which is not lowered: a pointer local names "
+			"one array, fixed where it is declared, and Vulkan cannot hold a pointer in a variable");
+	}
+}
+
+// A store through a pointer to const, or through a const pointer's step, is refused where the pointer is.
+void Emitter::requireStorableThroughPointer(const Expression& target) {
+	const Expression* current = &target;
+	while (current->kind == ExpressionKind::Index || current->kind == ExpressionKind::Member) {
+		const bool through = current->kind == ExpressionKind::Index || current->isArrow;
+		if (through) {
+			if (const auto pointer = arrayPointerValue(*current->left, false)) {
+				if (pointer->readOnly) {
+					throw CompileError("cannot assign through a pointer to const");
+				}
+				return;
+			}
+		}
+		current = current->left.get();
+	}
+}
+
+// A copy of the expression with each use of an array pointer local replaced by the array access it stands
+// for: p[i] and *p are base[off + i] and base[off], p->m is base[off].m, p = q and p += n are the same on
+// the offsets, and p == q compares them. discarded: the value is not used, which is all p++ is allowed in.
+ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool discarded) {
+	const size_t line = expression.line;
+	switch (expression.kind) {
+		case ExpressionKind::Identifier: {
+			if (!expression.fileScope) {
+				const auto found = _bindings.find(expression.name);
+				if (found != _bindings.end() && !found->second.pointerBase.empty()) {
+					throw CompileError("the pointer \"" + expression.name + "\" is used as a value, which is not "
+						"lowered: a thread or threadgroup pointer local can be indexed, dereferenced, stepped, "
+						"compared and assigned a pointer into its own array, but not passed, returned or stored");
+				}
+			}
+			break;
+		}
+		case ExpressionKind::Index: {
+			if (auto pointer = arrayPointerValue(*expression.left, false)) {
+				if (expression.arguments.size() != 1) {
+					throw CompileError("expected exactly one index, found "
+						+ std::to_string(expression.arguments.size()));
+				}
+				const Expression& at = *expression.arguments[0];
+				ExpressionPtr offset = expression.isDereference && at.kind == ExpressionKind::IntLiteral
+					&& at.intValue == 0 ? std::move(pointer->offset)
+					: makeBinary(BinaryOperator::Add, std::move(pointer->offset), rewriteArrayPointers(at, false), line);
+				return makeElement(pointer->base, std::move(offset), line);
+			}
+			break;
+		}
+		case ExpressionKind::Member: {
+			if (expression.isArrow) {
+				if (auto pointer = arrayPointerValue(*expression.left, false)) {
+					auto member = makeNode(ExpressionKind::Member, line);
+					member->memberName = expression.memberName;
+					member->left = makeElement(pointer->base, std::move(pointer->offset), line);
+					setHeight(*member);
+					return member;
+				}
+			}
+			break;
+		}
+		case ExpressionKind::Binary: {
+			const bool compare = isComparison(expression.binaryOperator);
+			if (!compare && expression.binaryOperator != BinaryOperator::Subtract) break;
+			auto left = arrayPointerValue(*expression.left, true);
+			auto right = arrayPointerValue(*expression.right, true);
+			if (!left && !right) break;
+			if (left && right) {
+				requireSamePointerBase(*left, *right, compare ? "the two sides of a pointer comparison"
+					: "the two sides of a pointer difference");
+				if (compare) {
+					return makeBinary(expression.binaryOperator, std::move(left->offset), std::move(right->offset),
+						line);
+				}
+				auto difference = makeNode(ExpressionKind::Construct, line);
+				Type pointerDifference;
+				pointerDifference.scalar = ScalarKind::Long;
+				difference->constructType = pointerDifference;
+				difference->convertsOnly = true;
+				difference->arguments.push_back(makeBinary(BinaryOperator::Subtract, std::move(left->offset),
+					std::move(right->offset), line));
+				setHeight(*difference);
+				return difference;
+			}
+			if (compare) {
+				throw CompileError("a pointer into an array is compared with another pointer into it only; a "
+					"comparison with nullptr or an integer is not lowered");
+			}
+			break;
+		}
+		case ExpressionKind::Assign: {
+			if (expression.left->kind == ExpressionKind::Identifier && !expression.left->fileScope) {
+				const auto found = _bindings.find(expression.left->name);
+				if (found != _bindings.end() && !found->second.pointerBase.empty()) {
+					const Binding& pointer = found->second;
+					if (pointer.pointerConst) {
+						throw CompileError("cannot assign to the pointer \"" + expression.left->name
+							+ "\", which is const");
+					}
+					auto assign = makeNode(ExpressionKind::Assign, line);
+					assign->left = makeIdentifier(pointer.pointerOffset, line);
+					assign->compoundOperator = expression.compoundOperator;
+					if (!expression.compoundOperator) {
+						auto value = arrayPointerValue(*expression.right, true);
+						if (!value) {
+							throw CompileError("the pointer \"" + expression.left->name + "\" is assigned something "
+								"that is not a pointer into an array (&a[i], a, p + n, or a pointer local); that is "
+								"not lowered");
+						}
+						const ArrayPointerValue own { pointer.pointerBase, nullptr, pointer.readOnly };
+						requireSamePointerBase(own, *value, "the pointer \"" + expression.left->name
+							+ "\" and the value assigned to it");
+						if (value->readOnly && !pointer.readOnly) {
+							throw CompileError("cannot assign a pointer to const to the pointer \""
+								+ expression.left->name + "\", which is to non-const");
+						}
+						assign->right = std::move(value->offset);
+					} else if (*expression.compoundOperator == BinaryOperator::Add
+						|| *expression.compoundOperator == BinaryOperator::Subtract) {
+						assign->right = rewriteArrayPointers(*expression.right, false);
+					} else {
+						throw CompileError("only = += and -= apply to the pointer \"" + expression.left->name + "\"");
+					}
+					setHeight(*assign);
+					return assign;
+				}
+			}
+			requireStorableThroughPointer(*expression.left);
+			break;
+		}
+		case ExpressionKind::Unary: {
+			if (isStep(expression.unaryOperator)) {
+				if (expression.left->kind == ExpressionKind::Identifier && !expression.left->fileScope) {
+					const auto found = _bindings.find(expression.left->name);
+					if (found != _bindings.end() && !found->second.pointerBase.empty()) {
+						if (!discarded) {
+							throw CompileError("the value of \"" + expression.left->name + "\" stepped is a pointer "
+								"used outside a dereference, index or comparison, which is not lowered");
+						}
+						return std::move(arrayPointerValue(expression, false)->offset);
+					}
+				}
+				requireStorableThroughPointer(*expression.left);
+			}
+			break;
+		}
+		case ExpressionKind::Comma: {
+			auto comma = makeNode(ExpressionKind::Comma, line);
+			comma->left = rewriteArrayPointers(*expression.left, true);
+			comma->right = rewriteArrayPointers(*expression.right, discarded);
+			setHeight(*comma);
+			return comma;
+		}
+		default:
+			break;
+	}
+	ExpressionPtr copy = cloneExpression(expression);
+	if (expression.left) copy->left = rewriteArrayPointers(*expression.left, false);
+	if (expression.right) copy->right = rewriteArrayPointers(*expression.right, false);
+	for (size_t i = 0; i < expression.arguments.size(); ++i) {
+		copy->arguments[i] = rewriteArrayPointers(*expression.arguments[i], false);
+	}
+	for (size_t i = 0; i < expression.elements.size(); ++i) {
+		copy->elements[i].value = rewriteArrayPointers(*expression.elements[i].value, false);
+	}
+	setHeight(*copy);
+	return copy;
+}
+
+const Expression* Emitter::lowerArrayPointers(const Expression& expression, bool discarded) {
+	if (_arrayPointerLocals == 0 || !mentionsArrayPointer(expression)) {
+		return nullptr;
+	}
+	_loweredPointerExpressions.push_back(rewriteArrayPointers(expression, discarded));
+	return _loweredPointerExpressions.back().get();
+}
+
+// A thread or threadgroup pointer local. Vulkan cannot keep a Function or Workgroup pointer in a variable, so
+// the pointer is two compile-time facts: the array it points into, fixed here, and an int offset variable that
+// moves. rewriteArrayPointers turns each use into an access on the array.
+void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared) {
+	const std::string quoted = "\"" + declaration.name + "\"";
+	if (declared.arrayLength || !declared.innerArrayLengths.empty()) {
+		throw CompileError("an array of pointers (" + quoted + ") is not lowered yet");
+	}
+	if (!declaration.initializer) {
+		throw CompileError("the pointer " + quoted + " has no initialiser: a thread or threadgroup pointer "
+			"local names its array where it is declared, so it is lowered with one (&a[i], a, a + n)");
+	}
+	auto value = arrayPointerValue(*declaration.initializer, true);
+	if (!value) {
+		throw CompileError("the initialiser of the pointer " + quoted + " is not a pointer into an array in the "
+			"function's own storage (&a[i], a, a + n, or another such pointer local); that is not lowered");
+	}
+	const Binding array = _bindings.at(value->base);
+	const bool threadgroup = array.storageClass == spirv::StorageClass::Workgroup;
+	if (declared.addressSpace != AddressSpace::None
+		&& declared.addressSpace != (threadgroup ? AddressSpace::Threadgroup : AddressSpace::Thread)) {
+		throw CompileError("the pointer " + quoted + " is in the " + addressSpaceName(declared.addressSpace)
+			+ " address space, but points into " + (threadgroup ? "threadgroup" : "thread")
+			+ " memory, and Metal does not convert between address spaces");
+	}
+	Type element = array.pointeeMsl;
+	element.dropOuterDimension();
+	if (!declared.isAuto) {
+		const auto plain = [](Type type) {
+			type.isConst = false;
+			type.isPointer = false;
+			type.isPointerConst = false;
+			type.addressSpace = AddressSpace::None;
+			return typeName(type);
+		};
+		if (plain(declared) != plain(element)) {
+			throw CompileError("the pointer " + quoted + " points at " + plain(declared) + ", and the array it is "
+				"given holds " + plain(element));
+		}
+		if (array.readOnly && !declared.isConst) {
+			throw CompileError("the pointer " + quoted + " is to non-const, but is given a const array");
+		}
+	}
+
+	if (value->base.front() != '<') {
+		const std::string alias = "<array " + std::to_string(_arrayPointerLocals) + " of " + value->base + ">";
+		_bindings[alias] = array;
+		value->base = alias;
+	}
+	Type intType;
+	intType.scalar = ScalarKind::Int;
+	const Id intId = _types.scalar(ScalarKind::Int);
+	const Id offsetVariable = _builder.emitDeclTyped(spirv::OpVariable,
+		_types.pointer(spirv::StorageClass::Function, intId),
+		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+	const std::string offsetName = "<offset " + std::to_string(_arrayPointerLocals) + " of " + declaration.name + ">";
+	const Id initial = convertImplicit(emitExpression(*value->offset), intId);
+	bindLocal(offsetName, offsetVariable, intId, intType);
+	_builder.emit(spirv::OpStore, { offsetVariable, initial });
+
+	Binding bound;
+	bound.pointerBase = value->base;
+	bound.pointerOffset = offsetName;
+	bound.readOnly = declared.isAuto ? array.readOnly : declared.isConst;
+	bound.pointerConst = declared.isPointerConst;
+	_bindings[declaration.name] = bound;
+	++_arrayPointerLocals;
+}
+
+} // namespace mslc
