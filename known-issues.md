@@ -1399,7 +1399,6 @@ Apple accepts, and mslc refuses (each a loud error):
   "call ... is ambiguous".
 - An operator only declared (a library import) or declared below its use is refused at the use.
 - A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
-- Overloaded `operator[]` members, and a member overload set whose overloads differ in the struct they return when
-  the arguments do not tell them apart.
+- Overloaded `operator[]` members.
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

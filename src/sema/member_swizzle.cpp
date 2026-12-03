@@ -215,11 +215,17 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 				}
 				returnedType = found.empty() || returnTypeOf(*found.front()->definition).isAuto ? nullptr
 					: &returnTypeOf(*found.front()->definition);
-				for (const HelperFunction* overload: found) {
-					if (returnTypeOf(*overload->definition).namedType != returnTypeOf(*found.front()->definition).namedType) {
-						throw CompileError("the overloads of \"" + overload->definition->name + "\" differ in what they "
-							"return in a way this use of the call depends on; assign the call to a variable first");
+				if (returnedType) {
+					std::vector<const Type*> overloads;
+					for (const HelperFunction* overload: found) {
+						if (returnTypeOf(*overload->definition).isAuto) {
+							throw CompileError("the overloads of \"" + overload->definition->name + "\" include one whose "
+								"return type is deduced, which this use of the call depends on; assign the call to a "
+								"variable first");
+						}
+						overloads.push_back(&returnTypeOf(*overload->definition));
 					}
+					returnedType = returnedByChoice(expression, overloads);
 				}
 				if (owner && found.empty()) {
 					// A member function template returns a struct known once its arguments are.
