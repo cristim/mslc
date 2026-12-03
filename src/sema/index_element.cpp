@@ -122,6 +122,7 @@ const StructDecl* Emitter::indexOperatorOwner(const Expression& expression) {
 		const auto it = _bindings.find(expression.left->name);
 		if (it != _bindings.end() && (it->second.isBuffer || it->second.elementPointer)) return nullptr;
 	}
+	if (pointerForm(*expression.left)) return nullptr;
 	return arrayExpressionType(*expression.left) ? nullptr : structOf(*expression.left);
 }
 
@@ -167,8 +168,14 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 
 	// A helper's device or constant pointer parameter points at one element of
 	// its buffer: an index steps it by the element's Metal size, in bytes.
-	if (expression.left->kind == ExpressionKind::Identifier) {
-		const Binding* pointed = findBinding(*expression.left);
+	{
+		const Binding* pointed = nullptr;
+		if (expression.left->kind == ExpressionKind::Identifier) {
+			pointed = findBinding(*expression.left);
+		} else if (const Expression* tail = pointerTailRoot(*expression.left)) {
+			// (p - 1)[i], *(p + n) and *p++: the pointer is a value, bound for this access.
+			pointed = findBinding(*tail);
+		}
 		if (pointed && pointed->elementPointer) {
 			if (expression.arguments.size() != 1) {
 				throw CompileError("expected exactly one index, found "
@@ -176,7 +183,7 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			}
 			const bool packed = pointed->pointeeMsl.isPacked;
 			const bool bytes = _types.isBool(pointed->pointeeType);
-			const Id stepped = elementStep(pointed->id, *expression.arguments[0],
+			const Id stepped = elementStep(pointerValueOf(*pointed), *expression.arguments[0],
 				packed ? _types.packedStorage(pointed->pointeeMsl.scalar, pointed->pointeeMsl.vectorWidth)
 					: bytes ? _types.boolStorage(pointed->pointeeType)
 					: pointed->pointeeType,

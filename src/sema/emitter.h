@@ -22,6 +22,12 @@ class Emitter {
 	TypeTable& _types;
 
 	std::map<std::string, Binding> _bindings;
+	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
+	// statement being emitted, so a chain that is walked more than once evaluates it once.
+	// The address the last assignment stored to, which is where an assignment used as a value reads it back.
+	Id _storedAddress = InvalidId;
+	std::deque<Expression> _pointerTemps;
+	std::map<const Expression*, const Expression*> _pointerTempOf;
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.
@@ -99,6 +105,8 @@ class Emitter {
 	std::vector<Id> _entryPointIds;
 	bool _floatControlsDeclared = false;
 	spirv::Id _glslSet = InvalidId;
+	// The {T, T} struct an extended multiply returns, by T.
+	std::map<spirv::Id, spirv::Id> _mulExtendedPairs;
 
 	// Set once the current block has its terminator, so nothing more may be
 	// emitted into it until the next label.
@@ -138,6 +146,7 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
+	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
@@ -160,6 +169,7 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	std::map<uint32_t, Id> _subgroupBuiltins;
 	bool _masksGridSize = false;
 	// The sample count get_num_samples() reads, one spec constant for the module.
 	Id _numSamples = InvalidId;
@@ -312,8 +322,38 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex, bool reflect = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
+	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0, bool atomic = false);
+	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0);
+	// The ids a non-uniform descriptor index reaches: the access chain, what is loaded through it, the
+	// sampled image built from those. Each carries NonUniform.
+	std::set<Id> _nonUniformIds;
+	void markNonUniform(Id id);
+	bool hasResourceArrays() const;
+	Binding resourceArrayElement(const Expression& index, const Binding& array);
+
+	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.
+	struct ArgumentMember {
+		const StructField* field = nullptr;
+		uint32_t id = 0;
+		uint32_t length = 1;
+		bool isArray = false;
+		uint32_t binding = 0;
+		uint32_t blockMember = 0;
+	};
+	struct ArgumentBuffer {
+		const Parameter* parameter = nullptr;
+		size_t index = 0;
+		uint32_t metalIndex = 0;
+		std::vector<ArgumentMember> members;
+	};
+	std::vector<ArgumentBuffer> _argumentBuffers;
+	const StructDecl* argumentBufferStructOf(const Type& type) const;
+	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareArgumentBufferResources();
+	void rewriteArgumentBufferUses();
 	void copyWrittenBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
@@ -423,12 +463,18 @@ uint32_t descriptorSet() const {
 	void emitStatement(const Statement& statement);
 	void emitSwitch(const Statement& statement);
 	void emitExpressionStatement(const Expression& expression);
+	// ++ and -- as a statement (wantValue false, InvalidId) or for their value.
+	Id emitStep(const Expression& expression, bool wantValue);
 	void emitAssignment(const Expression& left, const Expression& right,
 		std::optional<BinaryOperator> compound);
 	Id emitPlaceAddress(const Expression& left);
 	const Expression& storeRoot(const Expression& target);
 	bool readOnlyRoot(const Expression& root);
 	void requireStorable(const Expression& target);
+	void storeToAddress(Id address, Id pointeeType, Id value);
+	void storeOutParameter(const Expression& target, Id value, const std::string& function);
+	Id emitExponentBuiltin(const MathBuiltin& builtin, const std::vector<ExpressionPtr>& arguments,
+		const std::string* floatVariant);
 	void emitSwizzleStore(const Expression& target, const Expression& valueExpression,
 		std::optional<BinaryOperator> compound);
 	void emitVariableDeclaration(const VariableDeclaration& declaration, bool storageOnly = false);
@@ -524,6 +570,18 @@ uint32_t descriptorSet() const {
 	void requireSameReferent(const VariableDeclaration& declaration, const Type& type, Id referent);
 	std::optional<Type> arrayExpressionType(const Expression& expression);
 	const StructDecl* indexOperatorOwner(const Expression& expression);
+	struct OperatorCall {
+		ExpressionPtr call;
+		ExpressionPtr postfixInt;
+		~OperatorCall();
+	};
+	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
+	std::optional<bool> _declaresOperators;
+	std::set<const Expression*> _operatorCallNodes;
+	const Type* operatorReturnType(const Expression& call);
+	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
+	const Expression* operatorCall(const Expression& expression);
+	const StructDecl* structValueOf(const Expression& operand);
 	HelperFunction* indexOperatorHelper(const StructDecl& owner);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);
@@ -619,6 +677,9 @@ uint32_t descriptorSet() const {
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);
 	// A member call's receiver is the argument of the first parameter, "this", and is already evaluated.
+	// A call that leaves out trailing arguments takes the defaults of the function it chose: a copy of each is
+	// appended to a copy of the call (returned; null when none is missing), and its value to prepared when that holds the others.
+	ExpressionPtr takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects, std::vector<Id>& prepared);
 	HelperFunction* resolveOverload(const Expression& call, const std::vector<HelperFunction*>& set,
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
 		std::vector<Id>& prepared, const Expression* receiver = nullptr);
@@ -696,6 +757,19 @@ uint32_t descriptorSet() const {
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
+	bool pointerForm(const Expression& expression);
+	const Binding* pointerRoot(const Expression& expression);
+	Id pointerValueOf(const Binding& binding);
+	Binding pointerTempBinding(const Expression& expression);
+	bool hasSideEffects(const Expression& expression);
+	const Expression* pointerTailRoot(const Expression& tail);
+	std::function<const Expression*(const Expression&)> pointerTailResolver() {
+		return [this](const Expression& tail) { return pointerTailRoot(tail); };
+	}
+	Id pointerStep(const Binding& root, Id base, const Expression* offset, bool negate);
+	void declarePointerLocal(const VariableDeclaration& declaration, const Type& type);
+	bool assignPointerLocal(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
+	std::optional<Id> emitPointerComparison(const Expression& expression);
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
@@ -716,16 +790,21 @@ uint32_t descriptorSet() const {
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
+	Id emitNextAfter(Id x, Id y, Id type);
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
-	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
+	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
+	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);
+	Id subgroupBuiltin(spirv::BuiltInValue builtin);
+	void declareSubgroupLaneInputs();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
+	Id emitMatrixCall(const Expression& expression, const std::string& name);
 	void emitBarrierCall(const Expression& expression);
 	// floatVariant: the qualified name of a metal::fast or metal::precise call, whose arguments are
 	// converted to float (see floatVariantResult).

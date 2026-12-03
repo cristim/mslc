@@ -23,6 +23,8 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::FragCoord: return "frag_coord";
 		case ParameterAttributes::Builtin::FrontFacing: return "front_facing";
 		case ParameterAttributes::Builtin::SampleID: return "sample_id";
+		case ParameterAttributes::Builtin::PrimitiveID: return "primitive_id";
+		case ParameterAttributes::Builtin::SampleMask: return "sample_mask";
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup: return "thread_index_in_simdgroup";
 		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
 			return "simdgroup_index_in_threadgroup";
@@ -61,6 +63,8 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::FragCoord:
 		case ParameterAttributes::Builtin::FrontFacing:
 		case ParameterAttributes::Builtin::SampleID:
+		case ParameterAttributes::Builtin::PrimitiveID:
+		case ParameterAttributes::Builtin::SampleMask:
 		case ParameterAttributes::Builtin::Position:
 			return stage == Stage::Fragment;
 		case ParameterAttributes::Builtin::None: break;
@@ -102,6 +106,126 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 	}
 
 	return bound;
+}
+
+// A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
+// Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
+// own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
+void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex,
+	bool reflect) {
+	// A threadgroup pointer with no [[buffer]] is an argument of its own and was
+	// handled above; with [[buffer]] Apple rejects it, and so does the check below.
+	const AddressSpace space = parameter.type.addressSpace;
+	if (space == AddressSpace::None) {
+		throw CompileError("parameter \"" + parameter.name + "\": pointer parameter needs an "
+			"explicit address space (device or constant)");
+	}
+	if (space != AddressSpace::Device && space != AddressSpace::Constant) {
+		throw CompileError("parameter \"" + parameter.name + "\" needs a device or constant "
+			"address space to be a buffer binding, not " + std::string(addressSpaceName(space)));
+	}
+
+	Id pointeeType = InvalidId;
+	const StructDecl* structType = nullptr;
+
+	if (!parameter.type.namedType.empty()) {
+		// A Metal "device T*" is a buffer of T, so the element is the struct
+		// laid out for an array rather than the Block-decorated form: Vulkan
+		// requires a struct nested inside a Block to be laid out, and rejects a
+		// Block-decorated struct inside an array. A struct reached directly is
+		// the buffer itself, so it is the Block form.
+		if (parameter.type.isPointer) {
+			pointeeType = _types.arrayElementStruct(parameter.type.namedType);
+		} else {
+			pointeeType = _types.namedStruct(parameter.type.namedType);
+		}
+
+		if (pointeeType == InvalidId) {
+			throw CompileError("parameter \"" + parameter.name + "\" refers to undeclared "
+				"type \"" + parameter.type.namedType + "\"");
+		}
+
+		structType = _unit.findStruct(parameter.type.namedType);
+	} else {
+		// A matrix's layout is a MatrixStride, which SPIR-V only allows on a
+		// struct member, and a buffer reached directly is not wrapped in one.
+		pointeeType = declaredTypeOf(parameter.type);
+	}
+
+	// A buffer parameter's address is a member of the binding-0 block rather
+	// than a descriptor of its own, so what a member points at is the
+	// buffer's own type. A pointer parameter is a whole buffer, and
+	// OpAccessChain rejects a non-composite base, so the element type is
+	// wrapped in { T runtime_array[] } and the parameter indexes through
+	// that -- for a struct element as much as for a scalar one.
+	Id bufferPointee = pointeeType;
+	// A bool is a byte in a buffer, so the reference's own memory is that byte (or
+	// the bytes of a bool vector), mapped back to a bool where it is used.
+	const bool matrixReference = !parameter.type.isPointer && parameter.type.isMatrix();
+	if (matrixReference) {
+		// { matrix m; }: the matrix is member 0, which carries its layout.
+		bufferPointee = _types.matrixReferenceStruct(pointeeType);
+	}
+	const bool boolReference = !parameter.type.isPointer && _types.isBool(pointeeType);
+	if (boolReference) {
+		bufferPointee = _types.boolStorage(pointeeType);
+	}
+	bool isBuffer = false;
+	if (parameter.type.isPointer) {
+		bufferPointee = _types.blockStructFor(pointeeType, parameter.type.isPacked);
+		isBuffer = true;
+	}
+
+	// The member index is this parameter's position among the buffer
+	// parameters in declaration order, which is what indium fills in. It is
+	// not the Metal index: that says which buffer the app bound there, and
+	// goes in the reflection.
+	const auto memberIndex = static_cast<uint32_t>(_bufferMembers.size());
+	_bufferMembers.push_back(bufferPointee);
+	if (boolReference) {
+		_bufferBoolTypes[memberIndex] = pointeeType;
+	}
+	if (matrixReference) {
+		_bufferMatrixTypes[memberIndex] = pointeeType;
+	}
+
+	// The block is emitted after the loop, once every member is known.
+	Binding binding;
+	binding.isPointer = true;
+	binding.pointeeType = pointeeType;
+	binding.bufferPointeeType = bufferPointee;
+	binding.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	binding.structType = structType;
+	binding.isBuffer = isBuffer;
+	binding.pointeeMsl = parameter.type;
+	binding.pointeeMsl.isPointer = false;
+	binding.pointeeMsl.isConst = false;
+	binding.readOnly = parameter.type.isConst
+		|| parameter.type.addressSpace == AddressSpace::Constant;
+	binding.memberIndex = memberIndex;
+	_bindings[parameter.name] = binding;
+
+	// The Metal index says which buffer the app bound at that slot. Every
+	// buffer of an entry point shares one block at binding 0, so it is not a
+	// per-buffer descriptor binding and the reflection says which one instead.
+	// The set is the one the block is actually declared in, which is 1 for a
+	// fragment entry point.
+	//
+	// The separator goes before the entry rather than after it, because a
+	// trailing comma makes the array a syntax error: json.load refuses
+	// "Illegal trailing comma before end of array", so a reflection a reader
+	// cannot parse is not a reflection. That is why the first binding is the
+	// one that carries no comma.
+	if (!reflect) {
+		return;
+	}
+	addReflectionEntry("{ \"kind\": \"Buffer\", \"metal_index\": "
+		+ std::to_string(bindingIndex)
+		+ ", \"descriptor\": { \"set\": " + std::to_string(descriptorSet())
+		+ ", \"binding\": 0 }"
+		+ ", \"member\": " + std::to_string(memberIndex)
+		+ ", \"param_index\": " + std::to_string(index)
+		+ ", \"name\": \"" + parameter.name + "\" }");
 }
 
 // Binds every entry point parameter: a builtin or resource attribute gets
@@ -172,6 +296,8 @@ void Emitter::declareParameters() {
 	}
 
 	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
+	std::set<spirv::BuiltInValue> fragmentBuiltinsSeen;
+	bool sampleMaskSeen = false;
 	std::optional<ScalarKind> subgroupScalar;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
@@ -308,6 +434,10 @@ void Emitter::declareParameters() {
 						return spirv::BuiltIn::FrontFacing;
 					case ParameterAttributes::Builtin::SampleID:
 						return spirv::BuiltIn::SampleId;
+					case ParameterAttributes::Builtin::PrimitiveID:
+						return spirv::BuiltIn::PrimitiveId;
+					case ParameterAttributes::Builtin::SampleMask:
+						return spirv::BuiltIn::SampleMask;
 					// Vulkan's subgroup is Metal's simdgroup. The size is the device's, not Apple's 32.
 					case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 						return spirv::BuiltIn::SubgroupLocalInvocationId;
@@ -332,6 +462,7 @@ void Emitter::declareParameters() {
 				case spirv::BuiltIn::BaseVertex:
 				case spirv::BuiltIn::BaseInstance:
 				case spirv::BuiltIn::SampleId:
+				case spirv::BuiltIn::PrimitiveId:
 				case spirv::BuiltIn::SubgroupLocalInvocationId:
 				case spirv::BuiltIn::SubgroupId:
 				case spirv::BuiltIn::SubgroupSize:
@@ -346,6 +477,10 @@ void Emitter::declareParameters() {
 					break;
 				case spirv::BuiltIn::FragCoord:
 					typeId = _types.vector(ScalarKind::Float, 4);
+					break;
+				// Vulkan's SampleMask input is an array of one uint (32 samples at most), read at element 0.
+				case spirv::BuiltIn::SampleMask:
+					typeId = _types.array(_types.scalar(ScalarKind::UInt), 1);
 					break;
 				case spirv::BuiltIn::FrontFacing:
 					typeId = _boolType;
@@ -427,6 +562,11 @@ void Emitter::declareParameters() {
 
 			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
+			if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
+				&& !fragmentBuiltinsSeen.insert(spvBuiltin).second) {
+				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
+					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+			}
 			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
 				|| spvBuiltin == spirv::BuiltIn::NumSubgroups;
@@ -443,14 +583,29 @@ void Emitter::declareParameters() {
 			if (subgroupParameter) {
 				subgroupScalar = parameter.type.scalar;
 			}
+			if (spvBuiltin == spirv::BuiltIn::SampleMask
+				&& (parameter.type.scalar != ScalarKind::UInt || parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
+					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
+					|| parameter.type.isPointer || parameter.type.isAtomic)) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
+			}
+			if (spvBuiltin == spirv::BuiltIn::SampleMask) {
+				if (sampleMaskSeen) {
+					throw CompileError("parameter \"" + parameter.name + "\" repeats [[sample_mask]], which a "
+						"function takes once");
+				}
+				sampleMaskSeen = true;
+			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
-				|| spvBuiltin == spirv::BuiltIn::SampleId || subgroupParameter;
+				|| spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId
+				|| subgroupParameter;
 			if (drawParameter) {
 				// Apple's sample_id is a uint only; ushort is rejected.
-				if (spvBuiltin == spirv::BuiltIn::SampleId && parameter.type.scalar == ScalarKind::UShort) {
-					throw CompileError("parameter \"" + parameter.name + "\" is [[sample_id]], which has to be a "
-						"uint scalar");
+				if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
+					&& parameter.type.scalar == ScalarKind::UShort) {
+					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
+						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint scalar");
 				}
 				if (parameter.type.vectorWidth > 0 || parameter.type.isMatrix() || parameter.type.arrayLength
 					|| !parameter.type.namedType.empty() || parameter.isReference || parameter.type.isPointer
@@ -462,6 +617,9 @@ void Emitter::declareParameters() {
 				}
 				if (subgroupParameter) {
 					_types.requireCapability(spirv::Capability::GroupNonUniform);
+				} else if (spvBuiltin == spirv::BuiltIn::PrimitiveId) {
+					// A fragment shader reads PrimitiveId only under Geometry (or mesh shading) in Vulkan.
+					_types.requireCapability(spirv::Capability::Geometry);
 				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
 					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
 					_types.requireCapability(spirv::Capability::SampleRateShading);
@@ -497,9 +655,13 @@ void Emitter::declareParameters() {
 				binding.leadingLanes = declaredLanes;
 				binding.pointeeMsl = parameter.type;
 			}
+			binding.firstArrayElement = spvBuiltin == spirv::BuiltIn::SampleMask;
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
+			if (subgroupParameter) {
+				_subgroupBuiltins[static_cast<uint32_t>(spvBuiltin)] = id;
+			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;
 			}
@@ -529,116 +691,11 @@ void Emitter::declareParameters() {
 			bindingIndex = it->second;
 		}
 
-		// A threadgroup pointer with no [[buffer]] is an argument of its own and was
-		// handled above; with [[buffer]] Apple rejects it, and so does the check below.
-		const AddressSpace space = parameter.type.addressSpace;
-		if (space == AddressSpace::None) {
-			throw CompileError("parameter \"" + parameter.name + "\": pointer parameter needs an "
-				"explicit address space (device or constant)");
+		if (argumentBufferStructOf(parameter.type)) {
+			declareArgumentBuffer(parameter, index, bindingIndex);
+			continue;
 		}
-		if (space != AddressSpace::Device && space != AddressSpace::Constant) {
-			throw CompileError("parameter \"" + parameter.name + "\" needs a device or constant "
-				"address space to be a buffer binding, not " + std::string(addressSpaceName(space)));
-		}
-
-		Id pointeeType = InvalidId;
-		const StructDecl* structType = nullptr;
-
-		if (!parameter.type.namedType.empty()) {
-			// A Metal "device T*" is a buffer of T, so the element is the struct
-			// laid out for an array rather than the Block-decorated form: Vulkan
-			// requires a struct nested inside a Block to be laid out, and rejects a
-			// Block-decorated struct inside an array. A struct reached directly is
-			// the buffer itself, so it is the Block form.
-			if (parameter.type.isPointer) {
-				pointeeType = _types.arrayElementStruct(parameter.type.namedType);
-			} else {
-				pointeeType = _types.namedStruct(parameter.type.namedType);
-			}
-
-			if (pointeeType == InvalidId) {
-				throw CompileError("parameter \"" + parameter.name + "\" refers to undeclared "
-					"type \"" + parameter.type.namedType + "\"");
-			}
-
-			structType = _unit.findStruct(parameter.type.namedType);
-		} else {
-			// A matrix's layout is a MatrixStride, which SPIR-V only allows on a
-			// struct member, and a buffer reached directly is not wrapped in one.
-			pointeeType = declaredTypeOf(parameter.type);
-		}
-
-		// A buffer parameter's address is a member of the binding-0 block rather
-		// than a descriptor of its own, so what a member points at is the
-		// buffer's own type. A pointer parameter is a whole buffer, and
-		// OpAccessChain rejects a non-composite base, so the element type is
-		// wrapped in { T runtime_array[] } and the parameter indexes through
-		// that -- for a struct element as much as for a scalar one.
-		Id bufferPointee = pointeeType;
-		// A bool is a byte in a buffer, so the reference's own memory is that byte (or
-		// the bytes of a bool vector), mapped back to a bool where it is used.
-		const bool matrixReference = !parameter.type.isPointer && parameter.type.isMatrix();
-		if (matrixReference) {
-			// { matrix m; }: the matrix is member 0, which carries its layout.
-			bufferPointee = _types.matrixReferenceStruct(pointeeType);
-		}
-		const bool boolReference = !parameter.type.isPointer && _types.isBool(pointeeType);
-		if (boolReference) {
-			bufferPointee = _types.boolStorage(pointeeType);
-		}
-		bool isBuffer = false;
-		if (parameter.type.isPointer) {
-			bufferPointee = _types.blockStructFor(pointeeType, parameter.type.isPacked);
-			isBuffer = true;
-		}
-
-		// The member index is this parameter's position among the buffer
-		// parameters in declaration order, which is what indium fills in. It is
-		// not the Metal index: that says which buffer the app bound there, and
-		// goes in the reflection.
-		const auto memberIndex = static_cast<uint32_t>(_bufferMembers.size());
-		_bufferMembers.push_back(bufferPointee);
-		if (boolReference) {
-			_bufferBoolTypes[memberIndex] = pointeeType;
-		}
-		if (matrixReference) {
-			_bufferMatrixTypes[memberIndex] = pointeeType;
-		}
-
-		// The block is emitted after the loop, once every member is known.
-		Binding binding;
-		binding.isPointer = true;
-		binding.pointeeType = pointeeType;
-		binding.bufferPointeeType = bufferPointee;
-		binding.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
-		binding.structType = structType;
-		binding.isBuffer = isBuffer;
-		binding.pointeeMsl = parameter.type;
-		binding.pointeeMsl.isPointer = false;
-		binding.pointeeMsl.isConst = false;
-		binding.readOnly = parameter.type.isConst
-			|| parameter.type.addressSpace == AddressSpace::Constant;
-		binding.memberIndex = memberIndex;
-		_bindings[parameter.name] = binding;
-
-		// The Metal index says which buffer the app bound at that slot. Every
-		// buffer of an entry point shares one block at binding 0, so it is not a
-		// per-buffer descriptor binding and the reflection says which one instead.
-		// The set is the one the block is actually declared in, which is 1 for a
-		// fragment entry point.
-		//
-		// The separator goes before the entry rather than after it, because a
-		// trailing comma makes the array a syntax error: json.load refuses
-		// "Illegal trailing comma before end of array", so a reflection a reader
-		// cannot parse is not a reflection. That is why the first binding is the
-		// one that carries no comma.
-		addReflectionEntry("{ \"kind\": \"Buffer\", \"metal_index\": "
-			+ std::to_string(bindingIndex)
-			+ ", \"descriptor\": { \"set\": " + std::to_string(descriptorSet())
-			+ ", \"binding\": 0 }"
-			+ ", \"member\": " + std::to_string(memberIndex)
-			+ ", \"param_index\": " + std::to_string(index)
-			+ ", \"name\": \"" + parameter.name + "\" }");
+		declareBufferParameter(parameter, index, bindingIndex);
 	}
 
 	// One block for every buffer parameter, at binding 0. It is emitted here
@@ -651,6 +708,7 @@ void Emitter::declareParameters() {
 	}
 
 	declareResources(resources);
+	rewriteArgumentBufferUses();
 	std::set<std::string> used;
 	collectIdentifiers(*_entryPoint->body, used, false);
 	reserveLocalSamplers(*_entryPoint->body, used);
@@ -732,8 +790,9 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	if (element.isAtomic) {
-		throw CompileError(what + " points at an atomic, which is not lowered yet");
+	if (element.isAtomic && element.scalar != ScalarKind::UInt && element.scalar != ScalarKind::Int) {
+		throw CompileError(what + " points at an atomic mslc does not lower in threadgroup memory; "
+			"atomic_uint and atomic_int are the ones it does");
 	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {

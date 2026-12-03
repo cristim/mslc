@@ -198,7 +198,9 @@ std::set<std::string> overloadedNames(const TranslationUnit& unit) {
 	std::set<std::string> overloaded;
 	for (const FunctionDecl& helper: unit.helpers) {
 		const size_t tail = helper.name.rfind("::");
-		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))) {
+		// A member keeps one signature per name, except an operator, whose overloads differ by operand.
+		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
+			&& helper.name.compare(tail + 2, 8, "operator") != 0) {
 			continue;
 		}
 		const auto previous = seen.emplace(helper.name, &helper);
@@ -310,11 +312,11 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				continue;
 			}
 
-			if (declared->second->order > caller.order) {
+			if (declared->second->order > caller.order && !unit.sameClassTemplate(caller.name, name)) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
-			if (call->arguments.size() != declared->second->parameters.size()) {
+			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size())) {
 				throw CompileError("call to \"" + name + "\" passes " + std::to_string(call->arguments.size())
 					+ " arguments, and it takes " + std::to_string(declared->second->parameters.size()));
 			}

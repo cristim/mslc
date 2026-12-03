@@ -312,6 +312,7 @@ void Emitter::checkStageInterfacesAgree() const {
 			for (size_t index = 0; index < decl->fields.size(); ++index) {
 				const StructField& field = decl->fields[index];
 				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.clipDistance
+					&& !field.attributes.renderTargetArrayIndex && !field.attributes.viewportArrayIndex
 					&& !field.attributes.colorIndex) {
 					fields.push_back({ field.attributes.userName.value_or(field.name),
 						stageFieldTypeName(field.type), *locations[index] });

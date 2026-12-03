@@ -73,7 +73,8 @@ const ConstantBinding* Emitter::constantFor(const Expression* expression) {
 }
 
 const Expression* accessChain(const Expression& expression, std::string& outName,
-	std::vector<AccessStep>& outSteps) {
+	std::vector<AccessStep>& outSteps,
+	const std::function<const Expression*(const Expression&)>& resolveTail) {
 
 	std::vector<AccessStep> reversed;
 
@@ -84,7 +85,10 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 		if (step.isIndex) {
 			step.isDereference = current->isDereference;
-			if (step.isDereference && current->left->kind != ExpressionKind::Identifier) {
+			const ExpressionKind operand = current->left->kind;
+			if (step.isDereference && operand != ExpressionKind::Identifier
+				&& !(resolveTail && (operand == ExpressionKind::Binary || operand == ExpressionKind::Unary
+					|| operand == ExpressionKind::Conditional))) {
 				throw CompileError(kDereferenceOperand);
 			}
 
@@ -104,7 +108,11 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 	}
 
 	if (current->kind != ExpressionKind::Identifier) {
-		throw CompileError("a member or an index has to start at a name mslc knows");
+		const Expression* resolved = resolveTail ? resolveTail(*current) : nullptr;
+		if (!resolved) {
+			throw CompileError("a member or an index has to start at a name mslc knows");
+		}
+		current = resolved;
 	}
 
 	outName = current->name;
@@ -114,6 +122,12 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 
 const StructDecl* Emitter::structOf(const Expression& expression) {
+	if ((expression.kind == ExpressionKind::Binary || expression.kind == ExpressionKind::Unary)
+		&& pointerForm(expression)) {
+		// (p - 1)->m and (p++)->m: the struct the pointer points at.
+		const std::string& name = pointerRoot(expression)->pointeeMsl.namedType;
+		return name.empty() ? nullptr : _unit.findStruct(name);
+	}
 	switch (expression.kind) {
 		case ExpressionKind::Identifier: {
 			const auto& table = expression.fileScope ? _fileScopeBound : _bindings;
@@ -161,6 +175,13 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 
 		case ExpressionKind::Comma: return structOf(*expression.right);
 
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign: {
+			const Expression* call = operatorCall(expression);
+			return call ? structOf(*call) : nullptr;
+		}
+
 		// S{...} is a value of the struct it names.
 		case ExpressionKind::InitList:
 			return expression.constructType && !expression.constructType->arrayLength
@@ -170,26 +191,43 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		// A helper that returns a struct, including a struct's constructor, which
 		// is one.
 		case ExpressionKind::Call: {
+			if (const Expression* object = operatorCall(expression)) {
+				return structOf(*object);
+			}
 			// A lookup by name only: findHelper evaluates a receiver it does not know
 			// the type of, and this has to leave no code behind.
 			const Type* returnedType = nullptr;
-			if (expression.left->kind == ExpressionKind::Identifier) {
+			if (expression.left->kind == ExpressionKind::Identifier && _operatorCallNodes.count(&expression)) {
+				returnedType = operatorReturnType(expression);
+			} else if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.namedType;
 				});
 			} else if (expression.left->kind == ExpressionKind::Member) {
 				const StructDecl* owner = structOf(*expression.left->left);
-				const auto found = owner ? _helpers.find(owner->name + "::" + expression.left->memberName)
-					: _helpers.end();
-				returnedType = found == _helpers.end() || returnTypeOf(*found->second.definition).isAuto ? nullptr
-					: &returnTypeOf(*found->second.definition);
-				if (owner && found == _helpers.end()) {
+				std::vector<HelperFunction*> found = owner
+					? helpersNamed(owner->name + "::" + expression.left->memberName) : std::vector<HelperFunction*>();
+				// The overloads with this many parameters; what is left has to agree on the struct returned.
+				if (found.size() > 1) {
+					found.erase(std::remove_if(found.begin(), found.end(), [&](const HelperFunction* overload) {
+						return overload->definition->parameters.size() != expression.arguments.size() + 1;
+					}), found.end());
+				}
+				returnedType = found.empty() || returnTypeOf(*found.front()->definition).isAuto ? nullptr
+					: &returnTypeOf(*found.front()->definition);
+				for (const HelperFunction* overload: found) {
+					if (returnTypeOf(*overload->definition).namedType != returnTypeOf(*found.front()->definition).namedType) {
+						throw CompileError("the overloads of \"" + overload->definition->name + "\" differ in what they "
+							"return in a way this use of the call depends on; assign the call to a variable first");
+					}
+				}
+				if (owner && found.empty()) {
 					// A member function template returns a struct known once its arguments are.
 					for (const FunctionTemplate* declaration:
 						memberTemplatesOf(owner->name, expression.left->memberName)) {
 						std::vector<TemplateArgument> arguments;
 						const FunctionDecl* pattern = templatePattern(*declaration, expression.left->templateArguments, arguments);
-						if (!pattern || pattern->parameters.size() != expression.arguments.size() + 1) {
+						if (!pattern || !acceptsArgumentCount(pattern->parameters, expression.arguments.size() + 1)) {
 							continue;
 						}
 						// A result that is a template parameter is no struct here until deduced, as for a
@@ -262,7 +300,21 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 		throw;
 	}
 
-	const Id vector = emitExpression(*expression.left);
+	Id vector = InvalidId;
+	if (expression.isArrow) {
+		// p->x on a pointer to a vector is the component of *p.
+		const Binding* pointed = expression.left->kind == ExpressionKind::Identifier
+			? findBinding(*expression.left)
+			: pointerTailRoot(*expression.left) ? findBinding(*pointerTailRoot(*expression.left)) : nullptr;
+		if (!pointed || !pointed->elementPointer) {
+			throw CompileError("\"->" + name + "\" needs a pointer on its left");
+		}
+		const Id address = pointerValueOf(*pointed);
+		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType) : address,
+			pointed->pointeeType);
+	} else {
+		vector = emitExpression(*expression.left);
+	}
 	const Id type = _builder.typeOf(vector);
 	if (_types.componentOf(type) == InvalidId) {
 		throw CompileError("\"." + name + "\" swizzles a value that is not a vector");
@@ -331,7 +383,7 @@ std::optional<Id> Emitter::emitArrayMemberElement(const Expression& expression, 
 	}
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 	const Binding* root = findBinding(*rootExpr);
 	return root && (root->bufferPointeeType != InvalidId
 			|| root->storageClass == spirv::StorageClass::PhysicalStorageBuffer)
@@ -347,6 +399,10 @@ bool Emitter::isStructValue(const Expression& expression) {
 		case ExpressionKind::InitList:
 		case ExpressionKind::Conditional:
 		case ExpressionKind::Comma: return true;
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		// (p - 1) and (p++) of a pointer to a struct have the pointee struct, but are not a struct value.
+		case ExpressionKind::Assign: return !pointerForm(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Index: return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Member: return isStructValue(*expression.left);
 		default: return false;
@@ -402,7 +458,7 @@ Id Emitter::emitMember(const Expression& expression) {
 	// name on the left of the '.' when that is an index.
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 
 	Id fieldType = InvalidId;
 	const Id address = emitMemberAddress(expression, fieldType);
@@ -426,7 +482,7 @@ Id Emitter::emitMember(const Expression& expression) {
 Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 
 	const Binding* found = findBinding(*rootExpr);
 	if (!found) {
@@ -473,7 +529,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 				+ "\" is only lowered when indexed or dereferenced, as in s.p[i] or *s.p");
 		}
 		if (step.isIndex) {
-			if (binding.elementPointer && !elementStepped) {
+			if (binding.elementPointer && !elementStepped && !inMember) {
 				elementStepped = true;
 				elementIndex = step.index;
 				continue;
@@ -581,9 +637,10 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	// The base is the address the chain starts from: the buffer's own pointer,
 	// loaded from the binding-0 block, the variable itself, or a helper's
 	// element pointer moved to the element the first index named.
-	Id chainBase = fromBuffer ? bufferBase(binding) : binding.id;
+	Id chainBase = fromBuffer ? bufferBase(binding)
+		: binding.pointerVariable ? pointerValueOf(binding) : binding.id;
 	if (elementStepped) {
-		chainBase = elementStep(binding.id, *elementIndex, binding.pointeeType,
+		chainBase = elementStep(chainBase, *elementIndex, binding.pointeeType,
 			_types.blockStride(binding.pointeeType, binding.pointeeMsl.isPacked));
 	}
 	operands.insert(operands.begin(), chainBase);

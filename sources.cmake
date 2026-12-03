@@ -42,6 +42,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_inst.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/layout.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/argument_buffers.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/atomics_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/simd_calls.cpp
 
@@ -60,6 +61,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/local_decls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/member_swizzle.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp

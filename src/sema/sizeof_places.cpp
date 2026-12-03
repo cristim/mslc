@@ -15,6 +15,9 @@ bool Emitter::isComputedValue(const Expression& expression) {
 			return isComputedValue(*expression.arguments[0]) || isComputedValue(*expression.arguments[1]);
 		case ExpressionKind::Call:
 		case ExpressionKind::InitList: return true;
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign: return operatorCall(expression) != nullptr;
 		default: return false;
 	}
 }
@@ -439,7 +442,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				const std::optional<MathBuiltin> builtin = isSelect ? std::nullopt : findScopedMathBuiltin(callee);
 				const bool isDerivative = builtin && (builtin->shape == MathShape::Fwidth
 					|| builtin->shape == MathShape::Dfdx || builtin->shape == MathShape::Dfdy);
-				if ((isSelect ? expression.arguments.size() != 3 : (!builtin || expression.arguments.size() != builtin->arity))
+				// ldexp, frexp, modf and sincos take an exponent or an out parameter beside the value.
+				if ((isSelect ? expression.arguments.size() != 3 : (!builtin || expression.arguments.size() != builtin->arity
+						|| isOutParameterShape(builtin->shape)))
 					|| (isDerivative && (!_entryPoint || _entryPoint->stage != Stage::Fragment))) {
 					return std::nullopt;
 				}
@@ -458,9 +463,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				const size_t operands = isSelect ? 2 : args.size();
 				const bool scalarOperands = std::none_of(args.begin(), args.begin() + operands,
 					[](const Type& arg) { return arg.isVector(); });
-				const bool takesScalarsHere = isSelect || (builtin->shape != MathShape::VectorToScalar
-					&& builtin->shape != MathShape::Vector && builtin->shape != MathShape::Dot
-					&& builtin->shape != MathShape::Refract && builtin->shape != MathShape::Cross);
+				const bool takesScalarsHere = isSelect || !takesVectorsOnly(builtin->shape);
 				if (floatScope && scalarOperands && takesScalarsHere
 					&& (!isSelect || (!args[2].isVector() && args[2].scalar == ScalarKind::Bool))) {
 					Type out = args[0];
@@ -490,9 +493,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					if (args[i].isVector()) { type = args[i]; break; }
 					if (!isFloatKind(type.scalar) && isFloatKind(args[i].scalar)) { type = args[i]; }
 				}
-				const bool takesScalars = builtin->shape != MathShape::VectorToScalar
-					&& builtin->shape != MathShape::Vector && builtin->shape != MathShape::Dot
-					&& builtin->shape != MathShape::Refract && builtin->shape != MathShape::Cross;
+				const bool takesScalars = !takesVectorsOnly(builtin->shape);
 				if ((isIntegerOnlyShape(builtin->shape) && isFloatKind(type.scalar))
 					|| (isDerivative ? !isFloatKind(type.scalar)
 						: (!isFloatKind(type.scalar) && (!takesIntegers
@@ -510,7 +511,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						return std::nullopt;
 					}
 				}
-				if (builtin->shape == MathShape::VectorToScalar || builtin->shape == MathShape::Dot) {
+				if (returnsComponent(builtin->shape)) {
 					return scalarOf(type.scalar);
 				}
 				if (builtin->shape == MathShape::Classify) {

@@ -253,7 +253,7 @@ uint16_t arithmeticOpcode(BinaryOperator op, bool isFloat, bool isSigned) {
 
 constexpr MathBuiltin kMathBuiltins[] = {
 	{ "trunc", 1, MathShape::Componentwise, 3, kNoInstruction, kNoInstruction },
-	{ "abs", 1, MathShape::Componentwise, 4, 5, kNoInstruction },
+	{ "abs", 1, MathShape::Componentwise, 4, 5, kIdentityInstruction },
 	{ "fabs", 1, MathShape::Componentwise, 4, kNoInstruction, kNoInstruction },
 	{ "floor", 1, MathShape::Componentwise, 8, kNoInstruction, kNoInstruction },
 	{ "ceil", 1, MathShape::Componentwise, 9, kNoInstruction, kNoInstruction },
@@ -262,6 +262,10 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "round", 1, MathShape::RoundHalfAway, 3, kNoInstruction, kNoInstruction },
 	{ "rint", 1, MathShape::Componentwise, 2, kNoInstruction, kNoInstruction },
 	{ "sign", 1, MathShape::SignExact, 6, kNoInstruction, kNoInstruction, false },
+	{ "ldexp", 2, MathShape::Ldexp, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "frexp", 2, MathShape::Frexp, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "modf", 2, MathShape::Modf, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "sincos", 2, MathShape::Sincos, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "isnan", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "isinf", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "isfinite", 1, MathShape::Classify, kNoInstruction, kNoInstruction, kNoInstruction, false },
@@ -294,6 +298,8 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "log10", 1, MathShape::Log10, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "exp10", 1, MathShape::Exp10, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "tanpi", 1, MathShape::TanPi, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "sinpi", 1, MathShape::SinPi, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "cospi", 1, MathShape::CosPi, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "copysign", 2, MathShape::Copysign, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "fdim", 2, MathShape::Fdim, kNoInstruction, kNoInstruction, kNoInstruction },
 	// NMin and NMax (79, 80) return the other operand when one is a NaN, as Metal does;
@@ -310,6 +316,9 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "step", 2, MathShape::Componentwise, 48, kNoInstruction, kNoInstruction, false },
 	{ "smoothstep", 3, MathShape::Componentwise, 49, kNoInstruction, kNoInstruction, false },
 	{ "fma", 3, MathShape::Componentwise, 50, kNoInstruction, kNoInstruction },
+	{ "nextafter", 2, MathShape::NextAfter, kNoInstruction, kNoInstruction, kNoInstruction },
+	{ "length_squared", 1, MathShape::LengthSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "distance_squared", 2, MathShape::DistanceSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "length", 1, MathShape::VectorToScalar, 66, kNoInstruction, kNoInstruction },
 	{ "distance", 2, MathShape::VectorToScalar, 67, kNoInstruction, kNoInstruction },
 	{ "cross", 2, MathShape::Cross, 68, kNoInstruction, kNoInstruction, false },
@@ -335,6 +344,17 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "ctz", 1, MathShape::Ctz, kNoInstruction, 1, 1, false },
 	{ "mul24", 2, MathShape::Mul24, kNoInstruction, 1, 1, false },
 	{ "mad24", 3, MathShape::Mad24, kNoInstruction, 1, 1, false },
+	{ "popcount", 1, MathShape::Popcount, kNoInstruction, 1, 1, false },
+	{ "clz", 1, MathShape::Clz, kNoInstruction, 1, 1, false },
+	{ "reverse_bits", 1, MathShape::ReverseBits, kNoInstruction, 1, 1, false },
+	{ "extract_bits", 3, MathShape::ExtractBits, kNoInstruction, 1, 1, false },
+	{ "insert_bits", 4, MathShape::InsertBits, kNoInstruction, 1, 1, false },
+	{ "hadd", 2, MathShape::Hadd, kNoInstruction, 1, 1, false },
+	{ "rhadd", 2, MathShape::Rhadd, kNoInstruction, 1, 1, false },
+	{ "mulhi", 2, MathShape::Mulhi, kNoInstruction, 1, 1, false },
+	{ "madhi", 3, MathShape::Madhi, kNoInstruction, 1, 1, false },
+	{ "madsat", 3, MathShape::Madsat, kNoInstruction, 1, 1, false },
+	{ "rotate", 2, MathShape::Rotate, kNoInstruction, 1, 1, false },
 };
 
 constexpr PackBuiltin kPackBuiltins[] = {
@@ -465,6 +485,8 @@ bool isStdlibSignature(const std::string& name, const std::vector<std::optional<
 		case MathShape::VectorToScalar:
 		case MathShape::Vector:
 		case MathShape::Dot:
+		case MathShape::LengthSquared:
+		case MathShape::DistanceSquared:
 			return isFloat && first.width >= 2 && first.width <= 4 && same(operands.size());
 		case MathShape::Cross:
 			return isFloat && first.width == 3 && same(operands.size());
@@ -624,56 +646,66 @@ void collectWritten(const Statement& statement, const ReferenceSlots& references
 	}
 }
 
-// Whether a threadgroup or simdgroup barrier is called anywhere in an expression or statement. The callee
+// Whether a function the predicate accepts is called anywhere in an expression or statement. The callee
 // is not among the names collectIdentifiers returns, so it is looked for here.
-bool callsBarrier(const Expression& expression) {
+bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted) {
 	if (expression.kind == ExpressionKind::Call && expression.left
 		&& expression.left->kind == ExpressionKind::Identifier) {
 		std::string name = expression.left->name;
 		if (name.compare(0, 7, "metal::") == 0) {
 			name.erase(0, 7);
 		}
-		if (name == "threadgroup_barrier" || name == "simdgroup_barrier") {
+		if (wanted(name)) {
 			return true;
 		}
 	}
 	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
-		if (child && callsBarrier(*child)) return true;
+		if (child && callsFunction(*child, wanted)) return true;
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
-		if (callsBarrier(*argument)) return true;
+		if (callsFunction(*argument, wanted)) return true;
 	}
 	for (const InitializerElement& element: expression.elements) {
-		if (callsBarrier(*element.value)) return true;
+		if (callsFunction(*element.value, wanted)) return true;
 	}
 	return false;
 }
 
-bool callsBarrier(const Statement& statement) {
+bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted) {
 	for (const Expression* expression: { statement.expression.get(), statement.forCondition.get(),
 		statement.forIncrement.get(), statement.whileCondition.get() }) {
-		if (expression && callsBarrier(*expression)) return true;
+		if (expression && callsFunction(*expression, wanted)) return true;
 	}
 	for (const std::optional<VariableDeclaration>* declaration: { &statement.declaration, &statement.forInitializer }) {
-		if (*declaration && (*declaration)->initializer && callsBarrier(*(*declaration)->initializer)) return true;
+		if (*declaration && (*declaration)->initializer && callsFunction(*(*declaration)->initializer, wanted)) return true;
 	}
 	for (const StatementPtr& child: statement.children) {
-		if (callsBarrier(*child)) return true;
+		if (callsFunction(*child, wanted)) return true;
 	}
 	for (const Statement* nested: { statement.thenBranch.get(), statement.elseBranch.get(),
 		statement.forBody.get(), statement.whileBody.get() }) {
-		if (nested && callsBarrier(*nested)) return true;
+		if (nested && callsFunction(*nested, wanted)) return true;
 	}
 	for (const SwitchCase& kase: statement.switchCases) {
-		if (kase.value && callsBarrier(*kase.value)) return true;
+		if (kase.value && callsFunction(*kase.value, wanted)) return true;
 		for (const StatementPtr& child: kase.body) {
-			if (callsBarrier(*child)) return true;
+			if (callsFunction(*child, wanted)) return true;
 		}
 	}
 	for (const StatementPtr& child: statement.switchPreamble) {
-		if (callsBarrier(*child)) return true;
+		if (callsFunction(*child, wanted)) return true;
 	}
 	return false;
+}
+
+bool callsBarrier(const Expression& expression) {
+	return callsFunction(expression, [](const std::string& name) {
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
+}
+
+bool callsBarrier(const Statement& statement) {
+	return callsFunction(statement, [](const std::string& name) {
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
 }
 
 // The identifiers a body names where no parameter or local of that name is in

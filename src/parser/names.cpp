@@ -152,7 +152,7 @@ bool isMetalBuiltinTypeName(std::string_view text) {
 	if (isScalarTypeName(text, kind)) {
 		return text.front() == 'u' || text.substr(text.size() - 2) == "_t";
 	}
-	if (text == "atomic_int" || text == "atomic_uint") {
+	if (text == "atomic_int" || text == "atomic_uint" || text == "atomic_float") {
 		return true;
 	}
 	const bool packed = text.substr(0, 7) == "packed_";
@@ -260,6 +260,7 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
 	if (name == "sample_id") { return Builtin::SampleID; }
+	if (name == "primitive_id") { return Builtin::PrimitiveID; }
 	if (name == "thread_index_in_simdgroup") { return Builtin::ThreadIndexInSimdgroup; }
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
 	if (name == "threads_per_simdgroup") { return Builtin::ThreadsPerSimdgroup; }
@@ -320,6 +321,8 @@ bool isMSLBuiltinName(std::string_view name) {
 		"frag_coord",
 		"front_facing",
 		"sample_id",
+		"primitive_id",
+		"sample_mask",
 		"threadgroups_per_grid",
 		"threads_per_threadgroup",
 		"thread_index_in_simdgroup",

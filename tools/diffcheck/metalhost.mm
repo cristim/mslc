@@ -215,6 +215,9 @@ static const VFmt kVertexFormats[] = {
     {"uint2", MTLVertexFormatUInt2, 8}, {"uint3", MTLVertexFormatUInt3, 12}, {"uint4", MTLVertexFormatUInt4, 16},
     {"half", MTLVertexFormatHalf, 2}, {"half2", MTLVertexFormatHalf2, 4}, {"half3", MTLVertexFormatHalf3, 6},
     {"half4", MTLVertexFormatHalf4, 8},
+    {"short", MTLVertexFormatShort, 2}, {"short2", MTLVertexFormatShort2, 4}, {"short3", MTLVertexFormatShort3, 6},
+    {"short4", MTLVertexFormatShort4, 8}, {"ushort", MTLVertexFormatUShort, 2}, {"ushort2", MTLVertexFormatUShort2, 4},
+    {"ushort3", MTLVertexFormatUShort3, 6}, {"ushort4", MTLVertexFormatUShort4, 8},
 };
 
 struct CFmt { const char *name; MTLPixelFormat format; NSUInteger bytes; };
@@ -429,6 +432,8 @@ static int drawMain(id<MTLDevice> device, id<MTLLibrary> lib, NSDictionary *m, N
     MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
     pd.vertexFunction = vfn;
     pd.fragmentFunction = ffn;
+    // Apple refuses a vertex function that writes render_target_array_index or viewport_array_index without it; every draw is triangles.
+    pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     if (lists[@"attr"].count) {
         MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
         for (NSArray *w in lists[@"attr"]) {

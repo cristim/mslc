@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -63,11 +64,24 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	// A second operand that is an exponent or an out parameter, not a value of the first's type;
+	// these are emitted by emitExponentBuiltin.
+	Ldexp,
+	Frexp,
+	Modf,
+	Sincos,
 	Classify,
+	// No GLSL.std.450 instruction: lowered by emitNextAfter.
+	NextAfter,
+	// dot(x, x) and dot(x - y, x - y), on vectors only.
+	LengthSquared,
+	DistanceSquared,
 	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
 	Log10,
 	Exp10,
 	TanPi,
+	SinPi,
+	CosPi,
 	Copysign,
 	Fdim,
 	Sinh,
@@ -82,6 +96,17 @@ enum class MathShape {
 	Ctz,
 	Mul24,
 	Mad24,
+	Popcount,
+	Clz,
+	ReverseBits,
+	ExtractBits,
+	InsertBits,
+	Hadd,
+	Rhadd,
+	Mulhi,
+	Madhi,
+	Madsat,
+	Rotate,
 };
 
 inline bool isComposedMathShape(MathShape shape) {
@@ -97,7 +122,27 @@ inline bool isIntegerOnlyShape(MathShape shape) {
 	return shape >= MathShape::AbsDiff;
 }
 
+inline bool isOutParameterShape(MathShape shape) {
+	return shape == MathShape::Ldexp || shape == MathShape::Frexp || shape == MathShape::Modf
+		|| shape == MathShape::Sincos;
+}
+
+// A shape that takes vectors only (Metal declares no scalar overload).
+inline bool takesVectorsOnly(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Vector || shape == MathShape::Dot
+		|| shape == MathShape::Refract || shape == MathShape::Cross || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
+}
+
+// A shape that answers the scalar the vector's components are.
+inline bool returnsComponent(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Dot || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
+}
+
 constexpr uint32_t kNoInstruction = 0;
+// An unsigned form that is the operand itself (abs of an unsigned integer).
+constexpr uint32_t kIdentityInstruction = 0xFFFFFFFFu;
 
 struct MathBuiltin {
 	const char* name;
@@ -156,6 +201,9 @@ constexpr uint32_t kNumSamplesSpecializationID = 0x40003;
 constexpr uint32_t kFunctionConstantSpecializationID = 0x10000;
 constexpr uint32_t kFunctionConstantDefinedSpecializationID = 0x20000;
 
+// Refuses a struct with a texture or sampler member, which has no memory layout: such a struct is lowered
+// only as an argument buffer parameter (argument_buffers.cpp).
+void requireNoResourceMembers(const StructDecl& decl);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);
@@ -164,6 +212,8 @@ using ReferenceSlots = std::set<std::pair<std::string, size_t>>;
 void collectWritten(const Expression& expression, const ReferenceSlots& references, std::set<std::string>& names);
 void collectWritten(const Statement& statement, const ReferenceSlots& references, std::set<std::string>& names);
 std::set<std::string> atomicTextureReceivers(const Statement& body);
+bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted);
+bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted);
 bool callsBarrier(const Expression& expression);
 bool callsBarrier(const Statement& statement);
 using ScopeStack = std::vector<std::set<std::string>>;
@@ -194,6 +244,8 @@ struct Binding {
 	const StructDecl* structType = nullptr;
 	Type pointeeMsl;
 	uint32_t leadingLanes = 0;
+	// A builtin Vulkan makes an array of one element (SampleMask): the value is element 0.
+	bool firstArrayElement = false;
 	bool isBuffer = false;
 	bool readOnly = false;
 	bool isAddress = false;
@@ -203,11 +255,18 @@ struct Binding {
 	// named): indexing steps with a byte-exact element step, and a bare use is a
 	// pointer value, which is refused.
 	bool elementPointer = false;
+	// An elementPointer that is a local: id is a Function variable holding the pointer, which
+	// can be assigned, stepped and compared; the pointer is loaded at each use.
+	bool pointerVariable = false;
+	bool pointerConst = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;
+	// An array of textures or samplers (an argument buffer's array<T, N>): the variable is the whole array, of
+	// this many elements, and only an index reaches one.
+	uint32_t resourceArrayLength = 0;
 	// A constexpr sampler, at file scope or local: a const object, so a pointer or reference that is not to
 	// const does not bind it (Apple: no matching function, or "cannot initialize ... with ... const").
 	bool embeddedSampler = false;
@@ -358,8 +417,10 @@ struct AccessStep {
 	std::string memberName;
 };
 
+// resolveTail names the root of a chain that starts at an expression rather than a name, as (p - 1)->m does.
 const Expression* accessChain(const Expression& expression, std::string& outName,
-	std::vector<AccessStep>& outSteps);
+	std::vector<AccessStep>& outSteps,
+	const std::function<const Expression*(const Expression&)>& resolveTail = nullptr);
 std::vector<uint32_t> swizzleLanes(const std::string& name);
 void requireLanesWithin(const std::string& name, const std::vector<uint32_t>& lanes, uint32_t width);
 

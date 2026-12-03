@@ -76,6 +76,44 @@ Id Emitter::declareDescriptorVariable(Id pointee, uint32_t binding) {
 	return variable;
 }
 
+// A texture at a descriptor binding, named for the source to reach it by.
+Id Emitter::declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length, bool atomic) {
+	const Id imageType = resourcePointee(type, atomic);
+	const Id variable = declareDescriptorVariable(length ? _types.array(imageType, length) : imageType, binding);
+	if (type.textureAccess == TextureAccess::Write) {
+		_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::NonReadable) });
+	}
+
+	Binding bound;
+	bound.id = variable;
+	bound.isPointer = true;
+	bound.pointeeType = imageType;
+	bound.storageClass = spirv::StorageClass::UniformConstant;
+	bound.pointeeMsl = type;
+	bound.pointeeMsl.arrayLength.reset();
+	bound.pointeeMsl.isStdArray = false;
+	bound.resourceArrayLength = length;
+	_bindings[name] = bound;
+	return variable;
+}
+
+Id Emitter::declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length) {
+	const Id variable = declareDescriptorVariable(length ? _types.array(_types.samplerType(), length)
+		: _types.samplerType(), binding);
+
+	Binding bound;
+	bound.id = variable;
+	bound.isPointer = true;
+	bound.pointeeType = _types.samplerType();
+	bound.storageClass = spirv::StorageClass::UniformConstant;
+	bound.pointeeMsl = type;
+	bound.pointeeMsl.arrayLength.reset();
+	bound.pointeeMsl.isStdArray = false;
+	bound.resourceArrayLength = length;
+	_bindings[name] = bound;
+	return variable;
+}
+
 // Textures take the bindings after the address block, in declaration order,
 // then the samplers, then the constexpr samplers as the body declares them.
 // That is Iridium's order (indium src/iridium/air.cpp: the texture loop, the
@@ -136,20 +174,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const bool atomic = atomicReceivers.count(entry.parameter->name) != 0
 			&& textureType.textureAccess == TextureAccess::ReadWrite
 			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
-		const Id imageType = resourcePointee(textureType, atomic);
-		const Id variable = declareDescriptorVariable(imageType, binding);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
-		if (entry.parameter->type.textureAccess == TextureAccess::Write) {
-			_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::NonReadable) });
-		}
-
-		Binding bound;
-		bound.id = variable;
-		bound.isPointer = true;
-		bound.pointeeType = imageType;
-		bound.storageClass = spirv::StorageClass::UniformConstant;
-		bound.pointeeMsl = entry.parameter->type;
-		_bindings[entry.parameter->name] = bound;
+		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, 0, atomic);
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -170,15 +196,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 
 	for (const Entry& entry: samplers) {
 		const uint32_t binding = _nextBinding++;
-		const Id variable = declareDescriptorVariable(_types.samplerType(), binding);
-
-		Binding bound;
-		bound.id = variable;
-		bound.isPointer = true;
-		bound.pointeeType = _types.samplerType();
-		bound.storageClass = spirv::StorageClass::UniformConstant;
-		bound.pointeeMsl = entry.parameter->type;
-		_bindings[entry.parameter->name] = bound;
+		declareSamplerVariable(entry.parameter->type, entry.parameter->name, binding);
 
 		addReflectionEntry("{ \"kind\": \"Sampler\", \"metal_index\": "
 			+ std::to_string(entry.metalIndex)
@@ -186,6 +204,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ ", \"param_index\": " + std::to_string(entry.index)
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");
 	}
+
+	declareArgumentBufferResources();
 }
 
 // A sampler declared in the shader is a sampler variable at the next binding,
@@ -338,11 +358,15 @@ void Emitter::reserveFileScopeSamplers() {
 	callees[_entryPoint];
 	std::vector<const FunctionDecl*> subscriptHelpers;
 	for (const auto& [name, entry]: _helpers) {
-		if (entry.definition->body && name.size() > 12 && name.compare(name.size() - 12, 12, "::operator[]") == 0)
+		const size_t tail = name.rfind("::");
+		if (entry.definition->body && name.compare(tail == std::string::npos ? 0 : tail + 2, 8, "operator") == 0)
 			subscriptHelpers.push_back(entry.definition);
 	}
+	// An operator expression is a call only once its operands' types are known, which this scan runs too early for,
+	// so a function that has one is taken to call every operator function and subscript.
 	const auto hasIdx = [](const auto& self, const Expression* e) -> bool {
-		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || self(self, e->left.get()) || self(self, e->right.get())
+		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || e->kind == ExpressionKind::Binary || e->kind == ExpressionKind::Unary || e->kind == ExpressionKind::Assign || e->kind == ExpressionKind::Call
+			|| self(self, e->left.get()) || self(self, e->right.get())
 			|| std::any_of(e->arguments.begin(), e->arguments.end(), [&](const auto& a) { return self(self, a.get()); })
 			|| std::any_of(e->elements.begin(), e->elements.end(), [&](const auto& el) { return self(self, el.value.get()); }));
 	};
@@ -554,9 +578,20 @@ std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& e
 			if (!binding || binding->pointeeMsl.resource == ResourceKind::None) {
 				return std::nullopt;
 			}
+			if (binding->resourceArrayLength) {
+				throw CompileError("\"" + expression.name + "\" is an array of " + std::to_string(binding->resourceArrayLength)
+					+ " " + typeName(binding->pointeeMsl) + "; mslc lowers an element of it (" + expression.name
+					+ "[i]), not the array as a value");
+			}
 			return ResolvedResource{ *binding, binding->resourcePointer };
 		}
 		case ExpressionKind::Index: {
+			if (expression.left && expression.left->kind == ExpressionKind::Identifier && !expression.arguments.empty()) {
+				const Binding* array = findResourceBinding(expression.left->name, expression.left->fileScope);
+				if (array && array->resourceArrayLength) {
+					return ResolvedResource{ resourceArrayElement(*expression.arguments.front(), *array), false };
+				}
+			}
 			std::optional<ResolvedResource> inner = expression.left ? resourceOf(*expression.left, depth) : std::nullopt;
 			if (!inner) {
 				return std::nullopt;
@@ -704,3 +739,57 @@ std::optional<Emitter::ResolvedResource> Emitter::resourceCall(const Expression&
 }
 
 } // namespace mslc
+
+namespace mslc {
+
+void Emitter::markNonUniform(Id id) {
+	if (_nonUniformIds.insert(id).second) {
+		_types.requireCapability(spirv::Capability::ShaderNonUniform);
+		_builder.emit(spirv::OpDecorate, { id, static_cast<uint32_t>(spirv::Decoration::NonUniform) });
+	}
+}
+
+// One element of an array of textures or samplers. A literal index names the element's pointer directly; any
+// other index is a descriptor index that can differ between invocations (MSL allows that unless the index is
+// uniform<T>, and a [[flat]] input is not dynamically uniform), so it, the pointer and what is loaded through
+// it carry NonUniform, and the module declares the capabilities Vulkan's descriptor indexing features cover.
+Binding Emitter::resourceArrayElement(const Expression& indexExpression, const Binding& array) {
+	const std::string what = typeName(array.pointeeMsl) + " array";
+	const std::optional<int64_t> literal = literalIndex(indexExpression);
+	Id index = InvalidId;
+	if (literal) {
+		if (*literal < 0 || *literal >= static_cast<int64_t>(array.resourceArrayLength)) {
+			throw CompileError("index " + std::to_string(*literal) + " is outside the " + what + " of "
+				+ std::to_string(array.resourceArrayLength));
+		}
+		index = constantU32(static_cast<uint32_t>(*literal));
+	} else {
+		index = stepIndex(indexExpression, "descriptor array");
+		const Type& msl = array.pointeeMsl;
+		const bool sampledLike = msl.resource == ResourceKind::Sampler
+			|| (msl.isTexture() && msl.resource != ResourceKind::TextureBuffer && !msl.isStorageTexture());
+		if (msl.resource == ResourceKind::TextureBuffer) {
+			_types.requireCapability(msl.isStorageTexture() ? spirv::Capability::StorageTexelBufferArrayDynamicIndexing
+				: spirv::Capability::UniformTexelBufferArrayDynamicIndexing);
+			_types.requireCapability(msl.isStorageTexture() ? spirv::Capability::StorageTexelBufferArrayNonUniformIndexing
+				: spirv::Capability::UniformTexelBufferArrayNonUniformIndexing);
+		} else if (sampledLike) {
+			_types.requireCapability(spirv::Capability::SampledImageArrayDynamicIndexing);
+			_types.requireCapability(spirv::Capability::SampledImageArrayNonUniformIndexing);
+		} else {
+			_types.requireCapability(spirv::Capability::StorageImageArrayDynamicIndexing);
+			_types.requireCapability(spirv::Capability::StorageImageArrayNonUniformIndexing);
+		}
+		markNonUniform(index);
+	}
+	Binding element = array;
+	element.resourceArrayLength = 0;
+	element.id = _builder.emitTyped(spirv::OpAccessChain,
+		_types.pointer(spirv::StorageClass::UniformConstant, array.pointeeType), { array.id, index });
+	if (!literal) {
+		markNonUniform(element.id);
+	}
+	return element;
+}
+
+}

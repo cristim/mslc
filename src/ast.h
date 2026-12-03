@@ -94,7 +94,7 @@ struct Type {
 	// semantic analysis.
 	std::string namedType;
 
-	// Set for atomic_uint and atomic_int: the scalar is the integer they hold, which is
+	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
 	bool isAtomic = false;
 
@@ -104,6 +104,8 @@ struct Type {
 
 	bool isPointer = false;
 	bool isConst = false;
+	// "T* const p": the pointer itself is const (isConst is the pointee's).
+	bool isPointerConst = false;
 	// Written volatile. Nothing but the type traits and template arguments reads it (it changes no
 	// code), and they refuse it, since is_same<volatile int, int> is false.
 	bool isVolatile = false;
@@ -240,6 +242,8 @@ struct ParameterAttributes {
 		FragCoord,
 		FrontFacing,
 		SampleID,
+		PrimitiveID,
+		SampleMask,
 		ThreadIndexInSimdgroup,
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,
@@ -254,6 +258,8 @@ struct ParameterAttributes {
 	std::optional<uint32_t> colorIndex;
 };
 
+struct Expression;
+
 struct Parameter {
 	Type type;
 	std::string name;
@@ -261,6 +267,10 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// "= value" on a helper's parameter, read where it is declared; a call that leaves the parameter out
+	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
+	bool hasDefault = false;
+	std::shared_ptr<const Expression> defaultValue;
 
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
@@ -580,9 +590,17 @@ struct FieldAttributes {
 	// [[clip_distance]]: the field, a float or a float[N], is the vertex output's BuiltIn ClipDistance.
 	bool clipDistance = false;
 
+	// [[render_target_array_index]] and [[viewport_array_index]]: the field is the BuiltIn Layer or
+	// ViewportIndex, a scalar uint or ushort.
+	bool renderTargetArrayIndex = false;
+	bool viewportArrayIndex = false;
+
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
 	std::optional<std::string> userName;
+
+	// [[id(n)]]: the member's id in an argument buffer, the key the host binds its resource by.
+	std::optional<uint32_t> id;
 };
 
 struct StructField {
@@ -775,6 +793,13 @@ struct FunctionDecl {
 // not an overload.
 bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b);
 
+// Whether a call with this many arguments (the object of a member call included) fits the parameters: the
+// ones past the arguments all have a default.
+bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count);
+
+// A deep copy of an expression, for a default argument that every call site takes its own copy of.
+ExpressionPtr cloneExpression(const Expression& expression);
+
 // The parameter list spelled canonically, as "float3,thread const float&": declarations
 // that sameParameterTypes calls the same spell it the same, whatever their spelling.
 std::string parameterSignature(const Parameter& parameter);
@@ -814,6 +839,8 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether both functions are members of instances of one class template, which call each other in any order.
+	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };
 
 }

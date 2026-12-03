@@ -31,7 +31,11 @@ void Emitter::preloadBufferBases() {
 // The struct a type names when it is a struct value, and not a pointer to one
 // or an array of them.
 const StructDecl* Emitter::structValue(const Type& type) const {
-	return type.isPointer || type.arrayLength ? nullptr : _unit.findStruct(type.namedType);
+	const StructDecl* decl = type.isPointer || type.arrayLength ? nullptr : _unit.findStruct(type.namedType);
+	if (decl) {
+		requireNoResourceMembers(*decl);
+	}
+	return decl;
 }
 
 // A half crosses as a float: Vulkan's shaderFloat16 does not cover the Input
@@ -55,7 +59,9 @@ StageVariable Emitter::declareStageVariable(const Type& type,
 	const bool carriedBool = type.scalar == ScalarKind::Bool && crossesStages;
 	// A char or a short is stored in 32 bits across the boundary, as a half is in a
 	// float; Apple accepts them there and refuses 64-bit integers.
-	const bool narrowInteger = crossesStages && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
+	// A vertex attribute of a narrow integer format is read as the 32-bit component Vulkan makes of it.
+	const bool vertexAttribute = _entryPoint->stage == Stage::Vertex && storageClass == spirv::StorageClass::Input;
+	const bool narrowInteger = (crossesStages || vertexAttribute) && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
 		|| type.scalar == ScalarKind::Short || type.scalar == ScalarKind::UShort);
 
 	const uint32_t bits = scalarBitWidth(type.scalar);
@@ -183,7 +189,8 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 		} else if (const auto named = field.attributes.userName
 			? locnLocation(*field.attributes.userName) : std::nullopt) {
 			locations.emplace_back(*named);
-		} else if (field.attributes.pointSize || field.attributes.clipDistance) {
+		} else if (field.attributes.pointSize || field.attributes.clipDistance
+			|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
 			locations.emplace_back(std::nullopt);
 		} else {
 			while (claimed.count(next) != 0) {
@@ -209,6 +216,8 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 	bool hasPosition = false;
 	bool hasPointSize = false;
 	bool hasClipDistance = false;
+	bool hasLayer = false;
+	bool hasViewportIndex = false;
 
 	for (size_t index = 0; index < decl.fields.size(); ++index) {
 		const StructField& field = decl.fields[index];
@@ -301,6 +310,41 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				static_cast<uint32_t>(spirv::BuiltIn::ClipDistance) });
 			variables.push_back({ variable, interfaceType,
 				type.arrayLength ? arrayTypeOf(type) : _types.scalar(ScalarKind::Float) });
+			continue;
+		}
+
+		if (field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+			const bool layer = field.attributes.renderTargetArrayIndex;
+			const std::string attribute = layer ? "[[render_target_array_index]]" : "[[viewport_array_index]]";
+			if (field.attributes.renderTargetArrayIndex && field.attributes.viewportArrayIndex) {
+				throw CompileError(what + " has both [[render_target_array_index]] and [[viewport_array_index]]");
+			}
+			if (field.attributes.position || field.attributes.pointSize
+				|| (interpolation != Interpolation::None && interpolation != Interpolation::Flat)) {
+				throw CompileError(what + " has " + attribute + ", which cannot also carry another attribute");
+			}
+			const Type& type = field.type;
+			if ((type.scalar != ScalarKind::UInt && type.scalar != ScalarKind::UShort && type.scalar != ScalarKind::UChar)
+				|| !type.isScalar()
+				|| type.isPointer || type.arrayLength || !type.namedType.empty() || type.isPacked) {
+				throw CompileError(what + " has " + attribute + ", which has to be a scalar uint, ushort or uchar");
+			}
+			bool& seen = layer ? hasLayer : hasViewportIndex;
+			if (seen) {
+				throw CompileError("struct \"" + decl.name + "\" has more than one " + attribute + " field");
+			}
+			seen = true;
+			_types.requireCapability(layer ? spirv::Capability::ShaderLayer : spirv::Capability::ShaderViewportIndex);
+			const StageVariable variable = declareStageVariable(field.type, storageClass, what);
+			_builder.emit(spirv::OpDecorate, { variable.variable,
+				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+				static_cast<uint32_t>(layer ? spirv::BuiltIn::Layer : spirv::BuiltIn::ViewportIndex) });
+			// VUID-StandaloneSpirv-Flat-04744: a fragment Input that is an integer is flat.
+			if (isInput) {
+				_builder.emit(spirv::OpDecorate, { variable.variable,
+					static_cast<uint32_t>(spirv::Decoration::Flat) });
+			}
+			variables.push_back(variable);
 			continue;
 		}
 
@@ -424,6 +468,10 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			throw CompileError(what + " has [[clip_distance]], which a vertex function's [[stage_in]] "
 				"struct cannot carry");
 		}
+		if (field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which a "
+				"vertex function's [[stage_in]] struct cannot carry");
+		}
 		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex) {
 			throw CompileError(what + " has an interpolation or colour attribute, which is not "
 				"valid on a vertex attribute; an interpolation attribute belongs on a field "
@@ -442,10 +490,12 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			throw CompileError(what + " is a " + typeName(type) + ", which Apple's compiler does "
 				"not allow as a vertex attribute; use a scalar or a vector");
 		}
+		const bool narrowInteger = type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
+			|| type.scalar == ScalarKind::Short || type.scalar == ScalarKind::UShort;
 		if (type.scalar != ScalarKind::Half && scalarBitWidth(type.scalar) != 32
-			&& type.scalar != ScalarKind::Bool) {
+			&& type.scalar != ScalarKind::Bool && !narrowInteger) {
 			throw CompileError(what + " is a " + typeName(type) + ", which mslc does not lower as "
-				"a vertex attribute yet; use a 32-bit scalar or vector, or half");
+				"a vertex attribute yet; use a 32-bit or narrower integer or float scalar or vector, or half");
 		}
 		if (type.scalar == ScalarKind::Bool) {
 			throw CompileError(what + " is a " + typeName(type) + ", which mslc does not lower as "
@@ -580,6 +630,10 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		}
 		if (field.attributes.clipDistance) {
 			throw CompileError(what + " has [[clip_distance]], which is only valid on a vertex output");
+		}
+		if (field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which is "
+				"only valid on a vertex output");
 		}
 		if (!field.attributes.colorIndex) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "

@@ -2,6 +2,70 @@
 
 namespace mslc {
 
+std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
+	static const std::set<std::string_view> binary { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
+		"<", "<=", ">", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+	static const std::set<std::string_view> unary { "+", "-", "!", "~", "++", "--" };
+	advance();
+	if (member && at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen && lookahead(2).kind == TokenKind::LParen) {
+		advance();
+		advance();
+		return "operator()";
+	}
+	if (kind() == TokenKind::Identifier || !(binary.count(current().text) || unary.count(current().text))) {
+		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+	}
+	const std::string symbol(advance().text);
+	// A member takes its object as the first operand, so it is unary with no parameter; a free function with one.
+	size_t parameters = 0;
+	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
+		parameters = 1;
+		for (size_t i = 1, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+			const TokenKind token = lookahead(i).kind;
+			depth += token == TokenKind::LParen || token == TokenKind::Less;
+			if (token == TokenKind::RParen && depth == 0) {
+				break;
+			}
+			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
+				--depth;
+			}
+			parameters += depth == 0 && token == TokenKind::Comma;
+		}
+	}
+	const bool isUnary = parameters == (member ? 0 : 1);
+	// A postfix step is the binary form of ++ or --, with an int that only tells it from the prefix one.
+	if (!isUnary && (symbol == "++" || symbol == "--")) {
+		return "operator postfix" + symbol;
+	}
+	if (isUnary ? !unary.count(symbol) : !binary.count(symbol)) {
+		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+	}
+	// The unary and binary forms of a symbol are different functions, as overloads of one name are not lowered
+	// among members.
+	return std::string("operator") + (isUnary ? " unary" : "") + symbol;
+}
+
+// A member's "this" counts as its first parameter. A free operator needs a struct operand: C++ also allows an enum,
+// but sema dispatches on structs only, so an enum-only operator would silently run the builtin.
+void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
+	const std::string unqualified = unqualifiedName(decl.name);
+	const bool isUnary = unqualified.compare(0, 14, "operator unary") == 0;
+	if (decl.parameters.size() != (isUnary ? 1u : 2u)) {
+		throw CompileError(quoted + " is a " + (isUnary ? "unary" : "binary") + " operator and must take "
+			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
+	}
+	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
+		return !parameter.type.isPointer && !parameter.type.namedType.empty();
+	})) {
+		throw CompileError(quoted + " takes no struct parameter; an operator overload on an enum is not lowered");
+	}
+	const Type& step = decl.parameters.back().type;
+	if (unqualified.compare(0, 16, "operator postfix") == 0
+		&& (step.scalar != ScalarKind::Int || step.vectorWidth > 1 || step.isPointer || !step.namedType.empty())) {
+		throw CompileError(quoted + " is a postfix operator, whose second parameter is an int");
+	}
+}
+
 Parameter Parser::parseParameter(const std::string& helperName, bool allowUnnamed) {
 	Parameter param;
 	const bool helper = !helperName.empty();
@@ -235,7 +299,7 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		} else if (name == "stencil") {
 			throw CompileError("[[stencil]] is not valid on an input parameter");
 		} else if (name == "sample_mask") {
-			throw CompileError("[[sample_mask]] on an input parameter is not lowered yet");
+			attributes.builtin = ParameterAttributes::Builtin::SampleMask;
 		} else if (name == "invariant") {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
@@ -296,6 +360,10 @@ FieldAttributes Parser::parseFieldAttributes() {
 			attributes.pointSize = true;
 		} else if (name == "clip_distance") {
 			attributes.clipDistance = true;
+		} else if (name == "render_target_array_index") {
+			attributes.renderTargetArrayIndex = true;
+		} else if (name == "viewport_array_index") {
+			attributes.viewportArrayIndex = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");
@@ -319,6 +387,11 @@ FieldAttributes Parser::parseFieldAttributes() {
 			}
 			checkAttributeIndex(name, *argument);
 			attributes.attributeIndex = argument;
+		} else if (name == "id") {
+			if (!argument) {
+				throw CompileError("[[id]] needs an index: [[id(n)]]");
+			}
+			attributes.id = argument;
 		} else if (name == "color") {
 			if (!argument) {
 				throw CompileError("[[color]] needs an index");
@@ -391,6 +464,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			}
 			if (name == "clip_distance") {
 				throw CompileError("[[clip_distance]] takes no argument");
+			}
+			if (name == "render_target_array_index" || name == "viewport_array_index") {
+				throw CompileError("[[" + name + "]] takes no argument");
 			}
 			if (name == "invariant") {
 				throw CompileError("[[invariant]] takes no argument");

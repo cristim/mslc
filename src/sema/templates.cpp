@@ -183,7 +183,8 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 		}
 		return true;
 	};
-	for (size_t i = 0; i < pattern.parameters.size(); ++i) {
+	// A parameter a call leaves out (it has a default) deduces nothing.
+	for (size_t i = 0; i < pattern.parameters.size() && i < arguments.size(); ++i) {
 		const Parameter& parameter = pattern.parameters[i];
 		if (pattern.dependentInstances.count(parameter.type.namedType)) {
 			if (parameter.type.isPointer || parameter.type.arrayLength || parameter.type.resource != ResourceKind::None) {
@@ -543,8 +544,18 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 		throw CompileError("template instantiation depth exceeds " + std::to_string(kMaxInstantiationDepth)
 			+ " (instantiating " + spelled + "); Apple's limit is 1024");
 	}
+	const std::vector<Parameter> primaryParameters = instance.decl.parameters;
 	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true)
 		: instantiateTemplate(declaration, instance.arguments, true);
+	if (specialization) {
+		// A specialization gives no default of its own; it takes the primary template's ([temp.expl.spec]).
+		for (size_t i = 0; i < primaryParameters.size() && i < instance.decl.parameters.size(); ++i) {
+			if (primaryParameters[i].hasDefault && !instance.decl.parameters[i].hasDefault) {
+				instance.decl.parameters[i].hasDefault = true;
+				instance.decl.parameters[i].defaultValue = primaryParameters[i].defaultValue;
+			}
+		}
+	}
 	instance.depth = depth;
 	instance.committed = true;
 

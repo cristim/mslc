@@ -60,7 +60,11 @@ Id Emitter::promotedTo(uint32_t components) const {
 }
 
 Id Emitter::loadFrom(Id pointer, Id pointeeType) {
-	return _builder.emitTyped(spirv::OpLoad, pointeeType, { pointer });
+	const Id loaded = _builder.emitTyped(spirv::OpLoad, pointeeType, { pointer });
+	if (_nonUniformIds.count(pointer)) {
+		markNonUniform(loaded);
+	}
+	return loaded;
 }
 
 // A load or store through a PhysicalStorageBuffer pointer must carry the
@@ -195,6 +199,9 @@ Id Emitter::elementStep(Id pointer, const Expression& index, Id pointeeType, uin
 	const Id u64 = _types.scalar(ScalarKind::ULong);
 	const Id i64 = _types.scalar(ScalarKind::Long);
 	const Id raw = emitExpression(index);
+	if (_types.isFloat(_builder.typeOf(raw))) {
+		throw CompileError("pointer arithmetic takes an integer, not a floating-point value");
+	}
 	Id widened = convert(raw, _builder.typeOf(raw), u64);
 	if (negateOffset) {
 		// A subtracted step is a negated one: sign the value, negate it, and
@@ -556,6 +563,10 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	}
 
 	const Id loaded = loadFrom(binding.id, binding.pointeeType);
+
+	if (binding.firstArrayElement) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::UInt), { loaded, 0u });
+	}
 
 	// A compute id is the leading lanes of its uvec3, in the declared
 	// element type: "uint index [[thread_position_in_grid]]" is

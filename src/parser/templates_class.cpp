@@ -473,10 +473,55 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	return instance;
 }
 
+// Whether the declaration that starts here is "template <...> struct Name<...>", a specialization of the class
+// template: an instance made before it would use the primary where the specialization is meant.
+bool Parser::atSpecializationOf(const ClassTemplate& declaration) const {
+	if (!atKeyword("template") || lookahead().kind != TokenKind::Less) {
+		return false;
+	}
+	// The parameter list ends at the ">" that closes the "<" (a ">>" closes two; a ">" inside parentheses is a
+	// comparison in a default argument).
+	size_t ahead = 1;
+	int angles = 0;
+	int parentheses = 0;
+	do {
+		const TokenKind token = lookahead(ahead).kind;
+		parentheses += token == TokenKind::LParen ? 1 : token == TokenKind::RParen ? -1 : 0;
+		if (parentheses == 0) {
+			angles += token == TokenKind::Less ? 1 : token == TokenKind::Greater ? -1 : token == TokenKind::ShiftRight ? -2 : 0;
+		}
+		++ahead;
+	} while (angles > 0 && lookahead(ahead).kind != TokenKind::EndOfFile);
+	return lookahead(ahead).kind == TokenKind::Identifier && lookahead(ahead).text == "struct"
+		&& lookahead(ahead + 1).kind == TokenKind::Identifier && lookahead(ahead + 1).text == declaration.spelled
+		&& lookahead(ahead + 2).kind == TokenKind::Less;
+}
+
 // Makes each seed whose class template and argument structs exist and that is not made yet, in order, at the
 // start of a declaration. The instance is read as if the program had spelled it here: the same order and
 // the same refusals of a name or a using declaration the class template did not see.
 void Parser::makeSeeds() {
+	const size_t templatesBefore = _unit.templates.size();
+	const size_t structsBefore = _unit.structs.size();
+	// The member templates of the instances seeds made read the names as they stand when the last of them is made,
+	// so that one instance can name another that is made after it (Pow<N> calling Pow<N-1>), also when a seed
+	// that waited for its argument struct is made at a later declaration.
+	struct Refresh {
+		Parser& parser;
+		size_t from;
+		size_t structsFrom;
+		~Refresh() {
+			if (parser._unit.structs.size() > structsFrom && std::uncaught_exceptions() == 0) {
+				for (size_t i = from; i < parser._unit.templates.size(); ++i) {
+					parser._seedMemberTemplates.push_back(i);
+				}
+				const std::shared_ptr<const void> names = parser.captureNames();
+				for (const size_t index: parser._seedMemberTemplates) {
+					parser._unit.templates[index].names = names;
+				}
+			}
+		}
+	} refresh { *this, templatesBefore, structsBefore };
 	for (size_t i = 0; i < _seeds.size(); ++i) {
 		if (_seeded[i]) {
 			continue;
@@ -486,7 +531,7 @@ void Parser::makeSeeds() {
 			continue;
 		}
 		const auto found = _classTemplates.find(seed.className);
-		if (found == _classTemplates.end()) {
+		if (found == _classTemplates.end() || atSpecializationOf(*found->second)) {
 			break;
 		}
 		bool known = true;
@@ -786,6 +831,9 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			made.classArguments = arguments;
 		}
 	}
+	// An instance's members are where its definition (the primary or the specialization) is declared, so they
+	// call what is declared above it; instances of one class template call each other whichever came first (sema).
+	const size_t instanceOrder = definition.order;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.
 		if (!_instanceHelpers.insert(i).second) {
@@ -793,7 +841,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
-		member.order = definition.order;
+		member.order = instanceOrder;
 		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
@@ -801,7 +849,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		if (member.memberOf == instance) {
-			member.order = member.bodyOrder = definition.order;
+			member.order = member.bodyOrder = instanceOrder;
 			member.globalsBefore = definition.globalsBefore;
 			member.ownerTemplate = chosen;
 			member.ownerArguments = bound;

@@ -3,12 +3,18 @@
 namespace mslc {
 
 Id Emitter::emitUnary(const Expression& expression) {
+	if (const Expression* call = operatorCall(expression)) {
+		return emitCall(*call);
+	}
 	if (expression.unaryOperator == UnaryOperator::AddressOf) {
 		throw CompileError("taking an address with '&' is not supported; only an atomic_*_explicit "
 			"function takes the address of an element");
 	}
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
 		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+	}
+	if (isStep(expression.unaryOperator)) {
+		return emitStep(expression, true);
 	}
 	const Id operand = emitExpression(*expression.left);
 	const Id type = _builder.typeOf(operand);
@@ -370,6 +376,12 @@ bool containsBranchingOperator(const Expression& expression) {
 }
 
 Id Emitter::emitBinary(const Expression& expression) {
+	if (const std::optional<Id> compared = emitPointerComparison(expression)) {
+		return *compared;
+	}
+	if (const Expression* call = operatorCall(expression)) {
+		return emitCall(*call);
+	}
 	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
 	const Id left = emitExpression(*expression.left);
 

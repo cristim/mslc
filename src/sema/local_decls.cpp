@@ -220,7 +220,7 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 						memberTemplatesOf(owner->name, expression.left->memberName)) {
 						std::vector<TemplateArgument> arguments;
 						const FunctionDecl* pattern = templatePattern(*declaration, expression.left->templateArguments, arguments);
-						if (!pattern || pattern->parameters.size() != expression.arguments.size() + 1) {
+						if (!pattern || !acceptsArgumentCount(pattern->parameters, expression.arguments.size() + 1)) {
 							continue;
 						}
 						if (returnedType && returnedType->enumName != pattern->returnType.enumName) {
@@ -610,6 +610,16 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
+	if (pointerForm(initializer)) {
+		// auto p = in + i: a pointer local of the pointer's own type.
+		const Binding* root = pointerRoot(initializer);
+		Type pointer = root->pointeeMsl;
+		pointer.isPointer = true;
+		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;
+		pointer.isPointerConst = declaration.type.isConst;
+		declarePointerLocal(declaration, pointer);
+		return;
+	}
 	const Id value = emitExpression(initializer);
 	const Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
 	emitValueDeclaration(declaration, type, value, false);
@@ -643,6 +653,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		return;
 	}
 
+	if (type.isAtomic && type.scalar == ScalarKind::Float && !type.isPointer) {
+		throw CompileError("a local atomic_float \"" + declaration.name + "\" is not allowed: Metal 3 takes an "
+			"atomic_float in device memory only");
+	}
 	if (type.isAtomic && !type.isPointer
 		&& (type.addressSpace != AddressSpace::Threadgroup || type.arrayLength || declaration.isReference)) {
 		throw CompileError("a local atomic \"" + declaration.name + "\" is not allowed: an atomic lives in a "
@@ -664,6 +678,11 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	// float 0.0 into a pointer and "float[2] v;" declared one float, both of
 	// which validate. The type is quoted as the source spelled it, so the
 	// message names "float *" rather than "float".
+	if (type.isPointer && !declaration.isReference && (type.addressSpace == AddressSpace::Device
+		|| type.addressSpace == AddressSpace::Constant)) {
+		declarePointerLocal(declaration, type);
+		return;
+	}
 	if (type.isPointer) {
 		throw CompileError("a local of type " + typeName(type)
 			+ " is not lowered yet, since a pointer is not a value mslc can declare "

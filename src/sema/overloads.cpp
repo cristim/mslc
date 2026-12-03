@@ -143,7 +143,8 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))) {
+			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))
+				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
 				continue;
 			}
 			if (_unit.findFunction(declaration->name)) {
@@ -189,7 +190,7 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 	for (HelperFunction* candidate: named) {
 		const FunctionDecl& definition = *candidate->definition;
 		if (total > 1
-			&& (candidate->firstOrder > callerOrder() || definition.parameters.size() != call.arguments.size())) {
+			&& (candidate->firstOrder > callerOrder() || !acceptsArgumentCount(definition.parameters, call.arguments.size()))) {
 			continue;
 		}
 		// Not deduced yet. The one function a call can name is emitted here to learn it; with overloads,
@@ -215,7 +216,7 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		}
 		std::vector<TemplateArgument> arguments;
 		const FunctionDecl* pattern = templatePattern(*declaration, call.left->templateArguments, arguments);
-		if (!pattern || (total > 1 && pattern->parameters.size() != call.arguments.size())) {
+		if (!pattern || (total > 1 && !acceptsArgumentCount(pattern->parameters, call.arguments.size()))) {
 			continue;
 		}
 		// What an auto template returns is known once an instance is emitted, not here.
@@ -265,7 +266,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			continue;
 		}
 		visible.push_back(entry);
-		if (entry->definition->parameters.size() == call.arguments.size() + objects) {
+		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects)) {
 			candidates.push_back(entry);
 		}
 	}
@@ -285,7 +286,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			continue;
 		}
 		templateList += (templateList.empty() ? "" : ", ") + describeTemplate(*declaration, *candidate.pattern);
-		if (candidate.pattern->parameters.size() == call.arguments.size() + objects) {
+		if (acceptsArgumentCount(candidate.pattern->parameters, call.arguments.size() + objects)) {
 			patterns.push_back(std::move(candidate));
 		}
 	}
@@ -518,7 +519,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		bool pointerInValueParameter = false;
 		size_t pointerArgIndex = 0;
-		for (size_t i = 0; i < candidate.pattern->parameters.size(); ++i) {
+		for (size_t i = 0; i < candidate.pattern->parameters.size() && i < arguments.size(); ++i) {
 			const Parameter& p = candidate.pattern->parameters[i];
 			if (p.type.isPointer || !isTemplateMarker(p.type)
 				|| candidate.pattern->dependentInstances.count(p.type.namedType)) {

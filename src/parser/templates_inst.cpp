@@ -158,7 +158,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			checkUniqueResourceSlots(decl);
 		}
 	} else {
+		_skipDefaults = deducing;
 		parseHelperParameters(decl, quoted);
+		_skipDefaults = false;
 	}
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{

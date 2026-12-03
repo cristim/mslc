@@ -154,6 +154,9 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	const Id combined = _builder.emitTyped(spirv::OpSampledImage,
 		_types.sampledImage(texture.pointeeMsl.resource, textureSampledKind(texture.pointeeMsl.scalar), texture.pointeeMsl.isDepth, false),
 		{ image, loadedSampler });
+	if (_nonUniformIds.count(image) || _nonUniformIds.count(loadedSampler)) {
+		markNonUniform(combined);
+	}
 
 	const Id float4 = _types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4);
 	const bool noOption = lod == InvalidId && bias == InvalidId && gradientX == InvalidId;

@@ -75,6 +75,29 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 	return address;
 }
 
+// Whether evaluating an expression can change state another part of the same assignment reads: a call of a
+// function of the program or an atomic, ++, -- or a nested assignment. A builtin such as sample or sin cannot.
+bool Emitter::hasSideEffects(const Expression& e) {
+	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
+		return true;
+	}
+	if (e.kind == ExpressionKind::Call && e.left) {
+		if (e.left->kind == ExpressionKind::Identifier) {
+			const std::string& name = e.left->name;
+			if (name.find("atomic_") != std::string::npos || !isMSLBuiltinName(name)) {
+				return true;
+			}
+		} else if (e.left->kind == ExpressionKind::Member && e.left->left && structOf(*e.left->left)) {
+			return true;
+		}
+	}
+	bool found = (e.left && hasSideEffects(*e.left)) || (e.right && hasSideEffects(*e.right));
+	for (const ExpressionPtr& argument: e.arguments) {
+		found = found || hasSideEffects(*argument);
+	}
+	return found;
+}
+
 // v.xy = e, s.pos.zw = e, buf[i].w = e: the lanes the swizzle names are
 // replaced in the whole vector and the vector is stored back, so the lanes it
 // does not name keep their value. The address is computed once.
@@ -102,6 +125,9 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 			? root->memberName : root->name) + "\", which is const or in constant memory");
 	}
 
+	// The right operand is sequenced before the left, as for any assignment (see emitAssignment).
+	const Id earlyValue = hasSideEffects(base) || hasSideEffects(valueExpression)
+		? emitExpression(valueExpression) : InvalidId;
 	const Id address = emitPlaceAddress(base);
 	const Id addressType = _builder.typeOf(address);
 	const Id vectorType = valueTypeAt(address);
@@ -116,7 +142,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 	}
 	requireLanesWithin(name, lanes, _types.vectorWidth(vectorType));
 
-	Id value = emitExpression(valueExpression);
+	Id value = earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression);
 	const Id component = _types.componentOf(vectorType);
 	const auto count = static_cast<uint32_t>(lanes.size());
 
@@ -203,26 +229,16 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		return;
 	}
 
-	// ++x and x++ as a statement are x += 1; their value is not lowered.
+	// A compound assignment or step on a struct is the call of its operator function, its value dropped.
+	if ((expression.kind == ExpressionKind::Assign || (expression.kind == ExpressionKind::Unary
+			&& isStep(expression.unaryOperator))) && operatorCall(expression)) {
+		emitVoidCall(*operatorCall(expression), nullptr);
+		return;
+	}
+
+	// ++x and x++ as a statement are x += 1.
 	if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
-		if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {
-			throw CompileError("++ and -- do not apply to the enum " + *stepped
-				+ "; Apple does not convert an integer back to it");
-		}
-		// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below
-		// would take one as b += 1.
-		if (const std::optional<Type> target = placeType(*expression.left);
-			target && target->scalar == ScalarKind::Bool && !target->isPointer) {
-			throw CompileError("++ and -- do not apply to a bool");
-		}
-		Expression one;
-		one.kind = ExpressionKind::IntLiteral;
-		one.intValue = 1;
-		one.line = expression.line;
-		const bool increment = expression.unaryOperator == UnaryOperator::PreIncrement
-			|| expression.unaryOperator == UnaryOperator::PostIncrement;
-		emitAssignment(*expression.left, one,
-			increment ? BinaryOperator::Add : BinaryOperator::Subtract);
+		emitStep(expression, false);
 		return;
 	}
 
@@ -297,6 +313,16 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	if (assignResourceField(left, right, compound.has_value())) {
 		return;
 	}
+	if (assignPointerLocal(left, right, compound)) {
+		return;
+	}
+	if (left.kind == ExpressionKind::Member && left.isArrow && left.left->kind == ExpressionKind::Identifier
+		&& !structOf(*left.left)) {
+		if (const Binding* pointed = findBinding(*left.left); pointed && pointed->elementPointer) {
+			throw CompileError("assigning to the component \"" + left.memberName + "\" through \"" + left.left->name
+				+ "->\" is not lowered yet; write " + left.left->name + "[0]." + left.memberName);
+		}
+	}
 	requireStorable(left);
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
@@ -367,6 +393,15 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			"constant address space or declared const");
 	}
 
+	// The right operand is sequenced before the left for = and for the compound operators (C++17, and Apple):
+	// *p++ = *p, q[0] = *q++ and *r++ += *r all read through the pointer as it stood before the left side's
+	// own step, or after the right side's.
+	Id earlyValue = InvalidId;
+	// Only an assignment with a side effect on either side is reordered, as nothing else can tell.
+	if (right.kind != ExpressionKind::InitList && (hasSideEffects(left) || hasSideEffects(right))) {
+		earlyValue = emitExpression(right);
+	}
+
 	const Id address = emitPlaceAddress(left);
 
 	// A store's value has the type the address points at, not the type of
@@ -389,7 +424,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		const Id current = inBuffer
 			? loadFromBuffer(address, pointeeType) : loadFrom(address, pointeeType);
 		value = emitCompoundOperation(*compound, current,
-			emitExpression(right));
+			earlyValue != InvalidId ? earlyValue : emitExpression(right));
 	} else if (right.kind == ExpressionKind::InitList && !right.constructType) {
 		const std::optional<Type> target = placeType(left);
 		if (!target || !target->isStdArray || !target->arrayLength || target->isPointer) {
@@ -397,9 +432,15 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		}
 		value = emitInitListValue(*target, right);
 	} else {
-		value = emitExpression(right);
+		value = earlyValue != InvalidId ? earlyValue : emitExpression(right);
 	}
 
+	_storedAddress = address;
+	storeToAddress(address, pointeeType, value);
+}
+
+void Emitter::storeToAddress(Id address, Id pointeeType, Id value) {
+	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (storageClass && *storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
 		storeIntoBuffer(address, convertImplicit(value, pointeeType));
 		return;
@@ -593,6 +634,7 @@ void Emitter::emitSwitch(const Statement& statement) {
 }
 
 void Emitter::emitStatement(const Statement& statement) {
+	_pointerTempOf.clear();
 	if (!statement.refusal.empty()) {
 		throw CompileError(statement.refusal);
 	}

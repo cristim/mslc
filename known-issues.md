@@ -1,5 +1,14 @@
 # Known issues
 
+## determinant: overflow gives NaN where Apple gives an infinity, and the 4x4 cancellation order differs
+
+`determinant` lowers to GLSL.std.450 `Determinant`. When a product overflows (a 2x2 or 3x3 float
+matrix of values near 1e30, a half 4x4 near 1e2) Apple answers a signed infinity and mslc answers NaN
+(inf - inf). For ordinary values the two backends expand in different orders, so a result that cancels
+differs by tens of ULP (a float 4x4 by up to ~150). Both agree bit-for-bit on exactly representable
+inputs (`tests/diffcheck/determinant_transpose_kernel.metal`). Matching Apple would need Apple's own
+expansion order and operation fusing, which is not known.
+
 ## Simdgroup attributes see the device's subgroup, not Apple's 32
 
 `[[thread_index_in_simdgroup]]`, `[[simdgroup_index_in_threadgroup]]`, `[[threads_per_simdgroup]]` and
@@ -40,9 +49,36 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
 - `simd_ballot` returns `ulong` here; Apple returns `simd_vote`, which converts to `ulong` only by an explicit cast, so
   `ulong b = simd_ballot(p);` (the form in `simd.metal`) is rejected by Apple and accepted by mslc. The mask has 64 bits
   but only the device's subgroup width of them can be set.
-- Not lowered, and refused by name: `quad_shuffle`, `quad_shuffle_up/down`, `quad_broadcast_first`, `quad_sum` and the
-  other `quad_*` reductions and votes (no single SPIR-V instruction), and `simd_shuffle_rotate_*`,
-  `simd_shuffle_and_fill_*`, `simd_active_threads_mask`.
+- `simd_active_threads_mask`, `quad_ballot` and `quad_active_threads_mask` return `ulong` too (the quad ones the four
+  bits of the thread's quad).
+
+## Rotates, fills and the rest of the quad group
+
+`simd_shuffle_rotate_up/down`, `simd_shuffle_and_fill_up/down` (with and without the modulo), `quad_shuffle`,
+`quad_shuffle_up/down`, `quad_shuffle_rotate_up/down`, `quad_shuffle_and_fill_up/down`, `quad_broadcast_first`,
+`quad_is_first`, `quad_all`, `quad_any`, `quad_ballot`, `quad_active_threads_mask`, `quad_sum`, `quad_product`,
+`quad_min`, `quad_max`, `quad_and`, `quad_or`, `quad_xor` and the four `quad_prefix_*` forms lower, and `quad_broadcast`
+and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features they need:
+
+- Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
+  They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
+  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
+  to the interface of an entry point whose module calls one of these. A modulo has to be a power of two, as Apple's
+  is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
+- `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
+- `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
+  sum, as on Apple (`quad_ops.metal` compares signed zeros).
+- `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
+
+`tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
+values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
+votes and broadcasts under divergent control flow, where the scans and reductions skip the inactive lanes.
+`tests/diffcheck/kernel/simd_rotate_fill.metal` writes whether each simdgroup result equals the formula in terms of
+`simd_shuffle` for the group's own size (32 on Apple, the device's under lavapipe, 4 here), and both write 1. Not
+compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
+undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
+
+Still refused: `quad_is_helper_thread` (a fragment-only helper-invocation query, not lowered yet).
 
 ## Texture atomics
 
@@ -65,6 +101,45 @@ Apple on a `texture_buffer`.
   threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
+## Pointer locals: device and constant only
+
+A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
+`p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer, `*p++`, `*--p`, `*(p + n)`,
+`(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
+PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
+bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
+Not lowered, though Apple accepts them: `thread` and `threadgroup` pointer locals
+(`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`, `auto p = &local[1];`). Vulkan without
+VariablePointers cannot keep a Function or Workgroup pointer in a variable, so they would need the array they
+point into fixed at compile time plus a moving offset threaded through every access path (`emitLocalArrayIndex`,
+`emitMemberAddress`, the helper specialisations); that is a separate change. Also not lowered: a pointer local
+without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
+comparison with `nullptr` or a null pointer, `*p++` on a kernel pointer parameter (a pointer local takes it),
+a pointer local used as a value other than the forms above (stored in a struct, returned); a `bool` pointee, and
+a conditional whose arms assign or can trap (both arms are evaluated).
+
+## Assignment sequencing follows C++17
+
+The right operand of `=` and of the compound operators is evaluated before the left (what Apple does), when either side
+has a call of a program function, an atomic, `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
+`*r++ += *r`, `base[bump(c)] = bump(c)` and `v[0].yz += (v--)->xw` match Apple by value
+(`tests/diffcheck/kernel/pointer_local_order*.metal`). An assignment without such a side effect keeps its operand order,
+which nothing can observe. The value of an assignment to an element is read from the address the store used.
+## atomic_float needs VK_EXT_shader_atomic_float
+
+`device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
+memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
+`SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
+needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
+(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
+the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
+against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values with an Apple GPU).
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
@@ -72,8 +147,7 @@ same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgrea
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
 name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`; a
-threadgroup atomic parameter. Each is refused loudly, not miscompiled.
+`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
 (probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
@@ -89,7 +163,9 @@ differ from Apple by a few ULP on NVIDIA and, on lavapipe, near zero and for arg
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
-types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `ctz`/`addsat` (`ctz` refuses it).
+types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `addsat`.
+
+`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/kernel/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared. On the Apple GPU a signed `extract_bits` with a literal zero width returned garbage in one run, against the spec's zero; mslc returns zero, so a diffcheck mismatch there is Apple's. `hadd`, `rhadd`, `mulhi` and `madhi` lower on every width too (`tests/diffcheck/kernel/mulhi_hadd*.metal` agree with an Apple GPU); a 64-bit `mulhi` is built from 32-bit extended multiplies. `rotate` and `madsat` lower on every width as well (`tests/diffcheck/kernel/rotate_madsat*.metal`, same Apple GPU agreement). `mul24`/`mad24` lower on 32-bit operands and on 8 and 16-bit scalars, which Apple promotes to int (the result is an int; `tests/diffcheck/kernel/mul24_mad24.metal` agrees with Apple). Narrow vectors have no overload on Apple and are refused, and 64-bit is ambiguous there too. Still refused: `interleave`/`deinterleave`.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
@@ -152,6 +228,17 @@ Still refused after this: a class template that recurses through an explicit spe
 function template (`Pow<N>::eval` calling `Pow<N-1>::eval`, ended by `template <> struct Pow<0>`; the shader corpus
 file `templates.metal`). The instance is named while the class template is still being read, so it cannot be made
 there; see "Class template specializations" above (#416).
+
+## Default arguments (#460)
+
+A helper, a function template or a member function takes a default for a trailing parameter (a later declaration
+of a prototype inherits it; an explicit specialization takes the primary's). The default is read where it is
+declared and copied into each call (to a copy of it, so one emission never changes another), with its names looked up at
+file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
+Apple refuses. A default on a pointer, array, texture, sampler or non-const
+reference parameter and on an entry point's parameter is refused. A redeclaration that adds a default (to a
+prototype's parameter, or to an earlier parameter than the first declaration defaulted) is not merged backwards:
+`float f(float, float); float f(float a, float b = 4.0f)` then `f(1.0f)` is refused, where Apple accepts it.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
@@ -363,7 +450,8 @@ length per dispatch needs a pipeline per length (or a cache keyed by it). `eleme
 a `float3` element steps 16; a `packed_float3` or `bool` element may take more or fewer bytes in the
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
-Refused, though Apple accepts it: a reference (`threadgroup T &`), an atomic or `void` pointee, passing
+A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
+Refused, though Apple accepts it: a reference (`threadgroup T &`), a `void` pointee, passing
 the argument to a helper function, and pointer arithmetic on it (`p + 1`, `*(p + 1)`). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
 `[[threadgroup]]`, an array-pointer pointee, and the argument in a vertex or fragment function.
 
@@ -422,10 +510,10 @@ rejected every excess form.
 it. mslc type-checks it by emitting it and lifting the instructions out, so:
 
 - An element mslc cannot lower as a value is rejected where Apple accepts it:
-  `i++`/`i--`, `i += 1`, an assignment such as `out[1] = 5.0f` ("cannot be used
+  `i += 1`, an assignment such as `out[1] = 5.0f` ("cannot be used
   as a value"), a void call `g()`, a bare buffer name `in`, `discard_fragment()`.
-  `int x{{in[1], i++}}` leaves `i` unchanged in Apple. Pinned by
-  `tests/probes/construct/brace_local_scalar_nested_excess_increment_not_lowered.metal`.
+  `int x{{in[1], i++}}` leaves `i` unchanged in Apple (now lowered, #461). Pinned by
+  `tests/probes/construct/brace_local_scalar_nested_excess_increment.metal`.
 - The lift leaves unused OpConstant and OpType declarations, a GLSL.std450
   import, and one unused OpVariable in the call case. A half operation in an
   ignored element adds OpCapability Float16 to a module that does not otherwise
@@ -1083,8 +1171,31 @@ Apple accepts, and mslc refuses (each a loud error): a member assigned under a c
 the declaration), assigned twice, or read before it is assigned; passing a struct one of whose members is not
 assigned; assigning a member of a parameter's struct; passing a struct built from a helper's own texture
 parameters to another function; assigning a whole struct (`a = b;`); a struct that mixes texture or sampler
-pointers with other members; a constant reference parameter of such a struct; and a texture or sampler member
-that is not a pointer (an argument buffer).
+pointers with other members; and a constant reference parameter of such a struct. A texture or sampler member
+that is not a pointer makes the struct an argument buffer (next section).
+
+## Argument buffers (#450)
+
+A `constant S&` or `device S&` entry point parameter whose struct has a texture or sampler member, or a member
+with `[[id(n)]]`, is flattened: each member is a binding of its own and the reflection's `ArgumentBuffer` entry
+says which `[[id]]` it is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
+
+A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses are read from memory), though the
+specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
+
+Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
+buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
+Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
+C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
+
+`array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N
+(#451). A non-literal index is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the
+`...ArrayDynamicIndexing` and `...ArrayNonUniformIndexing` capabilities of the resource kind, and the index, the
+access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. In a module with a descriptor array (a helper is emitted once, whichever entry point reaches it first), a helper's texture and sampler parameters
+load non-uniform too, since one emitted function cannot tell a uniform argument from a varying one. The host
+features and limits are listed in `docs/argument-buffers.md`. mslc does not decide uniformity: it treats every
+non-literal index as non-uniform, so a `uniform<T>` index costs nothing extra but gains nothing either. Value
+comparison against Apple's GPU is not done: diffcheck skips argument buffers until its hosts feed them.
 
 ## Pointers and references to textures and samplers
 
@@ -1231,3 +1342,64 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## `[[render_target_array_index]]` and `[[viewport_array_index]]` as a fragment parameter
+
+Both attributes lower on a struct field of a vertex output and of a fragment `[[stage_in]]` struct (#453): BuiltIn
+`Layer` or `ViewportIndex`, a scalar `uint` or `ushort`, no Location, `Flat` on the fragment input. The direct form,
+`uint l [[render_target_array_index]]` as a fragment parameter, is still refused with `unsupported attribute`;
+Apple accepts it. The diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are
+0; a nonzero layer is not compared against Apple.
+## `[[sample_mask]]` on a fragment `stage_in` struct field
+
+The parameter form, `uint m [[sample_mask]]`, lowers (#456) to BuiltIn `SampleMask`, read at element 0 of Vulkan's
+one-element array. A `[[sample_mask]]` field of a fragment `[[stage_in]]` struct is still refused ("not lowered
+yet"); Apple accepts it. The diffcheck probe draws to a single-sample target, so the mask it compares is 1.
+## `short`, `ushort`, `char` and `uchar` vertex attributes
+
+An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or uint component Vulkan makes of the
+matching vertex format, narrowed where used. The diffcheck graphics probe compares `short` and `ushort` (1 to 4
+components) against Apple; `char` and `uchar` compile and validate, but the diffcheck hosts have no 8-bit vertex
+formats, so they are not compared with Apple.
+## Extra-corpus files Apple's compiler rejects as written
+
+A sweep of 22 shaders from an unrelated Metal test set compiled every file mslc can and compared each failure with
+Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refusal is right and nothing is to fix:
+
+- `interface.metal`: its `Varyings` struct has `float clip [[clip_distance]] [2]` and is also the fragment
+  `[[stage_in]]` struct. Apple reports `type 'Varyings' is not valid for attribute 'stage_in'`; mslc says the same.
+  With the clip field removed Apple accepts the file, and mslc compiles it once #453, #455, #456 and #457 land.
+- `texture_atomics.metal`: `layers.atomic_store(id.xy, id.z + 1u, uint4(2u))` has the arguments in the wrong order;
+  Apple's `atomic_store` takes the colour first, `atomic_store(uint4(2u), id.xy, id.z + 1u)`. Apple reports
+  `no matching member function`; mslc reports a coordinate type error. The corrected line compiles on both.
+
+`language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
+## Operator overloads on structs: only the binary operators are lowered (#454)
+## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
+## Operator overloads on structs (#454, #459)
+
+A unary, binary or compound-assignment expression, a `++`/`--` step and a call `s(args)` on a struct is the call of
+its operator function: the left operand's member when its struct has one, else a free function found by
+argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == != && ||`, unary `+ - ! ~`, `+=` and the
+other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]`, and several members of one
+operator (overloaded by their parameters). The unary and binary forms of a symbol are different functions.
+`&&` and `||` evaluate both operands, as in C++. A reference-returning operator returns a copy of what it
+refers to, as any helper that returns a reference does. Tests: `tests/diffcheck/kernel/struct_*operators*.metal`
+(compared with Apple by value), `tests/probes/overloads/operator_*`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- Any other operator function (`operator=`, `->`, `,`, conversions, `new`).
+- `(a += b) += c` and `++(++a)`: the receiver is a non-const temporary. (The value of one step or compound
+  assignment, `V c = ++a;` or `(a += b).x`, is lowered, as the copy the operator returns.)
+- An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
+- A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
+  `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
+- Two `operator()` overloads that differ only in the address space of `this` (`const` and `const constant`):
+  "call ... is ambiguous".
+- An operator only declared (a library import) or declared below its use is refused at the use.
+- A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
+- Overloaded `operator[]` members, and a member overload set whose overloads differ in the struct they return when
+  the arguments do not tell them apart.
+- A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
+  operand that is a call among overloads differing in return type is then refused where it was not.

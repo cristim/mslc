@@ -222,6 +222,10 @@ Id Emitter::emitExpression(const Expression& expression) {
 			}
 			break;
 		case ExpressionKind::Assign:
+			// A compound assignment on a struct is the value its operator function returns.
+			if (const Expression* call = operatorCall(expression)) {
+				return emitCall(*call);
+			}
 			// The value of an assignment is its left operand once stored to ([expr.ass]), read again here, which
 			// gives that value only while reading the operand again does nothing else.
 			if (!readsWithoutEffect(*expression.left)) {
@@ -235,8 +239,12 @@ Id Emitter::emitExpression(const Expression& expression) {
 					throw CompileError("an assignment to a swizzle of an element cannot be used as a value yet; "
 						"assign first, then use the element");
 				}
-				const Id address = emitPlaceAddress(*expression.left);
+				_storedAddress = InvalidId;
 				emitAssignment(*expression.left, *expression.right, expression.compoundOperator);
+				const Id address = _storedAddress;
+				if (address == InvalidId) {
+					throw CompileError("this assignment cannot be used as a value yet; assign first, then use the element");
+				}
 				const Id pointee = valueTypeAt(address);
 				const auto storage = _types.storageClassOf(_builder.typeOf(address));
 				return storage == spirv::StorageClass::PhysicalStorageBuffer
@@ -249,6 +257,61 @@ Id Emitter::emitExpression(const Expression& expression) {
 	// A braced list without a type is only spelled in an initialiser, so reaching one here means the source
 	// used it as a value, which MSL does not allow.
 	throw CompileError("this expression cannot be used as a value");
+}
+
+// ++x and --x: x += 1 or x -= 1. With the value wanted, a prefix step yields the new value and a postfix step the
+// old one, read before the store. An element's address is taken once, where the store takes it, so that
+// a[i++]++ or a[k]++ names one place for the read and the store.
+Id Emitter::emitStep(const Expression& expression, bool wantValue) {
+	if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {
+		throw CompileError("++ and -- do not apply to the enum " + *stepped
+			+ "; Apple does not convert an integer back to it");
+	}
+	// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below
+	// would take one as b += 1.
+	const std::optional<Type> target = placeType(*expression.left);
+	if (target && target->scalar == ScalarKind::Bool && !target->isPointer) {
+		throw CompileError("++ and -- do not apply to a bool");
+	}
+	Expression one;
+	one.kind = ExpressionKind::IntLiteral;
+	one.intValue = 1;
+	one.line = expression.line;
+	const bool increment = expression.unaryOperator == UnaryOperator::PreIncrement
+		|| expression.unaryOperator == UnaryOperator::PostIncrement;
+	const BinaryOperator op = increment ? BinaryOperator::Add : BinaryOperator::Subtract;
+	if (!wantValue) {
+		emitAssignment(*expression.left, one, op);
+		return InvalidId;
+	}
+	if (target && target->isPointer) {
+		throw CompileError("the value of ++ or -- on a pointer is not lowered; step it as a statement");
+	}
+	if (!readsWithoutEffect(*expression.left)) {
+		throw CompileError("the value of ++ or -- whose operand has a call, an increment or an assignment in it "
+			"is not lowered; step in a statement of its own");
+	}
+	Id address = InvalidId;
+	if (hasIndex(*expression.left)) {
+		if (expression.left->kind == ExpressionKind::Member && !structOf(*expression.left->left)) {
+			throw CompileError("the value of ++ or -- on a swizzle of an element is not lowered yet; step "
+				"it in a statement of its own");
+		}
+		address = emitPlaceAddress(*expression.left);
+	}
+	const auto read = [&] {
+		if (address == InvalidId) {
+			return emitExpression(*expression.left);
+		}
+		const Id pointee = valueTypeAt(address);
+		return _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::PhysicalStorageBuffer
+			? loadFromBuffer(address, pointee) : loadFrom(address, pointee);
+	};
+	const bool postfix = expression.unaryOperator == UnaryOperator::PostIncrement
+		|| expression.unaryOperator == UnaryOperator::PostDecrement;
+	const Id before = postfix ? read() : InvalidId;
+	emitAssignment(*expression.left, one, op);
+	return postfix ? before : read();
 }
 
 } // namespace mslc

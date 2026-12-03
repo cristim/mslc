@@ -230,6 +230,7 @@ private:
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
 	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted);
+	void parseDefaultArgument(Parameter& parameter, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
 
 	// What a struct's constructors lower to. A constructor with nothing to do is
@@ -316,6 +317,8 @@ private:
 	size_t _classDepth = 0;
 	// This parser reads a function template's instance (parseInstance); each instance has its own parser.
 	bool _inInstance = false;
+	// A function template's signature is being read to deduce its parameters: a default argument is skipped.
+	bool _skipDefaults = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one
@@ -330,6 +333,9 @@ private:
 	size_t _frozenAt = 0;
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> _seedList;
 	void makeSeeds();
+	// The member function templates the seeds' instances have, by index in the unit.
+	std::vector<size_t> _seedMemberTemplates;
+	bool atSpecializationOf(const ClassTemplate& declaration) const;
 	void parseTopLevel() {
 		makeSeeds();
 		parseDeclaration();
@@ -442,6 +448,7 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	void declareAlias(const std::string& spelled, const Type& target);
 
 	// "enum Tag { A, B = 2 }" up to and including the closing brace, or just
 	// "enum Tag" when there is no brace, which says so in hadBody. Returns the
@@ -619,6 +626,10 @@ private:
 	bool deducedReturnAhead(const std::string& quoted);
 	Type deducedReturnType();
 	bool tryParseHelperFunction();
+	// At the keyword "operator": the name of a binary operator function, "operator+". Any other operator
+	// is refused, so a form is lowered only when sema dispatches it.
+	std::string parseOperatorName(const std::string& quoted, bool member);
+	void requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member);
 	void parseTemplateDeclaration();
 	void parseExplicitInstantiation();
 	// Queued until end of parse() so template bodies have full tokens and class seeds.

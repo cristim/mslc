@@ -130,13 +130,27 @@ static uint32_t initDevice(VkQueueFlags queueFlag) {
     f2.pNext = &v11; v11.pNext = &v12; v12.pNext = &v13;
     vkGetPhysicalDeviceFeatures2(pd, &f2);
     gpd = pd; gfeatures = f2.features;
+    // VK_EXT_shader_atomic_float, when the device has it, for a module that declares AtomicFloat32AddEXT.
+    VkPhysicalDeviceShaderAtomicFloatFeaturesEXT af = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+    const char *devExts[1]; uint32_t nExts = 0;
+    {
+        uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, NULL);
+        VkExtensionProperties *eps = calloc(ne ? ne : 1, sizeof *eps);
+        vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, eps);
+        for (uint32_t i = 0; i < ne; i++)
+            if (!strcmp(eps[i].extensionName, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME)) {
+                v13.pNext = &af; vkGetPhysicalDeviceFeatures2(pd, &f2);
+                devExts[nExts++] = VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME;
+            }
+        free(eps);
+    }
     if (!v12.bufferDeviceAddress) die("device lacks bufferDeviceAddress");
     if (!v13.maintenance4) die("device lacks maintenance4 (LocalSizeId)");
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = qf; qci.queueCount = 1; qci.pQueuePriorities = &prio;
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.pNext = &f2; dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
+    dci.pNext = &f2; dci.enabledExtensionCount = nExts; dci.ppEnabledExtensionNames = devExts; dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
     CHK(vkCreateDevice(pd, &dci, NULL, &dev));
     return qf;
 }
@@ -570,6 +584,9 @@ static const Fmt VFMT[] = {
     {"uint2", VK_FORMAT_R32G32_UINT, 8}, {"uint3", VK_FORMAT_R32G32B32_UINT, 12}, {"uint4", VK_FORMAT_R32G32B32A32_UINT, 16},
     {"half", VK_FORMAT_R16_SFLOAT, 2}, {"half2", VK_FORMAT_R16G16_SFLOAT, 4}, {"half3", VK_FORMAT_R16G16B16_SFLOAT, 6},
     {"half4", VK_FORMAT_R16G16B16A16_SFLOAT, 8},
+    {"short", VK_FORMAT_R16_SINT, 2}, {"short2", VK_FORMAT_R16G16_SINT, 4}, {"short3", VK_FORMAT_R16G16B16_SINT, 6},
+    {"short4", VK_FORMAT_R16G16B16A16_SINT, 8}, {"ushort", VK_FORMAT_R16_UINT, 2}, {"ushort2", VK_FORMAT_R16G16_UINT, 4},
+    {"ushort3", VK_FORMAT_R16G16B16_UINT, 6}, {"ushort4", VK_FORMAT_R16G16B16A16_UINT, 8},
 };
 static const Fmt CFMT[] = {
     {"rgba32float", VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {"rgba32sint", VK_FORMAT_R32G32B32A32_SINT, 16},
