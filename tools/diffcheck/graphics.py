@@ -34,6 +34,7 @@ import resources
 import spirvio
 
 # (host format name, scalar of the attachment) per fragment output scalar.
+WIDENED = {"half": "float", "short": "int", "ushort": "uint"}
 COLOR_SUFFIX = {"float": "32float", "int": "32sint", "uint": "32uint", "half": "16float"}
 CHANNELS = {1: "r", 2: "rg", 4: "rgba"}  # a pixel format needs as many channels as the output has components
 # Clear values no plausible shader output equals, so "a pixel changed" means "a pixel was drawn".
@@ -220,8 +221,9 @@ def _wbuf_key(stage, index):
 
 
 def _attr_match(mine, theirs):
-    """mslc widens half/halfN stage_in inputs to float/floatN in SPIR-V; Apple feeds the 16-bit format."""
-    return mine == theirs or (theirs is not None and theirs[0] == "half" and mine == ("float", theirs[1]))
+    """mslc widens half/halfN stage_in inputs to float/floatN and short/ushort to int/uint in SPIR-V; Apple
+    feeds the 16-bit format."""
+    return mine == theirs or (theirs is not None and theirs[0] in WIDENED and mine == (WIDENED[theirs[0]], theirs[1]))
 
 
 def vertex_attribute_findings(attributes, apple):
@@ -366,13 +368,13 @@ def _prepare(opts, source, vs, fs, params, work, includes):
         res.update(status="reflection-mismatch", reason="; ".join(findings))
         return None, res
     for a in apple["vertex_attributes"]:
-        if a["index"] in attributes and a["scalar"] == "half":
+        if a["index"] in attributes and a["scalar"] in WIDENED:
             if attributes[a["index"]]["name"] == position:
                 if params.get("infer_position") and params["position"] is None:
                     return None, _skipped(res, "the vertex function has stage_in attributes without // DIFFCHECK-POSITION")
-                res.update(status="error", reason="DIFFCHECK-POSITION %s is half, must be float2 to float4" % position)
+                res.update(status="error", reason="DIFFCHECK-POSITION %s is %s, must be float2 to float4" % (position, a["scalar"]))
                 return None, res
-            attributes[a["index"]]["scalar"] = "half"
+            attributes[a["index"]]["scalar"] = a["scalar"]
     shape = pipeline_lines(width, height, vs, fs, attributes, colors, depth)
     return dict(res=res, compiled=compiled, attributes=attributes, position=position, colors=colors, depth=depth,
                 points=points, indexes=indexes, shape=shape, lines=lines, layouts=layouts, apple=apple), None

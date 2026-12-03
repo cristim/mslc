@@ -1231,3 +1231,10 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## `short`, `ushort`, `char` and `uchar` vertex attributes
+
+An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or uint component Vulkan makes of the
+matching vertex format, narrowed where used. The diffcheck graphics probe compares `short` and `ushort` (1 to 4
+components) against Apple; `char` and `uchar` compile and validate, but the diffcheck hosts have no 8-bit vertex
+formats, so they are not compared with Apple.
