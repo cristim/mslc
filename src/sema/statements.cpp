@@ -400,6 +400,11 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		value = emitExpression(right);
 	}
 
+	storeToAddress(address, pointeeType, value);
+}
+
+void Emitter::storeToAddress(Id address, Id pointeeType, Id value) {
+	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (storageClass && *storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
 		storeIntoBuffer(address, convertImplicit(value, pointeeType));
 		return;

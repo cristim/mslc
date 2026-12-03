@@ -63,6 +63,12 @@ enum class MathShape {
 	RoundHalfAway,
 	SignExact,
 	FloatRemainder,
+	// A second operand that is an exponent or an out parameter, not a value of the first's type;
+	// these are emitted by emitExponentBuiltin.
+	Ldexp,
+	Frexp,
+	Modf,
+	Sincos,
 	Classify,
 	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
 	Log10,
@@ -106,6 +112,11 @@ inline bool isIntegerBuiltinShape(MathShape shape) {
 
 inline bool isIntegerOnlyShape(MathShape shape) {
 	return shape >= MathShape::AbsDiff;
+}
+
+inline bool isOutParameterShape(MathShape shape) {
+	return shape == MathShape::Ldexp || shape == MathShape::Frexp || shape == MathShape::Modf
+		|| shape == MathShape::Sincos;
 }
 
 constexpr uint32_t kNoInstruction = 0;
