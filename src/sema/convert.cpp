@@ -195,6 +195,9 @@ Id Emitter::elementStep(Id pointer, const Expression& index, Id pointeeType, uin
 	const Id u64 = _types.scalar(ScalarKind::ULong);
 	const Id i64 = _types.scalar(ScalarKind::Long);
 	const Id raw = emitExpression(index);
+	if (_types.isFloat(_builder.typeOf(raw))) {
+		throw CompileError("pointer arithmetic takes an integer, not a floating-point value");
+	}
 	Id widened = convert(raw, _builder.typeOf(raw), u64);
 	if (negateOffset) {
 		// A subtracted step is a negated one: sign the value, negate it, and

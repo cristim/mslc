@@ -22,6 +22,12 @@ class Emitter {
 	TypeTable& _types;
 
 	std::map<std::string, Binding> _bindings;
+	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
+	// statement being emitted, so a chain that is walked more than once evaluates it once.
+	// The address the last assignment stored to, which is where an assignment used as a value reads it back.
+	Id _storedAddress = InvalidId;
+	std::deque<Expression> _pointerTemps;
+	std::map<const Expression*, const Expression*> _pointerTempOf;
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.
@@ -698,6 +704,19 @@ uint32_t descriptorSet() const {
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
+	bool pointerForm(const Expression& expression);
+	const Binding* pointerRoot(const Expression& expression);
+	Id pointerValueOf(const Binding& binding);
+	Binding pointerTempBinding(const Expression& expression);
+	bool hasSideEffects(const Expression& expression);
+	const Expression* pointerTailRoot(const Expression& tail);
+	std::function<const Expression*(const Expression&)> pointerTailResolver() {
+		return [this](const Expression& tail) { return pointerTailRoot(tail); };
+	}
+	Id pointerStep(const Binding& root, Id base, const Expression* offset, bool negate);
+	void declarePointerLocal(const VariableDeclaration& declaration, const Type& type);
+	bool assignPointerLocal(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
+	std::optional<Id> emitPointerComparison(const Expression& expression);
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,

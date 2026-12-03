@@ -65,6 +65,31 @@ Apple on a `texture_buffer`.
   threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
+## Pointer locals: device and constant only
+
+A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
+`p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer, `*p++`, `*--p`, `*(p + n)`,
+`(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
+PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
+bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
+Not lowered, though Apple accepts them: `thread` and `threadgroup` pointer locals
+(`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`, `auto p = &local[1];`). Vulkan without
+VariablePointers cannot keep a Function or Workgroup pointer in a variable, so they would need the array they
+point into fixed at compile time plus a moving offset threaded through every access path (`emitLocalArrayIndex`,
+`emitMemberAddress`, the helper specialisations); that is a separate change. Also not lowered: a pointer local
+without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
+comparison with `nullptr` or a null pointer, `*p++` on a kernel pointer parameter (a pointer local takes it),
+a pointer local used as a value other than the forms above (stored in a struct, returned); a `bool` pointee, and
+a conditional whose arms assign or can trap (both arms are evaluated).
+
+## Assignment sequencing follows C++17
+
+The right operand of `=` and of the compound operators is evaluated before the left (what Apple does), when either side
+has a call of a program function, an atomic, `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
+`*r++ += *r`, `base[bump(c)] = bump(c)` and `v[0].yz += (v--)->xw` match Apple by value
+(`tests/diffcheck/kernel/pointer_local_order*.metal`). An assignment without such a side effect keeps its operand order,
+which nothing can observe. The value of an assignment to an element is read from the address the store used.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
