@@ -1231,3 +1231,17 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## Extra-corpus files Apple's compiler rejects as written
+
+A sweep of 22 shaders from an unrelated Metal test set compiled every file mslc can and compared each failure with
+Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refusal is right and nothing is to fix:
+
+- `interface.metal`: its `Varyings` struct has `float clip [[clip_distance]] [2]` and is also the fragment
+  `[[stage_in]]` struct. Apple reports `type 'Varyings' is not valid for attribute 'stage_in'`; mslc says the same.
+  With the clip field removed Apple accepts the file, and mslc compiles it once #453, #455, #456 and #457 land.
+- `texture_atomics.metal`: `layers.atomic_store(id.xy, id.z + 1u, uint4(2u))` has the arguments in the wrong order;
+  Apple's `atomic_store` takes the colour first, `atomic_store(uint4(2u), id.xy, id.z + 1u)`. Apple reports
+  `no matching member function`; mslc reports a coordinate type error. The corrected line compiles on both.
+
+`language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
