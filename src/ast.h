@@ -582,6 +582,11 @@ struct FieldAttributes {
 	// [[clip_distance]]: the field, a float or a float[N], is the vertex output's BuiltIn ClipDistance.
 	bool clipDistance = false;
 
+	// [[render_target_array_index]] and [[viewport_array_index]]: the field is the BuiltIn Layer or
+	// ViewportIndex, a scalar uint or ushort.
+	bool renderTargetArrayIndex = false;
+	bool viewportArrayIndex = false;
+
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
 	std::optional<std::string> userName;
