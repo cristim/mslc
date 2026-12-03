@@ -122,15 +122,20 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 void Emitter::declareArgumentBufferResources() {
 	for (ArgumentBuffer& buffer: _argumentBuffers) {
 		std::string members;
+		// Metal's argument encoder packs the members in declaration order, 8 bytes per element (a texture,
+		// a sampler or a pointer is 8 bytes aligned to 8), arrays contiguous; the ids say which slot, not where.
+		uint32_t offset = 0;
 		for (ArgumentMember& member: buffer.members) {
+			const std::string layout = ", \"offset\": " + std::to_string(offset)
+				+ ", \"size\": " + std::to_string(8 * member.length);
+			offset += 8 * member.length;
 			const Type& type = member.field->type;
 			const std::string name = buffer.parameter->name + "." + member.field->name;
-			std::string json = "{ \"name\": \"" + member.field->name + "\", \"id\": " + std::to_string(member.id)
-				+ ", \"array_length\": " + std::to_string(member.length);
+			std::string json;
 			if (type.resource == ResourceKind::None) {
 				const bool readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Pointer\", \"id\": "
-					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length)
+					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(0) + ", \"descriptor_type\": \"Address\""
 					+ ", \"member\": " + std::to_string(member.blockMember)
 					+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\" }";
@@ -138,14 +143,14 @@ void Emitter::declareArgumentBufferResources() {
 				member.binding = _nextBinding++;
 				declareSamplerVariable(type, name, member.binding, member.isArray ? member.length : 0);
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Sampler\", \"id\": "
-					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length)
+					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(member.binding) + ", \"descriptor_type\": \"Sampler\" }";
 			} else {
 				member.binding = _nextBinding++;
 				declareTextureVariable(type, name, member.binding, member.isArray ? member.length : 0);
 				const bool texelBuffer = type.resource == ResourceKind::TextureBuffer;
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Texture\", \"id\": "
-					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length)
+					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(member.binding) + ", \"descriptor_type\": \""
 					+ (texelBuffer ? (type.isStorageTexture() ? "StorageTexelBuffer" : "UniformTexelBuffer")
 						: type.isStorageTexture() ? "StorageImage" : "SampledImage") + "\""
@@ -159,7 +164,8 @@ void Emitter::declareArgumentBufferResources() {
 		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", \"metal_index\": " + std::to_string(buffer.metalIndex)
 			+ ", \"param_index\": " + std::to_string(buffer.index)
 			+ ", \"name\": \"" + buffer.parameter->name + "\", \"address_space\": \""
-			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"members\": [ " + members + " ] }");
+			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
+			+ std::to_string(offset) + ", \"alignment\": 8, \"members\": [ " + members + " ] }");
 	}
 }
 

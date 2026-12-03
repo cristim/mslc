@@ -57,14 +57,14 @@ textures and samplers in `bindings`:
 
 ```json
 { "kind": "ArgumentBuffer", "metal_index": 1, "param_index": 1, "name": "material",
-  "address_space": "constant",
+  "address_space": "constant", "encoded_length": 24, "alignment": 8,
   "members": [
-    { "name": "albedo", "kind": "Texture", "id": 0, "array_length": 1,
+    { "name": "albedo", "kind": "Texture", "id": 0, "array_length": 1, "offset": 0, "size": 8,
       "descriptor": { "set": 1, "binding": 1 }, "descriptor_type": "SampledImage",
       "texture_access": "Sample" },
-    { "name": "linear", "kind": "Sampler", "id": 2, "array_length": 1,
+    { "name": "linear", "kind": "Sampler", "id": 2, "array_length": 1, "offset": 8, "size": 8,
       "descriptor": { "set": 1, "binding": 3 }, "descriptor_type": "Sampler" },
-    { "name": "tints", "kind": "Pointer", "id": 3, "array_length": 1,
+    { "name": "tints", "kind": "Pointer", "id": 3, "array_length": 1, "offset": 16, "size": 8,
       "descriptor": { "set": 1, "binding": 0 }, "descriptor_type": "Address",
       "member": 0, "access": "Read" }
   ] }
@@ -80,6 +80,13 @@ textures and samplers in `bindings`:
   `texture_access` (`Sample`, `Read`, `Write`, `ReadWrite`), as the top-level kind does; a `Pointer`
   carries `member` (its index in the address block, whose descriptor is `{set, 0}`) and `access`
   (`Read` for `constant` or `const` pointee, else `ReadWrite`).
+- **Memory layout.** The shader never reads the buffer, but the host writes it, so the layout is
+  reflected and follows Metal's `MTLArgumentEncoder` (checked against `newArgumentEncoderWithBufferIndex:`):
+  members are packed in declaration order, 8 bytes per element (a texture, sampler or pointer is 8 bytes
+  aligned to 8), an array member is `array_length` consecutive elements, and the offset is not `id * 8`
+  (ids may be sparse; they name the slot, not the byte). Per member `offset` and `size` (bytes, `size` =
+  8 * `array_length`; element j of an array is at `offset + 8 * j`); per argument buffer `encoded_length`
+  (the sum of the sizes) and `alignment` (8).
 - A consumer that does not know `ArgumentBuffer` skips the entry (the existing contract), which leaves
   the shader unbound rather than mis-bound. `reflection_version` stays 2.
 - The host fills the address block: member `member` of the block holds the address of the pointer
