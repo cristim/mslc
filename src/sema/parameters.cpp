@@ -500,6 +500,9 @@ void Emitter::declareParameters() {
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
+			if (subgroupParameter) {
+				_subgroupBuiltins[static_cast<uint32_t>(spvBuiltin)] = id;
+			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;
 			}

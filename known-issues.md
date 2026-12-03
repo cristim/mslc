@@ -49,9 +49,36 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
 - `simd_ballot` returns `ulong` here; Apple returns `simd_vote`, which converts to `ulong` only by an explicit cast, so
   `ulong b = simd_ballot(p);` (the form in `simd.metal`) is rejected by Apple and accepted by mslc. The mask has 64 bits
   but only the device's subgroup width of them can be set.
-- Not lowered, and refused by name: `quad_shuffle`, `quad_shuffle_up/down`, `quad_broadcast_first`, `quad_sum` and the
-  other `quad_*` reductions and votes (no single SPIR-V instruction), and `simd_shuffle_rotate_*`,
-  `simd_shuffle_and_fill_*`, `simd_active_threads_mask`.
+- `simd_active_threads_mask`, `quad_ballot` and `quad_active_threads_mask` return `ulong` too (the quad ones the four
+  bits of the thread's quad).
+
+## Rotates, fills and the rest of the quad group
+
+`simd_shuffle_rotate_up/down`, `simd_shuffle_and_fill_up/down` (with and without the modulo), `quad_shuffle`,
+`quad_shuffle_up/down`, `quad_shuffle_rotate_up/down`, `quad_shuffle_and_fill_up/down`, `quad_broadcast_first`,
+`quad_is_first`, `quad_all`, `quad_any`, `quad_ballot`, `quad_active_threads_mask`, `quad_sum`, `quad_product`,
+`quad_min`, `quad_max`, `quad_and`, `quad_or`, `quad_xor` and the four `quad_prefix_*` forms lower, and `quad_broadcast`
+and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features they need:
+
+- Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
+  They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
+  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
+  to the interface of an entry point whose module calls one of these. A modulo has to be a power of two, as Apple's
+  is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
+- `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
+- `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
+  sum, as on Apple (`quad_ops.metal` compares signed zeros).
+- `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
+
+`tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
+values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
+votes and broadcasts under divergent control flow, where the scans and reductions skip the inactive lanes.
+`tests/diffcheck/kernel/simd_rotate_fill.metal` writes whether each simdgroup result equals the formula in terms of
+`simd_shuffle` for the group's own size (32 on Apple, the device's under lavapipe, 4 here), and both write 1. Not
+compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
+undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
+
+Still refused: `quad_is_helper_thread` (a fragment-only helper-invocation query, not lowered yet).
 
 ## Texture atomics
 
