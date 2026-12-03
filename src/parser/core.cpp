@@ -699,12 +699,17 @@ void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quote
 		return;
 	}
 	int depth = 0;
+	TokenKind previous = TokenKind::Assign;
 	while (!at(TokenKind::EndOfFile) && !(depth == 0 && (at(TokenKind::Comma) || at(TokenKind::RParen)))) {
-		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace) || at(TokenKind::Less)) {
+		// A "<" opens template arguments only after a name; in "1 < 2" it compares.
+		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)
+			|| (at(TokenKind::Less) && previous == TokenKind::Identifier)) {
 			++depth;
-		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace) || at(TokenKind::Greater)) {
+		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)
+			|| (at(TokenKind::Greater) && depth > 0)) {
 			--depth;
 		}
+		previous = kind();
 		advance();
 	}
 }

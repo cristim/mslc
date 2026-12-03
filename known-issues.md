@@ -159,8 +159,9 @@ A helper, a function template or a member function takes a default for a trailin
 of a prototype inherits it; an explicit specialization takes the primary's). The default is read where it is
 declared and copied into each call, whose caller's scope then looks its names up: a caller's local of the same
 name as one the default names would be found first. A default on a pointer, array, texture, sampler or non-const
-reference parameter and on an entry point's parameter is refused. A default added by a redeclaration is seen by a
-call above that redeclaration, which C++ does not allow.
+reference parameter and on an entry point's parameter is refused. A redeclaration that adds a default (to a
+prototype's parameter, or to an earlier parameter than the first declaration defaulted) is not merged backwards:
+`float f(float, float); float f(float a, float b = 4.0f)` then `f(1.0f)` is refused, where Apple accepts it.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
