@@ -1,3 +1,5 @@
+// EXPECT: valid
+// Refs #460: a "<" inside a default is a comparison, not template arguments, while the signature is read to deduce.
 #include <metal_stdlib>
 using namespace metal;
 template<typename T> T f(T a,bool b=1<2,T c=T(1)){return b?a+c:a;}
