@@ -174,6 +174,7 @@ void Emitter::declareParameters() {
 	}
 
 	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
+	bool sampleMaskSeen = false;
 	std::optional<ScalarKind> subgroupScalar;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
@@ -456,6 +457,13 @@ void Emitter::declareParameters() {
 					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
 					|| parameter.type.isPointer || parameter.type.isAtomic)) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
+			}
+			if (spvBuiltin == spirv::BuiltIn::SampleMask) {
+				if (sampleMaskSeen) {
+					throw CompileError("parameter \"" + parameter.name + "\" repeats [[sample_mask]], which a "
+						"function takes once");
+				}
+				sampleMaskSeen = true;
 			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
