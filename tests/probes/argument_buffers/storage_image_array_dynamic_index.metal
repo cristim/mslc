@@ -1,8 +1,8 @@
 // EXPECT: valid
 // A dynamic index into an array of written textures needs the storage image capabilities, and the sampled ones
 // for the sampled array indexed beside it.
-// REFLECT: { "name": "w", "kind": "Texture", "id": 6, "array_length": 3, "descriptor": { "set": 0, "binding": 3 }, "descriptor_type": "StorageImage", "texture_access": "Write" }
-// REFLECT: { "name": "never", "kind": "Texture", "id": 9, "array_length": 2
+// REFLECT: { "name": "w", "kind": "Texture", "id": 6, "array_length": 3, "offset": 48, "size": 24, "descriptor": { "set": 0, "binding": 3 }, "descriptor_type": "StorageImage", "texture_access": "Write" }
+// REFLECT: { "name": "never", "kind": "Texture", "id": 9, "array_length": 2, "offset": 72, "size": 16
 // DISASM: OpCapability StorageImageArrayNonUniformIndexing
 // DISASM: OpCapability StorageImageArrayDynamicIndexing
 // DISASM: OpCapability SampledImageArrayNonUniformIndexing

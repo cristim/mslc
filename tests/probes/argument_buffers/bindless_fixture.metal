@@ -2,8 +2,9 @@
 // The bindless fixture: arrays of 16384 textures and 512 samplers behind one argument buffer, indexed by
 // [[flat]] stage inputs, which are not dynamically uniform. One binding each, with the array's length as the
 // descriptor count, and the index, the access chain, the loads and the sampled image carry NonUniform.
-// REFLECT: { "name": "textures", "kind": "Texture", "id": 0, "array_length": 16384, "descriptor": { "set": 1, "binding": 1 }, "descriptor_type": "SampledImage", "texture_access": "Sample" }
-// REFLECT: { "name": "samplers", "kind": "Sampler", "id": 16384, "array_length": 512, "descriptor": { "set": 1, "binding": 2 }, "descriptor_type": "Sampler" }
+// REFLECT: { "name": "textures", "kind": "Texture", "id": 0, "array_length": 16384, "offset": 0, "size": 131072, "descriptor": { "set": 1, "binding": 1 }, "descriptor_type": "SampledImage", "texture_access": "Sample" }
+// REFLECT: { "name": "samplers", "kind": "Sampler", "id": 16384, "array_length": 512, "offset": 131072, "size": 4096, "descriptor": { "set": 1, "binding": 2 }, "descriptor_type": "Sampler" }
+// REFLECT: "encoded_length": 135168, "alignment": 8
 // DISASM: OpCapability SampledImageArrayDynamicIndexing
 // DISASM: OpCapability SampledImageArrayNonUniformIndexing
 // DISASM: OpCapability ShaderNonUniform
