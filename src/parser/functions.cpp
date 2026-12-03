@@ -235,7 +235,7 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		} else if (name == "stencil") {
 			throw CompileError("[[stencil]] is not valid on an input parameter");
 		} else if (name == "sample_mask") {
-			throw CompileError("[[sample_mask]] on an input parameter is not lowered yet");
+			attributes.builtin = ParameterAttributes::Builtin::SampleMask;
 		} else if (name == "invariant") {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
