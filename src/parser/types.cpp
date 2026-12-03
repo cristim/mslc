@@ -496,17 +496,20 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	std::string library = name.empty() ? std::string() : libraryName(name);
 	traitType = (library == "enable_if" || library == "enable_if_t" || isTransformationTrait(library))
 		&& lookahead(nameTokens).kind == TokenKind::Less;
-	// "typename Name<arguments>::Member" names a member type of a class template instance, which the name has made.
+	// "typename Name<arguments>::Member" names a member type of a class template instance, or of a struct.
 	if (typenameKeyword && !traitType) {
-		if (name.find('<') == std::string::npos) {
+		bool qualified = false;
+		for (size_t i = 0; i < nameTokens; ++i) {
+			qualified = qualified || (i > 0 && lookahead(i).kind == TokenKind::ColonColon);
+		}
+		if (!qualified) {
 			_position = typenameAt;
-			throw CompileError("a dependent type written with \"typename\" is not lowered unless it names a member of a "
-				"class template instance");
+			throw CompileError("\"typename\" has to be followed by a qualified name, as in typename Traits<T>::Component");
 		}
 		Type member;
 		if (!resolveTypeName(name, member)) {
-			throw CompileError("\"" + name.substr(name.rfind("::") + 2) + "\" is not a type in the class template "
-				"instance named by \"typename " + name.substr(0, name.rfind("::")) + "::\"");
+			throw CompileError("\"" + name.substr(name.rfind("::") + 2) + "\" is not a type in the one "
+				"named by \"typename " + name.substr(0, name.rfind("::")) + "::\"");
 		}
 	}
 

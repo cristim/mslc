@@ -207,6 +207,16 @@ const FunctionDecl* TranslationUnit::findFunction(const std::string& name) const
 	return nullptr;
 }
 
+bool TranslationUnit::sameClassTemplate(const std::string& caller, const std::string& callee) const {
+	const auto owner = [&](const std::string& function) {
+		const size_t tail = function.rfind("::");
+		const StructDecl* made = tail == std::string::npos ? nullptr : findStruct(function.substr(0, tail));
+		return made ? made->classTemplate : std::string();
+	};
+	const std::string first = owner(caller);
+	return !first.empty() && first == owner(callee);
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {

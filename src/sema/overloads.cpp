@@ -143,7 +143,8 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))) {
+			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))
+				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
 				continue;
 			}
 			if (_unit.findFunction(declaration->name)) {

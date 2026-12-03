@@ -454,6 +454,29 @@ Type Parser::parseAliasTarget() {
 	return target;
 }
 
+// "using Name = type;" and "typedef type Name;": a local of the block it is written in, or a name of the namespace.
+void Parser::declareAlias(const std::string& spelled, const Type& target) {
+	const std::string alias = qualify(spelled);
+	if (!_blocks.empty()) {
+		// Only a name nothing else has: one that hid or redefined another would need the
+		// scope rules the file-scope table does not have. The block's end removes it.
+		Type existing;
+		if (blockName(spelled) || _blocks.back().aliases.count(spelled) || _declared.count(alias)
+			|| _unit.findStruct(alias) || resolveTypeName(alias, existing)) {
+			throw CompileError("the alias \"" + spelled + "\" in a function names something already "
+				"declared, which mslc does not support");
+		}
+		// Bound as a template parameter is: a key no spelling reaches, and the block's name for it,
+		// so that a namespace's own or an outer T cannot be found instead.
+		const std::string key = "<alias " + spelled + ">";
+		_typedefs[key] = target;
+		_blocks.back().names[spelled] = key;
+		_blocks.back().typedefs.push_back(key);
+		return;
+	}
+	registerTypedef(alias, target);
+}
+
 // "using" is consumed: "using namespace N;" or "using N::x;".
 void Parser::parseUsing() {
 	const std::string scope = namespacePrefix(_namespacePath.size());
@@ -497,29 +520,11 @@ void Parser::parseUsing() {
 		if (lookahead().kind == TokenKind::LBracket) {
 			throw CompileError("an attribute on a type alias is not supported");
 		}
-		const std::string spelled(current().text);
-		const std::string alias = qualify(std::string(advance().text));
+		const std::string spelled(advance().text);
 		advance();
 		const Type target = parseAliasTarget();
 		expect(TokenKind::Semicolon, "after a type alias");
-		if (!_blocks.empty()) {
-			// Only a name nothing else has: one that hid or redefined another would need the
-			// scope rules the file-scope table does not have. The block's end removes it.
-			Type existing;
-			if (blockName(spelled) || _blocks.back().aliases.count(spelled) || _declared.count(alias)
-				|| _unit.findStruct(alias) || resolveTypeName(alias, existing)) {
-				throw CompileError("the alias \"" + spelled + "\" in a function names something already "
-					"declared, which mslc does not support");
-			}
-			// Bound as a template parameter is: a key no spelling reaches, and the block's name for it,
-			// so that a namespace's own or an outer T cannot be found instead.
-			const std::string key = "<alias " + spelled + ">";
-			_typedefs[key] = target;
-			_blocks.back().names[spelled] = key;
-			_blocks.back().typedefs.push_back(key);
-			return;
-		}
-		registerTypedef(alias, target);
+		declareAlias(spelled, target);
 		return;
 	}
 

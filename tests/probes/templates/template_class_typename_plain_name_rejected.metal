@@ -1,4 +1,4 @@
-// EXPECT: error a dependent type written with "typename" is not lowered unless it names a member of a class template instance
+// EXPECT: error "typename" has to be followed by a qualified name
 // Refs #416
 #include <metal_stdlib>
 using namespace metal;
