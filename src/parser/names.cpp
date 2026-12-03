@@ -260,6 +260,7 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
 	if (name == "sample_id") { return Builtin::SampleID; }
+	if (name == "primitive_id") { return Builtin::PrimitiveID; }
 	if (name == "thread_index_in_simdgroup") { return Builtin::ThreadIndexInSimdgroup; }
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
 	if (name == "threads_per_simdgroup") { return Builtin::ThreadsPerSimdgroup; }
@@ -320,6 +321,7 @@ bool isMSLBuiltinName(std::string_view name) {
 		"frag_coord",
 		"front_facing",
 		"sample_id",
+		"primitive_id",
 		"threadgroups_per_grid",
 		"threads_per_threadgroup",
 		"thread_index_in_simdgroup",
