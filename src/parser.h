@@ -230,6 +230,7 @@ private:
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
 	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted);
+	void parseDefaultArgument(Parameter& parameter, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
 
 	// What a struct's constructors lower to. A constructor with nothing to do is
@@ -316,6 +317,8 @@ private:
 	size_t _classDepth = 0;
 	// This parser reads a function template's instance (parseInstance); each instance has its own parser.
 	bool _inInstance = false;
+	// A function template's signature is being read to deduce its parameters: a default argument is skipped.
+	bool _skipDefaults = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one

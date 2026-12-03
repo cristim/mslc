@@ -684,7 +684,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 			throw CompileError("\"" + found->first + "\" is a static member function; call it as "
 				+ found->first + "(...)");
 		}
-		if (call.arguments.size() + 1 != parameters.size()) {
+		if (!acceptsArgumentCount(parameters, call.arguments.size() + 1)) {
 			throw CompileError("call to \"" + found->first + "\" passes " + std::to_string(call.arguments.size())
 				+ " arguments, and it takes " + std::to_string(parameters.size() - 1));
 		}

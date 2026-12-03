@@ -1,5 +1,7 @@
 #include "ast.h"
 
+#include <algorithm>
+
 namespace mslc {
 
 const char* scalarKindName(ScalarKind kind) {
@@ -225,6 +227,59 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	}
 
 	return nullptr;
+}
+
+bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count) {
+	if (count > parameters.size()) {
+		return false;
+	}
+	return std::all_of(parameters.begin() + count, parameters.end(),
+		[](const Parameter& parameter) { return parameter.hasDefault; });
+}
+
+ExpressionPtr cloneExpression(const Expression& expression) {
+	auto copy = std::make_unique<Expression>();
+	copy->kind = expression.kind;
+	copy->intValue = expression.intValue;
+	copy->intKind = expression.intKind;
+	copy->floatValue = expression.floatValue;
+	copy->enumName = expression.enumName;
+	copy->floatIsHalf = expression.floatIsHalf;
+	copy->boolValue = expression.boolValue;
+	copy->isSizeof = expression.isSizeof;
+	copy->name = expression.name;
+	copy->memberName = expression.memberName;
+	copy->isDereference = expression.isDereference;
+	copy->isArrow = expression.isArrow;
+	copy->convertsOnly = expression.convertsOnly;
+	copy->stdlibBeside = expression.stdlibBeside;
+	copy->overloadNames = expression.overloadNames;
+	copy->unqualifiedCall = expression.unqualifiedCall;
+	copy->fileScope = expression.fileScope;
+	copy->hasTemplateArguments = expression.hasTemplateArguments;
+	copy->templateArguments = expression.templateArguments;
+	copy->templateDependent = expression.templateDependent;
+	copy->templateKeyword = expression.templateKeyword;
+	copy->namesConcreteStruct = expression.namesConcreteStruct;
+	copy->binaryOperator = expression.binaryOperator;
+	copy->compoundOperator = expression.compoundOperator;
+	copy->unaryOperator = expression.unaryOperator;
+	copy->constructType = expression.constructType;
+	copy->line = expression.line;
+	copy->height = expression.height;
+	for (const ExpressionPtr& argument: expression.arguments) {
+		copy->arguments.push_back(cloneExpression(*argument));
+	}
+	for (const InitializerElement& element: expression.elements) {
+		copy->elements.push_back({ element.fieldName, cloneExpression(*element.value) });
+	}
+	if (expression.left) {
+		copy->left = cloneExpression(*expression.left);
+	}
+	if (expression.right) {
+		copy->right = cloneExpression(*expression.right);
+	}
+	return copy;
 }
 
 bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {

@@ -258,6 +258,8 @@ struct ParameterAttributes {
 	std::optional<uint32_t> colorIndex;
 };
 
+struct Expression;
+
 struct Parameter {
 	Type type;
 	std::string name;
@@ -265,6 +267,10 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// "= value" on a helper's parameter, read where it is declared; a call that leaves the parameter out
+	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
+	bool hasDefault = false;
+	std::shared_ptr<const Expression> defaultValue;
 
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
@@ -786,6 +792,13 @@ struct FunctionDecl {
 // Two declarations of one function name take the same parameters: a redeclaration,
 // not an overload.
 bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b);
+
+// Whether a call with this many arguments (the object of a member call included) fits the parameters: the
+// ones past the arguments all have a default.
+bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count);
+
+// A deep copy of an expression, for a default argument that every call site takes its own copy of.
+ExpressionPtr cloneExpression(const Expression& expression);
 
 // The parameter list spelled canonically, as "float3,thread const float&": declarations
 // that sameParameterTypes calls the same spell it the same, whatever their spelling.

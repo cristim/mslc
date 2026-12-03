@@ -666,6 +666,7 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 	}
 
 	std::set<std::string> names;
+	bool seenDefault = false;
 	while (!at(TokenKind::RParen) && !at(TokenKind::EndOfFile)) {
 		decl.parameters.push_back(parseParameter(decl.name));
 		const Parameter& parameter = decl.parameters.back();
@@ -673,8 +674,11 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 			throw CompileError("redefinition of parameter \"" + parameter.name + "\" of " + quoted);
 		}
 		if (at(TokenKind::Assign)) {
-			throw CompileError("a default argument is not lowered yet (parameter \"" + parameter.name
-				+ "\" of " + quoted + ")");
+			parseDefaultArgument(decl.parameters.back(), quoted);
+			seenDefault = true;
+		} else if (seenDefault) {
+			throw CompileError("the parameter \"" + parameter.name + "\" of " + quoted + " follows one with a default "
+				"argument and has none");
 		}
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -682,6 +686,57 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 	}
 
 	expect(TokenKind::RParen, "to close a parameter list");
+}
+
+// "= value" after a helper's parameter. It is read here, where the declaration's names are in scope, and a call
+// that leaves the parameter out copies it. A function template's signature read to deduce its parameters has T
+// unbound, so the value is skipped and only the flag is kept.
+void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quoted) {
+	advance();
+	if (parameter.type.isPointer || parameter.type.arrayLength || parameter.type.resource != ResourceKind::None
+		|| parameter.isMutableReference()) {
+		throw CompileError("a default argument on the pointer, array, texture, sampler or non-const reference "
+			"parameter \"" + parameter.name + "\" of " + quoted + " is not lowered");
+	}
+	parameter.hasDefault = true;
+	if (!_skipDefaults) {
+		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
+		return;
+	}
+	// Only brackets nest. A "<" after a name that closes with a ">" before the parameter ends is template
+	// arguments, whose commas do not end the default; any other "<" or ">" is an operator.
+	int depth = 0;
+	TokenKind previous = TokenKind::Assign;
+	while (!at(TokenKind::EndOfFile) && !(depth == 0 && (at(TokenKind::Comma) || at(TokenKind::RParen)))) {
+		if (at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace)) {
+			++depth;
+		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
+			--depth;
+		} else if (at(TokenKind::Less) && previous == TokenKind::Identifier) {
+			int angles = 1;
+			int parentheses = 0;
+			size_t close = _position + 1;
+			for (; close < _tokens.size() && angles > 0; ++close) {
+				const TokenKind token = _tokens[close].kind;
+				if (token == TokenKind::LParen) {
+					++parentheses;
+				} else if (token == TokenKind::RParen && --parentheses < 0) {
+					break;
+				} else if (token == TokenKind::EndOfFile) {
+					break;
+				} else if (parentheses == 0) {
+					angles += token == TokenKind::Less ? 1 : 0;
+					angles -= token == TokenKind::Greater ? 1 : 0;
+					angles -= token == TokenKind::ShiftRight ? 2 : 0;
+				}
+			}
+			if (angles <= 0) {
+				_position = close - 1;
+			}
+		}
+		previous = kind();
+		advance();
+	}
 }
 
 // Skips one bracketed group: the opener is the current token, and the token

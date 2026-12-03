@@ -201,6 +201,24 @@ bool Parser::tryParseHelperFunction() {
 	const bool redeclaration = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& other) {
 		return other.name == decl.name && sameParameterTypes(other, decl);
 	});
+	// A declaration repeating an earlier one takes the defaults that one gave; giving one again is an error.
+	for (const FunctionDecl& other: _unit.helpers) {
+		if (other.name != decl.name || !sameParameterTypes(other, decl)) {
+			continue;
+		}
+		for (size_t i = 0; i < decl.parameters.size(); ++i) {
+			Parameter& parameter = decl.parameters[i];
+			if (!other.parameters[i].hasDefault) {
+				continue;
+			}
+			if (parameter.hasDefault) {
+				throw CompileError("redefinition of the default argument of parameter " + std::to_string(i + 1) + " of "
+					+ quoted);
+			}
+			parameter.hasDefault = true;
+			parameter.defaultValue = other.parameters[i].defaultValue;
+		}
+	}
 	// A redeclaration returns a reference where the first declaration does ([over.load]): a prototype that returns
 	// a reference and a definition that returns a value differ only there. A differing type is reported by sema.
 	for (const FunctionDecl& other: _unit.helpers) {

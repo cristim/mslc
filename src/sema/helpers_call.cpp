@@ -571,14 +571,62 @@ std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction&
 	return { _entryPoint->stage, _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
 }
 
+// A default names file-scope entities only, so its identifiers (not a callee's) are looked up there: a local of the
+// caller's with the same name must not be found.
+static void bindToFileScope(Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		expression.fileScope = true;
+	}
+	if (expression.left) {
+		if (!(expression.kind == ExpressionKind::Call && expression.left->kind == ExpressionKind::Identifier)) {
+			bindToFileScope(*expression.left);
+		}
+	}
+	if (expression.right) {
+		bindToFileScope(*expression.right);
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		bindToFileScope(*argument);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		bindToFileScope(*element.value);
+	}
+}
+
+ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects,
+	std::vector<Id>& prepared) {
+	if (call.arguments.size() + objects >= definition.parameters.size()) {
+		return nullptr;
+	}
+	// The call tree is shared by every emission of it, so the completed call is a copy of this emission's.
+	ExpressionPtr completed = cloneExpression(call);
+	while (completed->arguments.size() + objects < definition.parameters.size()) {
+		const Parameter& missing = definition.parameters[completed->arguments.size() + objects];
+		if (!missing.defaultValue) {
+			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
+				+ "\", whose default argument is not known here");
+		}
+		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
+		bindToFileScope(*completed->arguments.back());
+		if (!prepared.empty()) {
+			prepared.push_back(emitExpression(*completed->arguments.back()));
+		}
+	}
+	return completed;
+}
+
 // Arguments are evaluated left to right and converted to the parameter types.
 // Resource arguments retain their caller's identity, including writes.
-Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, const Expression* receiver,
-	const std::vector<Id>& prepared) {
-	checkOperatorCallee(call, generic);
+Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, const Expression* receiver,
+	const std::vector<Id>& chosenPrepared) {
+	checkOperatorCallee(written, generic);
 	const FunctionDecl& definition = *generic.definition;
+	std::vector<Id> prepared = chosenPrepared;
+	const ExpressionPtr completed = takeDefaultArguments(written, definition, receiver ? 1 : 0, prepared);
+	const Expression& call = completed ? *completed : written;
 	noteCall(definition);
 	if (definition.returnsReference) {
+		_referenceCalls.insert(&written);
 		_referenceCalls.insert(&call);
 	}
 	// The scan before emission does not follow argument-dependent lookup or template instances, so a
