@@ -183,7 +183,9 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 			// A lookup by name only: findHelper evaluates a receiver it does not know
 			// the type of, and this has to leave no code behind.
 			const Type* returnedType = nullptr;
-			if (expression.left->kind == ExpressionKind::Identifier) {
+			if (expression.left->kind == ExpressionKind::Identifier && _operatorCallNodes.count(&expression)) {
+				returnedType = operatorReturnType(expression);
+			} else if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.namedType;
 				});

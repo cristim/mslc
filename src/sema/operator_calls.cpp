@@ -159,25 +159,51 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		call.left->overloadNames = namesOfCall(call);
 		const bool declared = std::any_of(call.left->overloadNames.begin(), call.left->overloadNames.end(),
 			[&](const std::string& found) { return !helpersNamed(found).empty() || !templatesNamed(found).empty(); });
-		for (const std::string& found: call.left->overloadNames) {
-			for (const HelperFunction* helper: helpersNamed(found)) {
-				// The walkers that check a call by name never see an operator, so what they check is checked here.
-				if (!helper->definition->body) {
-					throw CompileError("\"" + helper->definition->name + "\" is declared but never defined"
-						+ (_options.linkageObject ? "; importing an operator is not lowered" : ""));
-				}
-				if (!isInstance(_helper) && helper->firstOrder > callerOrder()) {
-					throw CompileError(std::string("invalid operands to ") + (unary ? "unary" : "binary")
-						+ " expression: \"" + helper->definition->name + "\" is declared below this use");
-				}
-			}
-		}
 		if (!declared) {
 			throw CompileError(std::string("invalid operands to ") + (unary ? "unary" : "binary") + " expression: no "
 			+ name + " for a struct operand");
 		}
 	}
+	_operatorCallNodes.insert(built->call.get());
 	return _operatorCalls.emplace(&expression, std::move(built)).first->second->call.get();
+}
+
+
+// The checks the by-name walkers make for a call, made for the function an operator call selected: the walkers
+// never see an operator, and an overload the call does not choose is not their business.
+void Emitter::checkOperatorCallee(const Expression& call, const HelperFunction& helper) {
+	if (!_operatorCallNodes.count(&call) || call.left->kind != ExpressionKind::Identifier) {
+		return;
+	}
+	if (!helper.definition->body) {
+		throw CompileError("\"" + helper.definition->name + "\" is declared but never defined"
+			+ (_options.linkageObject ? "; importing an operator is not lowered" : ""));
+	}
+	if (!isInstance(_helper) && helper.firstOrder > callerOrder()) {
+		throw CompileError("invalid operands to expression: \"" + helper.definition->name
+			+ "\" is declared below this use");
+	}
+}
+
+// What a free operator call returns: the overloads' parameters are matched against the struct operands, which is all
+// that is known before the operands are emitted. Null when none matches, or an overload returns an auto type.
+const Type* Emitter::operatorReturnType(const Expression& call) {
+	const Type* returned = nullptr;
+	for (const std::string& name: call.left->overloadNames) {
+		for (const HelperFunction* helper: helpersNamed(name)) {
+			const FunctionDecl& definition = *helper->definition;
+			bool fits = definition.parameters.size() == call.arguments.size() && !returnTypeOf(definition).isAuto;
+			for (size_t i = 0; fits && i < call.arguments.size(); ++i) {
+				const StructDecl* operand = structValueOf(*call.arguments[i]);
+				fits = !operand || (definition.parameters[i].type.namedType == operand->name
+					&& !definition.parameters[i].type.isPointer);
+			}
+			if (fits && !returned) {
+				returned = &returnTypeOf(definition);
+			}
+		}
+	}
+	return returned && !returned->isPointer && !returned->arrayLength ? returned : nullptr;
 }
 
 } // namespace mslc
