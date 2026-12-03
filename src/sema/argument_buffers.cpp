@@ -88,12 +88,16 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 			throw CompileError(member + " is a " + typeName(type) + ", a data member. Flattening gives it no "
 				"binding, so mslc lowers textures, samplers and pointers in an argument buffer");
 		}
-		if (type.arrayLength) {
-			throw CompileError(member + " is an array, which is not lowered yet");
+		if (type.arrayLength && (type.resource == ResourceKind::None || !type.isStdArray || !type.innerArrayLengths.empty())) {
+			throw CompileError(member + " is " + (type.resource == ResourceKind::None
+				? "an array of pointers, which is not lowered; a pointer member is one buffer"
+				: "a C array of textures or samplers; write array<T, N>") + "");
 		}
 
 		ArgumentMember entry;
 		entry.field = &field;
+		entry.length = type.arrayLength.value_or(1);
+		entry.isArray = type.arrayLength.has_value();
 		const int64_t id = field.attributes.id ? static_cast<int64_t>(*field.attributes.id) : previousMax + 1;
 		if (id <= previousMax) {
 			throw CompileError(member + " has id " + std::to_string(id) + ", which does not follow the id "
@@ -137,13 +141,13 @@ void Emitter::declareArgumentBufferResources() {
 					+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\" }";
 			} else if (type.resource == ResourceKind::Sampler) {
 				member.binding = _nextBinding++;
-				declareSamplerVariable(type, name, member.binding);
+				declareSamplerVariable(type, name, member.binding, member.isArray ? member.length : 0);
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Sampler\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(member.binding) + ", \"descriptor_type\": \"Sampler\" }";
 			} else {
 				member.binding = _nextBinding++;
-				declareTextureVariable(type, name, member.binding);
+				declareTextureVariable(type, name, member.binding, member.isArray ? member.length : 0);
 				const bool texelBuffer = type.resource == ResourceKind::TextureBuffer;
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Texture\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
@@ -163,6 +167,16 @@ void Emitter::declareArgumentBufferResources() {
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(offset) + ", \"alignment\": 8, \"members\": [ " + members + " ] }");
 	}
+}
+
+// A helper is emitted once per module, whichever entry point reaches it first, so whether its resource
+// parameters may be non-uniform is a property of the module: any argument buffer struct with a descriptor array.
+bool Emitter::hasResourceArrays() const {
+	return std::any_of(_unit.structs.begin(), _unit.structs.end(), [](const StructDecl& decl) {
+		return std::any_of(decl.fields.begin(), decl.fields.end(), [](const StructField& field) {
+			return field.type.resource != ResourceKind::None && field.type.arrayLength;
+		});
+	});
 }
 
 namespace {

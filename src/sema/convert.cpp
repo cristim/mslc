@@ -60,7 +60,11 @@ Id Emitter::promotedTo(uint32_t components) const {
 }
 
 Id Emitter::loadFrom(Id pointer, Id pointeeType) {
-	return _builder.emitTyped(spirv::OpLoad, pointeeType, { pointer });
+	const Id loaded = _builder.emitTyped(spirv::OpLoad, pointeeType, { pointer });
+	if (_nonUniformIds.count(pointer)) {
+		markNonUniform(loaded);
+	}
+	return loaded;
 }
 
 // A load or store through a PhysicalStorageBuffer pointer must carry the

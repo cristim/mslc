@@ -12,6 +12,13 @@ with `[[id(k)]]`. Members are textures, samplers, pointers (buffers), and arrays
 and samplers have no memory layout of their own: the app writes them into the buffer with an
 `MTLArgumentEncoder` (or `MTLResourceID` values), and the GPU reads them from it.
 
+mslc narrows that definition: a struct is flattened when it has a texture or sampler member or any member
+with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
+existing lowering, in which the shader reads each pointer member's address from the buffer's memory (the
+host writes addresses at the layout's offsets, 8 bytes each). The spec counts such a struct as an
+argument buffer too, but a buffer of addresses needs no encoder and no flattening, and changing it would
+move existing shaders. Adding one `[[id]]` to it flattens it, and the host then binds the pointer by id.
+
 ## Decision: flatten
 
 Vulkan has no such object, and the host (indium) already records what the app encodes. mslc therefore
@@ -91,7 +98,7 @@ textures and samplers in `bindings`:
 textures and texel buffers) become one UniformConstant variable of an `OpTypeArray` of N elements at
 one binding, with descriptor count N. `array_length` is N in the reflection.
 
-- A constant index (a literal, or a constant expression) lowers to an access chain with that index.
+- A literal index lowers to an access chain with that index; one past the end is an error.
 - Any other index is dynamic, and is decorated `NonUniform` (the index, the access chain, and the
   loaded image or sampler), because MSL allows a non-uniform index unless `uniform<T>` says
   otherwise, and a `[[flat]]` stage input is not dynamically uniform.
@@ -127,5 +134,6 @@ mslc refuses what Apple accepts, because flattening cannot express it:
   indexing), an argument buffer by value, or in `thread` or `threadgroup` space.
 - Using the argument buffer as a value: passing it to a helper function, copying it or a member out of
   it, or assigning into it (`dst.a = src.d`).
-- In stage 1: an array member (stage 2 lifts this). In both: a resource member that is not a
-  texture, a sampler, an array of those, or a pointer in `device` or `constant` space.
+- A C array of textures or samplers (`texture2d<float> t[4]`; write `array<T, N>`), an array of
+  pointers, and a resource member that is not a texture, a sampler, an `array<T, N>` of those, or a
+  pointer in `device` or `constant` space.
