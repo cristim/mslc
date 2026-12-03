@@ -26,6 +26,8 @@ enum class SimdKind {
 	QuadScan,
 	// The quad forms of the votes and elections.
 	QuadAll, QuadAny, QuadIsFirst, QuadBroadcastFirst, QuadBallot,
+	// quad_is_helper_thread: a fragment's helper-invocation flag, constant false in any other stage.
+	IsHelperThread,
 };
 enum class SimdOperator { Sum, Product, Min, Max, And, Or, Xor, Direct, Up, Down, Xored };
 // How a LaneShift treats a lane whose source falls outside its group: Keep returns the thread's own value,
@@ -95,6 +97,7 @@ constexpr SimdFunction kSimdFunctions[] = {
 	{ "quad_is_first", SimdKind::QuadIsFirst, SimdOperator::Sum, kReduce, true },
 	{ "quad_broadcast_first", SimdKind::QuadBroadcastFirst, SimdOperator::Sum, kReduce, true },
 	{ "quad_ballot", SimdKind::QuadBallot, SimdOperator::Sum, kReduce, true },
+	{ "quad_is_helper_thread", SimdKind::IsHelperThread, SimdOperator::Sum, kReduce, true },
 };
 
 const SimdFunction* findSimdFunction(const std::string& name) {
@@ -118,7 +121,7 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	const SimdFunction& function = *findSimdFunction(name);
 	const bool fill = function.kind == SimdKind::LaneShift && function.edge == ShiftEdge::Fill;
 	const size_t arity = function.kind == SimdKind::IsFirst || function.kind == SimdKind::ActiveMask
-			|| function.kind == SimdKind::QuadIsFirst ? 0
+			|| function.kind == SimdKind::QuadIsFirst || function.kind == SimdKind::IsHelperThread ? 0
 		: fill ? 3
 		: function.kind == SimdKind::Broadcast || function.kind == SimdKind::Shuffle
 			|| function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap
@@ -128,6 +131,14 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	if (expression.arguments.size() != arity && !modulo) {
 		throw CompileError(name + " takes " + std::to_string(arity) + (fill ? " or 4" : "") + " argument"
 			+ (arity == 1 ? "" : "s") + ", and this call passes " + std::to_string(expression.arguments.size()));
+	}
+
+	if (function.kind == SimdKind::IsHelperThread) {
+		// Only a fragment has helper threads (Apple accepts the call elsewhere and nothing there is one).
+		if (_entryPoint->stage != Stage::Fragment) {
+			return _builder.emitDeclTyped(spirv::OpConstantFalse, _boolType, {});
+		}
+		return _builder.emitTyped(spirv::OpLoad, _boolType, { helperInvocationInput() });
 	}
 
 	_types.requireCapability(spirv::Capability::GroupNonUniform);
@@ -435,12 +446,28 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 	return variable;
 }
 
+// The fragment's HelperInvocation input, declared on first use.
+Id Emitter::helperInvocationInput() {
+	if (_helperInvocation == InvalidId) {
+		const spirv::Section section = _builder.section();
+		_builder.setSection(spirv::Section::TypesGlobals);
+		_helperInvocation = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Input, _boolType), { static_cast<uint32_t>(spirv::StorageClass::Input) });
+		_builder.setSection(spirv::Section::Annotations);
+		_builder.emit(spirv::OpDecorate, { _helperInvocation, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+			static_cast<uint32_t>(spirv::BuiltIn::HelperInvocation) });
+		_builder.setSection(section);
+		_interface.push_back(_helperInvocation);
+	}
+	return _helperInvocation;
+}
+
 // The functions that read the thread's lane in its simdgroup or the simdgroup's size need those builtins in the
 // entry point's interface, which is written before the body, so they are declared up front when any function of
 // the module calls one.
 void Emitter::declareSubgroupLaneInputs() {
 	const auto needsLanes = [](const std::string& name) {
-		return name.rfind("quad_", 0) == 0 || name.find("_rotate_") != std::string::npos
+		return (name.rfind("quad_", 0) == 0 && name != "quad_is_helper_thread") || name.find("_rotate_") != std::string::npos
 			|| name.find("_and_fill_") != std::string::npos;
 	};
 	bool used = _entryPoint->body && callsFunction(*_entryPoint->body, needsLanes);
@@ -450,6 +477,14 @@ void Emitter::declareSubgroupLaneInputs() {
 	if (used) {
 		subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId);
 		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
+	}
+	const auto needsHelper = [](const std::string& name) { return name == "quad_is_helper_thread"; };
+	bool helper = _entryPoint->body && callsFunction(*_entryPoint->body, needsHelper);
+	for (const FunctionDecl& decl: _unit.helpers) {
+		helper = helper || (decl.body && callsFunction(*decl.body, needsHelper));
+	}
+	if (helper && _entryPoint->stage == Stage::Fragment) {
+		helperInvocationInput();
 	}
 }
 

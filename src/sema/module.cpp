@@ -389,6 +389,7 @@ std::string Emitter::run() {
 		_threadsPerThreadgroup = nullptr;
 		_globalInvocationVariable = InvalidId;
 		_subgroupBuiltins.clear();
+		_helperInvocation = InvalidId;
 		_masksGridSize = false;
 		_stageInputs.clear();
 		_attachmentParameters.clear();
