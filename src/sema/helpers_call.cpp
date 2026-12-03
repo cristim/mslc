@@ -575,6 +575,7 @@ std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction&
 // Resource arguments retain their caller's identity, including writes.
 Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, const Expression* receiver,
 	const std::vector<Id>& prepared) {
+	checkOperatorCallee(call, generic);
 	const FunctionDecl& definition = *generic.definition;
 	noteCall(definition);
 	if (definition.returnsReference) {

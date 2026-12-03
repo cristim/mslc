@@ -175,6 +175,11 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 
 		case ExpressionKind::Comma: return structOf(*expression.right);
 
+		case ExpressionKind::Binary: {
+			const Expression* call = operatorCall(expression);
+			return call ? structOf(*call) : nullptr;
+		}
+
 		// S{...} is a value of the struct it names.
 		case ExpressionKind::InitList:
 			return expression.constructType && !expression.constructType->arrayLength
@@ -187,7 +192,9 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 			// A lookup by name only: findHelper evaluates a receiver it does not know
 			// the type of, and this has to leave no code behind.
 			const Type* returnedType = nullptr;
-			if (expression.left->kind == ExpressionKind::Identifier) {
+			if (expression.left->kind == ExpressionKind::Identifier && _operatorCallNodes.count(&expression)) {
+				returnedType = operatorReturnType(expression);
+			} else if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.namedType;
 				});
@@ -375,6 +382,7 @@ bool Emitter::isStructValue(const Expression& expression) {
 		case ExpressionKind::InitList:
 		case ExpressionKind::Conditional:
 		case ExpressionKind::Comma: return true;
+		case ExpressionKind::Binary: return structOf(expression) != nullptr;
 		case ExpressionKind::Index: return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Member: return isStructValue(*expression.left);
 		default: return false;

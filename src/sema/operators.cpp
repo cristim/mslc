@@ -373,6 +373,9 @@ Id Emitter::emitBinary(const Expression& expression) {
 	if (const std::optional<Id> compared = emitPointerComparison(expression)) {
 		return *compared;
 	}
+	if (const Expression* call = operatorCall(expression)) {
+		return emitCall(*call);
+	}
 	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
 	const Id left = emitExpression(*expression.left);
 

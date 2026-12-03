@@ -623,6 +623,10 @@ private:
 	bool deducedReturnAhead(const std::string& quoted);
 	Type deducedReturnType();
 	bool tryParseHelperFunction();
+	// At the keyword "operator": the name of a binary operator function, "operator+". Any other operator
+	// is refused, so a form is lowered only when sema dispatches it.
+	std::string parseOperatorName(const std::string& quoted);
+	void requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member);
 	void parseTemplateDeclaration();
 	void parseExplicitInstantiation();
 	// Queued until end of parse() so template bodies have full tokens and class seeds.

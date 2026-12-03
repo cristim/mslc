@@ -134,6 +134,7 @@ bool Parser::tryParseHelperFunction() {
 	}
 
 	bool isHelper = false;
+	bool isOperator = false;
 	bool referenceReturn = false;
 	const bool deducedReturn = deducedReturnAhead("a helper function");
 	try {
@@ -148,7 +149,11 @@ bool Parser::tryParseHelperFunction() {
 			const bool resourceValue = decl.returnType.resource != ResourceKind::None && !decl.returnType.isPointer
 				&& !at(TokenKind::Ampersand);
 			referenceReturn = match(TokenKind::Ampersand);
-			if (!resourceValue && kind() == TokenKind::Identifier) {
+			if (!resourceValue && atKeyword("operator") && !referenceReturn) {
+				decl.name = parseOperatorName("a free function");
+				isOperator = true;
+				isHelper = at(TokenKind::LParen);
+			} else if (!resourceValue && kind() == TokenKind::Identifier) {
 				decl.name = std::string(advance().text);
 				isHelper = at(TokenKind::LParen);
 			}
@@ -186,6 +191,9 @@ bool Parser::tryParseHelperFunction() {
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);
 	parseHelperParameters(decl, quoted);
+	if (isOperator) {
+		requireOperatorSignature(decl, quoted, false);
+	}
 	rejectUsingConflict(decl.name, "function", &decl);
 
 	// [namespace.udecl]: a using declaration names the overloads declared above it; one declared

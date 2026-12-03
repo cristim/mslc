@@ -338,11 +338,15 @@ void Emitter::reserveFileScopeSamplers() {
 	callees[_entryPoint];
 	std::vector<const FunctionDecl*> subscriptHelpers;
 	for (const auto& [name, entry]: _helpers) {
-		if (entry.definition->body && name.size() > 12 && name.compare(name.size() - 12, 12, "::operator[]") == 0)
+		const size_t tail = name.rfind("::");
+		if (entry.definition->body && name.compare(tail == std::string::npos ? 0 : tail + 2, 8, "operator") == 0)
 			subscriptHelpers.push_back(entry.definition);
 	}
+	// An operator expression is a call only once its operands' types are known, which this scan runs too early for,
+	// so a function that has one is taken to call every operator function and subscript.
 	const auto hasIdx = [](const auto& self, const Expression* e) -> bool {
-		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || self(self, e->left.get()) || self(self, e->right.get())
+		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || e->kind == ExpressionKind::Binary
+			|| self(self, e->left.get()) || self(self, e->right.get())
 			|| std::any_of(e->arguments.begin(), e->arguments.end(), [&](const auto& a) { return self(self, a.get()); })
 			|| std::any_of(e->elements.begin(), e->elements.end(), [&](const auto& el) { return self(self, el.value.get()); }));
 	};

@@ -1340,3 +1340,22 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
   `no matching member function`; mslc reports a coordinate type error. The corrected line compiles on both.
 
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
+## Operator overloads on structs: only the binary operators are lowered (#454)
+
+A binary expression with a struct operand is the call of its `operator` function: the left operand's member
+when its struct has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >>
+< <= > >= == !=`. Tests: `tests/diffcheck/kernel/struct_binary_operators.metal` (compared with Apple by value),
+`tests/probes/overloads/operator_*`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- Unary, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a reference.
+- Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
+  "overloading ... is not lowered yet". Free overloads work.
+- An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
+- A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
+  `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
+- An operator only declared (a library import) or declared below its use is refused at the use.
+- A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
+- A unit that declares operator functions reads the operands of every binary expression for a struct type, and an
+  operand that is a call among overloads differing in return type is then refused where it was not.
