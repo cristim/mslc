@@ -425,12 +425,23 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 		if (bits == 64) {
 			throw CompileError(name + " takes 8, 16 or 32-bit integers");
 		}
-		// Only the low 24 bits of each factor count; a signed factor is sign-extended from bit 23. An 8 or
-		// 16-bit factor is already inside 24 bits, so its product just wraps at the operand width.
-		const auto low24 = [&](Id value) {
-			if (bits < 32) {
-				return value;
+		if (bits < 32) {
+			// Apple promotes a narrow scalar to int, multiplies there and returns an int; its narrow vector
+			// forms do not exist.
+			if (_types.vectorWidth(type) > 1) {
+				throw CompileError(name + " of a vector of 8 or 16-bit integers has no overload; take a scalar, "
+					"or a vector of 32-bit integers");
 			}
+			std::vector<Id> promoted;
+			for (const Id value: values) {
+				promoted.push_back(convert(value, type, _intType));
+			}
+			const Id product = _builder.emitTyped(spirv::OpIMul, _intType, { promoted[0], promoted[1] });
+			return builtin.shape == MathShape::Mul24 ? product
+				: _builder.emitTyped(spirv::OpIAdd, _intType, { product, promoted[2] });
+		}
+		// Only the low 24 bits of each factor count; a signed factor is sign-extended from bit 23.
+		const auto low24 = [&](Id value) {
 			if (isSigned) {
 				const Id eight = constant(type, kind, 8);
 				const Id shifted = _builder.emitTyped(spirv::OpShiftLeftLogical, type, { value, eight });

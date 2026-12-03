@@ -1,6 +1,7 @@
 // EXPECT: valid
-// DISASM: OpIMul %short
-// DISASM: OpIMul %uchar
+// Apple promotes a narrow scalar to int and returns an int.
+// DISASM: OpSConvert %int
+// DISASM: OpIMul %int
 kernel void math_mul24_mad24_narrow(
     device const short* s [[buffer(0)]],
     device short* so [[buffer(1)]],
