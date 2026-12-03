@@ -1222,3 +1222,4 @@ probes/helpers/pointer_local_steps.metal
 probes/helpers/pointer_local_member_array.metal
 probes/atomics_barriers/threadgroup_argument_atomic.metal
 probes/atomics_barriers/threadgroup_argument_atomic_int.metal
+probes/atomics_barriers/atomic_float_add.metal

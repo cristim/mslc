@@ -98,6 +98,20 @@ has a call of a program function, an atomic, `++`, `--` or a nested assignment: 
 `*r++ += *r`, `base[bump(c)] = bump(c)` and `v[0].yz += (v--)->xw` match Apple by value
 (`tests/diffcheck/kernel/pointer_local_order*.metal`). An assignment without such a side effect keeps its operand order,
 which nothing can observe. The value of an assignment to an element is read from the address the store used.
+## atomic_float needs VK_EXT_shader_atomic_float
+
+`device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
+memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
+`SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
+needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
+(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
+the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
+against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values with an Apple GPU).
 
 ## Missing math builtins found by the 2026-11-30 sweep
 

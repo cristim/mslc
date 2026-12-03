@@ -653,6 +653,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		return;
 	}
 
+	if (type.isAtomic && type.scalar == ScalarKind::Float && !type.isPointer) {
+		throw CompileError("a local atomic_float \"" + declaration.name + "\" is not allowed: Metal 3 takes an "
+			"atomic_float in device memory only");
+	}
 	if (type.isAtomic && !type.isPointer
 		&& (type.addressSpace != AddressSpace::Threadgroup || type.arrayLength || declaration.isReference)) {
 		throw CompileError("a local atomic \"" + declaration.name + "\" is not allowed: an atomic lives in a "

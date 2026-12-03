@@ -152,7 +152,7 @@ bool isMetalBuiltinTypeName(std::string_view text) {
 	if (isScalarTypeName(text, kind)) {
 		return text.front() == 'u' || text.substr(text.size() - 2) == "_t";
 	}
-	if (text == "atomic_int" || text == "atomic_uint") {
+	if (text == "atomic_int" || text == "atomic_uint" || text == "atomic_float") {
 		return true;
 	}
 	const bool packed = text.substr(0, 7) == "packed_";
