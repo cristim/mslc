@@ -1220,3 +1220,5 @@ probes/helpers/pointer_local_constant.metal
 probes/helpers/pointer_local_compare.metal
 probes/helpers/pointer_local_steps.metal
 probes/helpers/pointer_local_member_array.metal
+probes/atomics_barriers/threadgroup_argument_atomic.metal
+probes/atomics_barriers/threadgroup_argument_atomic_int.metal
