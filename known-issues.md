@@ -1232,16 +1232,18 @@ Apple accepts, and mslc refuses (each a loud error):
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
 
-## Operator overloads on structs: only the binary operators are lowered (#454)
+## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
 
 A binary expression with a struct operand is the call of its `operator` function: the left operand's member
 when its struct has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >>
-< <= > >= == !=`. Tests: `tests/diffcheck/kernel/struct_binary_operators.metal` (compared with Apple by value),
-`tests/probes/overloads/operator_*`.
+< <= > >= == !=`, and the unary `+ - ! ~` (a different function from the binary one of the same symbol). Tests:
+`tests/diffcheck/kernel/struct_binary_operators.metal` and `struct_unary_operators.metal` (compared with Apple by
+value), `tests/probes/overloads/operator_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- Unary, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a reference.
+- `++` and `--`, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a
+  reference (so `thread V& operator+=(V)`, the usual form, is refused).
 - Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
   "overloading ... is not lowered yet". Free overloads work.
 - A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).

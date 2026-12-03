@@ -150,7 +150,7 @@ bool Parser::tryParseHelperFunction() {
 				&& !at(TokenKind::Ampersand);
 			referenceReturn = match(TokenKind::Ampersand);
 			if (!resourceValue && atKeyword("operator") && !referenceReturn) {
-				decl.name = parseOperatorName("a free function");
+				decl.name = parseOperatorName("a free function", false);
 				isOperator = true;
 				isHelper = at(TokenKind::LParen);
 			} else if (!resourceValue && kind() == TokenKind::Identifier) {

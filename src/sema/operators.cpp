@@ -3,6 +3,9 @@
 namespace mslc {
 
 Id Emitter::emitUnary(const Expression& expression) {
+	if (const Expression* call = operatorCall(expression)) {
+		return emitCall(*call);
+	}
 	if (expression.unaryOperator == UnaryOperator::AddressOf) {
 		throw CompileError("taking an address with '&' is not supported; only an atomic_*_explicit "
 			"function takes the address of an element");
