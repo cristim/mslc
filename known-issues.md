@@ -1103,7 +1103,7 @@ C array of textures or samplers (write `array<T, N>`), an array of pointers, and
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N
 (#451). A non-literal index is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the
 `...ArrayDynamicIndexing` and `...ArrayNonUniformIndexing` capabilities of the resource kind, and the index, the
-access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. In an entry point with a descriptor array, a helper's texture and sampler parameters
+access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. In a module with a descriptor array (a helper is emitted once, whichever entry point reaches it first), a helper's texture and sampler parameters
 load non-uniform too, since one emitted function cannot tell a uniform argument from a varying one. The host
 features and limits are listed in `docs/argument-buffers.md`. mslc does not decide uniformity: it treats every
 non-literal index as non-uniform, so a `uniform<T>` index costs nothing extra but gains nothing either. Value
