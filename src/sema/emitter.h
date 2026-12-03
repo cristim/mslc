@@ -463,6 +463,8 @@ uint32_t descriptorSet() const {
 	void emitStatement(const Statement& statement);
 	void emitSwitch(const Statement& statement);
 	void emitExpressionStatement(const Expression& expression);
+	// ++ and -- as a statement (wantValue false, InvalidId) or for their value.
+	Id emitStep(const Expression& expression, bool wantValue);
 	void emitAssignment(const Expression& left, const Expression& right,
 		std::optional<BinaryOperator> compound);
 	Id emitPlaceAddress(const Expression& left);

@@ -236,26 +236,9 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		return;
 	}
 
-	// ++x and x++ as a statement are x += 1; their value is not lowered.
+	// ++x and x++ as a statement are x += 1.
 	if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
-		if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {
-			throw CompileError("++ and -- do not apply to the enum " + *stepped
-				+ "; Apple does not convert an integer back to it");
-		}
-		// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below
-		// would take one as b += 1.
-		if (const std::optional<Type> target = placeType(*expression.left);
-			target && target->scalar == ScalarKind::Bool && !target->isPointer) {
-			throw CompileError("++ and -- do not apply to a bool");
-		}
-		Expression one;
-		one.kind = ExpressionKind::IntLiteral;
-		one.intValue = 1;
-		one.line = expression.line;
-		const bool increment = expression.unaryOperator == UnaryOperator::PreIncrement
-			|| expression.unaryOperator == UnaryOperator::PostIncrement;
-		emitAssignment(*expression.left, one,
-			increment ? BinaryOperator::Add : BinaryOperator::Subtract);
+		emitStep(expression, false);
 		return;
 	}
 
