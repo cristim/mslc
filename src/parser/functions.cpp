@@ -12,15 +12,16 @@ std::string Parser::parseOperatorName(const std::string& quoted) {
 	throw CompileError("an operator overload is not lowered (in " + quoted + ")");
 }
 
-// A member's "this" counts as its first parameter. A free operator needs a struct or enum operand, as in C++.
+// A member's "this" counts as its first parameter. A free operator needs a struct operand: C++ also allows an enum,
+// but sema dispatches on structs only, so an enum-only operator would silently run the builtin.
 void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
 	if (decl.parameters.size() != 2) {
 		throw CompileError(quoted + " is a binary operator and must take " + (member ? "one parameter" : "two parameters"));
 	}
 	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
-		return !parameter.type.isPointer && (!parameter.type.namedType.empty() || !parameter.type.enumName.empty());
+		return !parameter.type.isPointer && !parameter.type.namedType.empty();
 	})) {
-		throw CompileError(quoted + " takes no struct or enum parameter; an operator overload needs one");
+		throw CompileError(quoted + " takes no struct parameter; an operator overload on an enum is not lowered");
 	}
 }
 

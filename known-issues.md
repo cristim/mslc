@@ -1244,6 +1244,10 @@ Apple accepts, and mslc refuses (each a loud error):
 - Unary, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a reference.
 - Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
   "overloading ... is not lowered yet". Free overloads work.
+- An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
+- A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
+  `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
+- An operator only declared (a library import) or declared below its use is refused at the use.
 - A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
 - A unit that declares operator functions reads the operands of every binary expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

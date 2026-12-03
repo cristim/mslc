@@ -103,6 +103,19 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		call.left->overloadNames = namesOfCall(call);
 		const bool declared = std::any_of(call.left->overloadNames.begin(), call.left->overloadNames.end(),
 			[&](const std::string& found) { return !helpersNamed(found).empty() || !templatesNamed(found).empty(); });
+		for (const std::string& found: call.left->overloadNames) {
+			for (const HelperFunction* helper: helpersNamed(found)) {
+				// The walkers that check a call by name never see an operator, so what they check is checked here.
+				if (!helper->definition->body) {
+					throw CompileError("\"" + helper->definition->name + "\" is declared but never defined"
+						+ (_options.linkageObject ? "; importing an operator is not lowered" : ""));
+				}
+				if (!isInstance(_helper) && helper->firstOrder > callerOrder()) {
+					throw CompileError(std::string("invalid operands to binary")
+						+ " expression: \"" + helper->definition->name + "\" is declared below this use");
+				}
+			}
+		}
 		if (!declared) {
 			throw CompileError("invalid operands to binary expression: no " + name + " for a struct operand");
 		}
