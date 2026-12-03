@@ -317,6 +317,11 @@ FieldAttributes Parser::parseFieldAttributes() {
 			}
 			checkAttributeIndex(name, *argument);
 			attributes.attributeIndex = argument;
+		} else if (name == "id") {
+			if (!argument) {
+				throw CompileError("[[id]] needs an index: [[id(n)]]");
+			}
+			attributes.id = argument;
 		} else if (name == "color") {
 			if (!argument) {
 				throw CompileError("[[color]] needs an index");

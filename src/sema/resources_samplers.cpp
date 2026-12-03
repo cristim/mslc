@@ -76,6 +76,37 @@ Id Emitter::declareDescriptorVariable(Id pointee, uint32_t binding) {
 	return variable;
 }
 
+// A texture at a descriptor binding, named for the source to reach it by.
+Id Emitter::declareTextureVariable(const Type& type, const std::string& name, uint32_t binding) {
+	const Id imageType = resourcePointee(type);
+	const Id variable = declareDescriptorVariable(imageType, binding);
+	if (type.textureAccess == TextureAccess::Write) {
+		_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::NonReadable) });
+	}
+
+	Binding bound;
+	bound.id = variable;
+	bound.isPointer = true;
+	bound.pointeeType = imageType;
+	bound.storageClass = spirv::StorageClass::UniformConstant;
+	bound.pointeeMsl = type;
+	_bindings[name] = bound;
+	return variable;
+}
+
+Id Emitter::declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding) {
+	const Id variable = declareDescriptorVariable(_types.samplerType(), binding);
+
+	Binding bound;
+	bound.id = variable;
+	bound.isPointer = true;
+	bound.pointeeType = _types.samplerType();
+	bound.storageClass = spirv::StorageClass::UniformConstant;
+	bound.pointeeMsl = type;
+	_bindings[name] = bound;
+	return variable;
+}
+
 // Textures take the bindings after the address block, in declaration order,
 // then the samplers, then the constexpr samplers as the body declares them.
 // That is Iridium's order (indium src/iridium/air.cpp: the texture loop, the
@@ -130,20 +161,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 
 	for (const Entry& entry: textures) {
 		const uint32_t binding = _nextBinding++;
-		const Id imageType = resourcePointee(entry.parameter->type);
-		const Id variable = declareDescriptorVariable(imageType, binding);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
-		if (entry.parameter->type.textureAccess == TextureAccess::Write) {
-			_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::NonReadable) });
-		}
-
-		Binding bound;
-		bound.id = variable;
-		bound.isPointer = true;
-		bound.pointeeType = imageType;
-		bound.storageClass = spirv::StorageClass::UniformConstant;
-		bound.pointeeMsl = entry.parameter->type;
-		_bindings[entry.parameter->name] = bound;
+		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding);
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -163,15 +182,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 
 	for (const Entry& entry: samplers) {
 		const uint32_t binding = _nextBinding++;
-		const Id variable = declareDescriptorVariable(_types.samplerType(), binding);
-
-		Binding bound;
-		bound.id = variable;
-		bound.isPointer = true;
-		bound.pointeeType = _types.samplerType();
-		bound.storageClass = spirv::StorageClass::UniformConstant;
-		bound.pointeeMsl = entry.parameter->type;
-		_bindings[entry.parameter->name] = bound;
+		declareSamplerVariable(entry.parameter->type, entry.parameter->name, binding);
 
 		addReflectionEntry("{ \"kind\": \"Sampler\", \"metal_index\": "
 			+ std::to_string(entry.metalIndex)
@@ -179,6 +190,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ ", \"param_index\": " + std::to_string(entry.index)
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");
 	}
+
+	declareArgumentBufferResources();
 }
 
 // A sampler declared in the shader is a sampler variable at the next binding,

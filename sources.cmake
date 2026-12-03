@@ -42,7 +42,8 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_inst.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/layout.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/sema/atomics_calls.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/argument_buffers.cpp
+${CMAKE_CURRENT_LIST_DIR}/src/sema/atomics_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/common.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/construct_init.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/convert.cpp

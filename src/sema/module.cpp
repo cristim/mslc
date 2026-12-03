@@ -374,6 +374,7 @@ std::string Emitter::run() {
 			_interface.push_back(array.variable);
 		}
 		_reflection.clear();
+		_argumentBuffers.clear();
 		_embeddedSamplers.clear();
 		_fileScopeSamplerBindings.clear();
 		_nextBinding = 0;

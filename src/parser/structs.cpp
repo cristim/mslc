@@ -62,11 +62,6 @@ void Parser::parseStructBody(StructDecl& decl) {
 					"mslc lowers a device atomic_uint or atomic_int pointer parameter");
 			}
 			expectFieldName(field.name);
-			if (field.type.resource != ResourceKind::None && !isResourcePointer(field.type)) {
-				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" is a texture or sampler "
-					"type (" + typeName(field.type) + "), which a member is lowered as only as a thread pointer "
-					"(thread texture2d<float>* t)");
-			}
 			if (field.type.isStatic) {
 				throw CompileError("a static data member is not supported (\"" + field.name + "\" in \""
 					+ decl.name + "\")");

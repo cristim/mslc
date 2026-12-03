@@ -210,6 +210,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		return false;
 	}
 
+	requireNoResourceMembers(*decl);
 	uint64_t offset = 0;
 	uint32_t alignment = 1;
 
@@ -321,6 +322,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 	if (!decl) {
 		return InvalidId;
 	}
+	requireNoResourceMembers(*decl);
 	_valueStructs.emplace(name, InvalidId);
 	std::vector<Id> fieldTypes;
 	for (const StructField& field: decl->fields) {
