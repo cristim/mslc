@@ -124,6 +124,8 @@ inline bool isIntegerOnlyShape(MathShape shape) {
 inline bool isOutParameterShape(MathShape shape) {
 	return shape == MathShape::Ldexp || shape == MathShape::Frexp || shape == MathShape::Modf
 		|| shape == MathShape::Sincos;
+}
+
 // A shape that takes vectors only (Metal declares no scalar overload).
 inline bool takesVectorsOnly(MathShape shape) {
 	return shape == MathShape::VectorToScalar || shape == MathShape::Vector || shape == MathShape::Dot
