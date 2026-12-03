@@ -56,10 +56,19 @@ def texture_texels(kind="2d", mips=1):
     return sum(mw * mh * md * slices for lv in range(mips) for mw, mh, md, slices in (mip_shape(kind, lv),))
 
 
+def split_scalar(token):
+    """(scalar, components) of a texture's scalar token: a trailing 1 ("uint1") is a one-component texture, which
+    is what an atomic needs (R32ui/R32i); any other token is the usual 4 components."""
+    if token.endswith("1") and token[:-1] in compare.SCALARS:
+        return token[:-1], 1
+    return token, 4
+
+
 def texture_data(rng, profile, scalar="float", kind="2d", mips=1):
+    scalar, components = split_scalar(scalar)
     size = compare.SCALARS[scalar][0]
     return bytearray(b"".join(inputs.leaf_bits(rng, scalar, profile).to_bytes(size, "little")
-                              for _ in range(4 * texture_texels(kind, mips))))
+                              for _ in range(components * texture_texels(kind, mips))))
 
 
 def cross_check(bindings, apple, label=""):
@@ -161,6 +170,8 @@ def seed(bindings, rng, profile, base, embedded=(), apple=None, mips=None):
             scalar, kind = by_index.get(b["metal_index"], ("float", "2d"))
             nmips = mips.get(b["name"], 1)
             path = "%stex%d.bin" % (base, b["metal_index"])
+            if single_component(b):
+                scalar += "1"
             hostenv.write_bytes(path, texture_data(rng, profile, scalar, kind, nmips))
             entry = (b["metal_index"], b["descriptor"]["set"], b["descriptor"]["binding"], path, b["texture_access"], scalar)
             textures.append(entry + (kind, nmips) if nmips > 1 else entry if kind == "2d" else entry + (kind,))
@@ -203,9 +214,15 @@ def texture_key(index):
     return -129 - index
 
 
-def texture_layouts(apple):
+def single_component(binding):
+    """Whether a writable texture binding is declared R32ui or R32i, as a texture an atomic is called on is."""
+    return binding.get("texture_access") in ("Write", "ReadWrite") and binding.get("storage_format") in ("R32ui", "R32i")
+
+
+def texture_layouts(apple, bindings=()):
     """{texture_key(index): layout} for every writable texture in Apple's reflection."""
-    return {texture_key(t["index"]): texel_layout(t["name"], t["data"], t["access"], 4)
+    single = {b["metal_index"] for b in bindings if b["kind"] == "Texture" and single_component(b)}
+    return {texture_key(t["index"]): texel_layout(t["name"], t["data"], t["access"], 1 if t["index"] in single else 4)
             for t in apple["textures"] if t["type"] != "texturebuffer" and t["access"] != "read"}
 
 
