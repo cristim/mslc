@@ -377,17 +377,23 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			"constant address space or declared const");
 	}
 
-	// The right operand is sequenced before the left (C++17, and Apple): *p++ = *p reads the pointer before the
-	// store's own p++ moves it. Only a place that steps a pointer is reordered.
+	// The right operand is sequenced before the left for = and for the compound operators (C++17, and Apple):
+	// *p++ = *p, q[0] = *q++ and *r++ += *r all read through the pointer as it stood before the left side's
+	// own step, or after the right side's.
 	Id earlyValue = InvalidId;
-	if (!compound && right.kind != ExpressionKind::InitList) {
-		const Expression* chain = &left;
-		while (chain->kind == ExpressionKind::Index || chain->kind == ExpressionKind::Member) {
-			chain = chain->left.get();
+	const std::function<bool(const Expression&)> sideEffects = [&](const Expression& e) {
+		if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
+			return true;
 		}
-		if (chain->kind == ExpressionKind::Unary && isStep(chain->unaryOperator) && pointerForm(*chain)) {
-			earlyValue = emitExpression(right);
+		bool found = (e.left && sideEffects(*e.left)) || (e.right && sideEffects(*e.right));
+		for (const ExpressionPtr& argument: e.arguments) {
+			found = found || sideEffects(*argument);
 		}
+		return found;
+	};
+	// Only an assignment with a side effect on either side is reordered, as nothing else can tell.
+	if (right.kind != ExpressionKind::InitList && (sideEffects(left) || sideEffects(right))) {
+		earlyValue = emitExpression(right);
 	}
 
 	const Id address = emitPlaceAddress(left);
@@ -412,7 +418,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		const Id current = inBuffer
 			? loadFromBuffer(address, pointeeType) : loadFrom(address, pointeeType);
 		value = emitCompoundOperation(*compound, current,
-			emitExpression(right));
+			earlyValue != InvalidId ? earlyValue : emitExpression(right));
 	} else if (right.kind == ExpressionKind::InitList && !right.constructType) {
 		const std::optional<Type> target = placeType(left);
 		if (!target || !target->isStdArray || !target->arrayLength || target->isPointer) {

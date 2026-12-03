@@ -10,5 +10,12 @@ kernel void ord(device int* io [[buffer(0)]], device S* ss [[buffer(1)]], device
     int r = (s++)->a;
     int r2 = (s++)[0].b;
     (s++)->a = r + r2;
-    out[i] = r * 3 + r2 + *p;
+    // The right operand is sequenced before the left for = and the compound operators.
+    device int* p2 = io + 128 + i * 8;
+    *(p2++ + 1) = *p2 + 100;
+    device int* q2 = io + 128 + i * 8 + 3;
+    q2[0] = *q2++ + 7;
+    device int* rp = io + 128 + i * 8 + 5;
+    *rp++ += *rp;
+    out[i] = r * 3 + r2 + *p + *p2 * 11 + *q2 * 13 + *rp * 17;
 }
