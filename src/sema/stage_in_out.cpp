@@ -55,7 +55,9 @@ StageVariable Emitter::declareStageVariable(const Type& type,
 	const bool carriedBool = type.scalar == ScalarKind::Bool && crossesStages;
 	// A char or a short is stored in 32 bits across the boundary, as a half is in a
 	// float; Apple accepts them there and refuses 64-bit integers.
-	const bool narrowInteger = crossesStages && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
+	// A vertex attribute of a narrow integer format is read as the 32-bit component Vulkan makes of it.
+	const bool vertexAttribute = _entryPoint->stage == Stage::Vertex && storageClass == spirv::StorageClass::Input;
+	const bool narrowInteger = (crossesStages || vertexAttribute) && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
 		|| type.scalar == ScalarKind::Short || type.scalar == ScalarKind::UShort);
 
 	const uint32_t bits = scalarBitWidth(type.scalar);
@@ -483,10 +485,12 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			throw CompileError(what + " is a " + typeName(type) + ", which Apple's compiler does "
 				"not allow as a vertex attribute; use a scalar or a vector");
 		}
+		const bool narrowInteger = type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar
+			|| type.scalar == ScalarKind::Short || type.scalar == ScalarKind::UShort;
 		if (type.scalar != ScalarKind::Half && scalarBitWidth(type.scalar) != 32
-			&& type.scalar != ScalarKind::Bool) {
+			&& type.scalar != ScalarKind::Bool && !narrowInteger) {
 			throw CompileError(what + " is a " + typeName(type) + ", which mslc does not lower as "
-				"a vertex attribute yet; use a 32-bit scalar or vector, or half");
+				"a vertex attribute yet; use a 32-bit or narrower integer or float scalar or vector, or half");
 		}
 		if (type.scalar == ScalarKind::Bool) {
 			throw CompileError(what + " is a " + typeName(type) + ", which mslc does not lower as "
