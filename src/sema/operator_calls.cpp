@@ -186,10 +186,12 @@ void Emitter::checkOperatorCallee(const Expression& call, const HelperFunction& 
 }
 
 // What a free operator call returns, for what has to know it before the operands are emitted. Overload
-// resolution needs the operands' types, so every overload that could be chosen, by parameter count and struct
-// operands, has to return the same struct; otherwise the call is refused rather than guessed.
+// resolution needs the operands' types, so when the overloads that could be chosen, by parameter count and
+// struct operands, return one struct, that is the answer. When they differ, the call is emitted once and
+// lifted out again (the emission is the resolution, so the two cannot disagree) and the struct it produced
+// names the overload.
 const Type* Emitter::operatorReturnType(const Expression& call) {
-	const Type* returned = nullptr;
+	std::vector<const Type*> fitting;
 	for (const std::string& name: call.left->overloadNames) {
 		for (const HelperFunction* helper: helpersNamed(name)) {
 			const FunctionDecl& definition = *helper->definition;
@@ -202,15 +204,38 @@ const Type* Emitter::operatorReturnType(const Expression& call) {
 			if (!fits) {
 				continue;
 			}
-			if (returnTypeOf(definition).isAuto || (returned && returned->namedType != returnTypeOf(definition).namedType)) {
-				throw CompileError("the overloads of \"" + definition.name + "\" that this call could choose differ in "
-					"the struct they return, which is known only once the operands are emitted; assign the result "
-					"to a variable first");
+			if (returnTypeOf(definition).isAuto) {
+				throw CompileError("the overloads of \"" + definition.name + "\" that this call could choose include "
+					"one whose return type is deduced, which is known only once the operands are emitted; assign "
+					"the result to a variable first");
 			}
-			returned = &returnTypeOf(definition);
+			fitting.push_back(&returnTypeOf(definition));
 		}
 	}
+	if (fitting.empty()) {
+		return nullptr;
+	}
+	const Type* returned = returnedByChoice(call, fitting);
 	return returned && !returned->isPointer && !returned->arrayLength ? returned : nullptr;
+}
+
+// The one of these return types the call produces. They agree, or the call is emitted once and lifted out again:
+// the emission is the overload resolution, so asking it cannot disagree with the emission that follows. Null
+// when the call produces no struct that one of them names.
+const Type* Emitter::returnedByChoice(const Expression& call, const std::vector<const Type*>& candidates) {
+	const Type* first = candidates.front();
+	if (std::all_of(candidates.begin(), candidates.end(), [&](const Type* type) { return type->namedType == first->namedType; })) {
+		return first;
+	}
+	Id produced = InvalidId;
+	discardLifted([&] { produced = emitExpression(call); });
+	TypeTable::StructForm form;
+	if (!_types.structForm(_builder.typeOf(produced), form)) {
+		return nullptr;
+	}
+	const auto match = std::find_if(candidates.begin(), candidates.end(),
+		[&](const Type* type) { return type->namedType == form.name; });
+	return match == candidates.end() ? nullptr : *match;
 }
 
 } // namespace mslc
