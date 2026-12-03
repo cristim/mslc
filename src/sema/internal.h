@@ -156,6 +156,9 @@ constexpr uint32_t kNumSamplesSpecializationID = 0x40003;
 constexpr uint32_t kFunctionConstantSpecializationID = 0x10000;
 constexpr uint32_t kFunctionConstantDefinedSpecializationID = 0x20000;
 
+// Refuses a struct with a texture or sampler member, which has no memory layout: such a struct is lowered
+// only as an argument buffer parameter (argument_buffers.cpp).
+void requireNoResourceMembers(const StructDecl& decl);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);

@@ -583,6 +583,9 @@ struct FieldAttributes {
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
 	std::optional<std::string> userName;
+
+	// [[id(n)]]: the member's id in an argument buffer, the key the host binds its resource by.
+	std::optional<uint32_t> id;
 };
 
 struct StructField {
