@@ -722,6 +722,7 @@ uint32_t descriptorSet() const {
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
+	Id emitNextAfter(Id x, Id y, Id type);
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
