@@ -10,6 +10,9 @@ Id Emitter::emitUnary(const Expression& expression) {
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
 		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
 	}
+	if (isStep(expression.unaryOperator)) {
+		return emitStep(expression, true);
+	}
 	const Id operand = emitExpression(*expression.left);
 	const Id type = _builder.typeOf(operand);
 

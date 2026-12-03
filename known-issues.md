@@ -422,10 +422,10 @@ rejected every excess form.
 it. mslc type-checks it by emitting it and lifting the instructions out, so:
 
 - An element mslc cannot lower as a value is rejected where Apple accepts it:
-  `i++`/`i--`, `i += 1`, an assignment such as `out[1] = 5.0f` ("cannot be used
+  `i += 1`, an assignment such as `out[1] = 5.0f` ("cannot be used
   as a value"), a void call `g()`, a bare buffer name `in`, `discard_fragment()`.
-  `int x{{in[1], i++}}` leaves `i` unchanged in Apple. Pinned by
-  `tests/probes/construct/brace_local_scalar_nested_excess_increment_not_lowered.metal`.
+  `int x{{in[1], i++}}` leaves `i` unchanged in Apple (now lowered, #461). Pinned by
+  `tests/probes/construct/brace_local_scalar_nested_excess_increment.metal`.
 - The lift leaves unused OpConstant and OpType declarations, a GLSL.std450
   import, and one unused OpVariable in the call case. A half operation in an
   ignored element adds OpCapability Float16 to a module that does not otherwise
