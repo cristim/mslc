@@ -1,4 +1,5 @@
 #include <metal_stdlib>
+// RUN: grid=16 local=8 seed=1 cases=3 elems=256
 using namespace metal;
 struct S { int a; int b; };
 kernel void wr(device int* io [[buffer(0)]], device S* ss [[buffer(1)]], device int3* vv [[buffer(2)]], uint i [[thread_position_in_grid]]) {

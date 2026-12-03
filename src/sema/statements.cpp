@@ -377,6 +377,19 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			"constant address space or declared const");
 	}
 
+	// The right operand is sequenced before the left (C++17, and Apple): *p++ = *p reads the pointer before the
+	// store's own p++ moves it. Only a place that steps a pointer is reordered.
+	Id earlyValue = InvalidId;
+	if (!compound && right.kind != ExpressionKind::InitList) {
+		const Expression* chain = &left;
+		while (chain->kind == ExpressionKind::Index || chain->kind == ExpressionKind::Member) {
+			chain = chain->left.get();
+		}
+		if (chain->kind == ExpressionKind::Unary && isStep(chain->unaryOperator) && pointerForm(*chain)) {
+			earlyValue = emitExpression(right);
+		}
+	}
+
 	const Id address = emitPlaceAddress(left);
 
 	// A store's value has the type the address points at, not the type of
@@ -407,7 +420,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		}
 		value = emitInitListValue(*target, right);
 	} else {
-		value = emitExpression(right);
+		value = earlyValue != InvalidId ? earlyValue : emitExpression(right);
 	}
 
 	if (storageClass && *storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
