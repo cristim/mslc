@@ -164,6 +164,22 @@ class Resources(unittest.TestCase):
         self.assertTrue({resources.texture_key(i) for i in range(128)}.isdisjoint(
             {resources.texel_key(resources.TexelBuffer(i, 0, 0, False, "float", 4, {})) for i in range(128)}))
 
+    def test_atomic_texture_is_one_component(self):
+        # An R32ui or R32i writable texture is what an atomic needs: one component, the "uint1" token, a 4 byte stride.
+        rw = {"kind": "Texture", "metal_index": 0, "descriptor": {"set": 0, "binding": 1}, "name": "t",
+              "texture_access": "ReadWrite", "storage_format": "R32ui"}
+        apple = {"textures": [{"index": 0, "name": "t", "type": "2d", "data": "uint", "access": "readwrite"}]}
+        self.assertEqual(resources.split_scalar("uint1"), ("uint", 1))
+        self.assertEqual(resources.split_scalar("uint"), ("uint", 4))
+        self.assertEqual(resources.texture_layouts(apple, [rw])[resources.texture_key(0)]["stride"], 4)
+        self.assertEqual(resources.texture_layouts(apple, [dict(rw, storage_format="Unknown")])[resources.texture_key(0)]["stride"], 16)
+        with tempfile.TemporaryDirectory() as d:
+            textures, _ = resources.seed([rw], random.Random(1), "moderate", os.path.join(d, "x-"), [], apple)
+            self.assertEqual(textures[0][5], "uint1")
+            self.assertEqual(os.path.getsize(textures[0][3]), 4 * resources.texture_texels())
+            self.assertEqual(resources.lines(textures, [], outputs={0: "o"})[0],
+                             "storagetexture 0 0 1 4 4 %s uint1 readwrite o" % textures[0][3])
+
     def test_non2d_textures_seed_and_lines(self):
         with tempfile.TemporaryDirectory() as d:
             for idx, (kind, access, scalar) in enumerate((
