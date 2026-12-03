@@ -320,6 +320,7 @@ bool isMSLBuiltinName(std::string_view name) {
 		"frag_coord",
 		"front_facing",
 		"sample_id",
+		"sample_mask",
 		"threadgroups_per_grid",
 		"threads_per_threadgroup",
 		"thread_index_in_simdgroup",

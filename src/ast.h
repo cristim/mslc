@@ -240,6 +240,7 @@ struct ParameterAttributes {
 		FragCoord,
 		FrontFacing,
 		SampleID,
+		SampleMask,
 		ThreadIndexInSimdgroup,
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,

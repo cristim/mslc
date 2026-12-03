@@ -1231,3 +1231,9 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## `[[sample_mask]]` on a fragment `stage_in` struct field
+
+The parameter form, `uint m [[sample_mask]]`, lowers (#456) to BuiltIn `SampleMask`, read at element 0 of Vulkan's
+one-element array. A `[[sample_mask]]` field of a fragment `[[stage_in]]` struct is still refused ("not lowered
+yet"); Apple accepts it. The diffcheck probe draws to a single-sample target, so the mask it compares is 1.

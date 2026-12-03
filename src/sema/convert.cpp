@@ -557,6 +557,10 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 
 	const Id loaded = loadFrom(binding.id, binding.pointeeType);
 
+	if (binding.firstArrayElement) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::UInt), { loaded, 0u });
+	}
+
 	// A compute id is the leading lanes of its uvec3, in the declared
 	// element type: "uint index [[thread_position_in_grid]]" is
 	// GlobalInvocationId.x, and a ushort2 is its .xy narrowed.
