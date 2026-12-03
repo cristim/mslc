@@ -732,8 +732,9 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	if (element.isAtomic) {
-		throw CompileError(what + " points at an atomic, which is not lowered yet");
+	if (element.isAtomic && element.scalar != ScalarKind::UInt && element.scalar != ScalarKind::Int) {
+		throw CompileError(what + " points at an atomic mslc does not lower in threadgroup memory; "
+			"atomic_uint and atomic_int are the ones it does");
 	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {

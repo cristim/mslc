@@ -82,6 +82,24 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 	}
 
 	const Binding& binding = *found;
+	// A kernel's threadgroup(n) argument is a Workgroup array of atomics: the pointer itself or
+	// &p[i] names an element.
+	const bool threadgroupArray = binding.storageClass == spirv::StorageClass::Workgroup
+		&& binding.pointeeMsl.arrayLength;
+	if (threadgroupArray) {
+		if (addressOfLocal) {
+			throw CompileError(function + " takes the threadgroup atomic pointer \"" + pointer->name
+				+ "\" itself, or &" + pointer->name + "[i]");
+		}
+		if (binding.readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and \"" + pointer->name
+				+ "\" points at a const one; Apple has no overload that takes it");
+		}
+		isSigned = binding.pointeeMsl.scalar == ScalarKind::Int;
+		return _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(binding.pointeeType)),
+			{ binding.id, index ? stepIndex(*index, "threadgroup element") : constantU32(0) });
+	}
 	if (binding.storageClass == spirv::StorageClass::Workgroup && (!addressOfLocal || index)) {
 		throw CompileError(function + " takes the address of a scalar threadgroup atomic, as &" + pointer->name);
 	}
