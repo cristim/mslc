@@ -1327,3 +1327,16 @@ An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or u
 matching vertex format, narrowed where used. The diffcheck graphics probe compares `short` and `ushort` (1 to 4
 components) against Apple; `char` and `uchar` compile and validate, but the diffcheck hosts have no 8-bit vertex
 formats, so they are not compared with Apple.
+## Extra-corpus files Apple's compiler rejects as written
+
+A sweep of 22 shaders from an unrelated Metal test set compiled every file mslc can and compared each failure with
+Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refusal is right and nothing is to fix:
+
+- `interface.metal`: its `Varyings` struct has `float clip [[clip_distance]] [2]` and is also the fragment
+  `[[stage_in]]` struct. Apple reports `type 'Varyings' is not valid for attribute 'stage_in'`; mslc says the same.
+  With the clip field removed Apple accepts the file, and mslc compiles it once #453, #455, #456 and #457 land.
+- `texture_atomics.metal`: `layers.atomic_store(id.xy, id.z + 1u, uint4(2u))` has the arguments in the wrong order;
+  Apple's `atomic_store` takes the colour first, `atomic_store(uint4(2u), id.xy, id.z + 1u)`. Apple reports
+  `no matching member function`; mslc reports a coordinate type error. The corrected line compiles on both.
+
+`language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
