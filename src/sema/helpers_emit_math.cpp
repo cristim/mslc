@@ -162,6 +162,9 @@ void Emitter::emitVoidReturnValue(const Expression& expression, const std::strin
 // a barrier, a texture write). Returns false for any other call, which is then an expression. With
 // returnedBy, the call is the operand of a return in that function, so a helper has to return void.
 bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy) {
+	if (const Expression* object = operatorCall(call)) {
+		return emitVoidCall(*object, returnedBy);
+	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
 	if (HelperFunction* helper = findHelper(call, receiver, prepared)) {

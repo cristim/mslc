@@ -198,7 +198,9 @@ std::set<std::string> overloadedNames(const TranslationUnit& unit) {
 	std::set<std::string> overloaded;
 	for (const FunctionDecl& helper: unit.helpers) {
 		const size_t tail = helper.name.rfind("::");
-		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))) {
+		// A member keeps one signature per name, except an operator, whose overloads differ by operand.
+		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
+			&& helper.name.compare(tail + 2, 8, "operator") != 0) {
 			continue;
 		}
 		const auto previous = seen.emplace(helper.name, &helper);

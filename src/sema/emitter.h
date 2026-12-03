@@ -526,6 +526,7 @@ uint32_t descriptorSet() const {
 	const StructDecl* indexOperatorOwner(const Expression& expression);
 	struct OperatorCall {
 		ExpressionPtr call;
+		ExpressionPtr postfixInt;
 		~OperatorCall();
 	};
 	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;

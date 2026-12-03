@@ -343,7 +343,7 @@ void Emitter::reserveFileScopeSamplers() {
 			subscriptHelpers.push_back(entry.definition);
 	}
 	const auto hasIdx = [](const auto& self, const Expression* e) -> bool {
-		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || e->kind == ExpressionKind::Binary || e->kind == ExpressionKind::Unary
+		return e && ((e->kind == ExpressionKind::Index && !e->isDereference) || e->kind == ExpressionKind::Binary || e->kind == ExpressionKind::Unary || e->kind == ExpressionKind::Assign || e->kind == ExpressionKind::Call
 			|| self(self, e->left.get()) || self(self, e->right.get())
 			|| std::any_of(e->arguments.begin(), e->arguments.end(), [&](const auto& a) { return self(self, a.get()); })
 			|| std::any_of(e->elements.begin(), e->elements.end(), [&](const auto& el) { return self(self, el.value.get()); }));

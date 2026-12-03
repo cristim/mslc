@@ -176,6 +176,9 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		// A helper that returns a struct, including a struct's constructor, which
 		// is one.
 		case ExpressionKind::Call: {
+			if (const Expression* object = operatorCall(expression)) {
+				return structOf(*object);
+			}
 			// A lookup by name only: findHelper evaluates a receiver it does not know
 			// the type of, and this has to leave no code behind.
 			const Type* returnedType = nullptr;
@@ -185,11 +188,23 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 				});
 			} else if (expression.left->kind == ExpressionKind::Member) {
 				const StructDecl* owner = structOf(*expression.left->left);
-				const auto found = owner ? _helpers.find(owner->name + "::" + expression.left->memberName)
-					: _helpers.end();
-				returnedType = found == _helpers.end() || returnTypeOf(*found->second.definition).isAuto ? nullptr
-					: &returnTypeOf(*found->second.definition);
-				if (owner && found == _helpers.end()) {
+				std::vector<HelperFunction*> found = owner
+					? helpersNamed(owner->name + "::" + expression.left->memberName) : std::vector<HelperFunction*>();
+				// The overloads with this many parameters; what is left has to agree on the struct returned.
+				if (found.size() > 1) {
+					found.erase(std::remove_if(found.begin(), found.end(), [&](const HelperFunction* overload) {
+						return overload->definition->parameters.size() != expression.arguments.size() + 1;
+					}), found.end());
+				}
+				returnedType = found.empty() || returnTypeOf(*found.front()->definition).isAuto ? nullptr
+					: &returnTypeOf(*found.front()->definition);
+				for (const HelperFunction* overload: found) {
+					if (returnTypeOf(*overload->definition).namedType != returnTypeOf(*found.front()->definition).namedType) {
+						throw CompileError("the overloads of \"" + overload->definition->name + "\" differ in what they "
+							"return in a way this use of the call depends on; assign the call to a variable first");
+					}
+				}
+				if (owner && found.empty()) {
 					// A member function template returns a struct known once its arguments are.
 					for (const FunctionTemplate* declaration:
 						memberTemplatesOf(owner->name, expression.left->memberName)) {
