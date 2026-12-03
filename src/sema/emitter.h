@@ -315,14 +315,20 @@ uint32_t descriptorSet() const {
 	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex, bool reflect = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
-	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, bool atomic = false);
-	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding);
+	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0, bool atomic = false);
+	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0);
+	// The ids a non-uniform descriptor index reaches: the access chain, what is loaded through it, the
+	// sampled image built from those. Each carries NonUniform.
+	std::set<Id> _nonUniformIds;
+	void markNonUniform(Id id);
+	Binding resourceArrayElement(const Expression& index, const Binding& array);
 
 	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.
 	struct ArgumentMember {
 		const StructField* field = nullptr;
 		uint32_t id = 0;
 		uint32_t length = 1;
+		bool isArray = false;
 		uint32_t binding = 0;
 		uint32_t blockMember = 0;
 	};
