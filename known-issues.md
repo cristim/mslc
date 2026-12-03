@@ -104,7 +104,7 @@ Apple on a `texture_buffer`.
 ## Pointer locals: device and constant only
 
 A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
-`p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer, `*p++`, `*--p`, `*(p + n)`,
+`p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer (read, or written with `=`, `op=`, `++`), `*p++`, `*--p`, `*(p + n)`,
 `(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
 PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
 bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
