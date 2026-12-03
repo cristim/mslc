@@ -84,6 +84,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			// s(args) on a struct value is s.operator()(args).
 			if (structValueOf(*expression.left) && (expression.left->kind == ExpressionKind::Call
 					|| expression.left->kind == ExpressionKind::Index
+					|| expression.left->kind == ExpressionKind::Member
 					|| (expression.left->kind == ExpressionKind::Identifier && _bindings.count(expression.left->name)))) {
 				name = "operator()";
 			}
