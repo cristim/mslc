@@ -172,6 +172,7 @@ class Emitter {
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
 	std::map<uint32_t, Id> _subgroupBuiltins;
+	Id _helperInvocation = InvalidId;
 	bool _masksGridSize = false;
 	// The sample count get_num_samples() reads, one spec constant for the module.
 	Id _numSamples = InvalidId;
@@ -805,6 +806,7 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void declareSubgroupLaneInputs();
+	Id helperInvocationInput();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
