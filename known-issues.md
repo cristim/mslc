@@ -153,6 +153,15 @@ function template (`Pow<N>::eval` calling `Pow<N-1>::eval`, ended by `template <
 file `templates.metal`). The instance is named while the class template is still being read, so it cannot be made
 there; see "Class template specializations" above (#416).
 
+## Default arguments (#460)
+
+A helper, a function template or a member function takes a default for a trailing parameter (a later declaration
+of a prototype inherits it; an explicit specialization takes the primary's). The default is read where it is
+declared and copied into each call, whose caller's scope then looks its names up: a caller's local of the same
+name as one the default names would be found first. A default on a pointer, array, texture, sampler or non-const
+reference parameter and on an entry point's parameter is refused. A default added by a redeclaration is seen by a
+call above that redeclaration, which C++ does not allow.
+
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
 Specializations are matched by exact arguments (explicit) or by concrete arguments plus parameters standing alone

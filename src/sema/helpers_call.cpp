@@ -571,11 +571,30 @@ std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction&
 	return { _entryPoint->stage, _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
 }
 
+void Emitter::takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects,
+	std::vector<Id>& prepared) {
+	// The tree is shared by every emission of the call, which then finds it complete.
+	Expression& written = const_cast<Expression&>(call);
+	while (written.arguments.size() + objects < definition.parameters.size()) {
+		const Parameter& missing = definition.parameters[written.arguments.size() + objects];
+		if (!missing.defaultValue) {
+			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
+				+ "\", whose default argument is not known here");
+		}
+		written.arguments.push_back(cloneExpression(*missing.defaultValue));
+		if (!prepared.empty()) {
+			prepared.push_back(emitExpression(*written.arguments.back()));
+		}
+	}
+}
+
 // Arguments are evaluated left to right and converted to the parameter types.
 // Resource arguments retain their caller's identity, including writes.
 Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, const Expression* receiver,
-	const std::vector<Id>& prepared) {
+	const std::vector<Id>& chosenPrepared) {
 	const FunctionDecl& definition = *generic.definition;
+	std::vector<Id> prepared = chosenPrepared;
+	takeDefaultArguments(call, definition, receiver ? 1 : 0, prepared);
 	noteCall(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&call);

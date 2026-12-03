@@ -189,7 +189,7 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 						memberTemplatesOf(owner->name, expression.left->memberName)) {
 						std::vector<TemplateArgument> arguments;
 						const FunctionDecl* pattern = templatePattern(*declaration, expression.left->templateArguments, arguments);
-						if (!pattern || pattern->parameters.size() != expression.arguments.size() + 1) {
+						if (!pattern || !acceptsArgumentCount(pattern->parameters, expression.arguments.size() + 1)) {
 							continue;
 						}
 						// A result that is a template parameter is no struct here until deduced, as for a

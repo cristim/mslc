@@ -220,7 +220,7 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 						memberTemplatesOf(owner->name, expression.left->memberName)) {
 						std::vector<TemplateArgument> arguments;
 						const FunctionDecl* pattern = templatePattern(*declaration, expression.left->templateArguments, arguments);
-						if (!pattern || pattern->parameters.size() != expression.arguments.size() + 1) {
+						if (!pattern || !acceptsArgumentCount(pattern->parameters, expression.arguments.size() + 1)) {
 							continue;
 						}
 						if (returnedType && returnedType->enumName != pattern->returnType.enumName) {

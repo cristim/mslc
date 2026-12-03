@@ -619,6 +619,9 @@ uint32_t descriptorSet() const {
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);
 	// A member call's receiver is the argument of the first parameter, "this", and is already evaluated.
+	// A call that leaves out trailing arguments takes the defaults of the function it chose: a copy of each is
+	// appended to the call, and its value to prepared when that holds the others.
+	void takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects, std::vector<Id>& prepared);
 	HelperFunction* resolveOverload(const Expression& call, const std::vector<HelperFunction*>& set,
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
 		std::vector<Id>& prepared, const Expression* receiver = nullptr);
