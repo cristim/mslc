@@ -95,10 +95,12 @@ Apple on a `texture_buffer`.
   host has to bind a view of that format; Apple takes whatever format the texture has.
 - Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
   call is refused.
-- Values were compared against Apple's GPU on lavapipe for `texture_buffer` only (`--grid 1`). `diffcheck` seeds an RGBA32
-  image for a 2D, 3D or array texture, which is not the R32 image the atomic declares, so the coordinate and layer
-  arguments of those kinds are checked by `spirv-val` and the disassembly, not by values. Several
-  threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
+- Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
+  (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
+  R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
+  or `R32i`. Coordinate and layer arguments of 1D, 3D and array texture atomics are checked by `spirv-val` and the
+  disassembly, not by values. Several threads that compare-exchange one texel race, and Apple's lockstep order is
+  not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
 ## Pointer locals: device and constant only
@@ -121,10 +123,10 @@ a conditional whose arms assign or can trap (both arms are evaluated).
 ## Assignment sequencing follows C++17
 
 The right operand of `=` and of the compound operators is evaluated before the left (what Apple does), when either side
-has a call of a program function, an atomic, `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
-`*r++ += *r`, `base[bump(c)] = bump(c)` and `v[0].yz += (v--)->xw` match Apple by value
-(`tests/diffcheck/kernel/pointer_local_order*.metal`). An assignment without such a side effect keeps its operand order,
-which nothing can observe. The value of an assignment to an element is read from the address the store used.
+has a call of a program function, an atomic (free or a texture method), `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
+`*r++ += *r`, `base[bump(c)] = bump(c)`, `v[0].yz += (v--)->xw` and `r[... t.atomic_fetch_add ...] = t.atomic_fetch_add(...)`
+match Apple by value (`tests/diffcheck/kernel/pointer_local_order*.metal`, `tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
+An assignment without such a side effect keeps its operand order, which nothing can observe. The value of an assignment to an element is read from the address the store used.
 ## atomic_float needs VK_EXT_shader_atomic_float
 
 `device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
