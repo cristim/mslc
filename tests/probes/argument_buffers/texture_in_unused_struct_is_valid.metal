@@ -1,5 +1,5 @@
-// EXPECT: error is a texture or sampler type
-// A texture in a struct is an argument buffer.
+// EXPECT: valid
+// A struct with a texture member is an argument buffer type; declaring one that nothing takes is not an error (Apple accepts it too).
 #include <metal_stdlib>
 using namespace metal;
 struct S { texture2d<float> t; };
