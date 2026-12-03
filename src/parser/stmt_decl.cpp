@@ -276,6 +276,20 @@ StatementPtr Parser::parseStatement() {
 	// that starts with "enum" would declare a type.
 	const bool elaboratedEnumLocal = atKeyword("enum") && lookahead().kind == TokenKind::Identifier
 		&& _enumTypes.count(std::string(lookahead().text)) && lookahead(2).kind == TokenKind::Identifier;
+	// "typedef type Name;" in a block is the alias "using Name = type;".
+	if (atKeyword("typedef") && lookahead().kind == TokenKind::Identifier && lookahead().text != "struct"
+		&& lookahead().text != "enum") {
+		advance();
+		const Type target = parseAliasTarget();
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
+		}
+		const std::string spelled(advance().text);
+		expect(TokenKind::Semicolon, "after a typedef");
+		declareAlias(spelled, target);
+		statement->kind = StatementKind::ExpressionStatement;
+		return statement;
+	}
 	if (atKeyword("typedef") || (atKeyword("enum") && !elaboratedEnumLocal)) {
 		throw CompileError("\"" + std::string(current().text) + "\" inside a function is not supported; "
 			"declare it at file scope");
@@ -383,7 +397,7 @@ StatementPtr Parser::parseStatement() {
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
-			|| atKeyword("enum") || atKeyword("device") || atKeyword("constant")
+			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
 			|| atKeyword("threadgroup") || atKeyword("thread");
 
 		if (looksLikeType) {

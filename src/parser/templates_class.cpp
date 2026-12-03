@@ -786,6 +786,9 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			made.classArguments = arguments;
 		}
 	}
+	// An instance's members are where its definition (the primary or the specialization) is declared, so they
+	// call what is declared above it; instances of one class template call each other whichever came first (sema).
+	const size_t instanceOrder = definition.order;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.
 		if (!_instanceHelpers.insert(i).second) {
@@ -793,7 +796,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
-		member.order = definition.order;
+		member.order = instanceOrder;
 		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
@@ -801,7 +804,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		if (member.memberOf == instance) {
-			member.order = member.bodyOrder = definition.order;
+			member.order = member.bodyOrder = instanceOrder;
 			member.globalsBefore = definition.globalsBefore;
 			member.ownerTemplate = chosen;
 			member.ownerArguments = bound;

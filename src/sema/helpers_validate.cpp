@@ -310,7 +310,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				continue;
 			}
 
-			if (declared->second->order > caller.order) {
+			if (declared->second->order > caller.order && !unit.sameClassTemplate(caller.name, name)) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
