@@ -755,6 +755,15 @@ bool Emitter::pointerForm(const Expression& expression) {
 			&& element.arguments.size() == 1
 			&& pointerForm(*element.left);
 	}
+	if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
+		// p++, ++p, p-- and --p on a pointer local: the value is the pointer before or after the step.
+		const Expression& operand = *expression.left;
+		if (operand.kind != ExpressionKind::Identifier || operand.fileScope) {
+			return false;
+		}
+		const auto binding = _bindings.find(operand.name);
+		return binding != _bindings.end() && binding->second.pointerVariable;
+	}
 	if (expression.kind == ExpressionKind::Binary
 		&& (expression.binaryOperator == BinaryOperator::Add
 			|| expression.binaryOperator == BinaryOperator::Subtract)) {
@@ -776,7 +785,8 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 			return binding == _bindings.end() ? nullptr : &binding->second;
 		}
 		case ExpressionKind::Unary:
-			return pointerRoot(*expression.left->left);
+			return isStep(expression.unaryOperator) ? pointerRoot(*expression.left)
+				: pointerRoot(*expression.left->left);
 		case ExpressionKind::Conditional:
 			return pointerRoot(*expression.arguments[0]);
 		case ExpressionKind::Binary:
@@ -811,7 +821,9 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
-				case ExpressionKind::Unary: return pure(*arm.left->left) && isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
+				case ExpressionKind::Unary:
+					return !isStep(arm.unaryOperator) && pure(*arm.left->left)
+						&& isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
 				case ExpressionKind::Binary:
 					return pointerForm(*arm.left) ? pure(*arm.left) && isSafeToEvaluateUnchosen(*arm.right)
 						: pure(*arm.right) && isSafeToEvaluateUnchosen(*arm.left);
@@ -871,6 +883,25 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 					+ " address space and takes one");
 			}
 			root = &binding->second;
+			return;
+		}
+		if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
+			const Binding* variable = findBinding(*expression.left);
+			if (variable->pointerConst) {
+				throw CompileError("cannot step the pointer \"" + expression.left->name + "\", which is const");
+			}
+			Expression one;
+			one.kind = ExpressionKind::IntLiteral;
+			one.intValue = 1;
+			one.line = expression.line;
+			const Id before = pointerValueOf(*variable);
+			const Id after = pointerStep(*variable, InvalidId, &one,
+				expression.unaryOperator == UnaryOperator::PreDecrement
+					|| expression.unaryOperator == UnaryOperator::PostDecrement);
+			_builder.emit(spirv::OpStore, { variable->id, after });
+			root = variable;
+			base = expression.unaryOperator == UnaryOperator::PostIncrement
+				|| expression.unaryOperator == UnaryOperator::PostDecrement ? before : after;
 			return;
 		}
 		if (expression.kind == ExpressionKind::Unary
@@ -1358,6 +1389,50 @@ std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
 			{ bufferPointerArgument(*operands[i], parameter, "an operand of a pointer comparison") });
 	}
 	return _builder.emitTyped(opcode, _boolType, { sides[0], sides[1] });
+}
+
+// A pointer-valued expression that is not a name, such as p - 1 or p++, bound as a helper's pointer
+// parameter is: the value is the element it points at, so the access chain built on it indexes or
+// reaches into that element.
+Binding Emitter::pointerTempBinding(const Expression& expression) {
+	const Binding* root = pointerRoot(expression);
+	Parameter parameter;
+	parameter.type = root->pointeeMsl;
+	parameter.type.isPointer = true;
+	parameter.type.isConst = true;
+	parameter.name = "pointer";
+	const Id value = bufferPointerArgument(expression, parameter, "a pointer expression");
+	Binding bound;
+	bound.id = value;
+	bound.isPointer = true;
+	bound.pointeeType = root->pointeeType;
+	bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	bound.structType = root->structType;
+	bound.elementPointer = true;
+	bound.readOnly = root->readOnly;
+	bound.pointeeMsl = root->pointeeMsl;
+	return bound;
+}
+
+// The name a pointer expression is bound to for the statement being emitted, or none when the expression
+// is not a pointer form.
+const Expression* Emitter::pointerTailRoot(const Expression& tail) {
+	if (!pointerForm(tail)) {
+		return nullptr;
+	}
+	const auto known = _pointerTempOf.find(&tail);
+	if (known != _pointerTempOf.end()) {
+		return known->second;
+	}
+	Binding bound = pointerTempBinding(tail);
+	_pointerTemps.emplace_back();
+	Expression& name = _pointerTemps.back();
+	name.kind = ExpressionKind::Identifier;
+	name.name = "<pointer " + std::to_string(_pointerTemps.size()) + ">";
+	name.line = tail.line;
+	_bindings[name.name] = std::move(bound);
+	_pointerTempOf[&tail] = &name;
+	return &name;
 }
 
 } // namespace mslc

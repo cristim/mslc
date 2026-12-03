@@ -67,14 +67,20 @@ Apple on a `texture_buffer`.
 
 ## Pointer locals: device and constant only
 
-A `device` or `constant` pointer local (`device const float* p = in + i;`, `p += n`, `++p`, `p = c ? a : b`,
-`p != end`, `p[i]`, `*p`, `p->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
-PhysicalStorageBuffer pointer to one element. Not lowered, though Apple accepts them: `thread` and
-`threadgroup` pointer locals (`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`), which would
-need a base array fixed at compile time plus a moving offset; `auto p = in + i;`, a pointer local
+A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
+`p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer, `*p++`, `*--p`, `*(p + n)`,
+`(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
+PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
+bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
+Not lowered, though Apple accepts them: `thread` and `threadgroup` pointer locals
+(`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`, `auto p = &local[1];`). Vulkan without
+VariablePointers cannot keep a Function or Workgroup pointer in a variable, so they would need the array they
+point into fixed at compile time plus a moving offset threaded through every access path (`emitLocalArrayIndex`,
+`emitMemberAddress`, the helper specialisations); that is a separate change. Also not lowered: a pointer local
 without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
-comparison with `nullptr` or a null pointer, `*(p + n)`, and a pointer local used as a value other than the
-forms above (stored in a struct, returned); a `bool` pointee, and a conditional whose arms assign or can trap (both arms are evaluated).
+comparison with `nullptr` or a null pointer, `*p++` on a kernel pointer parameter (a pointer local takes it),
+a pointer local used as a value other than the forms above (stored in a struct, returned); a `bool` pointee, and
+a conditional whose arms assign or can trap (both arms are evaluated).
 
 ## Missing math builtins found by the 2026-11-30 sweep
 

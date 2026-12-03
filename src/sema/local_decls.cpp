@@ -610,6 +610,16 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
+	if (pointerForm(initializer)) {
+		// auto p = in + i: a pointer local of the pointer's own type.
+		const Binding* root = pointerRoot(initializer);
+		Type pointer = root->pointeeMsl;
+		pointer.isPointer = true;
+		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;
+		pointer.isPointerConst = declaration.type.isConst;
+		declarePointerLocal(declaration, pointer);
+		return;
+	}
 	const Id value = emitExpression(initializer);
 	const Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
 	emitValueDeclaration(declaration, type, value, false);

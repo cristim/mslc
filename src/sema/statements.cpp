@@ -300,6 +300,13 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	if (assignPointerLocal(left, right, compound)) {
 		return;
 	}
+	if (left.kind == ExpressionKind::Member && left.isArrow && left.left->kind == ExpressionKind::Identifier
+		&& !structOf(*left.left)) {
+		if (const Binding* pointed = findBinding(*left.left); pointed && pointed->elementPointer) {
+			throw CompileError("assigning to the component \"" + left.memberName + "\" through \"" + left.left->name
+				+ "->\" is not lowered yet; write " + left.left->name + "[0]." + left.memberName);
+		}
+	}
 	requireStorable(left);
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
@@ -596,6 +603,7 @@ void Emitter::emitSwitch(const Statement& statement) {
 }
 
 void Emitter::emitStatement(const Statement& statement) {
+	_pointerTempOf.clear();
 	if (!statement.refusal.empty()) {
 		throw CompileError(statement.refusal);
 	}

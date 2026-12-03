@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -362,8 +363,10 @@ struct AccessStep {
 	std::string memberName;
 };
 
+// resolveTail names the root of a chain that starts at an expression rather than a name, as (p - 1)->m does.
 const Expression* accessChain(const Expression& expression, std::string& outName,
-	std::vector<AccessStep>& outSteps);
+	std::vector<AccessStep>& outSteps,
+	const std::function<const Expression*(const Expression&)>& resolveTail = nullptr);
 std::vector<uint32_t> swizzleLanes(const std::string& name);
 void requireLanesWithin(const std::string& name, const std::vector<uint32_t>& lanes, uint32_t width);
 

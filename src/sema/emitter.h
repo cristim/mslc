@@ -22,6 +22,10 @@ class Emitter {
 	TypeTable& _types;
 
 	std::map<std::string, Binding> _bindings;
+	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
+	// statement being emitted, so a chain that is walked more than once evaluates it once.
+	std::deque<Expression> _pointerTemps;
+	std::map<const Expression*, const Expression*> _pointerTempOf;
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.
@@ -699,6 +703,11 @@ uint32_t descriptorSet() const {
 	bool pointerForm(const Expression& expression);
 	const Binding* pointerRoot(const Expression& expression);
 	Id pointerValueOf(const Binding& binding);
+	Binding pointerTempBinding(const Expression& expression);
+	const Expression* pointerTailRoot(const Expression& tail);
+	std::function<const Expression*(const Expression&)> pointerTailResolver() {
+		return [this](const Expression& tail) { return pointerTailRoot(tail); };
+	}
 	Id pointerStep(const Binding& root, Id base, const Expression* offset, bool negate);
 	void declarePointerLocal(const VariableDeclaration& declaration, const Type& type);
 	bool assignPointerLocal(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
