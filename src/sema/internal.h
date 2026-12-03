@@ -90,6 +90,17 @@ enum class MathShape {
 	Ctz,
 	Mul24,
 	Mad24,
+	Popcount,
+	Clz,
+	ReverseBits,
+	ExtractBits,
+	InsertBits,
+	Hadd,
+	Rhadd,
+	Mulhi,
+	Madhi,
+	Madsat,
+	Rotate,
 };
 
 inline bool isComposedMathShape(MathShape shape) {
@@ -111,6 +122,8 @@ inline bool isOutParameterShape(MathShape shape) {
 }
 
 constexpr uint32_t kNoInstruction = 0;
+// An unsigned form that is the operand itself (abs of an unsigned integer).
+constexpr uint32_t kIdentityInstruction = 0xFFFFFFFFu;
 
 struct MathBuiltin {
 	const char* name;

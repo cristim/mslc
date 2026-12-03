@@ -468,7 +468,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
 		// A bool is one bit wide and a struct or pointer has no width at all.
-		if (!_types.isFloat(type) && _types.bitWidth(type) < 8) {
+		// (a bool offset or width of extract_bits and insert_bits converts to uint, as in Apple's compiler)
+		const bool bitFieldCount = (builtin.shape == MathShape::ExtractBits || builtin.shape == MathShape::InsertBits)
+			&& values.size() >= (builtin.shape == MathShape::ExtractBits ? 1u : 2u);
+		if (!_types.isFloat(type) && _types.bitWidth(type) < 8 && !(bitFieldCount && _types.isBool(type))) {
 			throw CompileError(name + " takes numeric scalars or vectors");
 		}
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
@@ -512,7 +515,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	// refract's eta is a scalar of its own, so only the first two of its
 	// arguments say what type the call is in.
-	const size_t sharing = builtin.shape == MathShape::Refract ? 2 : values.size();
+	// extract_bits and insert_bits take their offset and width as scalar uints beside the value or values.
+	const size_t sharing = builtin.shape == MathShape::Refract || builtin.shape == MathShape::InsertBits ? 2
+		: builtin.shape == MathShape::ExtractBits ? 1 : values.size();
 
 	const bool takesIntegers = builtin.signedInstruction != kNoInstruction;
 
@@ -585,6 +590,17 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		values[2] = convert(values[2], _builder.typeOf(values[2]), component);
 	}
 
+	if (builtin.shape == MathShape::ExtractBits || builtin.shape == MathShape::InsertBits) {
+		const Id uintScalar = _types.scalar(ScalarKind::UInt);
+		for (size_t i = sharing; i < values.size(); ++i) {
+			const Id argumentType = _builder.typeOf(values[i]);
+			if (_types.vectorWidth(argumentType) != 1 || _types.isFloat(argumentType)) {
+				throw CompileError(name + "'s offset and width are scalar unsigned integers");
+			}
+			values[i] = convert(values[i], argumentType, uintScalar);
+		}
+	}
+
 	if (builtin.shape == MathShape::Classify) {
 		return emitClassify(name, values, type);
 	}
@@ -637,6 +653,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 
 	const uint32_t instruction = isFloat ? builtin.floatInstruction
 		: isSigned ? builtin.signedInstruction : builtin.unsignedInstruction;
+	if (instruction == kIdentityInstruction) {
+		return values[0];
+	}
 	if (instruction == kNoInstruction) {
 		throw CompileError(name + " of an unsigned integer is not lowered yet");
 	}

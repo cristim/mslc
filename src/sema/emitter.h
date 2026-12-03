@@ -99,6 +99,8 @@ class Emitter {
 	std::vector<Id> _entryPointIds;
 	bool _floatControlsDeclared = false;
 	spirv::Id _glslSet = InvalidId;
+	// The {T, T} struct an extended multiply returns, by T.
+	std::map<spirv::Id, spirv::Id> _mulExtendedPairs;
 
 	// Set once the current block has its terminator, so nothing more may be
 	// emitted into it until the next label.
