@@ -51,12 +51,25 @@ const StructDecl* Emitter::structValueOf(const Expression& operand) {
 	return decl;
 }
 
-// A binary expression with a struct operand is a call to the operator function of that spelling: the left
+// The name an operator function of a unary expression has ("operator unary-"), empty for a step, which is not lowered.
+static std::string unaryName(UnaryOperator op) {
+	switch (op) {
+		case UnaryOperator::Negate: return "operator unary-";
+		case UnaryOperator::Plus: return "operator unary+";
+		case UnaryOperator::Not: return "operator unary!";
+		case UnaryOperator::BitNot: return "operator unary~";
+		default: return "";
+	}
+}
+
+// A unary or binary expression with a struct operand is a call to the operator function of that spelling: the left
 // operand's member when its struct has one, else a free function found by argument-dependent lookup. The call
 // is built once per expression and borrows the operands, so everything that reads a call (overloads, receivers,
 // reference arguments) reads this. Null when no operand is a struct.
 const Expression* Emitter::operatorCall(const Expression& expression) {
-	if (expression.kind != ExpressionKind::Binary || !*overloadableSpelling(expression.binaryOperator)) {
+	const bool unary = expression.kind == ExpressionKind::Unary;
+	if (unary ? unaryName(expression.unaryOperator).empty()
+			: expression.kind != ExpressionKind::Binary || !*overloadableSpelling(expression.binaryOperator)) {
 		return nullptr;
 	}
 	if (const auto cached = _operatorCalls.find(&expression); cached != _operatorCalls.end()) {
@@ -74,10 +87,11 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		return nullptr;
 	}
 	const StructDecl* owner = structValueOf(*expression.left);
-	if (!owner && !structValueOf(*expression.right)) {
+	if (!owner && (unary || !structValueOf(*expression.right))) {
 		return nullptr;
 	}
-	const std::string name = std::string("operator") + overloadableSpelling(expression.binaryOperator);
+	const std::string name = unary ? unaryName(expression.unaryOperator)
+		: std::string("operator") + overloadableSpelling(expression.binaryOperator);
 	const bool member = owner && _helpers.count(owner->name + "::" + name);
 
 	auto built = std::make_unique<OperatorCall>();
@@ -97,14 +111,17 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		call.left->unqualifiedCall = true;
 		call.arguments.emplace_back(expression.left.get());
 	}
-	call.arguments.emplace_back(expression.right.get());
+	if (!unary) {
+		call.arguments.emplace_back(expression.right.get());
+	}
 	if (!member) {
 		// The names argument-dependent lookup adds, so the call is read like any other by what only knows names.
 		call.left->overloadNames = namesOfCall(call);
 		const bool declared = std::any_of(call.left->overloadNames.begin(), call.left->overloadNames.end(),
 			[&](const std::string& found) { return !helpersNamed(found).empty() || !templatesNamed(found).empty(); });
 		if (!declared) {
-			throw CompileError("invalid operands to binary expression: no " + name + " for a struct operand");
+			throw CompileError(std::string("invalid operands to ") + (unary ? "unary" : "binary") + " expression: no "
+			+ name + " for a struct operand");
 		}
 	}
 	_operatorCallNodes.insert(built->call.get());

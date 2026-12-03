@@ -2,21 +2,47 @@
 
 namespace mslc {
 
-std::string Parser::parseOperatorName(const std::string& quoted) {
+std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	static const std::set<std::string_view> binary { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
 		"<", "<=", ">", ">=", "==", "!=" };
+	static const std::set<std::string_view> unary { "+", "-", "!", "~" };
 	advance();
-	if (kind() != TokenKind::Identifier && binary.count(current().text)) {
-		return "operator" + std::string(advance().text);
+	if (kind() == TokenKind::Identifier || !(binary.count(current().text) || unary.count(current().text))) {
+		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
 	}
-	throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+	const std::string symbol(advance().text);
+	// A member takes its object as the first operand, so it is unary with no parameter; a free function with one.
+	size_t parameters = 0;
+	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
+		parameters = 1;
+		for (size_t i = 1, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+			const TokenKind token = lookahead(i).kind;
+			depth += token == TokenKind::LParen || token == TokenKind::Less;
+			if (token == TokenKind::RParen && depth == 0) {
+				break;
+			}
+			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
+				--depth;
+			}
+			parameters += depth == 0 && token == TokenKind::Comma;
+		}
+	}
+	const bool isUnary = parameters == (member ? 0 : 1);
+	if (isUnary ? !unary.count(symbol) : !binary.count(symbol)) {
+		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+	}
+	// The unary and binary forms of a symbol are different functions, as overloads of one name are not lowered
+	// among members.
+	return std::string("operator") + (isUnary ? " unary" : "") + symbol;
 }
 
 // A member's "this" counts as its first parameter. A free operator needs a struct operand: C++ also allows an enum,
 // but sema dispatches on structs only, so an enum-only operator would silently run the builtin.
 void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
-	if (decl.parameters.size() != 2) {
-		throw CompileError(quoted + " is a binary operator and must take " + (member ? "one parameter" : "two parameters"));
+	const bool isUnary = unqualifiedName(decl.name).compare(0, 14, "operator unary") == 0;
+	if (decl.parameters.size() != (isUnary ? 1u : 2u)) {
+		throw CompileError(quoted + " is a " + (isUnary ? "unary" : "binary") + " operator and must take "
+			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
 	}
 	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
 		return !parameter.type.isPointer && !parameter.type.namedType.empty();

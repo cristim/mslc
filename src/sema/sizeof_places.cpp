@@ -15,7 +15,8 @@ bool Emitter::isComputedValue(const Expression& expression) {
 			return isComputedValue(*expression.arguments[0]) || isComputedValue(*expression.arguments[1]);
 		case ExpressionKind::Call:
 		case ExpressionKind::InitList: return true;
-		case ExpressionKind::Binary: return operatorCall(expression) != nullptr;
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary: return operatorCall(expression) != nullptr;
 		default: return false;
 	}
 }

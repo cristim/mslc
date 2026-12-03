@@ -1341,15 +1341,18 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
 
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
 ## Operator overloads on structs: only the binary operators are lowered (#454)
+## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
 
 A binary expression with a struct operand is the call of its `operator` function: the left operand's member
 when its struct has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >>
-< <= > >= == !=`. Tests: `tests/diffcheck/kernel/struct_binary_operators.metal` (compared with Apple by value),
-`tests/probes/overloads/operator_*`.
+< <= > >= == !=`, and the unary `+ - ! ~` (a different function from the binary one of the same symbol). Tests:
+`tests/diffcheck/kernel/struct_binary_operators.metal` and `struct_unary_operators.metal` (compared with Apple by
+value), `tests/probes/overloads/operator_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- Unary, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a reference.
+- `++` and `--`, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a
+  reference (so `thread V& operator+=(V)`, the usual form, is refused).
 - Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
   "overloading ... is not lowered yet". Free overloads work.
 - An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.

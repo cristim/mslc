@@ -625,7 +625,7 @@ private:
 	bool tryParseHelperFunction();
 	// At the keyword "operator": the name of a binary operator function, "operator+". Any other operator
 	// is refused, so a form is lowered only when sema dispatches it.
-	std::string parseOperatorName(const std::string& quoted);
+	std::string parseOperatorName(const std::string& quoted, bool member);
 	void requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member);
 	void parseTemplateDeclaration();
 	void parseExplicitInstantiation();

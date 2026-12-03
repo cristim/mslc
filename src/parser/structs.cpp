@@ -392,7 +392,7 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 					&& lookahead(3).kind == TokenKind::LParen) {
 					_position += 3; functionName = "operator[]"; isFunction = true;
 				} else {
-					functionName = parseOperatorName(quoted);
+					functionName = parseOperatorName(quoted, true);
 					isFunction = at(TokenKind::LParen);
 				}
 			} else if (kind() == TokenKind::Identifier) {
@@ -543,7 +543,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			expect(TokenKind::RBracket, "after '['");
 			memberName = "operator[]";
 		} else if (atKeyword("operator")) {
-			memberName = parseOperatorName("\"" + decl.name + "\"");
+			memberName = parseOperatorName("\"" + decl.name + "\"", true);
 		} else {
 			memberName = std::string(advance().text);
 		}
