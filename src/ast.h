@@ -243,6 +243,7 @@ struct ParameterAttributes {
 		FrontFacing,
 		SampleID,
 		PrimitiveID,
+		SampleMask,
 		ThreadIndexInSimdgroup,
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,

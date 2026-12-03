@@ -24,6 +24,7 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::FrontFacing: return "front_facing";
 		case ParameterAttributes::Builtin::SampleID: return "sample_id";
 		case ParameterAttributes::Builtin::PrimitiveID: return "primitive_id";
+		case ParameterAttributes::Builtin::SampleMask: return "sample_mask";
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup: return "thread_index_in_simdgroup";
 		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
 			return "simdgroup_index_in_threadgroup";
@@ -63,6 +64,7 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::FrontFacing:
 		case ParameterAttributes::Builtin::SampleID:
 		case ParameterAttributes::Builtin::PrimitiveID:
+		case ParameterAttributes::Builtin::SampleMask:
 		case ParameterAttributes::Builtin::Position:
 			return stage == Stage::Fragment;
 		case ParameterAttributes::Builtin::None: break;
@@ -175,6 +177,7 @@ void Emitter::declareParameters() {
 
 	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
 	std::set<spirv::BuiltInValue> fragmentBuiltinsSeen;
+	bool sampleMaskSeen = false;
 	std::optional<ScalarKind> subgroupScalar;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
@@ -313,6 +316,8 @@ void Emitter::declareParameters() {
 						return spirv::BuiltIn::SampleId;
 					case ParameterAttributes::Builtin::PrimitiveID:
 						return spirv::BuiltIn::PrimitiveId;
+					case ParameterAttributes::Builtin::SampleMask:
+						return spirv::BuiltIn::SampleMask;
 					// Vulkan's subgroup is Metal's simdgroup. The size is the device's, not Apple's 32.
 					case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 						return spirv::BuiltIn::SubgroupLocalInvocationId;
@@ -352,6 +357,10 @@ void Emitter::declareParameters() {
 					break;
 				case spirv::BuiltIn::FragCoord:
 					typeId = _types.vector(ScalarKind::Float, 4);
+					break;
+				// Vulkan's SampleMask input is an array of one uint (32 samples at most), read at element 0.
+				case spirv::BuiltIn::SampleMask:
+					typeId = _types.array(_types.scalar(ScalarKind::UInt), 1);
 					break;
 				case spirv::BuiltIn::FrontFacing:
 					typeId = _boolType;
@@ -454,6 +463,19 @@ void Emitter::declareParameters() {
 			if (subgroupParameter) {
 				subgroupScalar = parameter.type.scalar;
 			}
+			if (spvBuiltin == spirv::BuiltIn::SampleMask
+				&& (parameter.type.scalar != ScalarKind::UInt || parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
+					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
+					|| parameter.type.isPointer || parameter.type.isAtomic)) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
+			}
+			if (spvBuiltin == spirv::BuiltIn::SampleMask) {
+				if (sampleMaskSeen) {
+					throw CompileError("parameter \"" + parameter.name + "\" repeats [[sample_mask]], which a "
+						"function takes once");
+				}
+				sampleMaskSeen = true;
+			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
 				|| spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId
@@ -513,6 +535,7 @@ void Emitter::declareParameters() {
 				binding.leadingLanes = declaredLanes;
 				binding.pointeeMsl = parameter.type;
 			}
+			binding.firstArrayElement = spvBuiltin == spirv::BuiltIn::SampleMask;
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);

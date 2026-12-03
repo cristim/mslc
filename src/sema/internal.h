@@ -241,6 +241,8 @@ struct Binding {
 	const StructDecl* structType = nullptr;
 	Type pointeeMsl;
 	uint32_t leadingLanes = 0;
+	// A builtin Vulkan makes an array of one element (SampleMask): the value is element 0.
+	bool firstArrayElement = false;
 	bool isBuffer = false;
 	bool readOnly = false;
 	bool isAddress = false;
