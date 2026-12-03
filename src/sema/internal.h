@@ -70,6 +70,11 @@ enum class MathShape {
 	Modf,
 	Sincos,
 	Classify,
+	// No GLSL.std.450 instruction: lowered by emitNextAfter.
+	NextAfter,
+	// dot(x, x) and dot(x - y, x - y), on vectors only.
+	LengthSquared,
+	DistanceSquared,
 	// No GLSL.std.450 instruction: lowered from others by emitComposedMath.
 	Log10,
 	Exp10,
@@ -119,6 +124,17 @@ inline bool isIntegerOnlyShape(MathShape shape) {
 inline bool isOutParameterShape(MathShape shape) {
 	return shape == MathShape::Ldexp || shape == MathShape::Frexp || shape == MathShape::Modf
 		|| shape == MathShape::Sincos;
+// A shape that takes vectors only (Metal declares no scalar overload).
+inline bool takesVectorsOnly(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Vector || shape == MathShape::Dot
+		|| shape == MathShape::Refract || shape == MathShape::Cross || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
+}
+
+// A shape that answers the scalar the vector's components are.
+inline bool returnsComponent(MathShape shape) {
+	return shape == MathShape::VectorToScalar || shape == MathShape::Dot || shape == MathShape::LengthSquared
+		|| shape == MathShape::DistanceSquared;
 }
 
 constexpr uint32_t kNoInstruction = 0;
