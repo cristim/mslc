@@ -31,7 +31,11 @@ void Emitter::preloadBufferBases() {
 // The struct a type names when it is a struct value, and not a pointer to one
 // or an array of them.
 const StructDecl* Emitter::structValue(const Type& type) const {
-	return type.isPointer || type.arrayLength ? nullptr : _unit.findStruct(type.namedType);
+	const StructDecl* decl = type.isPointer || type.arrayLength ? nullptr : _unit.findStruct(type.namedType);
+	if (decl) {
+		requireNoResourceMembers(*decl);
+	}
+	return decl;
 }
 
 // A half crosses as a float: Vulkan's shaderFloat16 does not cover the Input

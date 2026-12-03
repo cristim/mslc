@@ -322,8 +322,31 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex, bool reflect = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
+	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, bool atomic = false);
+	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding);
+
+	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.
+	struct ArgumentMember {
+		const StructField* field = nullptr;
+		uint32_t id = 0;
+		uint32_t length = 1;
+		uint32_t binding = 0;
+		uint32_t blockMember = 0;
+	};
+	struct ArgumentBuffer {
+		const Parameter* parameter = nullptr;
+		size_t index = 0;
+		uint32_t metalIndex = 0;
+		std::vector<ArgumentMember> members;
+	};
+	std::vector<ArgumentBuffer> _argumentBuffers;
+	const StructDecl* argumentBufferStructOf(const Type& type) const;
+	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareArgumentBufferResources();
+	void rewriteArgumentBufferUses();
 	void copyWrittenBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
