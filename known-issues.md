@@ -1083,8 +1083,19 @@ Apple accepts, and mslc refuses (each a loud error): a member assigned under a c
 the declaration), assigned twice, or read before it is assigned; passing a struct one of whose members is not
 assigned; assigning a member of a parameter's struct; passing a struct built from a helper's own texture
 parameters to another function; assigning a whole struct (`a = b;`); a struct that mixes texture or sampler
-pointers with other members; a constant reference parameter of such a struct; and a texture or sampler member
-that is not a pointer (an argument buffer).
+pointers with other members; and a constant reference parameter of such a struct. A texture or sampler member
+that is not a pointer makes the struct an argument buffer (next section).
+
+## Argument buffers (#450)
+
+A `constant S&` or `device S&` entry point parameter whose struct has a texture or sampler member, or a member
+with `[[id(n)]]`, is flattened: each member is a binding of its own and the reflection's `ArgumentBuffer` entry
+says which `[[id]]` it is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
+
+Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
+buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
+Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
+array member (`array<texture2d<float>, N>`; see #451).
 
 ## Pointers and references to textures and samplers
 

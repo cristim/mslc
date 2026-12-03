@@ -45,8 +45,8 @@ a `UniformTexelBuffer` or `StorageTexelBuffer`, `sampler` is a `Sampler`.
 
 ## (b) Reflection
 
-One new binding entry per argument buffer parameter, in parameter order among the entry point's
-`bindings`:
+One new binding entry per argument buffer parameter, in parameter order, after the entry point's
+textures and samplers in `bindings`:
 
 ```json
 { "kind": "ArgumentBuffer", "metal_index": 1, "param_index": 1, "name": "material",
