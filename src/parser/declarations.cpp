@@ -190,7 +190,7 @@ bool Parser::tryParseHelperFunction() {
 	declareName(decl.name, "function");
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);
-	parseHelperParameters(decl, quoted);
+	parseHelperParameters(decl, quoted, false);
 	if (isOperator) {
 		requireOperatorSignature(decl, quoted, false);
 	}
@@ -201,17 +201,26 @@ bool Parser::tryParseHelperFunction() {
 	const bool redeclaration = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& other) {
 		return other.name == decl.name && sameParameterTypes(other, decl);
 	});
-	// A declaration repeating an earlier one takes the defaults that one gave; giving one again is an error.
-	for (const FunctionDecl& other: _unit.helpers) {
+	// Declarations of one function share their defaults ([dcl.fct.default]): this one takes the defaults an earlier
+	// one gave, an earlier one takes the defaults this one adds, and giving one again is an error.
+	std::vector<bool> written;
+	for (const Parameter& parameter: decl.parameters) {
+		written.push_back(parameter.hasDefault);
+	}
+	for (FunctionDecl& other: _unit.helpers) {
 		if (other.name != decl.name || !sameParameterTypes(other, decl)) {
 			continue;
 		}
 		for (size_t i = 0; i < decl.parameters.size(); ++i) {
 			Parameter& parameter = decl.parameters[i];
 			if (!other.parameters[i].hasDefault) {
+				if (written[i]) {
+					other.parameters[i].hasDefault = true;
+					other.parameters[i].defaultValue = parameter.defaultValue;
+				}
 				continue;
 			}
-			if (parameter.hasDefault) {
+			if (written[i]) {
 				throw CompileError("redefinition of the default argument of parameter " + std::to_string(i + 1) + " of "
 					+ quoted);
 			}
@@ -219,6 +228,7 @@ bool Parser::tryParseHelperFunction() {
 			parameter.defaultValue = other.parameters[i].defaultValue;
 		}
 	}
+	requireDefaultsContiguous(decl, quoted);
 	// A redeclaration returns a reference where the first declaration does ([over.load]): a prototype that returns
 	// a reference and a definition that returns a value differ only there. A differing type is reported by sema.
 	for (const FunctionDecl& other: _unit.helpers) {
