@@ -321,6 +321,7 @@ uint32_t descriptorSet() const {
 	// sampled image built from those. Each carries NonUniform.
 	std::set<Id> _nonUniformIds;
 	void markNonUniform(Id id);
+	bool hasResourceArrays() const;
 	Binding resourceArrayElement(const Expression& index, const Binding& array);
 
 	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.

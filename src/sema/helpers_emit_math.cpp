@@ -62,6 +62,11 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			Binding bound;
 			bound.functionResource = true;
 			bound.id = values[i];
+			// A caller may pass an element picked by a non-uniform index, which a helper emitted once cannot
+			// tell from a uniform one, so with a descriptor array in the entry point what it loads is non-uniform.
+			if (hasResourceArrays()) {
+				_nonUniformIds.insert(values[i]);
+			}
 			bound.isPointer = true;
 			bound.pointeeType = resourcePointee(parameter.type);
 			bound.storageClass = spirv::StorageClass::UniformConstant;

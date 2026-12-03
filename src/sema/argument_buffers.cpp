@@ -163,6 +163,13 @@ void Emitter::declareArgumentBufferResources() {
 	}
 }
 
+bool Emitter::hasResourceArrays() const {
+	return std::any_of(_argumentBuffers.begin(), _argumentBuffers.end(), [](const ArgumentBuffer& buffer) {
+		return std::any_of(buffer.members.begin(), buffer.members.end(),
+			[](const ArgumentMember& member) { return member.isArray; });
+	});
+}
+
 namespace {
 
 struct Rewriter {

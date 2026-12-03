@@ -12,6 +12,13 @@ with `[[id(k)]]`. Members are textures, samplers, pointers (buffers), and arrays
 and samplers have no memory layout of their own: the app writes them into the buffer with an
 `MTLArgumentEncoder` (or `MTLResourceID` values), and the GPU reads them from it.
 
+mslc narrows that definition: a struct is flattened when it has a texture or sampler member or any member
+with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
+existing lowering, in which the shader reads each pointer member's address from the buffer's memory (the
+host writes addresses at the layout's offsets, 8 bytes each). The spec counts such a struct as an
+argument buffer too, but a buffer of addresses needs no encoder and no flattening, and changing it would
+move existing shaders. Adding one `[[id]]` to it flattens it, and the host then binds the pointer by id.
+
 ## Decision: flatten
 
 Vulkan has no such object, and the host (indium) already records what the app encodes. mslc therefore

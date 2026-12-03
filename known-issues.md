@@ -1092,6 +1092,9 @@ A `constant S&` or `device S&` entry point parameter whose struct has a texture 
 with `[[id(n)]]`, is flattened: each member is a binding of its own and the reflection's `ArgumentBuffer` entry
 says which `[[id]]` it is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
 
+A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses are read from memory), though the
+specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
+
 Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
 buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
 Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
@@ -1100,7 +1103,8 @@ C array of textures or samplers (write `array<T, N>`), an array of pointers, and
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N
 (#451). A non-literal index is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the
 `...ArrayDynamicIndexing` and `...ArrayNonUniformIndexing` capabilities of the resource kind, and the index, the
-access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. The host
+access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. In an entry point with a descriptor array, a helper's texture and sampler parameters
+load non-uniform too, since one emitted function cannot tell a uniform argument from a varying one. The host
 features and limits are listed in `docs/argument-buffers.md`. mslc does not decide uniformity: it treats every
 non-literal index as non-uniform, so a `uniform<T>` index costs nothing extra but gains nothing either. Value
 comparison against Apple's GPU is not done: diffcheck skips argument buffers until its hosts feed them.

@@ -12,6 +12,9 @@
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpAccessChain %_ptr_UniformConstant_[0-9A-Za-z_]+ %[0-9A-Za-z_]+ (%[0-9A-Za-z_]+)
 // DISASM-MATCH-CAPTURED: OpDecorate $1 NonUniform
 // DISASM-MATCH-CAPTURED: OpDecorate $2 NonUniform
+// Seven in all: two indices, two access chains, the loaded image and sampler, and the sampled image. Dropping
+// the decoration from any loaded handle leaves fewer, so this fails.
+// DISASM-MATCH: OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform[^O]*OpDecorate %[0-9A-Za-z_]+ NonUniform
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpSampledImage
 // DISASM-MATCH-CAPTURED: OpDecorate $3 NonUniform
 #include <metal_stdlib>
