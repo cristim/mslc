@@ -1005,6 +1005,10 @@ Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values,
 // half range from overflowing in the intermediate.
 Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
 	constexpr uint32_t kRoundEven = 2;
+	constexpr uint32_t kFAbs = 4;
+	constexpr uint32_t kFSign = 6;
+	constexpr uint32_t kSin = 13;
+	constexpr uint32_t kCos = 14;
 	constexpr uint32_t kTan = 15;
 	constexpr uint32_t kExp2 = 29;
 	constexpr uint32_t kLog2 = 30;
@@ -1045,6 +1049,63 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 				{ atPole, binary(spirv::OpFMul, reduced, constant(INFINITY)), rawTangent });
 			const Id isZero = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], constant(0.0f) });
 			result = _builder.emitTyped(spirv::OpSelect, wide, { isZero, v[0], tangent });
+			break;
+		}
+		case MathShape::SinPi:
+		case MathShape::CosPi: {
+			// The argument is reduced to r in [-1, 1] (the period is 2, and the halving and
+			// doubling are exact), then folded onto [0, 0.5] where multiplying by pi is accurate.
+			// cospi is even, so it reduces |x|.
+			const Id half = constant(0.5f);
+			const Id negativeZero = constant(-0.0f);
+			const Id positiveZero = constant(0.0f);
+			const Id argument = shape == MathShape::CosPi ? glslInstruction(kFAbs, wide, { v[0] }) : v[0];
+			const Id reduced = binary(spirv::OpFSub, argument, binary(spirv::OpFMul, constant(2.0f),
+				glslInstruction(kRoundEven, wide, { binary(spirv::OpFMul, argument, half) })));
+			const Id magnitude = glslInstruction(kFAbs, wide, { reduced });
+			const Id folded = _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { magnitude, half });
+			const Id reducedNegative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { reduced, positiveZero });
+			if (shape == MathShape::SinPi) {
+				// sin(pi r) = sin(pi (sign(r) - r)) past a half.
+				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
+					binary(spirv::OpFSub, glslInstruction(kFSign, wide, { reduced }), reduced), reduced });
+				const Id sine = glslInstruction(kSin, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
+				// At an integer the sine is exactly zero, and the sign of Apple's zero was measured on the GPU.
+				// Float: negative when x < 0 differs from x being odd (sinpi(1) = -0, sinpi(-1) = +0,
+				// sinpi(-0) = +0), and always positive from |x| = 2^24 on. Half: negative when x is odd, and
+				// -0 stays -0.
+				const Id isOdd = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, constant(1.0f) });
+				const Id isEven = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, positiveZero });
+				Id zero = InvalidId;
+				if (isHalf) {
+					const Id isZeroArgument = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[0], positiveZero });
+					zero = _builder.emitTyped(spirv::OpSelect, wide, { isOdd, negativeZero,
+						_builder.emitTyped(spirv::OpSelect, wide, { isZeroArgument, v[0], positiveZero }) });
+				} else {
+					const Id belowLimit = _builder.emitTyped(spirv::OpFOrdLessThan, boolType,
+						{ glslInstruction(kFAbs, wide, { v[0] }), constant(16777216.0f) });
+					const Id negativeArgument = _builder.emitTyped(spirv::OpLogicalAnd, boolType, { belowLimit,
+						_builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[0], positiveZero }) });
+					zero = _builder.emitTyped(spirv::OpSelect, wide, { _builder.emitTyped(spirv::OpLogicalNotEqual,
+						boolType, { negativeArgument, isOdd }), negativeZero, positiveZero });
+				}
+				result = _builder.emitTyped(spirv::OpSelect, wide,
+					{ _builder.emitTyped(spirv::OpLogicalOr, boolType, { isOdd, isEven }), zero, sine });
+			} else {
+				// cos(pi r) = -cos(pi (1 - |r|)) past a half. Exactly a half the answer is a zero, where
+				// cos of the float nearest pi / 2 is not; Apple's is negative when r is.
+				const Id arc = _builder.emitTyped(spirv::OpSelect, wide, { folded,
+					binary(spirv::OpFSub, constant(1.0f), magnitude), magnitude });
+				const Id cosine = glslInstruction(kCos, wide, { binary(spirv::OpFMul, arc, constant(3.14159265359f)) });
+				const Id signed_ = _builder.emitTyped(spirv::OpSelect, wide,
+					{ folded, binary(spirv::OpFSub, constant(0.0f), cosine), cosine });
+				const Id atHalf = _builder.emitTyped(spirv::OpFOrdEqual, boolType, { magnitude, half });
+				// Apple's half cospi has the opposite zero for a positive argument.
+				const Id negativeZeroAtHalf = !isHalf ? reducedNegative : _builder.emitTyped(spirv::OpLogicalNotEqual,
+					boolType, { reducedNegative, _builder.emitTyped(spirv::OpFOrdGreaterThan, boolType, { v[0], positiveZero }) });
+				result = _builder.emitTyped(spirv::OpSelect, wide, { atHalf,
+					_builder.emitTyped(spirv::OpSelect, wide, { negativeZeroAtHalf, negativeZero, positiveZero }), signed_ });
+			}
 			break;
 		}
 		case MathShape::Sinh:
