@@ -319,6 +319,14 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 		{ address, scope, semantics, semantics, desired, comparator });
 	_builder.emit(spirv::OpStore, { found->id,
 		isFloat ? _builder.emitTyped(spirv::OpBitcast, valueType, { old }) : old });
+	if (isFloat) {
+		// Apple writes the desired value only when the bits match, but reports success by an unordered
+		// float equality of the old value and expected: +0 against -0 and a stored NaN "succeed" with
+		// the memory unchanged (tools/diffcheck against the GPU, tests/diffcheck/kernel/atomic_float_compare.metal).
+		return _builder.emitTyped(spirv::OpFUnordEqual, _boolType, {
+			_builder.emitTyped(spirv::OpBitcast, valueType, { old }),
+			_builder.emitTyped(spirv::OpBitcast, valueType, { comparator }) });
+	}
 	return _builder.emitTyped(spirv::OpIEqual, _boolType, { old, comparator });
 }
 

@@ -94,11 +94,10 @@ extension and those features, and diffcheck's vkhost enables them where the devi
 (templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
 device memory only), and min, max, and, or and xor, which Apple does not declare for it.
 
-`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits here. Apple's result differs for edge
-values (tools/diffcheck, expected against stored): it succeeds for `+0` against `-0` and for a stored NaN
-against any expected value, including a different NaN payload and `1.0`. That looks like a float compare in
-Apple's lowering, not a stated rule, so it is not copied; ordinary values agree (probe `atomic_float_compare_bits`
-is compile-only for that reason, not in `tests/probe-run.txt`).
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
+the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
+against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values with an Apple GPU).
 
 ## Missing math builtins found by the 2026-11-30 sweep
 
