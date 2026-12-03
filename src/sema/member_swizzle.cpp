@@ -73,7 +73,8 @@ const ConstantBinding* Emitter::constantFor(const Expression* expression) {
 }
 
 const Expression* accessChain(const Expression& expression, std::string& outName,
-	std::vector<AccessStep>& outSteps) {
+	std::vector<AccessStep>& outSteps,
+	const std::function<const Expression*(const Expression&)>& resolveTail) {
 
 	std::vector<AccessStep> reversed;
 
@@ -84,7 +85,10 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 		if (step.isIndex) {
 			step.isDereference = current->isDereference;
-			if (step.isDereference && current->left->kind != ExpressionKind::Identifier) {
+			const ExpressionKind operand = current->left->kind;
+			if (step.isDereference && operand != ExpressionKind::Identifier
+				&& !(resolveTail && (operand == ExpressionKind::Binary || operand == ExpressionKind::Unary
+					|| operand == ExpressionKind::Conditional))) {
 				throw CompileError(kDereferenceOperand);
 			}
 
@@ -104,7 +108,11 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 	}
 
 	if (current->kind != ExpressionKind::Identifier) {
-		throw CompileError("a member or an index has to start at a name mslc knows");
+		const Expression* resolved = resolveTail ? resolveTail(*current) : nullptr;
+		if (!resolved) {
+			throw CompileError("a member or an index has to start at a name mslc knows");
+		}
+		current = resolved;
 	}
 
 	outName = current->name;
@@ -114,6 +122,12 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 
 const StructDecl* Emitter::structOf(const Expression& expression) {
+	if ((expression.kind == ExpressionKind::Binary || expression.kind == ExpressionKind::Unary)
+		&& pointerForm(expression)) {
+		// (p - 1)->m and (p++)->m: the struct the pointer points at.
+		const std::string& name = pointerRoot(expression)->pointeeMsl.namedType;
+		return name.empty() ? nullptr : _unit.findStruct(name);
+	}
 	switch (expression.kind) {
 		case ExpressionKind::Identifier: {
 			const auto& table = expression.fileScope ? _fileScopeBound : _bindings;
@@ -262,7 +276,21 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 		throw;
 	}
 
-	const Id vector = emitExpression(*expression.left);
+	Id vector = InvalidId;
+	if (expression.isArrow) {
+		// p->x on a pointer to a vector is the component of *p.
+		const Binding* pointed = expression.left->kind == ExpressionKind::Identifier
+			? findBinding(*expression.left)
+			: pointerTailRoot(*expression.left) ? findBinding(*pointerTailRoot(*expression.left)) : nullptr;
+		if (!pointed || !pointed->elementPointer) {
+			throw CompileError("\"->" + name + "\" needs a pointer on its left");
+		}
+		const Id address = pointerValueOf(*pointed);
+		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType) : address,
+			pointed->pointeeType);
+	} else {
+		vector = emitExpression(*expression.left);
+	}
 	const Id type = _builder.typeOf(vector);
 	if (_types.componentOf(type) == InvalidId) {
 		throw CompileError("\"." + name + "\" swizzles a value that is not a vector");
@@ -331,7 +359,7 @@ std::optional<Id> Emitter::emitArrayMemberElement(const Expression& expression, 
 	}
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 	const Binding* root = findBinding(*rootExpr);
 	return root && (root->bufferPointeeType != InvalidId
 			|| root->storageClass == spirv::StorageClass::PhysicalStorageBuffer)
@@ -402,7 +430,7 @@ Id Emitter::emitMember(const Expression& expression) {
 	// name on the left of the '.' when that is an index.
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 
 	Id fieldType = InvalidId;
 	const Id address = emitMemberAddress(expression, fieldType);
@@ -426,7 +454,7 @@ Id Emitter::emitMember(const Expression& expression) {
 Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	std::string rootName;
 	std::vector<AccessStep> steps;
-	const Expression* rootExpr = accessChain(expression, rootName, steps);
+	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
 
 	const Binding* found = findBinding(*rootExpr);
 	if (!found) {
@@ -473,7 +501,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 				+ "\" is only lowered when indexed or dereferenced, as in s.p[i] or *s.p");
 		}
 		if (step.isIndex) {
-			if (binding.elementPointer && !elementStepped) {
+			if (binding.elementPointer && !elementStepped && !inMember) {
 				elementStepped = true;
 				elementIndex = step.index;
 				continue;
@@ -581,9 +609,10 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	// The base is the address the chain starts from: the buffer's own pointer,
 	// loaded from the binding-0 block, the variable itself, or a helper's
 	// element pointer moved to the element the first index named.
-	Id chainBase = fromBuffer ? bufferBase(binding) : binding.id;
+	Id chainBase = fromBuffer ? bufferBase(binding)
+		: binding.pointerVariable ? pointerValueOf(binding) : binding.id;
 	if (elementStepped) {
-		chainBase = elementStep(binding.id, *elementIndex, binding.pointeeType,
+		chainBase = elementStep(chainBase, *elementIndex, binding.pointeeType,
 			_types.blockStride(binding.pointeeType, binding.pointeeMsl.isPacked));
 	}
 	operands.insert(operands.begin(), chainBase);

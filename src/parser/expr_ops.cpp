@@ -230,9 +230,11 @@ ExpressionPtr Parser::parseUnary() {
 
 		const NestingScope scope(*this);
 		auto operand = parseUnary();
-		if (operand->kind == ExpressionKind::Binary) {
-			throw CompileError("pointer arithmetic such as \"*(p + i)\" is not supported; "
-				"index the pointer instead, \"p[i]\"");
+		// *(p + n) and *(p - n) are the element p[n] reaches; sema checks that p is a pointer.
+		if (operand->kind == ExpressionKind::Binary && operand->binaryOperator != BinaryOperator::Add
+			&& operand->binaryOperator != BinaryOperator::Subtract) {
+			throw CompileError("the operand of unary '*' is arithmetic that is not a pointer step; "
+				"*(p + n) and *(p - n) are the forms that are lowered");
 		}
 		if (operand->isDereference) {
 			throw CompileError("dereferencing a pointer to a pointer is not supported");

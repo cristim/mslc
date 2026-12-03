@@ -1,4 +1,4 @@
-// EXPECT: error a local of type float* is not lowered yet
+// EXPECT: error the initialiser of the pointer "p" is not a form that names a buffer or one of its elements
 //
 // Direct initialisation reaches a type that is not a value. "float* p(0)" is a
 // null pointer in C++, not a pointer built out of 0, and mslc has no null

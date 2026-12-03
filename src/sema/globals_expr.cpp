@@ -235,8 +235,12 @@ Id Emitter::emitExpression(const Expression& expression) {
 					throw CompileError("an assignment to a swizzle of an element cannot be used as a value yet; "
 						"assign first, then use the element");
 				}
-				const Id address = emitPlaceAddress(*expression.left);
+				_storedAddress = InvalidId;
 				emitAssignment(*expression.left, *expression.right, expression.compoundOperator);
+				const Id address = _storedAddress;
+				if (address == InvalidId) {
+					throw CompileError("this assignment cannot be used as a value yet; assign first, then use the element");
+				}
 				const Id pointee = valueTypeAt(address);
 				const auto storage = _types.storageClassOf(_builder.typeOf(address));
 				return storage == spirv::StorageClass::PhysicalStorageBuffer
