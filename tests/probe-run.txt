@@ -1213,3 +1213,10 @@ probes/templates/template_class_instance_in_member_template_valid.metal
 probes/templates/member_template_class_template_argument_valid.metal
 probes/parser/constant_init_signed_overflow_value_valid.metal
 probes/parser/constant_init_vector_bool_values_valid.metal
+probes/helpers/pointer_local_device.metal
+probes/helpers/pointer_local_loop.metal
+probes/helpers/pointer_local_struct.metal
+probes/helpers/pointer_local_constant.metal
+probes/helpers/pointer_local_compare.metal
+probes/helpers/pointer_local_steps.metal
+probes/helpers/pointer_local_member_array.metal

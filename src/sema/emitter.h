@@ -700,6 +700,13 @@ uint32_t descriptorSet() const {
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
+	bool pointerForm(const Expression& expression);
+	const Binding* pointerRoot(const Expression& expression);
+	Id pointerValueOf(const Binding& binding);
+	Id pointerStep(const Binding& root, Id base, const Expression* offset, bool negate);
+	void declarePointerLocal(const VariableDeclaration& declaration, const Type& type);
+	bool assignPointerLocal(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
+	std::optional<Id> emitPointerComparison(const Expression& expression);
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,

@@ -733,6 +733,69 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 	return result;
 }
 
+// Whether an expression is a device or constant pointer into a buffer that
+// bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
+// step p + n or p - n, or a conditional of two of those.
+bool Emitter::pointerForm(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (expression.fileScope) {
+			return false;
+		}
+		const auto binding = _bindings.find(expression.name);
+		return binding != _bindings.end()
+			&& (binding->second.elementPointer
+				|| (binding->second.isPointer && binding->second.isBuffer
+					&& binding->second.bufferPointeeType != InvalidId));
+	}
+	if (expression.kind == ExpressionKind::Unary
+		&& expression.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& element = *expression.left;
+		return element.kind == ExpressionKind::Index && !element.isDereference
+			&& element.left->kind == ExpressionKind::Identifier
+			&& element.arguments.size() == 1
+			&& pointerForm(*element.left);
+	}
+	if (expression.kind == ExpressionKind::Binary
+		&& (expression.binaryOperator == BinaryOperator::Add
+			|| expression.binaryOperator == BinaryOperator::Subtract)) {
+		return (pointerForm(*expression.left) && !pointerForm(*expression.right))
+			|| (expression.binaryOperator == BinaryOperator::Add
+				&& pointerForm(*expression.right) && !pointerForm(*expression.left));
+	}
+	if (expression.kind == ExpressionKind::Conditional) {
+		return pointerForm(*expression.arguments[0]) && pointerForm(*expression.arguments[1]);
+	}
+	return false;
+}
+
+// The buffer or pointer binding a pointer expression starts from.
+const Binding* Emitter::pointerRoot(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Identifier: {
+			const auto binding = _bindings.find(expression.name);
+			return binding == _bindings.end() ? nullptr : &binding->second;
+		}
+		case ExpressionKind::Unary:
+			return pointerRoot(*expression.left->left);
+		case ExpressionKind::Conditional:
+			return pointerRoot(*expression.arguments[0]);
+		case ExpressionKind::Binary:
+			return pointerRoot(pointerForm(*expression.left) ? *expression.left : *expression.right);
+		default:
+			return nullptr;
+	}
+}
+
+// The pointer a binding holds: a helper's parameter is the value itself, and a
+// local is a variable that holds one.
+Id Emitter::pointerValueOf(const Binding& binding) {
+	if (!binding.pointerVariable) {
+		return binding.id;
+	}
+	return _builder.emitTyped(spirv::OpLoad,
+		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, binding.pointeeType), { binding.id });
+}
+
 // A device or constant pointer argument is a pointer to one element the
 // helper can index: a whole buffer named by an entry point's parameter or by
 // the calling helper's own pointer parameter, &b[i], or pointer arithmetic
@@ -742,41 +805,42 @@ Id Emitter::emitHelperCall(const Expression& call, HelperFunction& generic, cons
 Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
+	if (argument.kind == ExpressionKind::Conditional) {
+		// Both arms are evaluated and one is selected as a 64-bit address, which
+		// is how a pointer is chosen without a variable pointer.
+		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
+			switch (arm.kind) {
+				case ExpressionKind::Identifier: return true;
+				case ExpressionKind::Unary: return pure(*arm.left->left) && isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
+				case ExpressionKind::Binary:
+					return pointerForm(*arm.left) ? pure(*arm.left) && isSafeToEvaluateUnchosen(*arm.right)
+						: pure(*arm.right) && isSafeToEvaluateUnchosen(*arm.left);
+				case ExpressionKind::Conditional:
+					return isSafeToEvaluateUnchosen(*arm.left) && pure(*arm.arguments[0]) && pure(*arm.arguments[1]);
+				default: return false;
+			}
+		};
+		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
+			throw CompileError(what + " is a conditional whose arms have side effects or can trap; "
+				"mslc evaluates both arms of a pointer conditional, so it is not lowered");
+		}
+		const Id condition = emitCondition(*argument.left);
+		const Id first = bufferPointerArgument(*argument.arguments[0], parameter, what);
+		const Id second = bufferPointerArgument(*argument.arguments[1], parameter, what);
+		const Id u64 = _types.scalar(ScalarKind::ULong);
+		const Id chosen = _builder.emitTyped(spirv::OpSelect, u64, { condition,
+			_builder.emitTyped(spirv::OpConvertPtrToU, u64, { first }),
+			_builder.emitTyped(spirv::OpConvertPtrToU, u64, { second }) });
+		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(first), { chosen });
+	}
 	// The buffer the pointer is taken from, and how far into it the element
 	// sits: a bare name with no offset, an &b[i] address, or an arithmetic
 	// step over one of those.
 	const Binding* root = nullptr;
 	const Expression* offset = nullptr;
+	Id base = InvalidId;
 	bool negate = false;
-	const std::function<bool(const Expression&)> isPointerForm =
-		[&](const Expression& expression) {
-		if (expression.kind == ExpressionKind::Identifier) {
-			if (expression.fileScope) {
-				return false;
-			}
-			const auto binding = _bindings.find(expression.name);
-			return binding != _bindings.end()
-				&& (binding->second.elementPointer
-					|| (binding->second.isPointer && binding->second.isBuffer
-						&& binding->second.bufferPointeeType != InvalidId));
-		}
-		if (expression.kind == ExpressionKind::Unary
-			&& expression.unaryOperator == UnaryOperator::AddressOf) {
-			const Expression& element = *expression.left;
-			return element.kind == ExpressionKind::Index && !element.isDereference
-				&& element.left->kind == ExpressionKind::Identifier
-				&& element.arguments.size() == 1
-				&& isPointerForm(*element.left);
-		}
-		if (expression.kind == ExpressionKind::Binary
-			&& (expression.binaryOperator == BinaryOperator::Add
-				|| expression.binaryOperator == BinaryOperator::Subtract)) {
-			return (isPointerForm(*expression.left) && !isPointerForm(*expression.right))
-				|| (expression.binaryOperator == BinaryOperator::Add
-					&& isPointerForm(*expression.right) && !isPointerForm(*expression.left));
-		}
-		return false;
-	};
+	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(expression); };
 	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
 		if (expression.kind == ExpressionKind::Identifier) {
 			if (expression.fileScope) {
@@ -849,6 +913,13 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 					+ "lowered; p - n is the form that is lowered");
 			}
 			negate = expression.binaryOperator == BinaryOperator::Subtract;
+			if (pointerSide->kind != ExpressionKind::Identifier) {
+				// A step from a step, or from a conditional: the inner pointer is a value.
+				base = bufferPointerArgument(*pointerSide, parameter, what);
+				root = pointerRoot(*pointerSide);
+				offset = integerSide;
+				return;
+			}
 			resolve(*pointerSide);
 			if (offset) {
 				throw CompileError(what + " steps a pointer that is already at an element of a "
@@ -896,28 +967,37 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// parameter of the calling helper is the value itself; a whole buffer's
 	// pointer is stepped to element 0 of its runtime array, and &b[i] and
 	// p + n step it further, in bytes.
-	if (root->elementPointer && !offset) {
-		return root->id;
+	if (root->elementPointer && !offset && base == InvalidId) {
+		return pointerValueOf(*root);
 	}
-	const bool packed = root->pointeeMsl.isPacked;
-	const bool bytes = _types.isBool(root->pointeeType);
+	return pointerStep(*root, base, offset, negate);
+}
+
+// The pointer to the element a step from root reaches: from base, from the
+// pointer root holds, or from element 0 of a whole buffer, and offset elements
+// further when there is one.
+Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, bool negate) {
+	const bool packed = root.pointeeMsl.isPacked;
+	const bool bytes = _types.isBool(root.pointeeType);
 	const Id pointee = packed
-		? _types.packedStorage(root->pointeeMsl.scalar, root->pointeeMsl.vectorWidth)
-		: bytes ? _types.boolStorage(root->pointeeType) : root->pointeeType;
-	Id stepped = root->elementPointer
-		? root->id
+		? _types.packedStorage(root.pointeeMsl.scalar, root.pointeeMsl.vectorWidth)
+		: bytes ? _types.boolStorage(root.pointeeType) : root.pointeeType;
+	Id stepped = base != InvalidId
+		? base
+		: root.elementPointer
+		? pointerValueOf(root)
 		: _builder.emitTyped(spirv::OpAccessChain,
 			_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, pointee),
-			{ bufferBase(*root), constantU32(0), constantU32(0) });
+			{ bufferBase(root), constantU32(0), constantU32(0) });
 	if (offset) {
 		stepped = elementStep(stepped, *offset, pointee,
-			_types.blockStride(root->pointeeType, packed), negate);
+			_types.blockStride(root.pointeeType, packed), negate);
 	}
 	if (packed) {
-		return packedVectorAddress(stepped, root->pointeeType);
+		return packedVectorAddress(stepped, root.pointeeType);
 	}
 	if (bytes) {
-		return boolAddress(stepped, root->pointeeType);
+		return boolAddress(stepped, root.pointeeType);
 	}
 	return stepped;
 }
@@ -1167,6 +1247,117 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 			}
 		}
 	}
+}
+
+} // namespace mslc
+
+namespace mslc {
+
+// A device or constant pointer local. It is a Function variable holding a
+// PhysicalStorageBuffer pointer to one element, the way a helper's pointer
+// parameter is, so it can be assigned, stepped and compared; each use loads it.
+void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const Type& type) {
+	if (type.arrayLength || !type.innerArrayLengths.empty()) {
+		throw CompileError("an array of pointers (\"" + declaration.name + "\") is not lowered yet");
+	}
+	if (type.scalar == ScalarKind::Bool && type.namedType.empty()) {
+		throw CompileError("a bool pointer local (\"" + declaration.name + "\") is not lowered yet");
+	}
+	const Id pointee = bufferParamTypes(type).first;
+	const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+		_types.pointer(spirv::StorageClass::Function,
+			_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, pointee)),
+		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+
+	Binding bound;
+	bound.id = variable;
+	bound.isPointer = true;
+	bound.pointeeType = pointee;
+	bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	bound.structType = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
+	bound.elementPointer = true;
+	bound.pointerVariable = true;
+	bound.pointerConst = type.isPointerConst;
+	bound.readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
+	bound.pointeeMsl = type;
+	bound.pointeeMsl.isPointer = false;
+	bound.pointeeMsl.isConst = false;
+
+	Id initial = InvalidId;
+	if (declaration.initializer) {
+		Parameter parameter;
+		parameter.type = type;
+		parameter.name = declaration.name;
+		initial = bufferPointerArgument(*declaration.initializer, parameter,
+			"the initialiser of the pointer \"" + declaration.name + "\"");
+	}
+	_bindings[declaration.name] = bound;
+	if (initial != InvalidId) {
+		_builder.emit(spirv::OpStore, { variable, initial });
+	}
+}
+
+// p = q, p += n and p -= n on a pointer local; p++ and ++p as a statement come
+// here as p += 1.
+bool Emitter::assignPointerLocal(const Expression& left, const Expression& right,
+	std::optional<BinaryOperator> compound) {
+	if (left.kind != ExpressionKind::Identifier || left.fileScope) {
+		return false;
+	}
+	const Binding* found = findBinding(left);
+	if (!found || !found->pointerVariable) {
+		return false;
+	}
+	const Binding binding = *found;
+	if (binding.pointerConst) {
+		throw CompileError("cannot assign to the pointer \"" + left.name + "\", which is const");
+	}
+	Id value = InvalidId;
+	if (!compound) {
+		Parameter parameter;
+		parameter.type = binding.pointeeMsl;
+		parameter.type.isPointer = true;
+		parameter.type.isConst = binding.pointeeMsl.isConst || binding.readOnly;
+		parameter.name = left.name;
+		value = bufferPointerArgument(right, parameter, "the value assigned to the pointer \"" + left.name + "\"");
+	} else if (*compound == BinaryOperator::Add || *compound == BinaryOperator::Subtract) {
+		value = pointerStep(binding, InvalidId, &right, *compound == BinaryOperator::Subtract);
+	} else {
+		throw CompileError("only = += and -= apply to the pointer \"" + left.name + "\"");
+	}
+	_builder.emit(spirv::OpStore, { binding.id, value });
+	return true;
+}
+
+// p == q, p != q, p < q and so on between two pointers into buffers: the
+// addresses compared as 64-bit integers.
+std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
+	uint16_t opcode = 0;
+	switch (expression.binaryOperator) {
+		case BinaryOperator::Equal: opcode = spirv::OpIEqual; break;
+		case BinaryOperator::NotEqual: opcode = spirv::OpINotEqual; break;
+		case BinaryOperator::Less: opcode = spirv::OpULessThan; break;
+		case BinaryOperator::LessEqual: opcode = spirv::OpULessThanEqual; break;
+		case BinaryOperator::Greater: opcode = spirv::OpUGreaterThan; break;
+		case BinaryOperator::GreaterEqual: opcode = spirv::OpUGreaterThanEqual; break;
+		default: return std::nullopt;
+	}
+	if (!pointerForm(*expression.left) || !pointerForm(*expression.right)) {
+		return std::nullopt;
+	}
+	const Binding* root = pointerRoot(*expression.left);
+	Parameter parameter;
+	parameter.type = root->pointeeMsl;
+	parameter.type.isPointer = true;
+	parameter.type.isConst = true;
+	const Id u64 = _types.scalar(ScalarKind::ULong);
+	Id sides[2];
+	const Expression* operands[2] = { expression.left.get(), expression.right.get() };
+	for (int i = 0; i < 2; ++i) {
+		sides[i] = _builder.emitTyped(spirv::OpConvertPtrToU, u64,
+			{ bufferPointerArgument(*operands[i], parameter, "an operand of a pointer comparison") });
+	}
+	return _builder.emitTyped(opcode, _boolType, { sides[0], sides[1] });
 }
 
 } // namespace mslc

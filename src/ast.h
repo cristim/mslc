@@ -104,6 +104,8 @@ struct Type {
 
 	bool isPointer = false;
 	bool isConst = false;
+	// "T* const p": the pointer itself is const (isConst is the pointee's).
+	bool isPointerConst = false;
 	// Written volatile. Nothing but the type traits and template arguments reads it (it changes no
 	// code), and they refuse it, since is_same<volatile int, int> is false.
 	bool isVolatile = false;
