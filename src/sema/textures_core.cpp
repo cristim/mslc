@@ -421,6 +421,9 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 	const Id combined = _builder.emitTyped(spirv::OpSampledImage,
 		_types.sampledImage(kind, textureSampledKind(texture.pointeeMsl.scalar), texture.pointeeMsl.isDepth, false),
 		{ image, loadedSampler });
+	if (_nonUniformIds.count(image) || _nonUniformIds.count(loadedSampler)) {
+		markNonUniform(combined);
+	}
 	std::vector<uint32_t> words { combined, coordinate, compare ? reference : constantU32(component) };
 	if (offset != InvalidId && constantOffset) {
 		words.push_back(0x8);  // ConstOffset

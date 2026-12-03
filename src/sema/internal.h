@@ -179,6 +179,9 @@ struct Binding {
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;
+	// An array of textures or samplers (an argument buffer's array<T, N>): the variable is the whole array, of
+	// this many elements, and only an index reaches one.
+	uint32_t resourceArrayLength = 0;
 	// A constexpr sampler, at file scope or local: a const object, so a pointer or reference that is not to
 	// const does not bind it (Apple: no matching function, or "cannot initialize ... with ... const").
 	bool embeddedSampler = false;
