@@ -1281,3 +1281,11 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## `[[render_target_array_index]]` and `[[viewport_array_index]]` as a fragment parameter
+
+Both attributes lower on a struct field of a vertex output and of a fragment `[[stage_in]]` struct (#453): BuiltIn
+`Layer` or `ViewportIndex`, a scalar `uint` or `ushort`, no Location, `Flat` on the fragment input. The direct form,
+`uint l [[render_target_array_index]]` as a fragment parameter, is still refused with `unsupported attribute`;
+Apple accepts it. The diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are
+0; a nonzero layer is not compared against Apple.

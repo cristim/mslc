@@ -296,6 +296,10 @@ FieldAttributes Parser::parseFieldAttributes() {
 			attributes.pointSize = true;
 		} else if (name == "clip_distance") {
 			attributes.clipDistance = true;
+		} else if (name == "render_target_array_index") {
+			attributes.renderTargetArrayIndex = true;
+		} else if (name == "viewport_array_index") {
+			attributes.viewportArrayIndex = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");
@@ -391,6 +395,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			}
 			if (name == "clip_distance") {
 				throw CompileError("[[clip_distance]] takes no argument");
+			}
+			if (name == "render_target_array_index" || name == "viewport_array_index") {
+				throw CompileError("[[" + name + "]] takes no argument");
 			}
 			if (name == "invariant") {
 				throw CompileError("[[invariant]] takes no argument");
