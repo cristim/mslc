@@ -236,9 +236,9 @@ of a prototype inherits it; an explicit specialization takes the primary's). The
 declared and copied into each call (to a copy of it, so one emission never changes another), with its names looked up at
 file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
 Apple refuses. A default on a pointer, array, texture, sampler or non-const
-reference parameter and on an entry point's parameter is refused. A redeclaration that adds a default (to a
-prototype's parameter, or to an earlier parameter than the first declaration defaulted) is not merged backwards:
-`float f(float, float); float f(float a, float b = 4.0f)` then `f(1.0f)` is refused, where Apple accepts it.
+reference parameter and on an entry point's parameter is refused. Declarations of one helper share their defaults
+(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does). A
+call written above the declaration that adds the default is accepted, where Apple refuses it.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 

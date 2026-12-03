@@ -659,7 +659,7 @@ void rejectUnloweredReturn(const Type& returned, const std::string& quoted, bool
 
 // The parameters of a helper function, after its opening parenthesis and through
 // the closing one.
-void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted) {
+void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted, bool checkDefaultGap) {
 	// "(void)" is an empty parameter list.
 	if (atKeyword("void") && lookahead().kind == TokenKind::RParen) {
 		advance();
@@ -674,9 +674,9 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 			throw CompileError("redefinition of parameter \"" + parameter.name + "\" of " + quoted);
 		}
 		if (at(TokenKind::Assign)) {
-			parseDefaultArgument(decl.parameters.back(), quoted);
+			parseDefaultArgument(decl.parameters, quoted);
 			seenDefault = true;
-		} else if (seenDefault) {
+		} else if (seenDefault && checkDefaultGap) {
 			throw CompileError("the parameter \"" + parameter.name + "\" of " + quoted + " follows one with a default "
 				"argument and has none");
 		}
@@ -688,10 +688,51 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 	expect(TokenKind::RParen, "to close a parameter list");
 }
 
+// Every parameter after the first one with a default has one, counting those an earlier declaration gave.
+void Parser::requireDefaultsContiguous(const FunctionDecl& decl, const std::string& quoted) {
+	bool seenDefault = false;
+	for (const Parameter& parameter: decl.parameters) {
+		if (parameter.hasDefault) {
+			seenDefault = true;
+		} else if (seenDefault) {
+			throw CompileError("the parameter \"" + parameter.name + "\" of " + quoted + " follows one with a default "
+				"argument and has none");
+		}
+	}
+}
+
+// A default may not name a parameter ([dcl.fct.default]), though an unevaluated sizeof operand may.
+static void rejectParameterNames(const Expression& expression, const std::vector<Parameter>& parameters,
+	const std::string& quoted) {
+	if (expression.kind == ExpressionKind::Sizeof) {
+		return;
+	}
+	if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
+		for (size_t i = 0; i < parameters.size(); ++i) {
+			const Parameter& parameter = parameters[i];
+			if (!parameter.name.empty() && parameter.name == expression.name) {
+				throw CompileError("default argument references parameter \"" + parameter.name + "\" of " + quoted);
+			}
+		}
+	}
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child) {
+			rejectParameterNames(*child, parameters, quoted);
+		}
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		rejectParameterNames(*argument, parameters, quoted);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		rejectParameterNames(*element.value, parameters, quoted);
+	}
+}
+
 // "= value" after a helper's parameter. It is read here, where the declaration's names are in scope, and a call
 // that leaves the parameter out copies it. A function template's signature read to deduce its parameters has T
 // unbound, so the value is skipped and only the flag is kept.
-void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quoted) {
+void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std::string& quoted) {
+	Parameter& parameter = parameters.back();
 	advance();
 	if (parameter.type.isPointer || parameter.type.arrayLength || parameter.type.resource != ResourceKind::None
 		|| parameter.isMutableReference()) {
@@ -701,6 +742,7 @@ void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quote
 	parameter.hasDefault = true;
 	if (!_skipDefaults) {
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
+		rejectParameterNames(*parameter.defaultValue, parameters, quoted);
 		return;
 	}
 	// Only brackets nest. A "<" after a name that closes with a ">" before the parameter ends is template
@@ -724,13 +766,17 @@ void Parser::parseDefaultArgument(Parameter& parameter, const std::string& quote
 					break;
 				} else if (token == TokenKind::EndOfFile) {
 					break;
+				} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
+					// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
+					break;
 				} else if (parentheses == 0) {
 					angles += token == TokenKind::Less ? 1 : 0;
 					angles -= token == TokenKind::Greater ? 1 : 0;
 					angles -= token == TokenKind::ShiftRight ? 2 : 0;
 				}
 			}
-			if (angles <= 0) {
+			// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
+			if (angles == 0) {
 				_position = close - 1;
 			}
 		}

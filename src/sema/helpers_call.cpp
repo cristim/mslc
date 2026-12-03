@@ -629,6 +629,16 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		_referenceCalls.insert(&written);
 		_referenceCalls.insert(&call);
 	}
+	// The completed copy dies with this call; its address must not stay in the set for a later node to match.
+	struct Forget {
+		std::set<const Expression*>& set;
+		const Expression* node;
+		~Forget() { set.erase(node); }
+	};
+	std::optional<Forget> forget;
+	if (completed && definition.returnsReference) {
+		forget.emplace(Forget{ _referenceCalls, &call });
+	}
 	// The scan before emission does not follow argument-dependent lookup or template instances, so a
 	// caller it did not mark would share one body between entry points and call the first one's sampler. With
 	// one entry point there is no other to share it with.

@@ -229,8 +229,9 @@ private:
 	void bindMemberTypes(const std::string& structName);
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
-	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted);
-	void parseDefaultArgument(Parameter& parameter, const std::string& quoted);
+	void parseHelperParameters(FunctionDecl& decl, const std::string& quoted, bool checkDefaultGap = true);
+	void requireDefaultsContiguous(const FunctionDecl& decl, const std::string& quoted);
+	void parseDefaultArgument(std::vector<Parameter>& parameters, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
 
 	// What a struct's constructors lower to. A constructor with nothing to do is
