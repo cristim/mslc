@@ -57,16 +57,17 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
   to the interface of an entry point whose module calls one of these. A modulo has to be a power of two, as Apple's
   is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
-- `quad_prefix_*`: two shuffle steps and an add or multiply; the exclusive form's first lane is 0 or 1 (a float sum's
+- `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is 0 or 1 (a float sum's
   is +0.0, Apple's -0.0).
 - `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
 
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
-values, `short`, `uint2`). `tests/diffcheck/kernel/simd_rotate_fill.metal` writes whether each simdgroup result equals
-the formula in terms of `simd_shuffle` for the group's own size, which is 32 on Apple and 16 on lavapipe, and both
-write 1. Not compared: the shuffles and scans where a lane in the quad is inactive (the source lane is the device's
-to define), the float quad scans' rounding (the order of the adds is the device's) and the vote masks (Apple's
-`quad_vote` converts only by an explicit cast, which mslc cannot spell).
+values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
+votes and broadcasts under divergent control flow, where the scans and reductions skip the inactive lanes.
+`tests/diffcheck/kernel/simd_rotate_fill.metal` writes whether each simdgroup result equals the formula in terms of
+`simd_shuffle` for the group's own size (32 on Apple, the device's under lavapipe, 4 here), and both write 1. Not
+compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
+undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
 
 Still refused: `quad_is_helper_thread` (a fragment-only helper-invocation query, not lowered yet).
 

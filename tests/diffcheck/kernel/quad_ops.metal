@@ -41,6 +41,20 @@ kernel void quad_ops(
     o[i * 32 + 25] = quad_all(x > 0) ? 1 : 0;
     o[i * 32 + 26] = quad_any(x > 0) ? 1 : 0;
     o[i * 32 + 27] = quad_is_first() ? 1 : 0;
+    o[i * 32 + 28] = ushort(quad_ballot(x > 0)) & 15;
+    o[i * 32 + 29] = ushort(quad_active_threads_mask()) & 15;
+    // Divergent: only some lanes of the quad are active, and the scans and reductions skip the others.
+    int dv = 0, dw = 0;
+    if (a[i + 40] & 1) {
+        dv = quad_prefix_inclusive_sum(x);
+        dw = quad_prefix_exclusive_product(x) + quad_sum(x) + quad_max(x) + (quad_is_first() ? 1000 : 0)
+            + int(ushort(quad_active_threads_mask()) & 15) + quad_broadcast_first(x);
+    } else if (a[i + 44] & 1) {
+        dv = quad_prefix_exclusive_sum(x);
+        dw = quad_prefix_inclusive_product(x) + quad_min(x) + (quad_all(x > 0) ? 1 : 0);
+    }
+    o[i * 32 + 30] = dv;
+    o[i * 32 + 31] = dw;
 
     float p = float(a[i + 20] & 31), q = f[i + 4];
     of[i * 16] = quad_shuffle_up(p, 1);

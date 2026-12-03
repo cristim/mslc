@@ -1,5 +1,5 @@
 // simd_shuffle_rotate_*, simd_shuffle_and_fill_* with and without a modulo, each against the formula the
-// specification gives in terms of simd_shuffle. A simdgroup is 32 lanes on Apple and 16 on lavapipe, so the
+// specification gives in terms of simd_shuffle. A simdgroup is 32 lanes on Apple and whatever the device reports on lavapipe, so the
 // kernel writes whether each result equals the formula for the group's own size; both devices write 1.
 #include <metal_stdlib>
 using namespace metal;
@@ -29,11 +29,14 @@ kernel void simd_rotate_fill(
     o[i * 16 + 4] = simd_shuffle_and_fill_down(x, y, d4, 4) == fd4;
     int fu4 = l4 >= d4 ? simd_shuffle(x, b4 + l4 - d4) : simd_shuffle(y, b4 + l4 + 4 - d4);
     o[i * 16 + 5] = simd_shuffle_and_fill_up(x, y, d4, 4) == fu4;
-    uint b8 = lane & ~7u, l8 = lane & 7u;
-    int fd8 = l8 + d < 8 ? simd_shuffle(x, b8 + l8 + d) : simd_shuffle(y, b8 + l8 + d - 8);
-    o[i * 16 + 6] = simd_shuffle_and_fill_down(x, y, d, 8) == fd8;
-    int fu8 = l8 >= d ? simd_shuffle(x, b8 + l8 - d) : simd_shuffle(y, b8 + l8 + 8 - d);
-    o[i * 16 + 7] = simd_shuffle_and_fill_up(x, y, d, 8) == fu8;
+    // a modulo of 8, or of the whole simdgroup where that is narrower (lavapipe's is 4 here, Apple's 32)
+    ushort m8 = size >= 8 ? 8 : size;
+    ushort d8 = d & (m8 - 1);
+    uint b8 = lane & ~uint(m8 - 1), l8 = lane & uint(m8 - 1);
+    int fd8 = l8 + d8 < m8 ? simd_shuffle(x, b8 + l8 + d8) : simd_shuffle(y, b8 + l8 + d8 - m8);
+    o[i * 16 + 6] = simd_shuffle_and_fill_down(x, y, d8, m8) == fd8;
+    int fu8 = l8 >= d8 ? simd_shuffle(x, b8 + l8 - d8) : simd_shuffle(y, b8 + l8 + m8 - d8);
+    o[i * 16 + 7] = simd_shuffle_and_fill_up(x, y, d8, m8) == fu8;
     // vector and float data
     float2 v = float2(x, y);
     float2 rv = simd_shuffle_rotate_down(v, d);

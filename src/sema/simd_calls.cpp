@@ -289,36 +289,34 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		return pick(inRange, shuffled, _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, filling, source }));
 	}
 	if (function.kind == SimdKind::QuadScan) {
-		// Hillis-Steele over the four lanes, each step a shuffle from the lane delta below inside the quad.
+		// The combination, in lane order, of the values of the active lanes of the quad up to this one (before
+		// it, for the exclusive form): each lane's value is shuffled in and used only if its lane is active.
 		_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
 		const bool floating = _types.isFloat(type);
 		const uint16_t combine = function.op == SimdOperator::Sum ? (floating ? spirv::OpFAdd : spirv::OpIAdd)
 			: (floating ? spirv::OpFMul : spirv::OpIMul);
-		const auto below = [&](Id operand, uint32_t delta) {
-			const Id source = uintOp(spirv::OpIAdd, quadBase,
-				uintOp(spirv::OpBitwiseAnd, uintOp(spirv::OpISub, quadLane, constantOf(delta)), constantOf(3)));
-			return _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, operand, source });
-		};
-		const auto atLeast = [&](uint32_t delta) {
-			return _builder.emitTyped(spirv::OpUGreaterThanEqual, _boolType, { quadLane, constantOf(delta) });
-		};
-		Id running = value;
-		for (const uint32_t delta: { 1u, 2u }) {
-			running = pick(atLeast(delta), _builder.emitTyped(combine, type, { running, below(running, delta) }), running);
-		}
-		if (function.groupOperation == kInclusiveScan) {
-			return running;
-		}
-		// The first lane of an exclusive scan is the operator's identity: 0 for a sum, 1 for a product.
+		// The operator's identity: 0 for a sum, 1 for a product.
 		const uint32_t identityBits = function.op == SimdOperator::Sum ? 0u
 			: !floating ? 1u : bits == 32 ? 0x3f800000u : 0x3c00u;
-		Id identity = _builder.emitDeclTyped(spirv::OpConstant, component,
-			bits == 32 ? std::vector<uint32_t>{ identityBits } : std::vector<uint32_t>{ identityBits });
+		Id identity = _builder.emitDeclTyped(spirv::OpConstant, component, { identityBits });
 		if (_types.vectorWidth(type) > 1) {
 			identity = _builder.emitDeclTyped(spirv::OpConstantComposite, type,
 				std::vector<uint32_t>(_types.vectorWidth(type), identity));
 		}
-		return pick(atLeast(1), below(running, 1), identity);
+		const Id active = quadVotes(trueConstant());
+		const bool inclusive = function.groupOperation == kInclusiveScan;
+		Id running = identity;
+		for (uint32_t other = 0; other < 4; ++other) {
+			const Id source = uintOp(spirv::OpIAdd, quadBase, constantOf(other));
+			const Id contribution = _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, value, source });
+			const Id before = _builder.emitTyped(inclusive ? spirv::OpUGreaterThanEqual : spirv::OpUGreaterThan,
+				_boolType, { quadLane, constantOf(other) });
+			const Id isActive = _builder.emitTyped(spirv::OpINotEqual, _boolType,
+				{ uintOp(spirv::OpBitwiseAnd, active, constantOf(1u << other)), constantOf(0) });
+			running = pick(_builder.emitTyped(spirv::OpLogicalAnd, _boolType, { before, isActive }),
+				_builder.emitTyped(combine, type, { running, contribution }), running);
+		}
+		return running;
 	}
 	if (function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap) {
 		// SPIR-V takes the quad lane and the swap direction as constants, so only a literal is lowered.
