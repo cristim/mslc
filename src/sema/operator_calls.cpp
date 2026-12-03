@@ -93,6 +93,9 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (expression.compoundOperator && *overloadableSpelling(*expression.compoundOperator)) {
 				name = std::string("operator") + overloadableSpelling(*expression.compoundOperator) + "=";
 				second = expression.right.get();
+			} else if (!expression.compoundOperator) {
+				name = "operator=";
+				second = expression.right.get();
 			}
 			break;
 		default: break;
@@ -120,6 +123,19 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		return nullptr;
 	}
 	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	// operator= is a member only. Without one, or with none that takes the struct when the right side is one, the
+	// assignment is the implicit copy.
+	if (name == "operator=") {
+		const std::vector<HelperFunction*> declared = member ? helpersNamed(owner->name + "::operator=")
+			: std::vector<HelperFunction*>();
+		const bool copies = std::any_of(declared.begin(), declared.end(), [&](const HelperFunction* overload) {
+			const Type& taken = overload->definition->parameters.back().type;
+			return taken.namedType == owner->name && !taken.isPointer && !taken.arrayLength;
+		});
+		if (!member || (structValueOf(*second) == owner && !copies)) {
+			return nullptr;
+		}
+	}
 	if (expression.kind == ExpressionKind::Call && !member) {
 		throw CompileError("a struct value is called, and its struct has no member operator()");
 	}
