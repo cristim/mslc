@@ -1231,3 +1231,19 @@ Apple accepts, and mslc refuses (each a loud error):
   folder refuses with "a vector built from 4 components needs 3".
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
+
+## Operator overloads on structs: only the binary operators are lowered (#454)
+
+A binary expression with a struct operand is the call of its `operator` function: the left operand's member
+when its struct has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >>
+< <= > >= == !=`. Tests: `tests/diffcheck/kernel/struct_binary_operators.metal` (compared with Apple by value),
+`tests/probes/overloads/operator_*`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- Unary, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a reference.
+- Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
+  "overloading ... is not lowered yet". Free overloads work.
+- A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
+- A unit that declares operator functions reads the operands of every binary expression for a struct type, and an
+  operand that is a call among overloads differing in return type is then refused where it was not.

@@ -385,11 +385,16 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 				throw CompileError("an operator overload returning a reference is not lowered (in " + quoted + ")");
 			}
 			if (atKeyword("operator")) {
-				if (isStatic || lookahead(1).kind != TokenKind::LBracket
-					|| lookahead(2).kind != TokenKind::RBracket || lookahead(3).kind != TokenKind::LParen) {
-					throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+				if (isStatic) {
+					throw CompileError("a static operator overload is not lowered (in " + quoted + ")");
 				}
-				_position += 3; functionName = "operator[]"; isFunction = true;
+				if (lookahead(1).kind == TokenKind::LBracket && lookahead(2).kind == TokenKind::RBracket
+					&& lookahead(3).kind == TokenKind::LParen) {
+					_position += 3; functionName = "operator[]"; isFunction = true;
+				} else {
+					functionName = parseOperatorName(quoted);
+					isFunction = at(TokenKind::LParen);
+				}
 			} else if (kind() == TokenKind::Identifier) {
 				functionName = std::string(advance().text);
 				isFunction = at(TokenKind::LParen);
@@ -532,11 +537,13 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		advance();
 	} else {
 		fn.returnType = parseType();
-		if (atKeyword("operator")) {
+		if (atKeyword("operator") && lookahead().kind == TokenKind::LBracket) {
 			advance();
 			expect(TokenKind::LBracket, "after 'operator'");
 			expect(TokenKind::RBracket, "after '['");
 			memberName = "operator[]";
+		} else if (atKeyword("operator")) {
+			memberName = parseOperatorName("\"" + decl.name + "\"");
 		} else {
 			memberName = std::string(advance().text);
 		}
@@ -563,6 +570,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	parseHelperParameters(fn, quoted);
 	if (memberName == "operator[]" && fn.parameters.size() != 2) {
 		throw CompileError(quoted + " must take exactly one parameter");
+	}
+	if (memberName.compare(0, 8, "operator") == 0 && memberName != "operator[]") {
+		requireOperatorSignature(fn, quoted, true);
 	}
 
 	std::vector<std::pair<std::string, ExpressionPtr>> initialisers;

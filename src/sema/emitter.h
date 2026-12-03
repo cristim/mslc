@@ -524,6 +524,14 @@ uint32_t descriptorSet() const {
 	void requireSameReferent(const VariableDeclaration& declaration, const Type& type, Id referent);
 	std::optional<Type> arrayExpressionType(const Expression& expression);
 	const StructDecl* indexOperatorOwner(const Expression& expression);
+	struct OperatorCall {
+		ExpressionPtr call;
+		~OperatorCall();
+	};
+	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
+	std::optional<bool> _declaresOperators;
+	const Expression* operatorCall(const Expression& expression);
+	const StructDecl* structValueOf(const Expression& operand);
 	HelperFunction* indexOperatorHelper(const StructDecl& owner);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);

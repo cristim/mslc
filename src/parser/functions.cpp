@@ -2,6 +2,28 @@
 
 namespace mslc {
 
+std::string Parser::parseOperatorName(const std::string& quoted) {
+	static const std::set<std::string_view> binary { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
+		"<", "<=", ">", ">=", "==", "!=" };
+	advance();
+	if (kind() != TokenKind::Identifier && binary.count(current().text)) {
+		return "operator" + std::string(advance().text);
+	}
+	throw CompileError("an operator overload is not lowered (in " + quoted + ")");
+}
+
+// A member's "this" counts as its first parameter. A free operator needs a struct or enum operand, as in C++.
+void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
+	if (decl.parameters.size() != 2) {
+		throw CompileError(quoted + " is a binary operator and must take " + (member ? "one parameter" : "two parameters"));
+	}
+	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
+		return !parameter.type.isPointer && (!parameter.type.namedType.empty() || !parameter.type.enumName.empty());
+	})) {
+		throw CompileError(quoted + " takes no struct or enum parameter; an operator overload needs one");
+	}
+}
+
 Parameter Parser::parseParameter(const std::string& helperName, bool allowUnnamed) {
 	Parameter param;
 	const bool helper = !helperName.empty();

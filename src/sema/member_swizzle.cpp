@@ -161,6 +161,11 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 
 		case ExpressionKind::Comma: return structOf(*expression.right);
 
+		case ExpressionKind::Binary: {
+			const Expression* call = operatorCall(expression);
+			return call ? structOf(*call) : nullptr;
+		}
+
 		// S{...} is a value of the struct it names.
 		case ExpressionKind::InitList:
 			return expression.constructType && !expression.constructType->arrayLength
@@ -347,6 +352,7 @@ bool Emitter::isStructValue(const Expression& expression) {
 		case ExpressionKind::InitList:
 		case ExpressionKind::Conditional:
 		case ExpressionKind::Comma: return true;
+		case ExpressionKind::Binary: return structOf(expression) != nullptr;
 		case ExpressionKind::Index: return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Member: return isStructValue(*expression.left);
 		default: return false;
