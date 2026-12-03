@@ -12,14 +12,34 @@ constexpr uint32_t kReduce = 0;
 constexpr uint32_t kInclusiveScan = 1;
 constexpr uint32_t kExclusiveScan = 2;
 
-enum class SimdKind { Arithmetic, All, Any, IsFirst, Broadcast, BroadcastFirst, Shuffle, Ballot, QuadBroadcast, QuadSwap };
+enum class SimdKind {
+	Arithmetic, All, Any, IsFirst, Broadcast, BroadcastFirst, Shuffle, Ballot, QuadBroadcast, QuadSwap,
+	// simd_active_threads_mask and quad_active_threads_mask.
+	ActiveMask,
+	// quad_shuffle: a lane of the quad that may differ per thread.
+	QuadShuffle,
+	// The shifts, rotates and fills within a group of lanes: Up and Down of an operator, no wrap.
+	LaneShift,
+	// quad_sum and kin: a reduction over the four lanes of a quad, a clustered reduction.
+	QuadReduce,
+	// quad_prefix_*: a scan over the four lanes of a quad.
+	QuadScan,
+	// The quad forms of the votes and elections.
+	QuadAll, QuadAny, QuadIsFirst, QuadBroadcastFirst, QuadBallot,
+};
 enum class SimdOperator { Sum, Product, Min, Max, And, Or, Xor, Direct, Up, Down, Xored };
+// How a LaneShift treats a lane whose source falls outside its group: Keep returns the thread's own value,
+// Wrap rotates, Fill takes the lane from a second operand.
+enum class ShiftEdge { Keep, Wrap, Fill };
 
 struct SimdFunction {
 	const char* name;
 	SimdKind kind;
 	SimdOperator op;
 	uint32_t groupOperation;
+	// A function of the four-lane quad rather than the whole simdgroup, and for a LaneShift how its edge behaves.
+	bool quad = false;
+	ShiftEdge edge = ShiftEdge::Keep;
 };
 
 constexpr SimdFunction kSimdFunctions[] = {
@@ -46,6 +66,35 @@ constexpr SimdFunction kSimdFunctions[] = {
 	{ "simd_ballot", SimdKind::Ballot, SimdOperator::Sum, kReduce },
 	{ "quad_broadcast", SimdKind::QuadBroadcast, SimdOperator::Sum, kReduce },
 	{ "quad_shuffle_xor", SimdKind::QuadSwap, SimdOperator::Sum, kReduce },
+	{ "simd_active_threads_mask", SimdKind::ActiveMask, SimdOperator::Sum, kReduce },
+	{ "quad_active_threads_mask", SimdKind::ActiveMask, SimdOperator::Sum, kReduce, true },
+	{ "quad_shuffle", SimdKind::QuadShuffle, SimdOperator::Direct, kReduce, true },
+	{ "quad_shuffle_up", SimdKind::LaneShift, SimdOperator::Up, kReduce, true, ShiftEdge::Keep },
+	{ "quad_shuffle_down", SimdKind::LaneShift, SimdOperator::Down, kReduce, true, ShiftEdge::Keep },
+	{ "quad_shuffle_rotate_up", SimdKind::LaneShift, SimdOperator::Up, kReduce, true, ShiftEdge::Wrap },
+	{ "quad_shuffle_rotate_down", SimdKind::LaneShift, SimdOperator::Down, kReduce, true, ShiftEdge::Wrap },
+	{ "quad_shuffle_and_fill_up", SimdKind::LaneShift, SimdOperator::Up, kReduce, true, ShiftEdge::Fill },
+	{ "quad_shuffle_and_fill_down", SimdKind::LaneShift, SimdOperator::Down, kReduce, true, ShiftEdge::Fill },
+	{ "simd_shuffle_rotate_up", SimdKind::LaneShift, SimdOperator::Up, kReduce, false, ShiftEdge::Wrap },
+	{ "simd_shuffle_rotate_down", SimdKind::LaneShift, SimdOperator::Down, kReduce, false, ShiftEdge::Wrap },
+	{ "simd_shuffle_and_fill_up", SimdKind::LaneShift, SimdOperator::Up, kReduce, false, ShiftEdge::Fill },
+	{ "simd_shuffle_and_fill_down", SimdKind::LaneShift, SimdOperator::Down, kReduce, false, ShiftEdge::Fill },
+	{ "quad_sum", SimdKind::QuadReduce, SimdOperator::Sum, kReduce, true },
+	{ "quad_product", SimdKind::QuadReduce, SimdOperator::Product, kReduce, true },
+	{ "quad_min", SimdKind::QuadReduce, SimdOperator::Min, kReduce, true },
+	{ "quad_max", SimdKind::QuadReduce, SimdOperator::Max, kReduce, true },
+	{ "quad_and", SimdKind::QuadReduce, SimdOperator::And, kReduce, true },
+	{ "quad_or", SimdKind::QuadReduce, SimdOperator::Or, kReduce, true },
+	{ "quad_xor", SimdKind::QuadReduce, SimdOperator::Xor, kReduce, true },
+	{ "quad_prefix_inclusive_sum", SimdKind::QuadScan, SimdOperator::Sum, kInclusiveScan, true },
+	{ "quad_prefix_exclusive_sum", SimdKind::QuadScan, SimdOperator::Sum, kExclusiveScan, true },
+	{ "quad_prefix_inclusive_product", SimdKind::QuadScan, SimdOperator::Product, kInclusiveScan, true },
+	{ "quad_prefix_exclusive_product", SimdKind::QuadScan, SimdOperator::Product, kExclusiveScan, true },
+	{ "quad_all", SimdKind::QuadAll, SimdOperator::Sum, kReduce, true },
+	{ "quad_any", SimdKind::QuadAny, SimdOperator::Sum, kReduce, true },
+	{ "quad_is_first", SimdKind::QuadIsFirst, SimdOperator::Sum, kReduce, true },
+	{ "quad_broadcast_first", SimdKind::QuadBroadcastFirst, SimdOperator::Sum, kReduce, true },
+	{ "quad_ballot", SimdKind::QuadBallot, SimdOperator::Sum, kReduce, true },
 };
 
 const SimdFunction* findSimdFunction(const std::string& name) {
@@ -67,11 +116,17 @@ bool isSimdFunction(const std::string& name) {
 // capability is declared by the call that needs it.
 Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) {
 	const SimdFunction& function = *findSimdFunction(name);
-	const size_t arity = function.kind == SimdKind::IsFirst ? 0
+	const bool fill = function.kind == SimdKind::LaneShift && function.edge == ShiftEdge::Fill;
+	const size_t arity = function.kind == SimdKind::IsFirst || function.kind == SimdKind::ActiveMask
+			|| function.kind == SimdKind::QuadIsFirst ? 0
+		: fill ? 3
 		: function.kind == SimdKind::Broadcast || function.kind == SimdKind::Shuffle
-			|| function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap ? 2 : 1;
-	if (expression.arguments.size() != arity) {
-		throw CompileError(name + " takes " + std::to_string(arity) + " argument"
+			|| function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap
+			|| function.kind == SimdKind::QuadShuffle || function.kind == SimdKind::LaneShift ? 2 : 1;
+	// The fill forms take an optional fourth argument, the modulo.
+	const bool modulo = fill && expression.arguments.size() == 4;
+	if (expression.arguments.size() != arity && !modulo) {
+		throw CompileError(name + " takes " + std::to_string(arity) + (fill ? " or 4" : "") + " argument"
 			+ (arity == 1 ? "" : "s") + ", and this call passes " + std::to_string(expression.arguments.size()));
 	}
 
@@ -89,14 +144,69 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 			: spirv::OpGroupNonUniformAny, _boolType, { scope, predicate });
 	}
 
-	if (function.kind == SimdKind::Ballot) {
+	const Id ulongType = _types.scalar(ScalarKind::ULong);
+	const auto constantOf = [&](uint32_t value) { return constantU32(value); };
+	const auto uintOp = [&](uint16_t opcode, Id a, Id b) { return _builder.emitTyped(opcode, _uintType, { a, b }); };
+	const Id lane = function.quad || function.kind == SimdKind::LaneShift || function.kind == SimdKind::QuadShuffle
+		|| function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap
+		|| function.kind == SimdKind::QuadScan
+		? _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId) })
+		: InvalidId;
+	const Id quadBase = lane == InvalidId ? InvalidId : uintOp(spirv::OpBitwiseAnd, lane, constantOf(~3u));
+	const Id quadLane = lane == InvalidId ? InvalidId : uintOp(spirv::OpBitwiseAnd, lane, constantOf(3));
+	// The four vote bits of this thread's quad, from the simdgroup ballot of a predicate.
+	const auto quadVotes = [&](Id predicate) {
+		_types.requireCapability(spirv::Capability::GroupNonUniformBallot);
+		const Id ballot = _builder.emitTyped(spirv::OpGroupNonUniformBallot, _types.vector(ScalarKind::UInt, 4),
+			{ scope, predicate });
+		const Id wordIndex = uintOp(spirv::OpShiftRightLogical, quadBase, constantOf(5));
+		const Id word = _builder.emitTyped(spirv::OpVectorExtractDynamic, _uintType, { ballot, wordIndex });
+		return uintOp(spirv::OpBitwiseAnd, uintOp(spirv::OpShiftRightLogical, word,
+			uintOp(spirv::OpBitwiseAnd, quadBase, constantOf(31))), constantOf(15));
+	};
+	const auto trueConstant = [&]() { return _builder.emitDeclTyped(spirv::OpConstantTrue, _boolType, {}); };
+	if (function.kind == SimdKind::ActiveMask && function.quad) {
+		_types.requireCapability(spirv::Capability::Int64);
+		return _builder.emitTyped(spirv::OpUConvert, ulongType, { quadVotes(trueConstant()) });
+	}
+	if (function.kind == SimdKind::QuadBallot) {
+		_types.requireCapability(spirv::Capability::Int64);
+		return _builder.emitTyped(spirv::OpUConvert, ulongType, { quadVotes(emitCondition(*expression.arguments[0])) });
+	}
+	if (function.kind == SimdKind::QuadAny) {
+		return _builder.emitTyped(spirv::OpINotEqual, _boolType,
+			{ quadVotes(emitCondition(*expression.arguments[0])), constantOf(0) });
+	}
+	if (function.kind == SimdKind::QuadAll) {
+		// Every active thread of the quad votes true: the votes equal the active threads.
+		return _builder.emitTyped(spirv::OpIEqual, _boolType,
+			{ quadVotes(emitCondition(*expression.arguments[0])), quadVotes(trueConstant()) });
+	}
+	// The first active thread of the quad: the lowest set bit of the active mask.
+	const auto firstActiveLane = [&]() {
+		const Id active = quadVotes(trueConstant());
+		const auto bit = [&](uint32_t index) {
+			return _builder.emitTyped(spirv::OpINotEqual, _boolType,
+				{ uintOp(spirv::OpBitwiseAnd, active, constantOf(1u << index)), constantOf(0) });
+		};
+		Id first = constantOf(3);
+		for (uint32_t index = 3; index-- > 0;) {
+			first = _builder.emitTyped(spirv::OpSelect, _uintType, { bit(index), constantOf(index), first });
+		}
+		return first;
+	};
+	if (function.kind == SimdKind::QuadIsFirst) {
+		return _builder.emitTyped(spirv::OpIEqual, _boolType, { firstActiveLane(), quadLane });
+	}
+
+	if (function.kind == SimdKind::Ballot || (function.kind == SimdKind::ActiveMask && !function.quad)) {
 		// A bit per active thread whose argument holds, in the 64-bit mask Apple's simd_vote converts to.
-		const Id predicate = emitCondition(*expression.arguments[0]);
+		const Id predicate = function.kind == SimdKind::ActiveMask ? trueConstant()
+			: emitCondition(*expression.arguments[0]);
 		_types.requireCapability(spirv::Capability::GroupNonUniformBallot);
 		_types.requireCapability(spirv::Capability::Int64);
 		const Id words = _types.vector(ScalarKind::UInt, 4);
 		const Id ballot = _builder.emitTyped(spirv::OpGroupNonUniformBallot, words, { scope, predicate });
-		const Id ulongType = _types.scalar(ScalarKind::ULong);
 		const auto word = [&](uint32_t index) {
 			const Id part = _builder.emitTyped(spirv::OpCompositeExtract, _uintType, { ballot, index });
 			return _builder.emitTyped(spirv::OpUConvert, ulongType, { part });
@@ -117,6 +227,99 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 			"type, which this argument is not");
 	}
 
+	if (function.kind == SimdKind::QuadBroadcastFirst) {
+		_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
+		return _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type,
+			{ scope, value, uintOp(spirv::OpIAdd, quadBase, firstActiveLane()) });
+	}
+	if (function.kind == SimdKind::QuadShuffle) {
+		_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
+		const Id operand = emitNonComponent(*expression.arguments[1], name);
+		const Id other = uintOp(spirv::OpBitwiseAnd, convert(operand, _builder.typeOf(operand), _uintType), constantOf(3));
+		return _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type,
+			{ scope, value, uintOp(spirv::OpIAdd, quadBase, other) });
+	}
+	// A value chosen by one condition for the thread, whatever the width of the vector.
+	const auto pick = [&](Id condition, Id yes, Id no) {
+		const Id valueType = _builder.typeOf(yes);
+		if (_types.vectorWidth(valueType) > 1) {
+			const uint32_t width = _types.vectorWidth(valueType);
+			condition = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::Bool, width),
+				std::vector<uint32_t>(width, condition));
+		}
+		return _builder.emitTyped(spirv::OpSelect, valueType, { condition, yes, no });
+	};
+	if (function.kind == SimdKind::LaneShift) {
+		// Within a group of M lanes (the quad, the simdgroup, or the modulo), the source lane is this lane
+		// plus or minus delta, wrapped inside the group. Where the sum or difference falls outside the
+		// group, the thread keeps its own value, takes the wrapped lane (rotate), or takes the wrapped lane
+		// of the filling operand. M is a power of two, which Apple requires of a modulo.
+		_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
+		Id width = InvalidId;
+		if (modulo) {
+			const Id given = emitNonComponent(*expression.arguments[3], name);
+			width = convert(given, _builder.typeOf(given), _uintType);
+		} else if (function.quad) {
+			width = constantOf(4);
+		} else {
+			width = _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(spirv::BuiltIn::SubgroupSize) });
+		}
+		const Id mask = uintOp(spirv::OpISub, width, constantOf(1));
+		const Id inGroup = uintOp(spirv::OpBitwiseAnd, lane, mask);
+		const Id base = uintOp(spirv::OpISub, lane, inGroup);
+		const Expression& deltaArgument = *expression.arguments[fill ? 2 : 1];
+		const Id deltaValue = emitNonComponent(deltaArgument, name);
+		const Id delta = convert(deltaValue, _builder.typeOf(deltaValue), _uintType);
+		const bool down = function.op == SimdOperator::Down;
+		const Id moved = down ? uintOp(spirv::OpIAdd, inGroup, delta) : uintOp(spirv::OpISub, inGroup, delta);
+		const Id source = uintOp(spirv::OpIAdd, base, uintOp(spirv::OpBitwiseAnd, moved, mask));
+		const Id inRange = down ? _builder.emitTyped(spirv::OpULessThan, _boolType, { moved, width })
+			: _builder.emitTyped(spirv::OpULessThanEqual, _boolType, { delta, inGroup });
+		const Id shuffled = _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, value, source });
+		if (function.edge == ShiftEdge::Wrap) {
+			return shuffled;
+		}
+		if (function.edge == ShiftEdge::Keep) {
+			return pick(inRange, shuffled, value);
+		}
+		const Id filling = emitNonComponent(*expression.arguments[1], name);
+		if (_builder.typeOf(filling) != type) {
+			throw CompileError(name + " takes a filling operand of the same type as the data");
+		}
+		return pick(inRange, shuffled, _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, filling, source }));
+	}
+	if (function.kind == SimdKind::QuadScan) {
+		// Hillis-Steele over the four lanes, each step a shuffle from the lane delta below inside the quad.
+		_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
+		const bool floating = _types.isFloat(type);
+		const uint16_t combine = function.op == SimdOperator::Sum ? (floating ? spirv::OpFAdd : spirv::OpIAdd)
+			: (floating ? spirv::OpFMul : spirv::OpIMul);
+		const auto below = [&](Id operand, uint32_t delta) {
+			const Id source = uintOp(spirv::OpIAdd, quadBase,
+				uintOp(spirv::OpBitwiseAnd, uintOp(spirv::OpISub, quadLane, constantOf(delta)), constantOf(3)));
+			return _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type, { scope, operand, source });
+		};
+		const auto atLeast = [&](uint32_t delta) {
+			return _builder.emitTyped(spirv::OpUGreaterThanEqual, _boolType, { quadLane, constantOf(delta) });
+		};
+		Id running = value;
+		for (const uint32_t delta: { 1u, 2u }) {
+			running = pick(atLeast(delta), _builder.emitTyped(combine, type, { running, below(running, delta) }), running);
+		}
+		if (function.groupOperation == kInclusiveScan) {
+			return running;
+		}
+		// The first lane of an exclusive scan is the operator's identity: 0 for a sum, 1 for a product.
+		const uint32_t identityBits = function.op == SimdOperator::Sum ? 0u
+			: !floating ? 1u : bits == 32 ? 0x3f800000u : 0x3c00u;
+		Id identity = _builder.emitDeclTyped(spirv::OpConstant, component,
+			bits == 32 ? std::vector<uint32_t>{ identityBits } : std::vector<uint32_t>{ identityBits });
+		if (_types.vectorWidth(type) > 1) {
+			identity = _builder.emitDeclTyped(spirv::OpConstantComposite, type,
+				std::vector<uint32_t>(_types.vectorWidth(type), identity));
+		}
+		return pick(atLeast(1), below(running, 1), identity);
+	}
 	if (function.kind == SimdKind::QuadBroadcast || function.kind == SimdKind::QuadSwap) {
 		// SPIR-V takes the quad lane and the swap direction as constants, so only a literal is lowered.
 		// ushort(1), the spelling Apple's own overloads invite, is a literal in a cast.
@@ -125,19 +328,30 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 			&& laneExpression->constructType->vectorWidth == 0 && laneExpression->arguments.size() == 1) {
 			laneExpression = laneExpression->arguments[0].get();
 		}
-		int32_t lane = 0;
-		if (!literalInteger(*laneExpression, lane) || lane < 0 || lane > 3) {
-			throw CompileError(name + " takes an integer literal from 0 to 3 as its second argument; mslc lowers it "
-				"to an instruction that takes a constant");
+		int32_t literal = 0;
+		const bool isLiteral = literalInteger(*laneExpression, literal);
+		if (isLiteral && (literal < 0 || literal > 3)) {
+			throw CompileError(name + " takes a lane from 0 to 3 as its second argument, and this one is " + std::to_string(literal));
 		}
+		if (!isLiteral) {
+			// Any other lane or mask is a shuffle inside the quad.
+			_types.requireCapability(spirv::Capability::GroupNonUniformShuffle);
+			const Id operand = emitNonComponent(*expression.arguments[1], name);
+			const Id other = uintOp(spirv::OpBitwiseAnd, convert(operand, _builder.typeOf(operand), _uintType), constantOf(3));
+			const Id source = function.kind == SimdKind::QuadBroadcast ? other
+				: uintOp(spirv::OpBitwiseXor, quadLane, other);
+			return _builder.emitTyped(spirv::OpGroupNonUniformShuffle, type,
+				{ scope, value, uintOp(spirv::OpIAdd, quadBase, source) });
+		}
+		const int32_t quadIndex = literal;
 		_types.requireCapability(spirv::Capability::GroupNonUniformQuad);
 		if (function.kind == SimdKind::QuadBroadcast) {
 			return _builder.emitTyped(spirv::OpGroupNonUniformQuadBroadcast, type,
-				{ scope, value, constantU32(static_cast<uint32_t>(lane)) });
+				{ scope, value, constantU32(static_cast<uint32_t>(quadIndex)) });
 		}
 		// Swapping with the lane whose index is this one xor 1, 2 or 3 is the horizontal, vertical or diagonal swap.
-		return lane == 0 ? value : _builder.emitTyped(spirv::OpGroupNonUniformQuadSwap, type,
-			{ scope, value, constantU32(static_cast<uint32_t>(lane - 1)) });
+		return quadIndex == 0 ? value : _builder.emitTyped(spirv::OpGroupNonUniformQuadSwap, type,
+			{ scope, value, constantU32(static_cast<uint32_t>(quadIndex - 1)) });
 	}
 	if (function.kind == SimdKind::Shuffle) {
 		// The lane, delta or mask is any value that converts to ushort, and differs per thread.
@@ -189,8 +403,54 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 				: spirv::OpGroupNonUniformBitwiseXor;
 			break;
 	}
+	if (function.kind == SimdKind::QuadReduce) {
+		// A clustered reduction over clusters of four, which are the quads.
+		_types.requireCapability(spirv::Capability::GroupNonUniformClustered);
+		return _builder.emitTyped(opcode, type, { scope, 3u, value, constantOf(4) });
+	}
 	_types.requireCapability(spirv::Capability::GroupNonUniformArithmetic);
 	return _builder.emitTyped(opcode, type, { scope, function.groupOperation, value });
+}
+
+// A subgroup builtin as a variable of its own, for the functions that need a lane's index or the subgroup's
+// size without the kernel having asked for them as attributes. One per entry point, in its interface.
+Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
+	_types.requireCapability(spirv::Capability::GroupNonUniform);
+	Id& variable = _subgroupBuiltins[static_cast<uint32_t>(builtin)];
+	if (variable == InvalidId) {
+		const spirv::Section section = _builder.section();
+		_builder.setSection(spirv::Section::TypesGlobals);
+		variable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Input, _uintType),
+			{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+		_builder.setSection(spirv::Section::Annotations);
+		_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+			static_cast<uint32_t>(builtin) });
+		if (_entryPoint->stage == Stage::Fragment) {
+			_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::Flat) });
+		}
+		_builder.setSection(section);
+		_interface.push_back(variable);
+	}
+	return variable;
+}
+
+// The functions that read the thread's lane in its simdgroup or the simdgroup's size need those builtins in the
+// entry point's interface, which is written before the body, so they are declared up front when any function of
+// the module calls one.
+void Emitter::declareSubgroupLaneInputs() {
+	const auto needsLanes = [](const std::string& name) {
+		return name.rfind("quad_", 0) == 0 || name.find("_rotate_") != std::string::npos
+			|| name.find("_and_fill_") != std::string::npos;
+	};
+	bool used = _entryPoint->body && callsFunction(*_entryPoint->body, needsLanes);
+	for (const FunctionDecl& helper: _unit.helpers) {
+		used = used || (helper.body && callsFunction(*helper.body, needsLanes));
+	}
+	if (used) {
+		subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId);
+		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
+	}
 }
 
 } // namespace mslc

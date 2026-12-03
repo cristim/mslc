@@ -624,56 +624,66 @@ void collectWritten(const Statement& statement, const ReferenceSlots& references
 	}
 }
 
-// Whether a threadgroup or simdgroup barrier is called anywhere in an expression or statement. The callee
+// Whether a function the predicate accepts is called anywhere in an expression or statement. The callee
 // is not among the names collectIdentifiers returns, so it is looked for here.
-bool callsBarrier(const Expression& expression) {
+bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted) {
 	if (expression.kind == ExpressionKind::Call && expression.left
 		&& expression.left->kind == ExpressionKind::Identifier) {
 		std::string name = expression.left->name;
 		if (name.compare(0, 7, "metal::") == 0) {
 			name.erase(0, 7);
 		}
-		if (name == "threadgroup_barrier" || name == "simdgroup_barrier") {
+		if (wanted(name)) {
 			return true;
 		}
 	}
 	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
-		if (child && callsBarrier(*child)) return true;
+		if (child && callsFunction(*child, wanted)) return true;
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
-		if (callsBarrier(*argument)) return true;
+		if (callsFunction(*argument, wanted)) return true;
 	}
 	for (const InitializerElement& element: expression.elements) {
-		if (callsBarrier(*element.value)) return true;
+		if (callsFunction(*element.value, wanted)) return true;
 	}
 	return false;
 }
 
-bool callsBarrier(const Statement& statement) {
+bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted) {
 	for (const Expression* expression: { statement.expression.get(), statement.forCondition.get(),
 		statement.forIncrement.get(), statement.whileCondition.get() }) {
-		if (expression && callsBarrier(*expression)) return true;
+		if (expression && callsFunction(*expression, wanted)) return true;
 	}
 	for (const std::optional<VariableDeclaration>* declaration: { &statement.declaration, &statement.forInitializer }) {
-		if (*declaration && (*declaration)->initializer && callsBarrier(*(*declaration)->initializer)) return true;
+		if (*declaration && (*declaration)->initializer && callsFunction(*(*declaration)->initializer, wanted)) return true;
 	}
 	for (const StatementPtr& child: statement.children) {
-		if (callsBarrier(*child)) return true;
+		if (callsFunction(*child, wanted)) return true;
 	}
 	for (const Statement* nested: { statement.thenBranch.get(), statement.elseBranch.get(),
 		statement.forBody.get(), statement.whileBody.get() }) {
-		if (nested && callsBarrier(*nested)) return true;
+		if (nested && callsFunction(*nested, wanted)) return true;
 	}
 	for (const SwitchCase& kase: statement.switchCases) {
-		if (kase.value && callsBarrier(*kase.value)) return true;
+		if (kase.value && callsFunction(*kase.value, wanted)) return true;
 		for (const StatementPtr& child: kase.body) {
-			if (callsBarrier(*child)) return true;
+			if (callsFunction(*child, wanted)) return true;
 		}
 	}
 	for (const StatementPtr& child: statement.switchPreamble) {
-		if (callsBarrier(*child)) return true;
+		if (callsFunction(*child, wanted)) return true;
 	}
 	return false;
+}
+
+bool callsBarrier(const Expression& expression) {
+	return callsFunction(expression, [](const std::string& name) {
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
+}
+
+bool callsBarrier(const Statement& statement) {
+	return callsFunction(statement, [](const std::string& name) {
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
 }
 
 // The identifiers a body names where no parameter or local of that name is in

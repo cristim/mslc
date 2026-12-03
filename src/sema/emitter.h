@@ -160,6 +160,7 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	std::map<uint32_t, Id> _subgroupBuiltins;
 	bool _masksGridSize = false;
 	// The sample count get_num_samples() reads, one spec constant for the module.
 	Id _numSamples = InvalidId;
@@ -723,6 +724,8 @@ uint32_t descriptorSet() const {
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);
+	Id subgroupBuiltin(spirv::BuiltInValue builtin);
+	void declareSubgroupLaneInputs();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
