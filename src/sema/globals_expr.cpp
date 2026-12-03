@@ -222,6 +222,10 @@ Id Emitter::emitExpression(const Expression& expression) {
 			}
 			break;
 		case ExpressionKind::Assign:
+			// A compound assignment on a struct is the value its operator function returns.
+			if (const Expression* call = operatorCall(expression)) {
+				return emitCall(*call);
+			}
 			// The value of an assignment is its left operand once stored to ([expr.ass]), read again here, which
 			// gives that value only while reading the operand again does nothing else.
 			if (!readsWithoutEffect(*expression.left)) {

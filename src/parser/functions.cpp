@@ -4,9 +4,14 @@ namespace mslc {
 
 std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	static const std::set<std::string_view> binary { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
-		"<", "<=", ">", ">=", "==", "!=" };
-	static const std::set<std::string_view> unary { "+", "-", "!", "~" };
+		"<", "<=", ">", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+	static const std::set<std::string_view> unary { "+", "-", "!", "~", "++", "--" };
 	advance();
+	if (member && at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen && lookahead(2).kind == TokenKind::LParen) {
+		advance();
+		advance();
+		return "operator()";
+	}
 	if (kind() == TokenKind::Identifier || !(binary.count(current().text) || unary.count(current().text))) {
 		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
 	}
@@ -28,6 +33,10 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 		}
 	}
 	const bool isUnary = parameters == (member ? 0 : 1);
+	// A postfix step is the binary form of ++ or --, with an int that only tells it from the prefix one.
+	if (!isUnary && (symbol == "++" || symbol == "--")) {
+		return "operator postfix" + symbol;
+	}
 	if (isUnary ? !unary.count(symbol) : !binary.count(symbol)) {
 		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
 	}
@@ -39,7 +48,8 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 // A member's "this" counts as its first parameter. A free operator needs a struct operand: C++ also allows an enum,
 // but sema dispatches on structs only, so an enum-only operator would silently run the builtin.
 void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::string& quoted, bool member) {
-	const bool isUnary = unqualifiedName(decl.name).compare(0, 14, "operator unary") == 0;
+	const std::string unqualified = unqualifiedName(decl.name);
+	const bool isUnary = unqualified.compare(0, 14, "operator unary") == 0;
 	if (decl.parameters.size() != (isUnary ? 1u : 2u)) {
 		throw CompileError(quoted + " is a " + (isUnary ? "unary" : "binary") + " operator and must take "
 			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
@@ -48,6 +58,11 @@ void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::strin
 		return !parameter.type.isPointer && !parameter.type.namedType.empty();
 	})) {
 		throw CompileError(quoted + " takes no struct parameter; an operator overload on an enum is not lowered");
+	}
+	const Type& step = decl.parameters.back().type;
+	if (unqualified.compare(0, 16, "operator postfix") == 0
+		&& (step.scalar != ScalarKind::Int || step.vectorWidth > 1 || step.isPointer || !step.namedType.empty())) {
+		throw CompileError(quoted + " is a postfix operator, whose second parameter is an int");
 	}
 }
 

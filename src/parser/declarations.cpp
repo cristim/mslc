@@ -149,7 +149,7 @@ bool Parser::tryParseHelperFunction() {
 			const bool resourceValue = decl.returnType.resource != ResourceKind::None && !decl.returnType.isPointer
 				&& !at(TokenKind::Ampersand);
 			referenceReturn = match(TokenKind::Ampersand);
-			if (!resourceValue && atKeyword("operator") && !referenceReturn) {
+			if (!resourceValue && atKeyword("operator")) {
 				decl.name = parseOperatorName("a free function", false);
 				isOperator = true;
 				isHelper = at(TokenKind::LParen);

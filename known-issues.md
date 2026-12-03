@@ -1342,23 +1342,30 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
 ## Operator overloads on structs: only the binary operators are lowered (#454)
 ## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
+## Operator overloads on structs (#454, #459)
 
-A binary expression with a struct operand is the call of its `operator` function: the left operand's member
-when its struct has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >>
-< <= > >= == !=`, and the unary `+ - ! ~` (a different function from the binary one of the same symbol). Tests:
-`tests/diffcheck/kernel/struct_binary_operators.metal` and `struct_unary_operators.metal` (compared with Apple by
-value), `tests/probes/overloads/operator_*`.
+A unary, binary or compound-assignment expression, a `++`/`--` step and a call `s(args)` on a struct is the call of
+its operator function: the left operand's member when its struct has one, else a free function found by
+argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == != && ||`, unary `+ - ! ~`, `+=` and the
+other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]`, and several members of one
+operator (overloaded by their parameters). The unary and binary forms of a symbol are different functions.
+`&&` and `||` evaluate both operands, as in C++. A reference-returning operator returns a copy of what it
+refers to, as any helper that returns a reference does. Tests: `tests/diffcheck/kernel/struct_*operators*.metal`
+(compared with Apple by value), `tests/probes/overloads/operator_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- `++` and `--`, compound-assignment, call and `&&` / `||` operator functions, and any operator returning a
-  reference (so `thread V& operator+=(V)`, the usual form, is refused).
-- Two members of one struct with the same operator (`V * float` and `V * V`): the member overload set is
-  "overloading ... is not lowered yet". Free overloads work.
+- Any other operator function (`operator=`, `->`, `,`, conversions, `new`).
+- `(a += b) += c` and `++(++a)`: the receiver is a non-const temporary. (The value of one step or compound
+  assignment, `V c = ++a;` or `(a += b).x`, is lowered, as the copy the operator returns.)
 - An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
+- Two `operator()` overloads that differ only in the address space of `this` (`const` and `const constant`):
+  "call ... is ambiguous".
 - An operator only declared (a library import) or declared below its use is refused at the use.
 - A non-const member operator on a temporary (`a + a + a` with a non-const `operator+`).
-- A unit that declares operator functions reads the operands of every binary expression for a struct type, and an
+- Overloaded `operator[]` members, and a member overload set whose overloads differ in the struct they return when
+  the arguments do not tell them apart.
+- A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

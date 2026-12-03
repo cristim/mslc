@@ -229,6 +229,13 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		return;
 	}
 
+	// A compound assignment or step on a struct is the call of its operator function, its value dropped.
+	if ((expression.kind == ExpressionKind::Assign || (expression.kind == ExpressionKind::Unary
+			&& isStep(expression.unaryOperator))) && operatorCall(expression)) {
+		emitVoidCall(*operatorCall(expression), nullptr);
+		return;
+	}
+
 	// ++x and x++ as a statement are x += 1; their value is not lowered.
 	if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
 		if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {

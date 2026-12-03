@@ -382,7 +382,7 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 			_position = start + ahead;
 			parseType();
 			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier && lookahead().text == "operator") {
-				throw CompileError("an operator overload returning a reference is not lowered (in " + quoted + ")");
+				advance();
 			}
 			if (atKeyword("operator")) {
 				if (isStatic) {
@@ -532,11 +532,17 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	self.namedType = decl.name;
 	const bool isConstructor = atKeyword(tag.c_str()) && lookahead().kind == TokenKind::LParen;
 	std::string memberName = tag;
+	bool referenceReturn = false;
 	if (isConstructor) {
 		fn.returnType = self;
 		advance();
 	} else {
 		fn.returnType = parseType();
+		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier
+			&& lookahead().text == "operator";
+		if (referenceReturn) {
+			advance();
+		}
 		if (atKeyword("operator") && lookahead().kind == TokenKind::LBracket) {
 			advance();
 			expect(TokenKind::LBracket, "after 'operator'");
@@ -552,6 +558,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 
 	fn.name = decl.name + "::" + memberName;
 	const std::string quoted = std::string(isConstructor ? "constructor \"" : "member function \"") + fn.name + "\"";
+	if (referenceReturn) {
+		takeReferenceReturn(fn, quoted);
+	}
 	rejectUnloweredReturn(fn.returnType, quoted);
 	fn.order = _functionOrder++;
 	fn.globalsBefore = _unit.globals.size();
@@ -571,7 +580,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	if (memberName == "operator[]" && fn.parameters.size() != 2) {
 		throw CompileError(quoted + " must take exactly one parameter");
 	}
-	if (memberName.compare(0, 8, "operator") == 0 && memberName != "operator[]") {
+	if (memberName.compare(0, 8, "operator") == 0 && memberName != "operator[]" && memberName != "operator()") {
 		requireOperatorSignature(fn, quoted, true);
 	}
 

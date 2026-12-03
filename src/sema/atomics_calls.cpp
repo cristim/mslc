@@ -394,6 +394,9 @@ bool isAsTypeCall(const Expression& call) {
 }
 
 Id Emitter::emitCall(const Expression& expression) {
+	if (const Expression* call = operatorCall(expression)) {
+		return emitCall(*call);
+	}
 	if (isAsTypeCall(expression)) {
 		return emitAsType(expression);
 	}
@@ -604,7 +607,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		const Expression& member = *call.left;
 		const std::string suffix = "::" + member.memberName;
 		const auto isMember = [&](const auto& entry) {
-			const std::string& name = entry.first;
+			const std::string& name = entry.second.definition->name;
 			return name.size() > suffix.size()
 				&& name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
 		};
@@ -632,6 +635,10 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 			if (const std::string* owner = _types.structNameOf(_builder.typeOf(_pendingObject), nullptr)) {
 				ownerName = *owner;
 			}
+		}
+		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
+			receiver = member.left.get();
+			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
 		}
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
 		if (const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
