@@ -40,6 +40,7 @@ class Emitter {
 	uint32_t _arrayPointerLocals = 0;
 	std::deque<ExpressionPtr> _loweredPointerExpressions;
 	bool isPointerBaseArray(const Binding& binding) const;
+	const Binding* arrayPointerBinding(const Expression& expression) const;
 	bool mentionsArrayPointer(const Expression& expression) const;
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
 	void requireStorableThroughPointer(const Expression& target);
