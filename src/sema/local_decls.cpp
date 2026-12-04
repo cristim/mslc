@@ -239,11 +239,24 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		}
 		case ExpressionKind::Index: {
 			if (const StructDecl* owner = indexOperatorOwner(expression)) {
-				const HelperFunction* op = indexOperatorHelper(*owner);
-				if (!op) { return std::nullopt; }
-				const Type& returned = op->definition->returnType;
-				return returned.isPointer || returned.arrayLength ? std::nullopt
-					: std::optional<std::string>(returned.enumName);
+				if (expression.arguments.size() != 1) {
+					return std::nullopt;
+				}
+				std::optional<std::string> agreed;
+				for (const HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
+					if (op->definition->parameters.size() != 2) {
+						continue;
+					}
+					const Type& returned = returnTypeOf(*op->definition);
+					if (returned.isAuto || returned.isPointer || returned.arrayLength) {
+						return std::nullopt;
+					}
+					if (agreed && *agreed != returned.enumName) {
+						return std::nullopt;
+					}
+					agreed = returned.enumName;
+				}
+				return agreed;
 			}
 			if (const Type* pointer = pointerMemberType(*expression.left)) {
 				return pointer->enumName;

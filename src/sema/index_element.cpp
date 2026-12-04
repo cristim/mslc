@@ -126,9 +126,27 @@ const StructDecl* Emitter::indexOperatorOwner(const Expression& expression) {
 	return arrayExpressionType(*expression.left) ? nullptr : structOf(*expression.left);
 }
 
-Emitter::HelperFunction* Emitter::indexOperatorHelper(const StructDecl& owner) {
-	const auto found = _helpers.find(owner.name + "::operator[]");
-	return found == _helpers.end() ? nullptr : &found->second;
+std::optional<Type> Emitter::commonIndexOperatorReturnType(const StructDecl& owner) {
+	std::optional<Type> common;
+	for (const HelperFunction* op: helpersNamed(owner.name + "::operator[]")) {
+		if (op->definition->parameters.size() != 2) {
+			continue;
+		}
+		const Type& returned = returnTypeOf(*op->definition);
+		if (returned.isAuto || returnsVoid(*op->definition)) {
+			return std::nullopt;
+		}
+		if (!common) {
+			common = returned;
+			continue;
+		}
+		if (!sameValueType(*common, returned) || common->isPointer != returned.isPointer
+			|| common->arrayLength != returned.arrayLength
+			|| common->innerArrayLengths != returned.innerArrayLengths) {
+			return std::nullopt;
+		}
+	}
+	return common;
 }
 
 bool Emitter::validMemberReceiver(const FunctionDecl& definition, const Expression& receiver) {
@@ -151,17 +169,19 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 	}
 	if (const StructDecl* owner = indexOperatorOwner(expression)) {
 		if (asAddress) throw CompileError("expression is not assignable");
-		HelperFunction* op = indexOperatorHelper(*owner);
-		if (!op) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
+		if (expression.arguments.size() != 1)
+			throw CompileError("expected exactly one index, found " + std::to_string(expression.arguments.size()));
+		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
+		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
+		const Id savedObject = std::exchange(_pendingObject, InvalidId);
+		std::vector<Id> prepared;
+		HelperFunction* op = resolveOverload(expression, set, {}, {}, prepared, expression.left.get());
 		if (op->definition == _helper)
 			throw CompileError("recursive call: \"" + op->definition->name
 				+ "\" calls itself; SPIR-V for Vulkan forbids recursion (Apple's compiler accepts it)");
-		if (expression.arguments.size() != 1)
-			throw CompileError("expected exactly one index, found " + std::to_string(expression.arguments.size()));
 		if (!allowVoid && returnsVoid(*op->definition))
 			throw CompileError("a call to \"" + op->definition->name + "\" returns void and has no value");
-		const Id savedObject = std::exchange(_pendingObject, InvalidId);
-		const Id result = emitHelperCall(expression, *op, expression.left.get(), {});
+		const Id result = emitHelperCall(expression, *op, expression.left.get(), prepared);
 		_pendingObject = savedObject;
 		return result;
 	}

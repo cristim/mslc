@@ -586,7 +586,7 @@ uint32_t descriptorSet() const {
 	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
-	HelperFunction* indexOperatorHelper(const StructDecl& owner);
+	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
@@ -737,10 +737,13 @@ uint32_t descriptorSet() const {
 		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
+	OverloadArgument classifyReceiver(const Expression& receiver, bool& constValue);
+	bool isConstPrvalue(const Expression& expression);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
+	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
 	std::string linkageName(const FunctionDecl& helper) const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}

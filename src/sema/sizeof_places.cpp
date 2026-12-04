@@ -173,9 +173,7 @@ std::optional<Type> Emitter::placeType(const Expression& place) {
 		}
 		case ExpressionKind::Index: {
 			if (const StructDecl* owner = indexOperatorOwner(place)) {
-				const HelperFunction* op = indexOperatorHelper(*owner);
-				return !op || place.arguments.size() != 1 || returnsVoid(*op->definition)
-					? std::nullopt : std::optional<Type>(op->definition->returnType);
+				return place.arguments.size() != 1 ? std::nullopt : commonIndexOperatorReturnType(*owner);
 			}
 			std::optional<Type> type = placeType(*place.left);
 			if (!type) {
@@ -384,15 +382,43 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 			} else if (expression.kind == ExpressionKind::Index) {
 				if (const StructDecl* owner = indexOperatorOwner(expression)) {
-					const HelperFunction* op = indexOperatorHelper(*owner);
-					if (!op || expression.arguments.size() != 1 || returnsVoid(*op->definition)
-						|| !sizeofExpressionType(*expression.left) || !validMemberReceiver(*op->definition, *expression.left)) {
+					if (expression.arguments.size() != 1 || !sizeofExpressionType(*expression.left)) {
 						return std::nullopt;
 					}
-					const Parameter& idx = op->definition->parameters[1];
 					const std::optional<Type> arg = sizeofExpressionType(*expression.arguments[0]);
-					return !arg || idx.isReference || idx.type.addressSpace != AddressSpace::None || !converts(idx.type, *arg)
-						? std::nullopt : std::optional<Type>(op->definition->returnType);
+					if (!arg) {
+						return std::nullopt;
+					}
+					bool receiverConst = false;
+					const OverloadArgument receiverObj = classifyReceiver(*expression.left, receiverConst);
+					std::optional<Type> agreed;
+					for (const HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
+						if (op->definition->parameters.size() != 2) {
+							continue;
+						}
+						if (!validMemberReceiver(*op->definition, *expression.left)
+							|| receiverCost(receiverObj, receiverConst, op->definition->parameters[0]).rank == kNoConversion) {
+							continue;
+						}
+						const Parameter& idx = op->definition->parameters[1];
+						if (!converts(idx.type, *arg)) {
+							continue;
+						}
+						if (idx.isReference || idx.type.addressSpace != AddressSpace::None) {
+							return std::nullopt;
+						}
+						const Type& returned = returnTypeOf(*op->definition);
+						if (returned.isAuto || returnsVoid(*op->definition)) {
+							return std::nullopt;
+						}
+						if (agreed && (!sameValueType(*agreed, returned) || agreed->isPointer != returned.isPointer
+								|| agreed->arrayLength != returned.arrayLength
+								|| agreed->innerArrayLengths != returned.innerArrayLengths)) {
+							return std::nullopt;
+						}
+						agreed = returned;
+					}
+					return agreed;
 				}
 			}
 			return sizeofPlaceType(expression);
@@ -659,9 +685,7 @@ std::optional<Type> Emitter::computedPartType(const Expression& part) {
 		return arrayExpressionType(part);
 	}
 	if (const StructDecl* owner = indexOperatorOwner(part)) {
-		const HelperFunction* op = indexOperatorHelper(*owner);
-		return !op || returnsVoid(*op->definition) ? std::nullopt
-			: std::optional<Type>(op->definition->returnType);
+		return part.arguments.size() != 1 ? std::nullopt : commonIndexOperatorReturnType(*owner);
 	}
 	std::optional<Type> type = computedPartType(*part.left);
 	if (!type) {

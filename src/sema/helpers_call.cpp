@@ -75,6 +75,145 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 	return argument;
 }
 
+bool Emitter::isConstPrvalue(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return isConstPrvalue(*expression.right);
+		case ExpressionKind::Conditional:
+			return isConstPrvalue(*expression.arguments[0]) || isConstPrvalue(*expression.arguments[1]);
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign:
+			if (const Expression* op = operatorCall(expression)) {
+				return isConstPrvalue(*op);
+			}
+			return false;
+		case ExpressionKind::Call: {
+			std::vector<HelperFunction*> set;
+			size_t arity = expression.arguments.size();
+			const Expression* receiver = nullptr;
+			if (expression.left->kind == ExpressionKind::Identifier) {
+				for (const std::string& name: namesOfCall(expression)) {
+					const std::vector<HelperFunction*> named = helpersNamed(name);
+					set.insert(set.end(), named.begin(), named.end());
+				}
+			} else if (expression.left->kind == ExpressionKind::Member) {
+				if (const StructDecl* owner = structOf(*expression.left->left)) {
+					set = helpersNamed(owner->name + "::" + expression.left->memberName);
+					receiver = expression.left->left.get();
+					++arity;
+				}
+			}
+			bool baseConst = false;
+			const OverloadArgument base = receiver ? classifyReceiver(*receiver, baseConst) : OverloadArgument{};
+			bool any = false;
+			for (const HelperFunction* entry: set) {
+				if (entry->firstOrder > callerOrder() || !acceptsArgumentCount(entry->definition->parameters, arity)) {
+					continue;
+				}
+				if (receiver && receiverCost(base, baseConst, entry->definition->parameters[0]).rank == kNoConversion) {
+					continue;
+				}
+				if (!returnTypeOf(*entry->definition).isConst) {
+					return false;
+				}
+				any = true;
+			}
+			return any;
+		}
+		case ExpressionKind::Index:
+			if (const StructDecl* owner = indexOperatorOwner(expression)) {
+				bool baseConst = false;
+				const OverloadArgument base = classifyReceiver(*expression.left, baseConst);
+				bool any = false;
+				for (const HelperFunction* entry: helpersNamed(owner->name + "::operator[]")) {
+					if (entry->definition->parameters.size() != 2
+						|| receiverCost(base, baseConst, entry->definition->parameters[0]).rank == kNoConversion) {
+						continue;
+					}
+					if (!returnTypeOf(*entry->definition).isConst) {
+						return false;
+					}
+					any = true;
+				}
+				return any;
+			}
+			return isComputedValue(expression) && isConstPrvalue(*expression.left);
+		case ExpressionKind::Member:
+			return isComputedValue(expression) && isConstPrvalue(*expression.left);
+		default: return false;
+	}
+}
+
+Emitter::OverloadArgument Emitter::classifyReceiver(const Expression& receiver, bool& constValue) {
+	constValue = false;
+	if (receiver.kind == ExpressionKind::Comma) {
+		return classifyReceiver(*receiver.right, constValue);
+	}
+	if (receiver.kind == ExpressionKind::Conditional) {
+		bool aConst = false;
+		bool bConst = false;
+		const OverloadArgument a = classifyReceiver(*receiver.arguments[0], aConst);
+		const OverloadArgument b = classifyReceiver(*receiver.arguments[1], bConst);
+		if (!isComputedValue(receiver) && a.kind == OverloadArgument::Kind::Variable
+			&& b.kind == OverloadArgument::Kind::Variable) {
+			OverloadArgument combined;
+			combined.expression = &receiver;
+			combined.kind = OverloadArgument::Kind::Variable;
+			if (a.inConstant && b.inConstant) {
+				combined.inConstant = true;
+			} else if (a.inThread && b.inThread) {
+				combined.inThread = true;
+				combined.changeable = a.changeable && b.changeable;
+			}
+			return combined;
+		}
+		constValue = aConst || bConst
+			|| (a.kind == OverloadArgument::Kind::Variable && !a.changeable)
+			|| (b.kind == OverloadArgument::Kind::Variable && !b.changeable);
+		OverloadArgument value;
+		value.expression = &receiver;
+		value.kind = OverloadArgument::Kind::Value;
+		return value;
+	}
+	if (!isComputedValue(receiver)) {
+		const Expression& root = storeRoot(receiver);
+		if (root.kind == ExpressionKind::Comma || root.kind == ExpressionKind::Conditional) {
+			return classifyReceiver(root, constValue);
+		}
+	}
+	OverloadArgument argument = classifyArgument(receiver);
+	if (argument.kind == OverloadArgument::Kind::Value) {
+		constValue = isConstPrvalue(receiver);
+	}
+	return argument;
+}
+
+Emitter::ConversionCost Emitter::receiverCost(const OverloadArgument& object, bool constValue,
+	const Parameter& parameter) {
+	const ConversionCost none;
+	const AddressSpace space = parameter.type.addressSpace;
+	if (space == AddressSpace::Constant) {
+		return object.kind == OverloadArgument::Kind::Variable && object.inConstant
+			? ConversionCost { kExact, parameter.type.isConst ? 1 : 0 } : none;
+	}
+	if (space != AddressSpace::Thread && space != AddressSpace::None) {
+		return none;
+	}
+	if (object.kind == OverloadArgument::Kind::Variable) {
+		if (!object.inThread) {
+			return none;
+		}
+		if (parameter.isMutableReference()) {
+			return object.changeable ? ConversionCost { kExact, 0 } : none;
+		}
+		return ConversionCost { kExact, 1 };
+	}
+	if (parameter.isMutableReference()) {
+		return constValue ? none : ConversionCost { kExact, 0 };
+	}
+	return ConversionCost { kExact, 1 };
+}
+
 // How an argument of one type reaches a parameter, per the ranks above. A vector, a matrix or a
 // struct converts to nothing else; an enum is an int that converts to no enum but its own.
 Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument, const Parameter& parameter) {
@@ -694,14 +833,18 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			// on: it works on a temporary that nothing reads again. One that returns a reference names the object
 			// it refers to, which is not lowered (the call returns a copy of it).
 			if (receiverIsStructCall(*receiver)) {
+				if (isConstPrvalue(*receiver)) {
+					throw CompileError("the member function \"" + definition.name
+						+ "\" is not const, and the object it is called on is const");
+				}
+				const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
+				_pendingObject = InvalidId;
 				const Expression* node = operatorCall(*receiver) ? operatorCall(*receiver) : receiver;
 				if (_referenceCalls.count(node)) {
 					throw CompileError("the member function \"" + definition.name + "\" is not const, and the object it "
 						"is called on is the result of a call that returns a reference, which is not lowered (the call "
 						"returns a copy); name the object with a variable first");
 				}
-				const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
-				_pendingObject = InvalidId;
 				const Id type = declaredTypeOf(definition.parameters[0].type);
 				const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 					_types.pointer(spirv::StorageClass::Function, type),

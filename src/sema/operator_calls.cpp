@@ -85,6 +85,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (structValueOf(*expression.left) && (expression.left->kind == ExpressionKind::Call
 					|| expression.left->kind == ExpressionKind::Index
 					|| expression.left->kind == ExpressionKind::Member
+					|| expression.left->kind == ExpressionKind::InitList
 					|| (expression.left->kind == ExpressionKind::Identifier && _bindings.count(expression.left->name)))) {
 				name = "operator()";
 			}
@@ -190,6 +191,8 @@ bool Emitter::receiverIsStructCall(const Expression& expression) {
 	switch (expression.kind) {
 		case ExpressionKind::Binary: case ExpressionKind::Unary: case ExpressionKind::Assign:
 			return operatorCall(expression) != nullptr;
+		case ExpressionKind::Index:
+			return indexOperatorOwner(expression) != nullptr && structOf(expression) != nullptr;
 		case ExpressionKind::Call: case ExpressionKind::InitList: return structOf(expression) != nullptr;
 		default: return false;
 	}

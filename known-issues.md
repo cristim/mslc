@@ -1378,16 +1378,18 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
 ## Operator overloads on structs: only the binary operators are lowered (#454)
 ## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
-## Operator overloads on structs (#454, #459)
+## Operator overloads on structs (#454, #459, #470)
 
 A unary, binary or compound-assignment expression, a `++`/`--` step and a call `s(args)` on a struct is the call of
 its operator function: the left operand's member when its struct has one, else a free function found by
 argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == != && ||`, unary `+ - ! ~`, `+=` and the
-other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]`, and several members of one
-operator (overloaded by their parameters). The unary and binary forms of a symbol are different functions.
-`&&` and `||` evaluate both operands, as in C++. A reference-returning operator returns a copy of what it
-refers to, as any helper that returns a reference does. Tests: `tests/diffcheck/kernel/struct_*operators*.metal`
-(compared with Apple by value), `tests/probes/overloads/operator_*`.
+other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]` in read contexts (including
+overloaded `const`/non-`const`/`const constant` and index-type overloads, with `this` qualifier and address-space
+ranking), and several members of one operator (overloaded by their parameters). The unary and binary forms of a
+symbol are different functions. `&&` and `||` evaluate both operands, as in C++. A reference-returning operator
+returns a copy of what it refers to, as any helper that returns a reference does. Tests:
+`tests/diffcheck/kernel/struct_*operators*.metal`, `tests/diffcheck/kernel/struct_index_overload.metal` (compared
+with Apple by value), `tests/probes/overloads/operator_*`, `tests/probes/types/struct_operator_subscript_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
@@ -1398,9 +1400,7 @@ Apple accepts, and mslc refuses (each a loud error):
 - An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
-- Two `operator()` overloads that differ only in the address space of `this` (`const` and `const constant`):
-  "call ... is ambiguous".
 - An operator only declared (a library import) or declared below its use is refused at the use.
-- Overloaded `operator[]` members.
+- Lvalue writes through a reference-returning `operator[]` (`a[1] = 5.0;`): refused with `expression is not assignable` (open under `cristim/mslc#470` Slice B).
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

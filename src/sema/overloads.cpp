@@ -238,7 +238,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<Id>& prepared, const Expression* receiver) {
 	// As written: Apple names the function as the call spells it.
 	const size_t tail = call.left->name.rfind("::");
-	const std::string name = receiver ? call.left->memberName
+	const std::string name = call.kind == ExpressionKind::Index ? "operator[]"
+		: receiver ? call.left->memberName
 		: call.left->unqualifiedCall && tail != std::string::npos
 		? call.left->name.substr(tail + 2) : call.left->name;
 	// The receiver is the first argument of the template's signature, which is not in call.arguments.
@@ -258,7 +259,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		return definedHelper(entry);
 	};
 	// Explicit template arguments name a template, so a function is not a candidate.
-	const bool onlyTemplates = call.left->hasTemplateArguments;
+	const bool onlyTemplates = call.kind != ExpressionKind::Index && call.left->hasTemplateArguments;
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
@@ -324,10 +325,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				"decides the overload); assign it to a variable first");
 		}
 	}
+	bool constReceiver = false;
 	std::vector<OverloadArgument> arguments;
 	if (receiver) {
-		OverloadArgument object;
-		object.expression = receiver;
+		OverloadArgument object = classifyReceiver(*receiver, constReceiver);
 		object.value = _pendingObject;
 		arguments.push_back(std::move(object));
 	}
@@ -561,8 +562,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (HelperFunction* entry: candidates) {
 		std::vector<ConversionCost> costs;
 		for (size_t i = 0; i < arguments.size(); ++i) {
-			// Every candidate takes the one receiver, so it cannot rank them.
-			costs.push_back(i < objects ? ConversionCost { kExact, -1 }
+			costs.push_back(i < objects
+				? receiverCost(arguments[0], constReceiver, entry->definition->parameters[i])
 				: conversionCost(arguments[i], entry->definition->parameters[i]));
 		}
 		if (std::none_of(costs.begin(), costs.end(), [](const ConversionCost& cost) { return cost.rank == kNoConversion; })) {
@@ -592,7 +593,12 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		bool deferredViable = true;
 		for (size_t i = 0; i < arguments.size(); ++i) {
 			if (i < objects) {
-				deferredCosts.push_back({ kExact, -1 });
+				const ConversionCost cost = receiverCost(arguments[0], constReceiver, candidate->pattern->parameters[i]);
+				if (cost.rank == kNoConversion) {
+					deferredViable = false;
+					break;
+				}
+				deferredCosts.push_back(cost);
 				continue;
 			}
 			Parameter sub = candidate->pattern->parameters[i];
