@@ -587,6 +587,8 @@ uint32_t descriptorSet() const {
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
+	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
+		std::vector<Id>& prepared, bool discard = false);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
@@ -737,13 +739,20 @@ uint32_t descriptorSet() const {
 		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
-	OverloadArgument classifyReceiver(const Expression& receiver, bool& constValue);
-	bool isConstPrvalue(const Expression& expression);
+	bool hasConstMember(const Expression& expression);
+	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
+	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
+		bool allowEmit = true);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
+	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, bool enumArgument) const;
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
 	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
+	std::string describeOverloads(const std::vector<HelperFunction*>& entries) const;
+	HelperFunction* selectBestOverload(const std::string& name,
+		const std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>>& viable,
+		const std::function<bool(const HelperFunction*, const HelperFunction*)>& moreSpecialized = {}) const;
 	std::string linkageName(const FunctionDecl& helper) const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}

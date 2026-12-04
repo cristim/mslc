@@ -193,6 +193,10 @@ bool Emitter::receiverIsStructCall(const Expression& expression) {
 			return operatorCall(expression) != nullptr;
 		case ExpressionKind::Index:
 			return indexOperatorOwner(expression) != nullptr && structOf(expression) != nullptr;
+		case ExpressionKind::Comma:
+			return receiverIsStructCall(*expression.right);
+		case ExpressionKind::Conditional:
+			return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Call: case ExpressionKind::InitList: return structOf(expression) != nullptr;
 		default: return false;
 	}

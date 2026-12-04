@@ -163,6 +163,33 @@ bool Emitter::validMemberReceiver(const FunctionDecl& definition, const Expressi
 	return !(object.kind == OverloadArgument::Kind::Variable && !object.inThread);
 }
 
+Emitter::HelperFunction* Emitter::resolveIndexOverload(const Expression& expression, const StructDecl& owner,
+	std::vector<Id>& prepared, bool discard) {
+	if (expression.arguments.size() != 1) {
+		return nullptr;
+	}
+	const std::vector<HelperFunction*> set = helpersNamed(owner.name + "::operator[]");
+	if (set.empty()) {
+		return nullptr;
+	}
+	const Id savedObject = std::exchange(_pendingObject, InvalidId);
+	HelperFunction* op = nullptr;
+	const auto run = [&] {
+		if (set.size() > 1 && (!isPlainVariable(*expression.left) || isComputedValue(*expression.left))) {
+			_pendingObject = emitExpression(*expression.left);
+		}
+		op = resolveOverload(expression, set, {}, {}, prepared, expression.left.get());
+	};
+	if (discard) {
+		discardLifted(run);
+		_pendingObject = savedObject;
+	} else {
+		run();
+		_pendingObject = savedObject;
+	}
+	return op;
+}
+
 Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVoid) {
 	if (!asAddress) {
 		rejectAtomicMemberUse(expression);
@@ -174,6 +201,9 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
 		const Id savedObject = std::exchange(_pendingObject, InvalidId);
+		if (set.size() > 1 && (!isPlainVariable(*expression.left) || isComputedValue(*expression.left))) {
+			_pendingObject = emitExpression(*expression.left);
+		}
 		std::vector<Id> prepared;
 		HelperFunction* op = resolveOverload(expression, set, {}, {}, prepared, expression.left.get());
 		if (op->definition == _helper)

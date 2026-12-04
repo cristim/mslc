@@ -233,6 +233,49 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 // does not evaluate them again.
 
 
+std::string Emitter::describeOverloads(const std::vector<HelperFunction*>& entries) const {
+	std::string list;
+	for (const HelperFunction* entry: entries) {
+		list += (list.empty() ? "" : ", ") + std::string(isInstance(entry->definition) ? "template " : "")
+			+ entry->definition->name + "(" + parameterSignature(*entry->definition) + ")";
+	}
+	return list;
+}
+
+Emitter::HelperFunction* Emitter::selectBestOverload(const std::string& name,
+	const std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>>& viable,
+	const std::function<bool(const HelperFunction*, const HelperFunction*)>& moreSpecialized) const {
+	// One wins when no worse on any argument and better on one, or equal and a function beside a template.
+	const auto beats = [&](const auto& first, const auto& second) {
+		const std::vector<ConversionCost>& a = first.second;
+		const std::vector<ConversionCost>& b = second.second;
+		bool better = false;
+		for (size_t i = 0; i < a.size(); ++i) {
+			const bool ranked = a[i].rank != b[i].rank;
+			const bool qualified = !ranked && a[i].qualification >= 0 && b[i].qualification >= 0
+				&& a[i].qualification != b[i].qualification;
+			if (ranked ? a[i].rank > b[i].rank : qualified && a[i].qualification > b[i].qualification) {
+				return false;
+			}
+			better = better || (ranked ? a[i].rank < b[i].rank : qualified);
+		}
+		return better || (!isInstance(first.first->definition) && isInstance(second.first->definition))
+			|| (moreSpecialized && moreSpecialized(first.first, second.first));
+	};
+	for (const auto& winner: viable) {
+		if (std::all_of(viable.begin(), viable.end(), [&](const auto& other) {
+			return other.first == winner.first || beats(winner, other);
+		})) {
+			return winner.first;
+		}
+	}
+	std::vector<HelperFunction*> tied;
+	for (const auto& candidate: viable) {
+		tied.push_back(candidate.first);
+	}
+	throw CompileError("call to \"" + name + "\" is ambiguous; candidates: " + describeOverloads(tied));
+}
+
 Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const std::vector<HelperFunction*>& set,
 	const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
 	std::vector<Id>& prepared, const Expression* receiver) {
@@ -244,14 +287,6 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		? call.left->name.substr(tail + 2) : call.left->name;
 	// The receiver is the first argument of the template's signature, which is not in call.arguments.
 	const size_t objects = receiver ? 1 : 0;
-	const auto describe = [&](const std::vector<HelperFunction*>& entries) {
-		std::string list;
-		for (const HelperFunction* entry: entries) {
-			list += (list.empty() ? "" : ", ") + std::string(isInstance(entry->definition) ? "template " : "")
-				+ entry->definition->name + "(" + parameterSignature(*entry->definition) + ")";
-		}
-		return list;
-	};
 	const auto chosen = [&](HelperFunction* entry) {
 		if (const auto instance = _instanceOf.find(entry->definition); instance != _instanceOf.end()) {
 			commitInstance(*instance->second);
@@ -297,7 +332,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	if (candidates.empty() && patterns.empty()) {
 		throw CompileError("no matching function for call to \"" + name + "\": it is called with "
 			+ std::to_string(call.arguments.size()) + " arguments; candidates: "
-			+ (describe(visible) + (visible.empty() || templateList.empty() ? "" : ", ") + templateList));
+			+ (describeOverloads(visible) + (visible.empty() || templateList.empty() ? "" : ", ") + templateList));
 	}
 	if (candidates.size() == 1 && patterns.empty()) {
 		return chosen(candidates.front());
@@ -325,7 +360,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				"decides the overload); assign it to a variable first");
 		}
 	}
-	bool constReceiver = false;
+	std::optional<bool> constReceiver;
 	std::vector<OverloadArgument> arguments;
 	if (receiver) {
 		OverloadArgument object = classifyReceiver(*receiver, constReceiver);
@@ -563,7 +598,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		std::vector<ConversionCost> costs;
 		for (size_t i = 0; i < arguments.size(); ++i) {
 			costs.push_back(i < objects
-				? receiverCost(arguments[0], constReceiver, entry->definition->parameters[i])
+				? receiverCost(arguments[0], constReceiver.value_or(false), entry->definition->parameters[i])
 				: conversionCost(arguments[i], entry->definition->parameters[i]));
 		}
 		if (std::none_of(costs.begin(), costs.end(), [](const ConversionCost& cost) { return cost.rank == kNoConversion; })) {
@@ -593,7 +628,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		bool deferredViable = true;
 		for (size_t i = 0; i < arguments.size(); ++i) {
 			if (i < objects) {
-				const ConversionCost cost = receiverCost(arguments[0], constReceiver, candidate->pattern->parameters[i]);
+				const ConversionCost cost = receiverCost(arguments[0], constReceiver.value_or(false),
+					candidate->pattern->parameters[i]);
 				if (cost.rank == kNoConversion) {
 					deferredViable = false;
 					break;
@@ -664,7 +700,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	}
 	if (viable.empty()) {
 		throw CompileError("no matching function for call to \"" + name + "\"; candidates: "
-			+ describe(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
+			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
 	}
 
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {
@@ -673,36 +709,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		return a != patternOf.end() && b != patternOf.end() && deducibleFrom(*a->second, *b->second)
 			&& !deducibleFrom(*b->second, *a->second);
 	};
-
-	// One wins when no worse on any argument and better on one, or equal and a function beside a template.
-	const auto beats = [&](const auto& first, const auto& second) {
-		const std::vector<ConversionCost>& a = first.second;
-		const std::vector<ConversionCost>& b = second.second;
-		bool better = false;
-		for (size_t i = 0; i < a.size(); ++i) {
-			const bool ranked = a[i].rank != b[i].rank;
-			const bool qualified = !ranked && a[i].qualification >= 0 && b[i].qualification >= 0
-				&& a[i].qualification != b[i].qualification;
-			if (ranked ? a[i].rank > b[i].rank : qualified && a[i].qualification > b[i].qualification) {
-				return false;
-			}
-			better = better || (ranked ? a[i].rank < b[i].rank : qualified);
-		}
-		return better || (!isInstance(first.first->definition) && isInstance(second.first->definition))
-			|| moreSpecialized(first.first, second.first);
-	};
-	for (const auto& winner: viable) {
-		if (std::all_of(viable.begin(), viable.end(), [&](const auto& other) {
-			return other.first == winner.first || beats(winner, other);
-		})) {
-			return chosen(winner.first);
-		}
-	}
-	std::vector<HelperFunction*> tied;
-	for (const auto& candidate: viable) {
-		tied.push_back(candidate.first);
-	}
-	throw CompileError("call to \"" + name + "\" is ambiguous; candidates: " + describe(tied));
+	return chosen(selectBestOverload(name, viable, moreSpecialized));
 }
 
 } // namespace mslc
