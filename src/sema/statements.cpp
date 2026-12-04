@@ -336,6 +336,33 @@ const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
 	return &member;
 }
 
+void Emitter::rejectImplicitMemberCopyAssignment(const Expression& left) {
+	if (const auto arr = arrayExpressionType(left); arr && !arr->namedType.empty() && !arr->isPointer) {
+		std::string memberStruct;
+		const StructDecl* elem = _unit.findStruct(arr->namedType);
+		if (hasUserCopyAssignment(arr->namedType)
+			|| (elem && memberHasUserCopyAssignment(*elem, memberStruct))) {
+			throw CompileError("assigning an array of \"" + arr->namedType + "\", which has a user-defined "
+				"copy operator=, is not lowered yet; assign its elements instead");
+		}
+		return;
+	}
+	if (pointerForm(left)) {
+		return;
+	}
+	if (const std::optional<Type> place = placeType(left); place && place->isPointer) {
+		return;
+	}
+	if (const StructDecl* decl = structOf(left)) {
+		std::string memberStruct;
+		if (memberHasUserCopyAssignment(*decl, memberStruct)) {
+			throw CompileError("assigning \"" + decl->name + "\", whose member \"" + memberStruct
+				+ "\" has a user-defined copy operator=, is not lowered yet; assign its members or define "
+				"operator= on \"" + decl->name + "\"");
+		}
+	}
+}
+
 void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	std::optional<BinaryOperator> compound) {
 	if (assignResourceField(left, right, compound.has_value())) {
@@ -349,6 +376,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		return;
 	}
 	requireStorable(left);
+	if (!compound) {
+		rejectImplicitMemberCopyAssignment(left);
+	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
 	if (left.kind == ExpressionKind::InitList || left.kind == ExpressionKind::Call) {

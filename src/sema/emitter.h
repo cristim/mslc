@@ -586,6 +586,9 @@ uint32_t descriptorSet() const {
 	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
+	bool hasUserCopyAssignment(const std::string& structName);
+	bool memberHasUserCopyAssignment(const StructDecl& decl, std::string& memberStruct, int depth = 0);
+	void rejectImplicitMemberCopyAssignment(const Expression& left);
 	HelperFunction* indexOperatorHelper(const StructDecl& owner);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);

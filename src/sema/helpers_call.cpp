@@ -663,6 +663,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	};
 	const size_t first = receiver ? 1 : 0;
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
+	Id rhsMutableRef = InvalidId;
+	const bool isAssignOp = first == 1 && call.arguments.size() == 1 && _operatorCallNodes.count(&written)
+		&& call.left->kind == ExpressionKind::Member
+		&& (call.left->memberName == "operator="
+			|| (call.left->memberName.size() > 9 && call.left->memberName.back() == '='
+				&& call.left->memberName != "operator==" && call.left->memberName != "operator!="
+				&& call.left->memberName != "operator<=" && call.left->memberName != "operator>="));
 	if (first) {
 		if (!validMemberReceiver(definition, *receiver)) {
 			throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
@@ -720,6 +727,18 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 					throw CompileError("the object \"" + definition.name + "\" writes is named by an expression with a "
 						"side effect, which is not lowered; name it with a variable first");
 				}
+				// C++17 sequences the right operand of = and op= before the left, so evaluate it before
+				// taking or copying in the left place.
+				if (isAssignOp) {
+					const Parameter& rhs = definition.parameters[1];
+					if (rhs.isMutableReference()) {
+						rhsMutableRef = referenceArgument(*call.arguments[0], rhs, definition.name, 1, copyOuts);
+					} else if (prepared.empty() && rhs.type.resource == ResourceKind::None && !rhs.type.isPointer
+						&& !resourceStructOf(rhs.type)
+						&& !(rhs.isReference && rhs.type.addressSpace == AddressSpace::Constant)) {
+						prepared.push_back(emitExpression(*call.arguments[0]));
+					}
+				}
 				_pendingObject = InvalidId;
 				operands.push_back(referenceArgument(*receiver, definition.parameters[0], definition.name, 0, copyOuts));
 			}
@@ -757,7 +776,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 
 		if (parameter.isMutableReference()) {
-			operands.push_back(referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts));
+			operands.push_back(i == 0 && rhsMutableRef != InvalidId
+				? rhsMutableRef
+				: referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts));
 			// An enum-typed parameter is an exact match for an enum argument, which beats the
 			// int promotion a library signature would need; leaving no operand reads as no
 			// match, same as any other type the library's signatures do not model.

@@ -160,7 +160,10 @@ bool Parser::tryParseHelperFunction() {
 		}
 	} catch (const ClassTemplateError&) {
 		throw;
-	} catch (const CompileError&) {
+	} catch (const CompileError& error) {
+		if (std::string_view(error.what()).find("operator=") != std::string_view::npos) {
+			throw;
+		}
 	}
 	if (!isHelper) {
 		if (sawStandardAttribute) {

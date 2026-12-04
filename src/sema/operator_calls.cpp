@@ -40,6 +40,9 @@ static const char* overloadableSpelling(BinaryOperator op) {
 // The struct an operand is a value of: structOf, except that a buffer or helper parameter that is a pointer to
 // a struct is not one, so pointer arithmetic on it keeps its own lowering.
 const StructDecl* Emitter::structValueOf(const Expression& operand) {
+	if (arrayExpressionType(operand)) {
+		return nullptr;
+	}
 	const StructDecl* decl = structOf(operand);
 	if (decl && operand.kind == ExpressionKind::Identifier) {
 		const auto& table = operand.fileScope ? _fileScopeBound : _bindings;
@@ -49,6 +52,36 @@ const StructDecl* Emitter::structValueOf(const Expression& operand) {
 		}
 	}
 	return decl;
+}
+
+bool Emitter::hasUserCopyAssignment(const std::string& structName) {
+	for (const HelperFunction* overload: helpersNamed(structName + "::operator=")) {
+		const Type& taken = overload->definition->parameters.back().type;
+		if (taken.namedType == structName && !taken.isPointer && !taken.arrayLength) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool Emitter::memberHasUserCopyAssignment(const StructDecl& decl, std::string& memberStruct, int depth) {
+	if (depth > 32) {
+		return false;
+	}
+	for (const StructField& field: decl.fields) {
+		if (field.type.isPointer || field.type.namedType.empty()) {
+			continue;
+		}
+		if (hasUserCopyAssignment(field.type.namedType)) {
+			memberStruct = field.type.namedType;
+			return true;
+		}
+		if (const StructDecl* nested = _unit.findStruct(field.type.namedType);
+			nested && memberHasUserCopyAssignment(*nested, memberStruct, depth + 1)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // The name an operator function of a unary expression has ("operator unary-"), empty for one not lowered.
@@ -93,6 +126,9 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (expression.compoundOperator && *overloadableSpelling(*expression.compoundOperator)) {
 				name = std::string("operator") + overloadableSpelling(*expression.compoundOperator) + "=";
 				second = expression.right.get();
+			} else if (!expression.compoundOperator) {
+				name = "operator=";
+				second = expression.right.get();
 			}
 			break;
 		default: break;
@@ -120,6 +156,19 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		return nullptr;
 	}
 	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
+		&& !second->constructType) {
+		throw CompileError("assigning a braced list to a struct with " + name + " is not lowered yet; "
+			"write the type name, as " + owner->name + "{...}");
+	}
+	// operator= is a member only. Without one, or with none that takes the struct when the right side is one, the
+	// assignment is the implicit copy.
+	if (name == "operator=") {
+		const bool copies = member && hasUserCopyAssignment(owner->name);
+		if (!member || (structValueOf(*second) == owner && !copies)) {
+			return nullptr;
+		}
+	}
 	if (expression.kind == ExpressionKind::Call && !member) {
 		throw CompileError("a struct value is called, and its struct has no member operator()");
 	}
