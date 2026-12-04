@@ -40,12 +40,14 @@ class Emitter {
 	uint32_t _arrayPointerLocals = 0;
 	std::deque<ExpressionPtr> _loweredPointerExpressions;
 	bool isPointerBaseArray(const Binding& binding) const;
+	const Binding* arrayPointerBinding(const Expression& expression) const;
 	bool mentionsArrayPointer(const Expression& expression) const;
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
 	void requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
 		const std::string& what);
 	void requireStorableThroughPointer(const Expression& target);
 	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	ExpressionPtr integerStep(const Expression& operand);
 	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
 	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
 	// File-scope constants, keyed by name. Separate from _bindings because a

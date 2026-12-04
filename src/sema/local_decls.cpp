@@ -256,6 +256,10 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 					return local->second.pointeeMsl.enumName;
 				}
 			}
+			if (const Binding* pointer = arrayPointerBinding(*expression.left);
+				pointer && pointer->pointeeMsl.innerArrayLengths.empty()) {
+				return pointer->pointeeMsl.enumName;
+			}
 			if (const std::optional<Type> resolved = placeType(expression);
 				resolved && !resolved->isPointer && !resolved->arrayLength) {
 				return resolved->enumName;

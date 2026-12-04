@@ -50,6 +50,17 @@ ExpressionPtr makeElement(const std::string& base, ExpressionPtr offset, size_t 
 	return node;
 }
 
+ExpressionPtr makeLong(ExpressionPtr expr, size_t line) {
+	auto cast = makeNode(ExpressionKind::Construct, line);
+	Type longType;
+	longType.scalar = ScalarKind::Long;
+	cast->constructType = longType;
+	cast->convertsOnly = true;
+	cast->arguments.push_back(std::move(expr));
+	setHeight(*cast);
+	return cast;
+}
+
 bool isComparison(BinaryOperator op) {
 	switch (op) {
 		case BinaryOperator::Less: case BinaryOperator::LessEqual: case BinaryOperator::Greater:
@@ -67,6 +78,42 @@ bool Emitter::isPointerBaseArray(const Binding& binding) const {
 	return binding.pointerBase.empty() && binding.isPointer && !binding.isBuffer
 		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass)
 		&& binding.pointeeMsl.arrayRank() == 1 && !binding.pointeeMsl.isStdArray && !binding.pointeeMsl.isAtomic;
+}
+
+const Binding* Emitter::arrayPointerBinding(const Expression& expression) const {
+	switch (expression.kind) {
+		case ExpressionKind::Identifier: {
+			if (expression.fileScope) return nullptr;
+			const auto found = _bindings.find(expression.name);
+			if (found == _bindings.end()) return nullptr;
+			if (!found->second.pointerBase.empty() || isPointerBaseArray(found->second)) {
+				return &found->second;
+			}
+			return nullptr;
+		}
+		case ExpressionKind::Unary:
+			if (expression.unaryOperator == UnaryOperator::AddressOf && expression.left
+				&& expression.left->kind == ExpressionKind::Index && expression.left->left) {
+				return arrayPointerBinding(*expression.left->left);
+			}
+			return isStep(expression.unaryOperator) && expression.left
+				? arrayPointerBinding(*expression.left) : nullptr;
+		case ExpressionKind::Binary:
+			if (expression.binaryOperator != BinaryOperator::Add
+				&& expression.binaryOperator != BinaryOperator::Subtract) {
+				return nullptr;
+			}
+			if (const Binding* left = expression.left ? arrayPointerBinding(*expression.left) : nullptr) {
+				return left;
+			}
+			return expression.binaryOperator == BinaryOperator::Add && expression.right
+				? arrayPointerBinding(*expression.right) : nullptr;
+		case ExpressionKind::Conditional:
+			return expression.arguments.size() == 2
+				? arrayPointerBinding(*expression.arguments[0]) : nullptr;
+		default:
+			return nullptr;
+	}
 }
 
 bool Emitter::mentionsArrayPointer(const Expression& expression) const {
@@ -112,7 +159,7 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 				auto inner = arrayPointerValue(*element.left, true);
 				if (!inner) return std::nullopt;
 				inner->offset = makeBinary(BinaryOperator::Add, std::move(inner->offset),
-					rewriteArrayPointers(*element.arguments[0], false), line);
+					integerStep(*element.arguments[0]), line);
 				return inner;
 			}
 			if (isStep(expression.unaryOperator) && expression.left->kind == ExpressionKind::Identifier
@@ -139,11 +186,11 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 			auto right = arrayPointerValue(*expression.right, true);
 			if (left && !right) {
 				left->offset = makeBinary(expression.binaryOperator, std::move(left->offset),
-					rewriteArrayPointers(*expression.right, false), line);
+					integerStep(*expression.right), line);
 				return left;
 			}
 			if (right && !left && expression.binaryOperator == BinaryOperator::Add) {
-				right->offset = makeBinary(BinaryOperator::Add, rewriteArrayPointers(*expression.left, false),
+				right->offset = makeBinary(BinaryOperator::Add, integerStep(*expression.left),
 					std::move(right->offset), line);
 				return right;
 			}
@@ -160,7 +207,10 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 			chosen->arguments.push_back(std::move(no->offset));
 			setHeight(*chosen);
 			yes->offset = std::move(chosen);
-			yes->readOnly = yes->readOnly || no->readOnly;
+			if (!yes->readOnly && no->readOnly) {
+				yes->base = no->base;
+				yes->readOnly = true;
+			}
 			return yes;
 		}
 		default:
@@ -245,15 +295,9 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 					return makeBinary(expression.binaryOperator, std::move(left->offset), std::move(right->offset),
 						line);
 				}
-				auto difference = makeNode(ExpressionKind::Construct, line);
-				Type pointerDifference;
-				pointerDifference.scalar = ScalarKind::Long;
-				difference->constructType = pointerDifference;
-				difference->convertsOnly = true;
-				difference->arguments.push_back(makeBinary(BinaryOperator::Subtract, std::move(left->offset),
-					std::move(right->offset), line));
-				setHeight(*difference);
-				return difference;
+				return makeBinary(BinaryOperator::Subtract,
+					makeLong(std::move(left->offset), line),
+					makeLong(std::move(right->offset), line), line);
 			}
 			if (compare) {
 				throw CompileError("a pointer into an array is compared with another pointer into it only; a "
@@ -290,7 +334,7 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 						assign->right = std::move(value->offset);
 					} else if (*expression.compoundOperator == BinaryOperator::Add
 						|| *expression.compoundOperator == BinaryOperator::Subtract) {
-						assign->right = rewriteArrayPointers(*expression.right, false);
+						assign->right = integerStep(*expression.right);
 					} else {
 						throw CompileError("only = += and -= apply to the pointer \"" + expression.left->name + "\"");
 					}
@@ -336,6 +380,12 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 	return copy;
 }
 
+ExpressionPtr Emitter::integerStep(const Expression& operand) {
+	ExpressionPtr step = rewriteArrayPointers(operand, false);
+	step->requireInteger = true;
+	return step;
+}
+
 const Expression* Emitter::lowerArrayPointers(const Expression& expression, bool discarded) {
 	if (_arrayPointerLocals == 0 || !mentionsArrayPointer(expression)) return nullptr;
 	_loweredPointerExpressions.push_back(rewriteArrayPointers(expression, discarded));
@@ -373,6 +423,9 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 		const auto plain = [](Type t) {
 			t.isConst = t.isPointer = t.isPointerConst = false;
 			t.addressSpace = AddressSpace::None;
+			if (!t.enumName.empty()) {
+				t.namedType = t.enumName;
+			}
 			return typeName(t);
 		};
 		if (plain(declared) != plain(element)) {
@@ -385,9 +438,14 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 				: "cannot initialize a pointer to non-const (" + quoted + ") from a pointer to const");
 		}
 	}
-	if (value->base.front() != '<') {
-		const std::string alias = "<array " + std::to_string(_arrayPointerLocals) + " of " + value->base + ">";
-		_bindings[alias] = array;
+	const bool readOnly = declared.isAuto ? value->readOnly : declared.isConst;
+	if (value->base.front() != '<' || (readOnly && !array.readOnly)) {
+		const std::string alias = std::string(readOnly ? "<const array " : "<array ")
+			+ std::to_string(_arrayPointerLocals) + " of " + value->base + ">";
+		Binding aliasBinding = array;
+		aliasBinding.readOnly = readOnly;
+		aliasBinding.pointeeMsl.isConst = aliasBinding.pointeeMsl.isConst || readOnly;
+		_bindings[alias] = aliasBinding;
 		value->base = alias;
 	}
 	Type intType;
@@ -404,8 +462,11 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 	Binding bound;
 	bound.pointerBase = value->base;
 	bound.pointerOffset = offsetName;
-	bound.readOnly = declared.isAuto ? value->readOnly : declared.isConst;
+	bound.readOnly = readOnly;
 	bound.pointerConst = declared.isPointerConst;
+	bound.pointeeMsl = element;
+	bound.pointeeMsl.isPointer = true;
+	bound.pointeeMsl.isConst = bound.readOnly;
 	_bindings[declaration.name] = bound;
 	++_arrayPointerLocals;
 }
