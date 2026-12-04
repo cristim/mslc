@@ -1,4 +1,4 @@
-// RUN: grid=8 local=8 cases=3 elems=128
+// RUN: grid=8 local=8 cases=3 elems=256
 // Redeclared defaults do not affect earlier calls, non-dependent template ADL calls, or calls inside earlier
 // defaults; unevaluated sizeof in defaults uses the declaring signature's parameters including itself.
 #include <metal_stdlib>
@@ -13,9 +13,12 @@ float f(float a, float b) { return a + b; }
 float call_before(float x) { return f(x); }
 template <typename T>
 float tmpl_before(T x) { return f(x); }
+auto auto_before(float x) { return f(x); }
 float default_caller(float x = f(1.5f)) { return x; }
 
 float f(float a, float b = 2.0f);
+
+float auto_default_caller(float x = auto_before(1.5f)) { return x; }
 
 float call_after(float x) { return f(x); }
 
@@ -52,12 +55,13 @@ B ret_fn(float a, float b = 2.0f);
 
 kernel void k(device float* o [[buffer(0)]], uint g [[thread_position_in_grid]]) {
 	float x = float(g) + 0.5f;
-	o[g * 8 + 0] = call_before(x);
-	o[g * 8 + 1] = tmpl_before(x);
-	o[g * 8 + 2] = call_after(x);
-	o[g * 8 + 3] = u_mid(x) + u(x) + bracket_shift(x) + sizeof_expr(int(g));
-	o[g * 8 + 4] = sizeof_redecl_shadow(float4(x)) + sizeof_self_shadow();
-	o[g * 8 + 5] = caller_nondep(x);
-	o[g * 8 + 6] = default_caller();
-	o[g * 8 + 7] = float(returning_before(x));
+	o[g * 16 + 0] = call_before(x);
+	o[g * 16 + 1] = tmpl_before(x);
+	o[g * 16 + 2] = call_after(x);
+	o[g * 16 + 3] = u_mid(x) + u(x) + bracket_shift(x) + sizeof_expr(int(g));
+	o[g * 16 + 4] = sizeof_redecl_shadow(float4(x)) + sizeof_self_shadow();
+	o[g * 16 + 5] = caller_nondep(x);
+	o[g * 16 + 6] = default_caller();
+	o[g * 16 + 7] = float(returning_before(x));
+	o[g * 16 + 8] = auto_default_caller();
 }

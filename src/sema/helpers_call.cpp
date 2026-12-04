@@ -286,18 +286,20 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id block;
 		uint32_t depth;
 		const FunctionDecl* helper;
+		std::optional<size_t> callerOrderOverride;
 		Id pending;
 		Id functionId;
 		spirv::Section section;
 		Id builderFunction;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
-		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _pendingObject, _functionId,
-		_builder.section(), _builder.currentFunction() };
+		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _callerOrderOverride,
+		_pendingObject, _functionId, _builder.section(), _builder.currentFunction() };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
 	_jumpTargets.clear();
+	_callerOrderOverride.reset();
 	_pendingObject = InvalidId;
 	const auto restore = [&] {
 		_bindings = std::move(saved.bindings);
@@ -308,6 +310,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_currentBlock = saved.block;
 		_controlDepth = saved.depth;
 		_helper = saved.helper;
+		_callerOrderOverride = saved.callerOrderOverride;
 		_pendingObject = saved.pending;
 		_functionId = saved.functionId;
 		_builder.setSection(saved.section);
