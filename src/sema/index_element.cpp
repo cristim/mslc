@@ -191,7 +191,7 @@ void Emitter::prepareIndexReceiver(const Expression& receiver) {
 	}
 	const Expression& root = storeRoot(*place);
 	if (root.kind != ExpressionKind::Identifier) {
-		if (pointerMemberType(root)) {
+		if (pointerMemberType(root) || root.kind == ExpressionKind::Conditional) {
 			_pendingObject = emitExpression(*place);
 		}
 		return;
@@ -240,6 +240,79 @@ Emitter::HelperFunction* Emitter::resolveIndexOverload(const Expression& express
 	return op;
 }
 
+static ExpressionPtr cloneWithConditionalArm(const Expression& indexExpr, const Expression& receiver,
+	size_t condDepth, const Expression& arm) {
+	ExpressionPtr copy = std::make_unique<Expression>();
+	copy->kind = indexExpr.kind;
+	copy->isDereference = indexExpr.isDereference;
+	copy->line = indexExpr.line;
+	copy->height = indexExpr.height;
+	copy->left = cloneExpression(receiver);
+	ExpressionPtr* slot = &copy->left;
+	for (size_t i = 0; i < condDepth; ++i) {
+		slot = &(*slot)->left;
+	}
+	*slot = cloneExpression(arm);
+	for (const ExpressionPtr& argument: indexExpr.arguments) {
+		copy->arguments.push_back(cloneExpression(*argument));
+	}
+	return copy;
+}
+
+Id Emitter::emitConditionalIndex(const Expression& expression, bool allowVoid) {
+	const Expression* target = expression.left.get();
+	while (target->kind == ExpressionKind::Comma) {
+		emitExpression(*target->left);
+		target = target->right.get();
+	}
+	const Expression& cond = storeRoot(*target);
+	size_t condDepth = 0;
+	for (const Expression* node = target; node != &cond; node = node->left.get()) {
+		++condDepth;
+	}
+	checkConditionalOperands(*cond.left, *cond.arguments[0], *cond.arguments[1]);
+	const Id condition = emitCondition(*cond.left);
+	const ExpressionPtr trueExpr = cloneWithConditionalArm(expression, *target, condDepth, *cond.arguments[0]);
+	const ExpressionPtr falseExpr = cloneWithConditionalArm(expression, *target, condDepth, *cond.arguments[1]);
+
+	const Id trueLabel = _builder.nextId();
+	const Id falseLabel = _builder.nextId();
+	const Id mergeLabel = _builder.nextId();
+	_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+	terminate(spirv::OpBranchConditional, { condition, trueLabel, falseLabel });
+
+	const size_t mark = _builder.functionsMark();
+	beginBlock(trueLabel);
+	Id trueValue = emitIndex(*trueExpr, false, allowVoid);
+	const Id trueEnd = _currentBlock;
+	std::vector<spirv::Instruction> trueBody = _builder.takeFunctionsFrom(mark);
+
+	beginBlock(falseLabel);
+	Id falseValue = emitIndex(*falseExpr, false, allowVoid);
+	const Id falseEnd = _currentBlock;
+	const bool hasValue = trueValue != InvalidId && falseValue != InvalidId;
+	const Id type = hasValue ? conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue)) : InvalidId;
+	if (hasValue) {
+		falseValue = toConditionalType(falseValue, type);
+	}
+	terminate(spirv::OpBranch, { mergeLabel });
+	std::vector<spirv::Instruction> falseBody = _builder.takeFunctionsFrom(mark);
+
+	_builder.appendFunctions(std::move(trueBody));
+	_currentBlock = trueEnd;
+	_terminated = false;
+	if (hasValue) {
+		trueValue = toConditionalType(trueValue, type);
+	}
+	terminate(spirv::OpBranch, { mergeLabel });
+	_builder.appendFunctions(std::move(falseBody));
+
+	beginBlock(mergeLabel);
+	return hasValue
+		? _builder.emitTyped(spirv::OpPhi, type, { trueValue, trueEnd, falseValue, falseEnd })
+		: InvalidId;
+}
+
 Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVoid) {
 	if (!asAddress) {
 		rejectAtomicMemberUse(expression);
@@ -250,6 +323,20 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			throw CompileError("expected exactly one index, found " + std::to_string(expression.arguments.size()));
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
+		const Expression* target = expression.left.get();
+		while (target->kind == ExpressionKind::Comma) {
+			target = target->right.get();
+		}
+		if (!isComputedValue(*target) && storeRoot(*target).kind == ExpressionKind::Conditional
+			&& std::any_of(set.begin(), set.end(), [](const HelperFunction* op) {
+				return op->definition->parameters.size() == 2 && op->definition->parameters[0].isMutableReference();
+			})) {
+			std::vector<Id> probePrepared;
+			HelperFunction* chosen = resolveIndexOverload(expression, *owner, probePrepared, true);
+			if (chosen && chosen->definition->parameters[0].isMutableReference()) {
+				return emitConditionalIndex(expression, allowVoid);
+			}
+		}
 		const Id savedObject = std::exchange(_pendingObject, InvalidId);
 		const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 		std::vector<Id> prepared;
