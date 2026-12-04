@@ -30,6 +30,22 @@ class Emitter {
 	std::map<const Expression*, const Expression*> _pointerTempOf;
 	std::map<const Expression*, const Expression*> _arrowIndexed;
 	const Expression* vectorArrowAsIndex(const Expression& expression);
+	// Thread and threadgroup pointer locals (array_pointers.cpp): how many are declared, and the rewritten
+	// expressions that replace each use of one.
+	struct ArrayPointerValue {
+		std::string base;
+		ExpressionPtr offset;
+		bool readOnly = false;
+	};
+	uint32_t _arrayPointerLocals = 0;
+	std::deque<ExpressionPtr> _loweredPointerExpressions;
+	bool isPointerBaseArray(const Binding& binding) const;
+	bool mentionsArrayPointer(const Expression& expression) const;
+	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
+	void requireStorableThroughPointer(const Expression& target);
+	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
+	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.

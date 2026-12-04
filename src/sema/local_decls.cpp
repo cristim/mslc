@@ -683,6 +683,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		declarePointerLocal(declaration, type);
 		return;
 	}
+	if (type.isPointer && type.addressSpace == AddressSpace::Thread) {
+		declareArrayPointerLocal(declaration, type);
+		return;
+	}
 	if (type.isPointer) {
 		throw CompileError("a local of type " + typeName(type)
 			+ " is not lowered yet, since a pointer is not a value mslc can declare "
