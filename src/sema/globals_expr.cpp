@@ -304,6 +304,13 @@ Id Emitter::emitStep(const Expression& expression, bool wantValue) {
 		throw CompileError("the value of ++ or -- whose operand has a call, an increment or an assignment in it "
 			"is not lowered; step in a statement of its own");
 	}
+	for (const Expression* chain = expression.left.get();
+		chain->kind == ExpressionKind::Member || chain->kind == ExpressionKind::Index; chain = chain->left.get()) {
+		if (indexOperatorOwner(*chain)) {
+			throw CompileError("the value of ++ or -- through an overloaded operator[] is not lowered; step it in a "
+			"statement of its own (cristim/mslc#470)");
+		}
+	}
 	Id address = InvalidId;
 	if (hasIndex(*expression.left)) {
 		if (expression.left->kind == ExpressionKind::Member && !structOf(*expression.left->left)) {
