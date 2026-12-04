@@ -614,6 +614,14 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
+	if (arrayPointerValue(initializer, true)) {
+		Type pointer = declaration.type;
+		pointer.isPointer = true;
+		pointer.isPointerConst = declaration.type.isConst;
+		pointer.isConst = false;
+		declareArrayPointerLocal(declaration, pointer);
+		return;
+	}
 	if (pointerForm(initializer)) {
 		// auto p = in + i: a pointer local of the pointer's own type.
 		const Binding* root = pointerRoot(initializer);

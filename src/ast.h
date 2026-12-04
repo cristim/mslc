@@ -362,6 +362,10 @@ struct Expression {
 	// in Apple's compiler, where float3(v4) is accepted).
 	bool convertsOnly = false;
 
+	// An offset operand rewritten from pointer arithmetic (p + n, p - n, p += n, &a[n]),
+	// which must evaluate to a scalar integer (or bool/unscoped enum), not a float or vector.
+	bool requireInteger = false;
+
 	// Identifier: standard library names (without "metal::") visible beside a user declaration,
 	// so a call is resolved against both.
 	std::set<std::string> stdlibBeside;
