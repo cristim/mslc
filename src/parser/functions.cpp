@@ -57,6 +57,10 @@ void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::strin
 		throw CompileError(quoted + " is a " + (isUnary ? "unary" : "binary") + " operator and must take "
 			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
 	}
+	if (unqualified == "operator=" && std::any_of(decl.parameters.begin(), decl.parameters.end(),
+		[](const Parameter& parameter) { return parameter.hasDefault; })) {
+		throw CompileError("parameter of overloaded 'operator=' cannot have a default argument (in " + quoted + ")");
+	}
 	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
 		return !parameter.type.isPointer && !parameter.type.namedType.empty();
 	})) {

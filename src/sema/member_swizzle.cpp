@@ -176,10 +176,13 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		case ExpressionKind::Comma: return structOf(*expression.right);
 
 		case ExpressionKind::Binary:
-		case ExpressionKind::Unary:
-		case ExpressionKind::Assign: {
+		case ExpressionKind::Unary: {
 			const Expression* call = operatorCall(expression);
 			return call ? structOf(*call) : nullptr;
+		}
+		case ExpressionKind::Assign: {
+			const Expression* call = operatorCall(expression);
+			return call ? structOf(*call) : structOf(*expression.left);
 		}
 
 		// S{...} is a value of the struct it names.

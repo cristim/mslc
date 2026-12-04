@@ -627,9 +627,14 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 
 		// A local names its struct, so the receiver is evaluated as the first
 		// argument is; any other receiver is evaluated to learn what it is.
+		// Assignment operators sequence the RHS before the LHS, so the receiver is not emitted here.
 		std::string ownerName;
 		if (texture && !texture->pointeeMsl.namedType.empty()) {
 			ownerName = texture->pointeeMsl.namedType;
+		} else if (isAssignmentOperatorCall(call)) {
+			if (const StructDecl* owner = structValueOf(*member.left)) {
+				ownerName = owner->name;
+			}
 		} else {
 			_pendingObject = emitExpression(*member.left);
 			if (const std::string* owner = _types.structNameOf(_builder.typeOf(_pendingObject), nullptr)) {

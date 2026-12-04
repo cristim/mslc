@@ -584,6 +584,8 @@ uint32_t descriptorSet() const {
 	bool receiverIsStructCall(const Expression& expression);
 	const Type* returnedByChoice(const Expression& call, const std::vector<const Type*>& candidates);
 	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
+	bool isAssignmentOperatorCall(const Expression& call) const;
+	bool secondMayProduceStruct(const Expression& expression);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
 	bool hasUserCopyAssignment(const std::string& structName);

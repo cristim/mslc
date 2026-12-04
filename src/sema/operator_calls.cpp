@@ -165,8 +165,23 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	// assignment is the implicit copy.
 	if (name == "operator=") {
 		const bool copies = member && hasUserCopyAssignment(owner->name);
-		if (!member || (structValueOf(*second) == owner && !copies)) {
+		if (!member) {
 			return nullptr;
+		}
+		if (!copies) {
+			if (structValueOf(*second) == owner) {
+				return nullptr;
+			}
+			// A dependent template or auto-returning RHS has no static struct type yet; emit and lift to check.
+			if (secondMayProduceStruct(*second)) {
+				Id produced = InvalidId;
+				discardLifted([&] { produced = emitExpression(*second); });
+				TypeTable::StructForm form;
+				if (produced != InvalidId && _types.structForm(_builder.typeOf(produced), form)
+					&& form.name == owner->name) {
+					return nullptr;
+				}
+			}
 		}
 	}
 	if (expression.kind == ExpressionKind::Call && !member) {
@@ -217,6 +232,74 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	return _operatorCalls.emplace(&expression, std::move(built)).first->second->call.get();
 }
 
+
+bool Emitter::isAssignmentOperatorCall(const Expression& call) const {
+	if (!_operatorCallNodes.count(&call) || !call.left) {
+		return false;
+	}
+	const std::string* name = nullptr;
+	if (call.left->kind == ExpressionKind::Member && call.arguments.size() == 1) {
+		name = &call.left->memberName;
+	} else if (call.left->kind == ExpressionKind::Identifier && call.arguments.size() == 2) {
+		name = &call.left->name;
+	} else {
+		return false;
+	}
+	const size_t tail = name->rfind("::");
+	const std::string_view bare(*name);
+	const std::string_view op = tail == std::string::npos ? bare : bare.substr(tail + 2);
+	return op == "operator="
+		|| (op.size() > 9 && op.compare(0, 8, "operator") == 0 && op.back() == '='
+			&& op != "operator==" && op != "operator!=" && op != "operator<=" && op != "operator>=");
+}
+
+bool Emitter::secondMayProduceStruct(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Call: {
+			if (expression.left->kind == ExpressionKind::Identifier) {
+				if (callsDependentTemplate(expression)) {
+					return true;
+				}
+				for (const HelperFunction* candidate: helpersCalled(expression)) {
+					if (returnTypeOf(*candidate->definition).isAuto) {
+						return true;
+					}
+				}
+				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
+					std::vector<TemplateArgument> arguments;
+					const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+						: templatePattern(*declaration, expression.left->templateArguments, arguments);
+					if (pattern && pattern->returnType.isAuto) {
+						return true;
+					}
+				}
+				return false;
+			}
+			if (expression.left->kind == ExpressionKind::Member) {
+				if (const StructDecl* owner = structOf(*expression.left->left)) {
+					if (!memberTemplatesOf(owner->name, expression.left->memberName).empty()) {
+						return true;
+					}
+					for (const HelperFunction* overload: helpersNamed(owner->name + "::" + expression.left->memberName)) {
+						if (returnTypeOf(*overload->definition).isAuto) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+		case ExpressionKind::Conditional:
+			return secondMayProduceStruct(*expression.arguments[0])
+				|| secondMayProduceStruct(*expression.arguments[1]);
+		case ExpressionKind::Comma:
+			return secondMayProduceStruct(*expression.right);
+		case ExpressionKind::Assign:
+			return secondMayProduceStruct(*expression.left) || secondMayProduceStruct(*expression.right);
+		default:
+			return false;
+	}
+}
 
 // The checks the by-name walkers make for a call, made for the function an operator call selected: the walkers
 // never see an operator, and an overload the call does not choose is not their business.

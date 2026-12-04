@@ -352,7 +352,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			}
 		}
 	}
-	for (size_t i = objects; i < arguments.size(); ++i) {
+	const bool reverseAssignArgs = !receiver && isAssignmentOperatorCall(call) && arguments.size() == 2;
+	bool anyEvaluated = false;
+	for (size_t step = objects; step < arguments.size(); ++step) {
+		const size_t i = reverseAssignArgs ? (step == 0 ? 1 : 0) : step;
 		OverloadArgument& argument = arguments[i];
 		if (argument.kind == OverloadArgument::Kind::Array || argument.kind == OverloadArgument::Kind::Resource
 			|| argument.pointerLike || argument.resourceStruct) {
@@ -381,10 +384,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				"when choosing among overloads (a vector component cannot be bound); name a local instead");
 		}
 		argument.value = emitExpression(*argument.expression);
-		prepared.push_back(argument.value);
+		anyEvaluated = true;
 	}
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
-	if (!prepared.empty() && prepared.size() != arguments.size() - objects) {
+	if (anyEvaluated) {
 		prepared.clear();
 		for (size_t i = objects; i < arguments.size(); ++i) {
 			prepared.push_back(arguments[i].value);
