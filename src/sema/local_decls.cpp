@@ -243,20 +243,33 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 					return std::nullopt;
 				}
 				std::optional<std::string> agreed;
+				bool disagree = false;
 				for (const HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
 					if (op->definition->parameters.size() != 2) {
 						continue;
 					}
 					const Type& returned = returnTypeOf(*op->definition);
 					if (returned.isAuto || returned.isPointer || returned.arrayLength) {
-						return std::nullopt;
+						disagree = true;
+						break;
 					}
 					if (agreed && *agreed != returned.enumName) {
-						return std::nullopt;
+						disagree = true;
+						break;
 					}
 					agreed = returned.enumName;
 				}
-				return agreed;
+				if (!disagree) {
+					return agreed;
+				}
+				std::vector<Id> prepared;
+				const HelperFunction* chosen = resolveIndexOverload(expression, *owner, prepared, true);
+				if (!chosen) {
+					return std::nullopt;
+				}
+				const Type& returned = returnTypeOf(*chosen->definition);
+				return returned.isAuto || returned.isPointer || returned.arrayLength
+					? std::nullopt : std::optional<std::string>(returned.enumName);
 			}
 			if (const Type* pointer = pointerMemberType(*expression.left)) {
 				return pointer->enumName;

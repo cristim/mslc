@@ -77,7 +77,8 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	}
 	if (root.kind == ExpressionKind::Identifier) {
 		const Binding* binding = findBinding(root);
-		if ((binding && binding->readOnly) || (!binding && _constants.count(root.name))) {
+		if ((binding && binding->readOnly) || (!binding && _constants.count(root.name))
+			|| hasConstMember(argument)) {
 			throw CompileError(what + " is const or in constant memory, and parameter \""
 				+ parameter.name + "\" is a reference that can change it");
 		}
@@ -332,6 +333,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	};
 	// Whether a place cannot be written: a const object, one in the constant address space, or a member of one.
 	const auto readOnly = [&](const Expression& place) {
+		if (hasConstMember(place)) {
+			return true;
+		}
 		const Expression* found = &storeRoot(place);
 		if (pointerMemberType(*found)) {
 			// Through the pointer its pointee decides; the pointer itself is part of its struct.
@@ -389,36 +393,95 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					if (!arg) {
 						return std::nullopt;
 					}
-					bool receiverConst = false;
-					const OverloadArgument receiverObj = classifyReceiver(*expression.left, receiverConst);
-					std::optional<Type> agreed;
-					for (const HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
+					std::optional<bool> receiverConst;
+					const OverloadArgument receiverObj = classifyReceiver(*expression.left, receiverConst, false);
+					if (!receiverConst) {
+						return std::nullopt;
+					}
+					OverloadArgument argInfo = classifyArgument(*expression.arguments[0]);
+					if (!arg->enumName.empty()) {
+						argInfo.tag = arg->enumName;
+					}
+					const auto indexTypeCost = [&](const OverloadArgument& argInfo, const Type& argType,
+						const Parameter& parameter) {
+						const ConversionCost none;
+						const Type& type = parameter.type;
+						const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
+						if (type.isPointer || type.arrayLength || type.resource != ResourceKind::None
+							|| argType.isPointer || argType.arrayLength || argType.resource != ResourceKind::None) {
+							return none;
+						}
+						const bool sameShape = sameValueType(argType, type);
+						const bool enumArgument = !argType.enumName.empty();
+						if (parameter.isReference && type.addressSpace == AddressSpace::Constant) {
+							if (argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant
+								&& isVectorComponent(*argInfo.expression)) {
+								throw CompileError("an argument that is a component of a constant vector chooses among overloads "
+									"one of which takes a constant reference; Apple binds it and errors, which is not modelled");
+							}
+							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant && sameShape ? exact(1) : none;
+						}
+						if (enumArgument && argType.scalar != ScalarKind::Int) {
+							throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
+								"lowered yet (it promotes to its own type)");
+						}
+						if (parameter.isMutableReference()) {
+							return argInfo.changeable && sameShape ? exact(0) : none;
+						}
+						const int qualification = parameter.isReference ? 1 : -1;
+						if (parameter.isReference && argInfo.kind == OverloadArgument::Kind::Variable && !argInfo.inThread
+							&& sameShape) {
+							return none;
+						}
+						if (!type.enumName.empty()) {
+							return enumArgument && argType.enumName == type.enumName ? exact(qualification) : none;
+						}
+						if (!enumArgument && sameShape) {
+							return exact(qualification);
+						}
+						if (!type.namedType.empty()) {
+							return argType.namedType == type.namedType
+								&& !(parameter.isReference && argInfo.kind == OverloadArgument::Kind::Variable && !argInfo.inThread)
+								? exact(qualification) : none;
+						}
+						if (!argType.isScalar() || argType.isMatrix() || !argType.namedType.empty()
+							|| (enumArgument && argType.enumName == "metal::component")) {
+							return none;
+						}
+						if (type.isVector()) {
+							return type.isMatrix() || !type.namedType.empty() ? none : ConversionCost { kSplat, -1 };
+						}
+						if (type.isMatrix() || !type.namedType.empty() || !type.isScalar() || type.scalar == ScalarKind::Void) {
+							return none;
+						}
+						return scalarConversionCost(argType.scalar, type.scalar, enumArgument);
+					};
+					std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>> viable;
+					for (HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
 						if (op->definition->parameters.size() != 2) {
 							continue;
 						}
-						if (!validMemberReceiver(*op->definition, *expression.left)
-							|| receiverCost(receiverObj, receiverConst, op->definition->parameters[0]).rank == kNoConversion) {
+						const ConversionCost rCost = receiverCost(receiverObj, *receiverConst, op->definition->parameters[0]);
+						if (rCost.rank == kNoConversion) {
 							continue;
 						}
 						const Parameter& idx = op->definition->parameters[1];
-						if (!converts(idx.type, *arg)) {
+						if (idx.type.isPointer || idx.type.arrayLength || idx.type.resource != ResourceKind::None) {
+							return std::nullopt;
+						}
+						const ConversionCost aCost = indexTypeCost(argInfo, *arg, idx);
+						if (aCost.rank == kNoConversion) {
 							continue;
 						}
-						if (idx.isReference || idx.type.addressSpace != AddressSpace::None) {
-							return std::nullopt;
-						}
-						const Type& returned = returnTypeOf(*op->definition);
-						if (returned.isAuto || returnsVoid(*op->definition)) {
-							return std::nullopt;
-						}
-						if (agreed && (!sameValueType(*agreed, returned) || agreed->isPointer != returned.isPointer
-								|| agreed->arrayLength != returned.arrayLength
-								|| agreed->innerArrayLengths != returned.innerArrayLengths)) {
-							return std::nullopt;
-						}
-						agreed = returned;
+						viable.push_back({ op, { rCost, aCost } });
 					}
-					return agreed;
+					if (viable.empty()) {
+						return std::nullopt;
+					}
+					const HelperFunction* winner = selectBestOverload("operator[]", viable);
+					const Type& returned = returnTypeOf(*winner->definition);
+					return returned.isAuto || returnsVoid(*winner->definition)
+						? std::nullopt : std::optional<Type>(returned);
 				}
 			}
 			return sizeofPlaceType(expression);
