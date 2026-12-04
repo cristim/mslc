@@ -47,6 +47,7 @@ class Emitter {
 		const std::string& what);
 	void requireStorableThroughPointer(const Expression& target);
 	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	ExpressionPtr integerStep(const Expression& operand);
 	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
 	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
 	// File-scope constants, keyed by name. Separate from _bindings because a
