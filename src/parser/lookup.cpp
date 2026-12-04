@@ -399,8 +399,8 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (!stdlibTargets.empty()) {
 			return pick(stdlibTargets, last);
 		}
-		if (last == "component" && libraryNominatedFromHere()) {
-			return "metal::component";
+		if ((last == "component" || last == "simd_vote" || last == "quad_vote") && libraryNominatedFromHere()) {
+			return "metal::" + last;
 		}
 		return last;
 	}
@@ -549,6 +549,9 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		Type ownerType;
 		if (resolveTypeName(ownerName, ownerType) && !ownerType.enumName.empty()) {
 			const std::string& tag = ownerType.enumName;
+			if (last == "vote_t" && (tag == "metal::simd_vote" || tag == "metal::quad_vote")) {
+				return tag + "::vote_t";
+			}
 			const size_t enclosing = tag.rfind("::");
 			const std::string key = _unit.scopedEnums.count(tag) ? tag + "::" + last
 				: enclosing == std::string::npos ? last : tag.substr(0, enclosing + 2) + last;

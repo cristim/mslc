@@ -230,6 +230,11 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 					}
 				}
 			}
+			if (!returnedType && expression.left->kind == ExpressionKind::Identifier) {
+				if (const std::string vote = simdVoteTypeOf(builtinCalleeName(expression.left->name)); !vote.empty()) {
+					return vote;
+				}
+			}
 			if (!returnedType) {
 				return std::nullopt;
 			}
@@ -620,7 +625,10 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		throw CompileError("the auto variable \"" + declaration.name + "\" initialised from a braced "
 			"list is not lowered yet");
 	}
-	if (const auto given = enumOf(initializer); given && !given->empty()) {
+	const std::optional<std::string> given = enumOf(initializer);
+	// A vote is an enum-like tag over an integer, so an auto takes both: the value's type and the tag.
+	const bool vote = given && (*given == "metal::simd_vote" || *given == "metal::quad_vote");
+	if (given && !given->empty() && !vote) {
 		throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
 			+ *given + ", which is not lowered yet; write the enum type");
 	}
@@ -659,7 +667,10 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		return;
 	}
 	const Id value = emitExpression(initializer);
-	const Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
+	Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
+	if (vote) {
+		type.enumName = *given;
+	}
 	emitValueDeclaration(declaration, type, value, false);
 }
 

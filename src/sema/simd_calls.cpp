@@ -116,6 +116,43 @@ bool isSimdFunction(const std::string& name) {
 	return findSimdFunction(name) != nullptr;
 }
 
+std::string simdVoteTypeOf(const std::string& name) {
+	if (name == "simd_ballot" || name == "simd_active_threads_mask") {
+		return "metal::simd_vote";
+	}
+	return name == "quad_ballot" || name == "quad_active_threads_mask" ? "metal::quad_vote" : std::string();
+}
+
+// vote.all() and vote.any() of a simd_vote or quad_vote. Apple's all() is true only when every lane
+// of the simdgroup (or quad) is active and voted true, so it compares with the full mask.
+Id Emitter::emitVoteMember(const Expression& call) {
+	const Expression& member = *call.left;
+	const std::string tag = enumOf(*member.left).value_or(std::string());
+	if (!call.arguments.empty()) {
+		throw CompileError("\"." + member.memberName + "\" of a " + tag.substr(7) + " takes no arguments");
+	}
+	const Id vote = emitExpression(*member.left);
+	const Id type = _builder.typeOf(vote);
+	const bool simd = tag == "metal::simd_vote";
+	const auto constant = [&](uint64_t value) {
+		return _builder.emitDeclTyped(spirv::OpConstant, type, simd
+			? std::vector<uint32_t>{ uint32_t(value), uint32_t(value >> 32) } : std::vector<uint32_t>{ uint32_t(value) });
+	};
+	if (member.memberName == "any") {
+		return _builder.emitTyped(spirv::OpINotEqual, _boolType, { vote, constant(0) });
+	}
+	if (!simd) {
+		return _builder.emitTyped(spirv::OpIEqual, _boolType, { vote, constant(0xF) });
+	}
+	// ~0 >> (64 - size) holds one bit per lane, and size is 1 to 64, so the shift is always defined.
+	_types.requireCapability(spirv::Capability::Int64);
+	const Id size = _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(spirv::BuiltIn::SubgroupSize) });
+	const Id wide = _builder.emitTyped(spirv::OpUConvert, type, { size });
+	const Id shift = _builder.emitTyped(spirv::OpISub, type, { constant(64), wide });
+	const Id full = _builder.emitTyped(spirv::OpShiftRightLogical, type, { constant(~uint64_t(0)), shift });
+	return _builder.emitTyped(spirv::OpIEqual, _boolType, { vote, full });
+}
+
 // The simd_* functions, as SPIR-V group non-uniform instructions over the Subgroup scope. Each
 // capability is declared by the call that needs it.
 Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) {
@@ -161,6 +198,7 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	}
 
 	const Id ulongType = _types.scalar(ScalarKind::ULong);
+	const Id ushortType = _types.scalar(ScalarKind::UShort);
 	const auto constantOf = [&](uint32_t value) { return constantU32(value); };
 	const auto uintOp = [&](uint16_t opcode, Id a, Id b) { return _builder.emitTyped(opcode, _uintType, { a, b }); };
 	const Id lane = function.quad || function.kind == SimdKind::LaneShift || function.kind == SimdKind::QuadShuffle
@@ -182,12 +220,10 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	};
 	const auto trueConstant = [&]() { return _builder.emitDeclTyped(spirv::OpConstantTrue, _boolType, {}); };
 	if (function.kind == SimdKind::ActiveMask && function.quad) {
-		_types.requireCapability(spirv::Capability::Int64);
-		return _builder.emitTyped(spirv::OpUConvert, ulongType, { quadVotes(trueConstant()) });
+		return _builder.emitTyped(spirv::OpUConvert, ushortType, { quadVotes(trueConstant()) });
 	}
 	if (function.kind == SimdKind::QuadBallot) {
-		_types.requireCapability(spirv::Capability::Int64);
-		return _builder.emitTyped(spirv::OpUConvert, ulongType, { quadVotes(emitCondition(*expression.arguments[0])) });
+		return _builder.emitTyped(spirv::OpUConvert, ushortType, { quadVotes(emitCondition(*expression.arguments[0])) });
 	}
 	if (function.kind == SimdKind::QuadAny) {
 		return _builder.emitTyped(spirv::OpINotEqual, _boolType,
@@ -472,7 +508,7 @@ Id Emitter::helperInvocationInput() {
 void Emitter::declareSubgroupLaneInputs() {
 	const auto needsLanes = [](const std::string& name) {
 		return (name.rfind("quad_", 0) == 0 && name != "quad_is_helper_thread") || name.find("_rotate_") != std::string::npos
-			|| name.find("_and_fill_") != std::string::npos;
+			|| name.find("_and_fill_") != std::string::npos || !simdVoteTypeOf(name).empty();
 	};
 	bool used = _entryPoint->body && callsFunction(*_entryPoint->body, needsLanes);
 	for (const FunctionDecl& helper: _unit.helpers) {

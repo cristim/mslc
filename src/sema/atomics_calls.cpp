@@ -404,6 +404,12 @@ Id Emitter::emitCall(const Expression& expression) {
 	std::vector<Id> prepared;
 	HelperFunction* helper = findHelper(expression, receiver, prepared);
 	if (!helper && expression.left->kind == ExpressionKind::Member) {
+		const std::string& method = expression.left->memberName;
+		if (!expression.left->isArrow && (method == "all" || method == "any")) {
+			if (const auto tag = enumOf(*expression.left->left); tag && (*tag == "metal::simd_vote" || *tag == "metal::quad_vote")) {
+				return emitVoteMember(expression);
+			}
+		}
 		return emitTextureCall(expression);
 	}
 

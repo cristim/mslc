@@ -602,6 +602,19 @@ void Parser::seedStdlibEnums() {
 	_enumConstants["metal::component::y"] = { 1, ScalarKind::Int, "metal::component" };
 	_enumConstants["metal::component::z"] = { 2, ScalarKind::Int, "metal::component" };
 	_enumConstants["metal::component::w"] = { 3, ScalarKind::Int, "metal::component" };
+	// simd_vote and quad_vote: a value of one converts to nothing without a cast, like a scoped
+	// enum, and wraps the ulong or ushort mask its vote_t names. They have no enumerators.
+	_unit.scopedEnums.insert("metal::simd_vote");
+	_enumTypes["metal::simd_vote"] = "metal::simd_vote";
+	_enumUnderlying["metal::simd_vote"] = ScalarKind::ULong;
+	_unit.scopedEnums.insert("metal::quad_vote");
+	_enumTypes["metal::quad_vote"] = "metal::quad_vote";
+	_enumUnderlying["metal::quad_vote"] = ScalarKind::UShort;
+	Type voteType;
+	voteType.scalar = ScalarKind::ULong;
+	_typedefs["metal::simd_vote::vote_t"] = voteType;
+	voteType.scalar = ScalarKind::UShort;
+	_typedefs["metal::quad_vote::vote_t"] = voteType;
 }
 
 } // namespace mslc

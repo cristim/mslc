@@ -449,6 +449,11 @@ private:
 bool containsBranchingOperator(const Expression& expression);
 bool isAtomicFunction(const std::string& name);
 bool isSimdFunction(const std::string& name);
+// "metal::simd_vote" or "metal::quad_vote" for the four functions that return one, else "".
+std::string simdVoteTypeOf(const std::string& name);
+inline bool isVoteType(const Type& type) {
+	return type.enumName == "metal::simd_vote" || type.enumName == "metal::quad_vote";
+}
 std::string builtinCalleeName(const std::string& name);
 void collectMemFlags(const Expression& flags, const std::string& function,
 	uint32_t& semantics, bool& crossesWorkgroup);
