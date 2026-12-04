@@ -162,6 +162,9 @@ static bool hasIndex(const Expression& left) {
 }
 
 Id Emitter::emitExpression(const Expression& expression) {
+	if (const Expression* lowered = lowerArrayPointers(expression)) {
+		return emitExpression(*lowered);
+	}
 	const auto fileScopeView = viewFileScope(expression);
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral: {

@@ -256,6 +256,10 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 					return local->second.pointeeMsl.enumName;
 				}
 			}
+			if (const Binding* pointer = arrayPointerBinding(*expression.left);
+				pointer && pointer->pointeeMsl.innerArrayLengths.empty()) {
+				return pointer->pointeeMsl.enumName;
+			}
 			if (const std::optional<Type> resolved = placeType(expression);
 				resolved && !resolved->isPointer && !resolved->arrayLength) {
 				return resolved->enumName;
@@ -681,6 +685,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	if (type.isPointer && !declaration.isReference && (type.addressSpace == AddressSpace::Device
 		|| type.addressSpace == AddressSpace::Constant)) {
 		declarePointerLocal(declaration, type);
+		return;
+	}
+	if (type.isPointer && type.addressSpace == AddressSpace::Thread) {
+		declareArrayPointerLocal(declaration, type);
 		return;
 	}
 	if (type.isPointer) {

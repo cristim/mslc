@@ -204,6 +204,10 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 }
 
 void Emitter::emitExpressionStatement(const Expression& expression) {
+	if (const Expression* lowered = lowerArrayPointers(expression, true)) {
+		emitExpressionStatement(*lowered);
+		return;
+	}
 	// (void)e and static_cast<void>(e): e is evaluated for its effects and its
 	// value dropped, so an assignment or a call in it still happens.
 	if (isVoidCast(expression)) {
