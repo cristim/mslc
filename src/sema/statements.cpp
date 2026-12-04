@@ -76,7 +76,8 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 }
 
 // Whether evaluating an expression can change state another part of the same assignment reads: a call of a
-// function of the program or an atomic, ++, -- or a nested assignment. A builtin such as sample or sin cannot.
+// function of the program, an atomic (free or a texture method), ++, -- or a nested
+// assignment. A builtin such as sample or sin cannot.
 bool Emitter::hasSideEffects(const Expression& e) {
 	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
 		return true;
@@ -87,7 +88,8 @@ bool Emitter::hasSideEffects(const Expression& e) {
 			if (name.find("atomic_") != std::string::npos || !isMSLBuiltinName(name)) {
 				return true;
 			}
-		} else if (e.left->kind == ExpressionKind::Member && e.left->left && structOf(*e.left->left)) {
+		} else if (e.left->kind == ExpressionKind::Member && e.left->left
+			&& (structOf(*e.left->left) || e.left->memberName.rfind("atomic_", 0) == 0)) {
 			return true;
 		}
 	}

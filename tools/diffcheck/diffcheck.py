@@ -89,7 +89,8 @@ def unused_textures(run, params, textures, texels, bindings, compared, apple_out
         hostenv.write_bytes(alt, alt_data)
         swapped = [(i, s, b, alt if i == index else f, a, *r) for i, s, b, f, a, *r in textures]
         again = run_backend("apple", run, 0, swapped, "-alt%d" % index, texels)
-        stride = 4 * compare.SCALARS[scalar][0]
+        base, components = resources.split_scalar(scalar)
+        stride = components * compare.SCALARS[base][0]
         own = key in compared and any((apple_outs[key][o:o + stride] != data[o:o + stride] or again[key][o:o + stride] != alt_data[o:o + stride])
                                       and apple_outs[key][o:o + stride] != again[key][o:o + stride] for o in range(0, len(data), stride))
         if not own and not any(compare.compare(l, apple_outs[i], again[i], 0) for i, l in compared.items() if i != key):
@@ -165,7 +166,7 @@ def check_entry(opts, source, spv, reflection, entry, params, work, includes):
         result.update(status="reflection-mismatch", reason="; ".join(findings))
         return result
     tplan = resources.texel_plan(bindings, apple, params["texel"])
-    wlayouts = resources.texture_layouts(apple)
+    wlayouts = resources.texture_layouts(apple, bindings)
     if not any(l["access"] != "read" for l in layouts.values()) and not any(tb.layout["access"] != "read" for tb in tplan) and not wlayouts:
         result.update(status="skipped", reason="no writable buffer to compare")
         return result

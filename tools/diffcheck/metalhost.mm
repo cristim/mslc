@@ -360,7 +360,8 @@ static NSUInteger mipDim(NSUInteger base, NSUInteger lv) {
 
 static TexLayout texLayout(const TexSpec &spec, NSUInteger lv = 0) {
     MTLTextureType tt = parseTextureType(spec.kind);
-    const TexelFmt &f = texelFormat(spec.type, 4);
+    BOOL single = [spec.type hasSuffix:@"1"];  // "uint1": one component, the R32 an atomic needs
+    const TexelFmt &f = texelFormat(single ? [spec.type substringToIndex:spec.type.length - 1] : spec.type, single ? 1 : 4);
     NSUInteger mw = mipDim(spec.w, lv);
     NSUInteger mh = (tt == MTLTextureType1D || tt == MTLTextureType1DArray) ? 1 : mipDim(spec.h, lv);
     NSUInteger md = (tt == MTLTextureType3D) ? mipDim(spec.d, lv) : 1;
@@ -377,7 +378,9 @@ static id<MTLTexture> sourceTexture(id<MTLDevice> device, const TexSpec &spec) {
     td.textureType = baseLay.tt; td.pixelFormat = baseLay.f.format;
     td.width = spec.w; td.height = spec.h; td.depth = spec.d;
     td.mipmapLevelCount = spec.mips; td.arrayLength = spec.layers;
+    // ShaderAtomic: without it an atomic method reads the texture's raw tiled memory, not the texel it names.
     td.usage = spec.writable ? (MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : MTLTextureUsageShaderRead;
+    if (spec.writable && [spec.type hasSuffix:@"1"]) td.usage |= MTLTextureUsageShaderAtomic;
     td.storageMode = MTLStorageModeShared;
     id<MTLTexture> t = [device newTextureWithDescriptor:td];
     if (!t) refuse([NSString stringWithFormat:@"no %@ texture of %s", spec.kind, baseLay.f.type]);

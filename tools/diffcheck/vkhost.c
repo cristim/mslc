@@ -161,6 +161,16 @@ static uint32_t initDevice(VkQueueFlags queueFlag) {
 #define MAXTB 8
 typedef enum { TEX_1D, TEX_1D_ARRAY, TEX_2D, TEX_2D_ARRAY, TEX_3D, TEX_CUBE, TEX_CUBE_ARRAY } TexKind;
 static VkFormat texelFormat(const char *type, unsigned components, unsigned *bytes);
+// A texture's type token: "uint" is 4 components, "uint1" one (the R32 an atomic needs).
+static VkFormat textureFormat(const char *type, unsigned *bytes) {
+    size_t n = strlen(type);
+    if (n > 1 && type[n - 1] == '1') {
+        char base[16];
+        snprintf(base, sizeof base, "%.*s", (int)(n - 1), type);
+        return texelFormat(base, 1, bytes);
+    }
+    return texelFormat(type, 4, bytes);
+}
 typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; } Img;
 static TexKind parseTexKind(const char *s);
 static unsigned texSlices(TexKind kind, unsigned layers);
@@ -216,7 +226,7 @@ static VkSampler makeNearestSampler(unsigned index) {
 // The image and the staging buffer holding the file's RGBA texels (`storage` 0 sampled, -1 fetched read, 1 storage read, 2 write, 3 readwrite).
 static Img loadTexture(TexKind kind, const char *file, const char *type, unsigned w, unsigned h, unsigned d, unsigned layers,
                        unsigned mips, int storage, Buf *stage, unsigned *bpp) {
-    VkFormat fmt = texelFormat(type, 4, bpp);
+    VkFormat fmt = textureFormat(type, bpp);
     int fetchedCube = storage == -1 && (kind == TEX_CUBE || kind == TEX_CUBE_ARRAY);
     Img t = makeImage(kind, fmt, w, h, d, layers, mips, texUsage(storage), VK_IMAGE_ASPECT_COLOR_BIT, fetchedCube);
     size_t n, expect = texTotalBytes(kind, w, h, d, layers, mips, *bpp);
@@ -251,7 +261,7 @@ static void recordTextureUpload(VkCommandBuffer cmd, Img t, Buf stage, TexKind k
 }
 
 static void checkTextureSupport(TexKind kind, const char *type, int storage, unsigned mips, unsigned *bpp) {
-    VkFormat fmt = texelFormat(type, 4, bpp);
+    VkFormat fmt = textureFormat(type, bpp);
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(gpd, fmt, &fp);
     VkFormatFeatureFlags need = storage > 0 ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     if (!(fp.optimalTilingFeatures & need)) refuse("format %d lacks the %s image feature", (int)fmt, storage > 0 ? "storage" : "sampled");
