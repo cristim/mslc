@@ -61,8 +61,10 @@ class Emitter {
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
-	// The functions whose emitted code calls get_num_samples(), kept the same way.
+	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() in a
+	// fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
+	std::set<const FunctionDecl*> _helperInvocationReaders;
 	// The file-scope samplers, by name, and the ones the entry point being
 	// emitted names, which are looked up after its own parameters and locals.
 	std::map<std::string, const VariableDeclaration*> _fileScopeSamplers;
@@ -172,9 +174,9 @@ class Emitter {
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
 	std::map<uint32_t, Id> _subgroupBuiltins;
-	Id _helperInvocation = InvalidId;
 	bool _masksGridSize = false;
-	// The sample count get_num_samples() reads, one spec constant for the module.
+	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
+	Id _helperInvocation = InvalidId;
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
 	// Framebuffer fetch: a [[color(n)]] parameter and the value it is read into.

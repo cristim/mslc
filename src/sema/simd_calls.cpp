@@ -141,6 +141,7 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		if (_entryPoint->stage != Stage::Fragment) {
 			return _builder.emitDeclTyped(spirv::OpConstantFalse, _boolType, {});
 		}
+		_helperInvocationReaders.insert(_helper ? _helper : _entryPoint);
 		return _builder.emitTyped(spirv::OpLoad, _boolType, { helperInvocationInput() });
 	}
 
@@ -449,7 +450,7 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 	return variable;
 }
 
-// The fragment's HelperInvocation input, declared on first use.
+// The fragment's HelperInvocation input, declared once for the module on first use.
 Id Emitter::helperInvocationInput() {
 	if (_helperInvocation == InvalidId) {
 		const spirv::Section section = _builder.section();
@@ -460,7 +461,6 @@ Id Emitter::helperInvocationInput() {
 		_builder.emit(spirv::OpDecorate, { _helperInvocation, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
 			static_cast<uint32_t>(spirv::BuiltIn::HelperInvocation) });
 		_builder.setSection(section);
-		_interface.push_back(_helperInvocation);
 	}
 	return _helperInvocation;
 }
@@ -480,14 +480,6 @@ void Emitter::declareSubgroupLaneInputs() {
 	if (used) {
 		subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId);
 		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
-	}
-	const auto needsHelper = [](const std::string& name) { return name == "quad_is_helper_thread"; };
-	bool helper = _entryPoint->body && callsFunction(*_entryPoint->body, needsHelper);
-	for (const FunctionDecl& decl: _unit.helpers) {
-		helper = helper || (decl.body && callsFunction(*decl.body, needsHelper));
-	}
-	if (helper && _entryPoint->stage == Stage::Fragment) {
-		helperInvocationInput();
 	}
 }
 

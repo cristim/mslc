@@ -1,5 +1,6 @@
 // EXPECT: valid
 // DISASM: OpDecorate %gl_HelperInvocation BuiltIn HelperInvocation
+// DISASM: OpLoad %bool %gl_HelperInvocation
 // DISASM-ENTRY-BUILTINS: fs FragCoord, HelperInvocation
 // DISASM-NOT: GroupNonUniform
 // quad_is_helper_thread reads the fragment's HelperInvocation input, which needs no subgroup capability.

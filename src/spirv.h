@@ -153,6 +153,9 @@ public:
 	// so they need the words rather than a literal reference.
 	static void appendString(std::vector<uint32_t>& words, const std::string& text);
 
+	// Appends a global variable id to an already-emitted OpEntryPoint's interface list.
+	void appendEntryPointInterface(Id entryPointId, Id variable);
+
 	// Serialises to a SPIR-V module. Returns false when no entry point was
 	// emitted, since such a module is not loadable.
 	bool finalize(std::vector<uint8_t>& out) const;
