@@ -1435,6 +1435,13 @@ Apple accepts, and mslc refuses (each a loud error):
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
 - An operator only declared (a library import) or declared below its use is refused at the use.
-- Lvalue writes through a reference-returning `operator[]` (`a[1] = 5.0;`): refused with `expression is not assignable` (open under `cristim/mslc#470` Slice B).
+- Writes through a non-const `thread T& operator[](I) thread` on a thread local (`a[1] = 5.0f;`, `a[2] += 2.0f;`, `++a[3];`,
+  `o[1].val = 42.0f;`) are lowered by inlining the callee when its body is statements then one final `return <place>;`.
+  Still refused, each with a diagnostic naming the form (remaining `cristim/mslc#470` work, Apple accepts all of them):
+  a body with a branching, conditional (`return c ? x : y;`) or loop return; the value of `a[i]++` or `++a[i]`; a write on a
+  prvalue receiver (`S{...}[1] = 9.0f`); `thread float& r = a[1];`; passing `a[1]` to a `thread float&` parameter;
+  `&a[1]`; `device T&` and `threadgroup T&` returns; a free function or member function returning a reference as a
+  write target (`ref(x) = 5.0f;`, `(a += b) += c`); `++(++a)`. A Function pointer cannot be returned by an OpFunction
+  or merged by OpPhi under Vulkan 1.3, which is why only the single-terminal-return form can be inlined.
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

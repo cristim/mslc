@@ -623,6 +623,9 @@ uint32_t descriptorSet() const {
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	void prepareIndexReceiver(const Expression& receiver);
+	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner);
+	bool computedOnlyByIndexOperator(const Expression& expression);
+	std::vector<const FunctionDecl*> _inlining;
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 		std::vector<Id>& prepared, bool discard = false);

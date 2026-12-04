@@ -314,16 +314,141 @@ Id Emitter::emitConditionalIndex(const Expression& expression, bool allowVoid) {
 		: InvalidId;
 }
 
+// Whether the only computed parts of a place are overloaded operator[] calls, whose result may be a place.
+bool Emitter::computedOnlyByIndexOperator(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Member
+		|| (expression.kind == ExpressionKind::Index && indexOperatorOwner(expression))) {
+		return computedOnlyByIndexOperator(*expression.left);
+	}
+	return !isComputedValue(expression);
+}
+
+static bool containsReturn(const Statement& s) {
+	const auto any = [](const std::vector<StatementPtr>& list) {
+		return std::any_of(list.begin(), list.end(), [](const StatementPtr& c) { return containsReturn(*c); });
+	};
+	const auto sub = [](const StatementPtr& c) { return c && containsReturn(*c); };
+	return s.kind == StatementKind::Return || any(s.children) || sub(s.thenBranch) || sub(s.elseBranch)
+		|| sub(s.forBody) || sub(s.whileBody) || any(s.switchPreamble)
+		|| std::any_of(s.switchCases.begin(), s.switchCases.end(), [&](const SwitchCase& c) { return any(c.body); });
+}
+
+// A write through a non-const "thread T& operator[](I) thread" (cristim/mslc#470). A Function pointer cannot be
+// returned from an OpFunction or merged by OpPhi, so the callee is inlined: "this" is bound to the caller's own
+// object (no copy), the statements before its one terminal "return <place>;" are emitted here, and the address
+// of that place is the result, which the caller then stores through.
+Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner) {
+	const Id savedObject = std::exchange(_pendingObject, InvalidId);
+	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+	std::vector<Id> prepared;
+	HelperFunction* op = resolveIndexOverload(expression, owner, prepared, false);
+	const FunctionDecl& definition = *op->definition;
+	if (!definition.returnsReference || definition.returnType.isConst
+		|| !definition.parameters[0].isMutableReference()) {
+		throw CompileError("expression is not assignable");
+	}
+	const std::string quoted = "\"" + owner.name + "::operator[]\"";
+	const auto unsupported = [&](const std::string& why) {
+		return CompileError("writing through " + quoted + " is lowered only when its body is statements then one "
+			"final \"return <place>;\" and its index is taken by value; " + why + " (cristim/mslc#470)");
+	};
+	const Parameter& index = definition.parameters.at(1);
+	const Statement* body = definition.body.get();
+	if (definition.parameters.size() != 2 || index.isReference || index.type.isPointer
+		|| index.type.resource != ResourceKind::None) {
+		throw unsupported("this index parameter is a reference, a pointer or a resource");
+	}
+	if (!body || body->kind != StatementKind::Compound || body->children.empty()
+		|| body->children.back()->kind != StatementKind::Return || !body->children.back()->expression) {
+		throw unsupported("this body does not end in a return");
+	}
+	const Expression& returned = *body->children.back()->expression;
+	for (size_t i = 0; i + 1 < body->children.size(); ++i) {
+		if (containsReturn(*body->children[i])) {
+			throw unsupported("this body returns before its last statement");
+		}
+	}
+	if (returned.kind != ExpressionKind::Identifier && returned.kind != ExpressionKind::Member
+		&& returned.kind != ExpressionKind::Index) {
+		throw unsupported("this return is not a plain place (a conditional or a call)");
+	}
+	if (std::find(_inlining.begin(), _inlining.end(), &definition) != _inlining.end()) {
+		throw CompileError("recursive call: " + quoted + " calls itself; SPIR-V for Vulkan forbids recursion");
+	}
+	const Expression& receiver = *expression.left;
+	if (!validMemberReceiver(definition, receiver)) {
+		throw CompileError("the member function \"operator[]\" is called on an object in device, constant or "
+			"threadgroup memory, which Apple rejects");
+	}
+	const Id indexValue = convertImplicit(prepared.empty() ? emitExpression(*expression.arguments[0]) : prepared[0],
+		declaredTypeOf(index.type));
+	Id thisAddress = std::exchange(_pendingAddress, InvalidId);
+	_pendingObject = InvalidId;
+	if (thisAddress == InvalidId) {
+		thisAddress = emitPlaceAddress(receiver);
+	}
+	noteCall(definition);
+
+	struct Frame {
+		Emitter& e;
+		std::map<std::string, Binding> bindings, fileScope;
+		FileScopeView::Stack views;
+		std::vector<JumpTarget> jumps;
+		const FunctionDecl* helper;
+		explicit Frame(Emitter& emitter) : e(emitter), bindings(std::move(emitter._bindings)),
+			fileScope(std::move(emitter._fileScopeBound)), views(std::move(emitter._fileScopeViews)),
+			jumps(std::move(emitter._jumpTargets)), helper(emitter._helper) {
+			e._bindings.clear();
+			e._fileScopeBound.clear();
+			e._fileScopeViews.clear();
+			e._jumpTargets.clear();
+		}
+		~Frame() {
+			e._bindings = std::move(bindings);
+			e._fileScopeBound = std::move(fileScope);
+			e._fileScopeViews = std::move(views);
+			e._jumpTargets = std::move(jumps);
+			e._helper = helper;
+			e._inlining.pop_back();
+		}
+	};
+	_inlining.push_back(&definition);
+	const Frame frame(*this);
+	_helper = &definition;
+	bindFileScopeArrays(definition.globalsBefore);
+	bindLocal(definition.parameters[0].name, thisAddress, declaredTypeOf(definition.parameters[0].type),
+		definition.parameters[0].type);
+	if (!index.name.empty()) {
+		const Id type = declaredTypeOf(index.type);
+		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, type), { static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { variable, indexValue });
+		bindLocal(index.name, variable, type, index.type);
+	}
+	for (size_t i = 0; i + 1 < body->children.size(); ++i) {
+		emitStatement(*body->children[i]);
+	}
+	std::vector<const Expression*> calls;
+	checkReferenceReturned(returned, calls);
+	const Id address = emitPlaceAddress(returned);
+	if (_types.storageClassOf(_builder.typeOf(address)) != spirv::StorageClass::Function) {
+		throw unsupported("this returns a place outside the object's own storage");
+	}
+	_pendingObject = savedObject;
+	_pendingAddress = savedAddress;
+	return address;
+}
+
 Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVoid) {
 	if (!asAddress) {
 		rejectAtomicMemberUse(expression);
 	}
 	if (const StructDecl* owner = indexOperatorOwner(expression)) {
-		if (asAddress) throw CompileError("expression is not assignable");
 		if (expression.arguments.size() != 1)
 			throw CompileError("expected exactly one index, found " + std::to_string(expression.arguments.size()));
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
+		if (asAddress) return emitIndexOperatorAddress(expression, *owner);
 		const Expression* target = expression.left.get();
 		while (target->kind == ExpressionKind::Comma) {
 			target = target->right.get();
