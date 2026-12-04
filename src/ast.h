@@ -249,6 +249,11 @@ struct ParameterAttributes {
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,
 		SimdgroupsPerThreadgroup,
+		ThreadIndexInQuadgroup,
+		QuadgroupIndexInThreadgroup,
+		QuadgroupsPerThreadgroup,
+		DispatchQuadgroupsPerThreadgroup,
+		DispatchSimdgroupsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
 

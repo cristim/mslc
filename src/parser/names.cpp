@@ -265,6 +265,11 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
 	if (name == "threads_per_simdgroup") { return Builtin::ThreadsPerSimdgroup; }
 	if (name == "simdgroups_per_threadgroup") { return Builtin::SimdgroupsPerThreadgroup; }
+	if (name == "thread_index_in_quadgroup") { return Builtin::ThreadIndexInQuadgroup; }
+	if (name == "quadgroup_index_in_threadgroup") { return Builtin::QuadgroupIndexInThreadgroup; }
+	if (name == "quadgroups_per_threadgroup") { return Builtin::QuadgroupsPerThreadgroup; }
+	if (name == "dispatch_quadgroups_per_threadgroup") { return Builtin::DispatchQuadgroupsPerThreadgroup; }
+	if (name == "dispatch_simdgroups_per_threadgroup") { return Builtin::DispatchSimdgroupsPerThreadgroup; }
 
 	return std::nullopt;
 }
@@ -329,6 +334,11 @@ bool isMSLBuiltinName(std::string_view name) {
 		"simdgroup_index_in_threadgroup",
 		"threads_per_simdgroup",
 		"simdgroups_per_threadgroup",
+		"thread_index_in_quadgroup",
+		"quadgroup_index_in_threadgroup",
+		"quadgroups_per_threadgroup",
+		"dispatch_quadgroups_per_threadgroup",
+		"dispatch_simdgroups_per_threadgroup",
 	};
 
 	for (const char* candidate: names) {

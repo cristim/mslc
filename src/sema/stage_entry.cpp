@@ -218,6 +218,49 @@ void Emitter::loadThreadsPerThreadgroup() {
 	bindLocal(_threadsPerThreadgroup->name, local, declared, type);
 }
 
+// A quadgroup is four consecutive lanes of a simdgroup, and four consecutive threads of a workgroup (the
+// quad_* calls already take lane & ~3 as the quad base). The counts round up, as Apple's
+// dispatch_quadgroups_per_threadgroup does; mslc cannot see a partial last threadgroup, so
+// quadgroups_per_threadgroup is the same number (known-issues.md).
+void Emitter::loadDerivedBuiltins() {
+	for (const DerivedBuiltin& derived: _derivedBuiltins) {
+		using Builtin = ParameterAttributes::Builtin;
+		const auto read = [&]() {
+			return _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(*derived.source) });
+		};
+		Id value = InvalidId;
+		switch (derived.builtin) {
+			case Builtin::ThreadIndexInQuadgroup:
+				value = _builder.emitTyped(spirv::OpBitwiseAnd, _uintType,
+					{ read(), constantU32(3) });
+				break;
+			case Builtin::QuadgroupIndexInThreadgroup:
+				value = _builder.emitTyped(spirv::OpShiftRightLogical, _uintType,
+					{ read(), constantU32(2) });
+				break;
+			case Builtin::DispatchSimdgroupsPerThreadgroup:
+				value = read();
+				break;
+			default: {
+				const Id plane = _builder.emitTyped(spirv::OpIMul, _uintType, { _localSize[0], _localSize[1] });
+				const Id threads = _builder.emitTyped(spirv::OpIMul, _uintType, { plane, _localSize[2] });
+				value = _builder.emitTyped(spirv::OpShiftRightLogical, _uintType,
+					{ _builder.emitTyped(spirv::OpIAdd, _uintType, { threads, constantU32(3) }), constantU32(2) });
+				break;
+			}
+		}
+
+		const Type& type = derived.parameter->type;
+		// A ushort is held as the 32-bit value, as the simdgroup attributes' are: no Int16 capability.
+		const Id declared = _uintType;
+		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, declared),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { local, value });
+		bindLocal(derived.parameter->name, local, declared, type);
+	}
+}
+
 // Every entry point is a void function, so a returned value is written to
 // the Output variables and the function returns nothing.
 void Emitter::emitReturn(const Statement& statement) {
