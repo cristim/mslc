@@ -54,7 +54,29 @@ COuter makeCOuter(float x) { return COuter{S{{x, x + 1.0f, x + 2.0f, x + 3.0f}}}
 S makeAt(int k, float x) { return S{{x + float(k) * 10.0f, 2.0f, 3.0f, 4.0f}}; }
 int bump(thread int& i) { i += 1; return 0; }
 
-kernel void k(device float* r [[buffer(0)]], constant S& cb [[buffer(1)]], uint g [[thread_position_in_grid]]) {
+struct SingleSub {
+    float v[4];
+    float operator[](int i) const thread { return v[i] + 30.0f; }
+};
+struct CSub {
+    float v[4];
+    float operator[](int i) const thread { return v[i] + 10.0f; }
+    float operator[](uint i) const thread { return v[i] + 20.0f; }
+};
+struct WArr { CSub arr[2]; };
+struct InWrap { CSub in; };
+struct MSub {
+    float v[4];
+    thread float& operator[](int i) thread { v[i] += 50.0f; return v[i]; }
+    thread float& operator[](uint i) thread { v[i] += 60.0f; return v[i]; }
+};
+struct CCSub {
+    float v[4];
+    float operator[](int i) const constant { return v[i] + 10.0f; }
+    float operator[](uint i) const constant { return v[i] + 20.0f; }
+};
+
+kernel void k(device float* r [[buffer(0)]], constant S& cb [[buffer(1)]], constant CCSub* cptr [[buffer(2)]], uint g [[thread_position_in_grid]]) {
     float base = float(g);
     S a = S{{base + 1.0f, base + 2.0f, base + 3.0f, base + 4.0f}};
     const S cs = S{{base + 1.0f, base + 2.0f, base + 3.0f, base + 4.0f}};
@@ -65,22 +87,40 @@ kernel void k(device float* r [[buffer(0)]], constant S& cb [[buffer(1)]], uint 
     Outer out = Outer{base};
     COuter co = COuter{S{{base + 1.0f, base + 2.0f, base + 3.0f, base + 4.0f}}};
 
-    r[g * 16 + 0] = a[1];
-    r[g * 16 + 1] = a.v[1];
-    r[g * 16 + 2] = cs[1];
-    r[g * 16 + 3] = S{{base + 5.0f, 6.0f, 7.0f, 8.0f}}[0] + makeMut(base)[2];
-    r[g * 16 + 4] = makeConst(base)[2];
-    r[g * 16 + 5] = cb[int(g & 3u)];
-    r[g * 16 + 6] = (0, a)[0] + (0, makeMut(base))[0] + ((g & 1u) != 0u ? a : S{{5.0f, 6.0f, 7.0f, 8.0f}})[0];
-    r[g * 16 + 7] = (0, cs)[0] + ((g & 1u) != 0u ? cs : cs)[3] + ((g & 1u) != 0u ? cs : S{{5.0f, 6.0f, 7.0f, 8.0f}})[0];
-    r[g * 16 + 8] = idx[1] + idx[1u] + idx[short(2)] + idx[int2(0, 3)].x + idx[int2(0, 3)].y;
-    r[g * 16 + 9] = float(sizeof(idx[0]) + sizeof(idx[int2(0, 1)]));
-    r[g * 16 + 10] = tv[1] + ctv[1] + tv.d[1];
-    r[g * 16 + 11] = a(3) + a.v[0] + cs(3) + cb(3) + S{{base, 1, 2, 3}}(2) + makeConst(base)(2);
-    r[g * 16 + 12] = pick(1, base)[0] + pick(1.0f, base)[0] + pf(1)[0] + pf(1.0f)[0];
-    r[g * 16 + 13] = (out + 1)[0] + (out + 1.0f)[0] + out[0][0] + out[0u][0] + makeConstT(base)[0];
-    r[g * 16 + 14] = co.c[0] + co.c(1) + makeCOuter(base).c[0];
+    r[g * 20 + 0] = a[1];
+    r[g * 20 + 1] = a.v[1];
+    r[g * 20 + 2] = cs[1];
+    r[g * 20 + 3] = S{{base + 5.0f, 6.0f, 7.0f, 8.0f}}[0] + makeMut(base)[2];
+    r[g * 20 + 4] = makeConst(base)[2];
+    r[g * 20 + 5] = cb[int(g & 3u)];
+    r[g * 20 + 6] = (0, a)[0] + (0, makeMut(base))[0] + ((g & 1u) != 0u ? a : S{{5.0f, 6.0f, 7.0f, 8.0f}})[0];
+    r[g * 20 + 7] = (0, cs)[0] + ((g & 1u) != 0u ? cs : cs)[3] + ((g & 1u) != 0u ? cs : S{{5.0f, 6.0f, 7.0f, 8.0f}})[0];
+    r[g * 20 + 8] = idx[1] + idx[1u] + idx[short(2)] + idx[int2(0, 3)].x + idx[int2(0, 3)].y;
+    r[g * 20 + 9] = float(sizeof(idx[0]) + sizeof(idx[int2(0, 1)]));
+    r[g * 20 + 10] = tv[1] + ctv[1] + tv.d[1];
+    r[g * 20 + 11] = a(3) + a.v[0] + cs(3) + cb(3) + S{{base, 1, 2, 3}}(2) + makeConst(base)(2);
+    r[g * 20 + 12] = pick(1, base)[0] + pick(1.0f, base)[0] + pf(1)[0] + pf(1.0f)[0];
+    r[g * 20 + 13] = (out + 1)[0] + (out + 1.0f)[0] + out[0][0] + out[0u][0] + makeConstT(base)[0];
+    r[g * 20 + 14] = co.c[0] + co.c(1) + makeCOuter(base).c[0];
     int seq = 0;
     float sv = makeAt(seq, base)[bump(seq)];
-    r[g * 16 + 15] = sv + float(seq);
+    r[g * 20 + 15] = sv + float(seq);
+
+    SingleSub ssarr[2] = { SingleSub{{base + 2.0f, 3.0f, 4.0f, 5.0f}}, SingleSub{{base + 11.0f, 12.0f, 13.0f, 14.0f}} };
+    CSub carr[2] = { CSub{{base + 2.0f, 3.0f, 4.0f, 5.0f}}, CSub{{base + 11.0f, 12.0f, 13.0f, 14.0f}} };
+    WArr warr = WArr{{ CSub{{base + 2.0f, 3.0f, 4.0f, 5.0f}}, CSub{{base + 11.0f, 12.0f, 13.0f, 14.0f}} }};
+    InWrap iarr[2] = { InWrap{CSub{{base + 2.0f, 3.0f, 4.0f, 5.0f}}}, InWrap{CSub{{base + 11.0f, 12.0f, 13.0f, 14.0f}}} };
+    int i0 = 0; int i1 = 0; int i2 = 0; int i3 = 0; int i4 = 0; int i5 = 0; int i6 = 0;
+    float s1 = ssarr[i0][bump(i0)];
+    float c1 = carr[i1][bump(i1)];
+    float c2 = warr.arr[i2][bump(i2)];
+    float c3 = iarr[i3].in[bump(i3)];
+    r[g * 20 + 16] = s1 + float(i0) + c1 + float(i1) + c2 + float(i2) + c3 + float(i3);
+    float c4 = cptr[i4][bump(i4)];
+    r[g * 20 + 17] = c4 + float(i4);
+    float c5 = carr[i5][i5++];
+    r[g * 20 + 18] = c5 + float(i5);
+    MSub marr[2] = { MSub{{base + 2.0f, 3.0f, 4.0f, 5.0f}}, MSub{{base + 11.0f, 12.0f, 13.0f, 14.0f}} };
+    float mv = marr[i6][i6++];
+    r[g * 20 + 19] = mv + marr[0].v[0] * 2.0f + marr[1].v[0] + float(i6);
 }

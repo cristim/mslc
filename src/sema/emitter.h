@@ -225,6 +225,7 @@ class Emitter {
 	std::vector<HelperFunction*> _helperQueue;
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
+	Id _pendingAddress = InvalidId;
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -587,6 +588,7 @@ uint32_t descriptorSet() const {
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
+	void prepareIndexReceiver(const Expression& receiver);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 		std::vector<Id>& prepared, bool discard = false);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
@@ -789,7 +791,8 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
+		Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);

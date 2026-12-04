@@ -163,6 +163,57 @@ bool Emitter::validMemberReceiver(const FunctionDecl& definition, const Expressi
 	return !(object.kind == OverloadArgument::Kind::Variable && !object.inThread);
 }
 
+static bool hasIndexStep(const Expression& expression) {
+	for (const Expression* node = &expression; node; node = node->left.get()) {
+		if (node->kind == ExpressionKind::Index) {
+			return true;
+		}
+		if (node->kind != ExpressionKind::Member) {
+			return false;
+		}
+	}
+	return false;
+}
+
+void Emitter::prepareIndexReceiver(const Expression& receiver) {
+	if (isComputedValue(receiver)) {
+		_pendingObject = emitExpression(receiver);
+		return;
+	}
+	const Expression* place = &receiver;
+	while (place->kind == ExpressionKind::Comma) {
+		emitExpression(*place->left);
+		place = place->right.get();
+	}
+	if (isComputedValue(*place)) {
+		_pendingObject = emitExpression(*place);
+		return;
+	}
+	const Expression& root = storeRoot(*place);
+	if (root.kind != ExpressionKind::Identifier) {
+		if (pointerMemberType(root)) {
+			_pendingObject = emitExpression(*place);
+		}
+		return;
+	}
+	if (!hasIndexStep(*place)) {
+		if (place != &receiver) {
+			_pendingObject = emitExpression(*place);
+		}
+		return;
+	}
+	const OverloadArgument info = classifyArgument(*place);
+	if (!info.inThread) {
+		_pendingObject = emitExpression(*place);
+		return;
+	}
+	_pendingAddress = emitPlaceAddress(*place);
+	const Id valueType = valueTypeAt(_pendingAddress);
+	if (valueType != InvalidId) {
+		_pendingObject = loadFrom(_pendingAddress, valueType);
+	}
+}
+
 Emitter::HelperFunction* Emitter::resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 	std::vector<Id>& prepared, bool discard) {
 	if (expression.arguments.size() != 1) {
@@ -173,19 +224,18 @@ Emitter::HelperFunction* Emitter::resolveIndexOverload(const Expression& express
 		return nullptr;
 	}
 	const Id savedObject = std::exchange(_pendingObject, InvalidId);
+	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 	HelperFunction* op = nullptr;
 	const auto run = [&] {
-		if (set.size() > 1 && (!isPlainVariable(*expression.left) || isComputedValue(*expression.left))) {
-			_pendingObject = emitExpression(*expression.left);
-		}
+		prepareIndexReceiver(*expression.left);
 		op = resolveOverload(expression, set, {}, {}, prepared, expression.left.get());
 	};
 	if (discard) {
 		discardLifted(run);
 		_pendingObject = savedObject;
+		_pendingAddress = savedAddress;
 	} else {
 		run();
-		_pendingObject = savedObject;
 	}
 	return op;
 }
@@ -201,11 +251,9 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
 		const Id savedObject = std::exchange(_pendingObject, InvalidId);
-		if (set.size() > 1 && (!isPlainVariable(*expression.left) || isComputedValue(*expression.left))) {
-			_pendingObject = emitExpression(*expression.left);
-		}
+		const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 		std::vector<Id> prepared;
-		HelperFunction* op = resolveOverload(expression, set, {}, {}, prepared, expression.left.get());
+		HelperFunction* op = resolveIndexOverload(expression, *owner, prepared, false);
 		if (op->definition == _helper)
 			throw CompileError("recursive call: \"" + op->definition->name
 				+ "\" calls itself; SPIR-V for Vulkan forbids recursion (Apple's compiler accepts it)");
@@ -213,6 +261,7 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			throw CompileError("a call to \"" + op->definition->name + "\" returns void and has no value");
 		const Id result = emitHelperCall(expression, *op, expression.left.get(), prepared);
 		_pendingObject = savedObject;
+		_pendingAddress = savedAddress;
 		return result;
 	}
 

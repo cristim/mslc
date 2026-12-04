@@ -167,6 +167,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 				return std::nullopt;
 			}
 			const Id savedPending = std::exchange(_pendingObject, InvalidId);
+			const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 			const HelperFunction* chosen = nullptr;
 			discardLifted([&] {
 				const Expression* recv = nullptr;
@@ -174,6 +175,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 				chosen = findHelper(expression, recv, prep);
 			});
 			_pendingObject = savedPending;
+			_pendingAddress = savedAddress;
 			if (!chosen) {
 				return false;
 			}
@@ -517,18 +519,20 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		uint32_t depth;
 		const FunctionDecl* helper;
 		Id pending;
+		Id pendingAddress;
 		Id functionId;
 		spirv::Section section;
 		Id builderFunction;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
-		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _pendingObject, _functionId,
-		_builder.section(), _builder.currentFunction() };
+		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _pendingObject,
+		_pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
 	_jumpTargets.clear();
 	_pendingObject = InvalidId;
+	_pendingAddress = InvalidId;
 	const auto restore = [&] {
 		_bindings = std::move(saved.bindings);
 		_fileScopeBound = std::move(saved.fileScopeBound);
@@ -539,6 +543,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_controlDepth = saved.depth;
 		_helper = saved.helper;
 		_pendingObject = saved.pending;
+		_pendingAddress = saved.pendingAddress;
 		_functionId = saved.functionId;
 		_builder.setSection(saved.section);
 		_builder.setCurrentFunction(saved.builderFunction);
@@ -932,6 +937,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 				}
 				const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
 				_pendingObject = InvalidId;
+				_pendingAddress = InvalidId;
 				const Expression* tail = receiver;
 				while (tail->kind == ExpressionKind::Comma) {
 					tail = tail->right.get();
@@ -972,11 +978,14 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 						"side effect, which is not lowered; name it with a variable first");
 				}
 				_pendingObject = InvalidId;
-				operands.push_back(referenceArgument(*place, definition.parameters[0], definition.name, 0, copyOuts));
+				const Id preAddress = std::exchange(_pendingAddress, InvalidId);
+				operands.push_back(referenceArgument(*place, definition.parameters[0], definition.name, 0,
+					copyOuts, preAddress));
 			}
 		} else {
 			const Id object = _pendingObject != InvalidId ? _pendingObject : emitExpression(*receiver);
 			_pendingObject = InvalidId;
+			_pendingAddress = InvalidId;
 			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
 		}
 	}

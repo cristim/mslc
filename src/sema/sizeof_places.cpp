@@ -53,7 +53,7 @@ void rejectPlaceThroughConditional(const Expression& target, const char* what) {
 // store in the helper is a store to it. Only a place in the thread's own
 // storage can be passed, since the parameter is a pointer into it.
 Id Emitter::referenceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts) {
+	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress) {
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + function + "\"";
 	if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 		&& argument.kind != ExpressionKind::Member) {
@@ -84,7 +84,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 		}
 	}
 
-	const Id address = emitPlaceAddress(argument);
+	const Id address = preAddress != InvalidId ? preAddress : emitPlaceAddress(argument);
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (!storageClass || *storageClass != spirv::StorageClass::Function) {
 		throw CompileError(what + " is not a variable of this function; a reference parameter takes "
