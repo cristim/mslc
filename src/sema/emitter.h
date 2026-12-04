@@ -42,6 +42,8 @@ class Emitter {
 	bool isPointerBaseArray(const Binding& binding) const;
 	bool mentionsArrayPointer(const Expression& expression) const;
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
+	void requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
+		const std::string& what);
 	void requireStorableThroughPointer(const Expression& target);
 	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
 	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
