@@ -4,7 +4,7 @@ namespace mslc {
 
 std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	static const std::set<std::string_view> binary { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
-		"<", "<=", ">", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+		"<", "<=", ">", ">=", "==", "!=", "&&", "||", "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
 	static const std::set<std::string_view> unary { "+", "-", "!", "~", "++", "--" };
 	advance();
 	if (member && at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen && lookahead(2).kind == TokenKind::LParen) {
@@ -16,6 +16,9 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 		throw CompileError("an operator overload is not lowered (in " + quoted + ")");
 	}
 	const std::string symbol(advance().text);
+	if (symbol == "=" && !member) {
+		throw CompileError("operator= has to be a member function (in " + quoted + ")");
+	}
 	// A member takes its object as the first operand, so it is unary with no parameter; a free function with one.
 	size_t parameters = 0;
 	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
@@ -32,7 +35,7 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 			parameters += depth == 0 && token == TokenKind::Comma;
 		}
 	}
-	const bool isUnary = parameters == (member ? 0 : 1);
+	const bool isUnary = symbol != "=" && parameters == (member ? 0 : 1);
 	// A postfix step is the binary form of ++ or --, with an int that only tells it from the prefix one.
 	if (!isUnary && (symbol == "++" || symbol == "--")) {
 		return "operator postfix" + symbol;
@@ -53,6 +56,10 @@ void Parser::requireOperatorSignature(const FunctionDecl& decl, const std::strin
 	if (decl.parameters.size() != (isUnary ? 1u : 2u)) {
 		throw CompileError(quoted + " is a " + (isUnary ? "unary" : "binary") + " operator and must take "
 			+ (member ? (isUnary ? "no parameter" : "one parameter") : (isUnary ? "one parameter" : "two parameters")));
+	}
+	if (unqualified == "operator=" && std::any_of(decl.parameters.begin(), decl.parameters.end(),
+		[](const Parameter& parameter) { return parameter.hasDefault; })) {
+		throw CompileError("parameter of overloaded 'operator=' cannot have a default argument (in " + quoted + ")");
 	}
 	if (!member && std::none_of(decl.parameters.begin(), decl.parameters.end(), [](const Parameter& parameter) {
 		return !parameter.type.isPointer && !parameter.type.namedType.empty();

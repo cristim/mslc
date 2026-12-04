@@ -83,7 +83,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 			const std::vector<HelperFunction*> found = helpersNamed(associated);
 			const std::vector<const FunctionTemplate*> foundTemplates = templatesNamed(associated);
 			// An instance is looked up again where clang instantiates it, at the end of the file.
-			const bool anywhere = isInstance(_helper);
+			const bool anywhere = !_callerOrderOverride && isInstance(_helper);
 			const bool visible = anywhere ? !(found.empty() && foundTemplates.empty())
 				: std::any_of(found.begin(), found.end(), [&](const HelperFunction* entry) {
 					return entry->firstOrder <= callerOrder();
@@ -143,7 +143,7 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))
+			if (declaration->order > callerOrder() && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))
 				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
 				continue;
 			}
@@ -190,7 +190,8 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 	for (HelperFunction* candidate: named) {
 		const FunctionDecl& definition = *candidate->definition;
 		if (total > 1
-			&& (candidate->firstOrder > callerOrder() || !acceptsArgumentCount(definition.parameters, call.arguments.size()))) {
+			&& (candidate->firstOrder > callerOrder()
+				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(), callerOrder()))) {
 			continue;
 		}
 		// Not deduced yet. The one function a call can name is emitted here to learn it; with overloads,
@@ -297,12 +298,15 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	const bool onlyTemplates = call.kind != ExpressionKind::Index && call.left->hasTemplateArguments;
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
+	const bool dependent = !_callerOrderOverride && isInstance(_helper) && dependsOnTemplate(call);
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))) {
+		const bool viaAdl = dependent && adl.count(entry->definition->name);
+		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}
 		visible.push_back(entry);
-		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects)) {
+		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects,
+				viaAdl ? SIZE_MAX : callerOrder())) {
 			candidates.push_back(entry);
 		}
 	}
@@ -388,7 +392,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			}
 		}
 	}
-	for (size_t i = objects; i < arguments.size(); ++i) {
+	const bool reverseAssignArgs = !receiver && isAssignmentOperatorCall(call) && arguments.size() == 2;
+	bool anyEvaluated = false;
+	for (size_t step = objects; step < arguments.size(); ++step) {
+		const size_t i = reverseAssignArgs ? (step == 0 ? 1 : 0) : step;
 		OverloadArgument& argument = arguments[i];
 		if (argument.kind == OverloadArgument::Kind::Array || argument.kind == OverloadArgument::Kind::Resource
 			|| argument.pointerLike || argument.resourceStruct) {
@@ -417,10 +424,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				"when choosing among overloads (a vector component cannot be bound); name a local instead");
 		}
 		argument.value = emitExpression(*argument.expression);
-		prepared.push_back(argument.value);
+		anyEvaluated = true;
 	}
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
-	if (!prepared.empty() && prepared.size() != arguments.size() - objects) {
+	if (anyEvaluated) {
 		prepared.clear();
 		for (size_t i = objects; i < arguments.size(); ++i) {
 			prepared.push_back(arguments[i].value);

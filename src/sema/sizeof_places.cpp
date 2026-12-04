@@ -644,6 +644,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				? std::nullopt : std::optional<Type>(result);
 		}
 		case ExpressionKind::Assign: {
+			if (operatorCall(expression)) {
+				return std::nullopt;
+			}
 			// The type of the place written; the value is never stored.
 			const ExpressionKind target = expression.left->kind;
 			if (target != ExpressionKind::Identifier && target != ExpressionKind::Member && target != ExpressionKind::Index) {

@@ -675,6 +675,16 @@ void Parser::parseHelperParameters(FunctionDecl& decl, const std::string& quoted
 		}
 		if (at(TokenKind::Assign)) {
 			parseDefaultArgument(decl.parameters, quoted);
+			Parameter& added = decl.parameters.back();
+			added.defaultOrder = decl.order;
+			if (!_skipDefaults) {
+				auto scope = std::make_shared<std::vector<std::pair<std::string, Type>>>();
+				scope->reserve(decl.parameters.size());
+				for (const Parameter& entry: decl.parameters) {
+					scope->emplace_back(entry.name, entry.type);
+				}
+				added.defaultParameters = std::move(scope);
+			}
 			seenDefault = true;
 		} else if (seenDefault && checkDefaultGap) {
 			throw CompileError("the parameter \"" + parameter.name + "\" of " + quoted + " follows one with a default "

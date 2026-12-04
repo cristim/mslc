@@ -246,8 +246,9 @@ declared and copied into each call (to a copy of it, so one emission never chang
 file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
 Apple refuses. A default on a pointer, array, texture, sampler or non-const
 reference parameter and on an entry point's parameter is refused. Declarations of one helper share their defaults
-(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does). A
-call written above the declaration that adds the default is accepted, where Apple refuses it.
+(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does),
+and calls above the declaration that added a default (including calls inside another default argument) do not see it,
+matching Apple.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
@@ -1387,25 +1388,30 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
 ## Operator overloads on structs: only the binary operators are lowered (#454)
 ## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
-## Operator overloads on structs (#454, #459, #470)
+## Operator overloads on structs (#454, #459, #469, #470)
 
-A unary, binary or compound-assignment expression, a `++`/`--` step and a call `s(args)` on a struct is the call of
-its operator function: the left operand's member when its struct has one, else a free function found by
-argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == != && ||`, unary `+ - ! ~`, `+=` and the
-other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]` in read contexts (including
-overloaded `const`/non-`const`/`const constant` and index-type overloads, with `this` qualifier and address-space
-ranking), and several members of one operator (overloaded by their parameters). The unary and binary forms of a
-symbol are different functions. `&&` and `||` evaluate both operands, as in C++. A reference-returning operator
-returns a copy of what it refers to, as any helper that returns a reference does. Tests:
-`tests/diffcheck/kernel/struct_*operators*.metal`, `tests/diffcheck/kernel/struct_index_overload.metal` (compared
-with Apple by value), `tests/probes/overloads/operator_*`, `tests/probes/types/struct_operator_subscript_*`.
+A unary, binary or compound-assignment expression, an assignment `=`, a `++`/`--` step and a call `s(args)` on a
+struct is the call of its operator function: the left operand's member (`operator=` is member-only) when its struct
+has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == !=
+&& ||`, unary `+ - ! ~`, `=`, `+=` and the other compound forms, prefix and postfix `++` and `--`, `operator()`,
+`operator[]` in read contexts (including overloaded `const`/non-`const`/`const constant` and index-type overloads,
+with `this` qualifier and address-space ranking), and several members of one operator (overloaded by their
+parameters). Without a user copy `operator=`, assigning the struct keeps the implicit copy. The unary and binary
+forms of a symbol are different functions. `&&` and `||` evaluate both operands, as in C++. A reference-returning
+operator returns a copy of what it refers to, as any helper that returns a reference does. Tests:
+`tests/diffcheck/kernel/struct_*operators*.metal`, `tests/diffcheck/kernel/struct_index_overload.metal` and
+`tests/diffcheck/kernel/struct_copy_assignment.metal` (compared with Apple by value), `tests/probes/overloads/operator_*`,
+`tests/probes/types/struct_operator_subscript_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- Any other operator function (`operator=`, `->`, `,`, conversions, `new`).
-- `(a += b) += c` and `++(++a)` when the operator returns a reference (`A&`): the receiver is the object the first
-  call refers to, and mslc returns a copy of it. (The value of one step or compound assignment, `V c = ++a;` or
-  `(a += b).x`, is lowered, as the copy the operator returns; an operator that returns by value chains.)
+- Any other operator function (`->`, `,`, conversions, `new`).
+- Assigning a braced list (`a = {5.0}`) to a struct with `operator=` or `op=`: write `S{...}` instead.
+- Assigning a struct `T` or `array<S, N>` whose member or element has a user-defined copy `operator=` (when `T` has
+  no matching copy `operator=` of its own): refused rather than silently doing a raw copy.
+- `(a = b) = c`, `(a += b) += c` and `++(++a)` when the operator returns a reference (`A&`): the receiver is the object
+  the first call refers to, and mslc returns a copy of it. (The value of one step or assignment, `V c = ++a;`,
+  `a = b = c;` or `(a = b).x`, is lowered, as the copy the operator returns; an operator that returns by value chains.)
 - An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.

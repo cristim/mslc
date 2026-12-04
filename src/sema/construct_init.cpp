@@ -416,10 +416,12 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	const auto functionConstantReads = _functionConstantReads;
 	const auto numSamplesReaders = _numSamplesReaders;
 	const auto helperInvocationReaders = _helperInvocationReaders;
+	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
 	emit();
 	_builder.takeFunctionsFrom(mark);
 	_builder.truncateLocals(locals);
+	_pointerTempOf = pointerTempOf;
 	// An auto function first called in the lifted code was emitted whole and is kept (deduceReturnType put
 	// its body aside), and it is not emitted again: what it reads stays read.
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;

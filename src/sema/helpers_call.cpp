@@ -380,7 +380,11 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			throw CompileError("an argument that is a component of a constant vector chooses among overloads "
 				"one of which takes a constant reference; Apple binds it and errors, which is not modelled");
 		}
-		return argument.kind == OverloadArgument::Kind::Variable && argument.inConstant && from == to
+		// A struct read from a buffer has the buffer's layout, a type of its own: same-named is the same struct.
+		const std::string* named = !type.namedType.empty() && !type.isPointer && !type.arrayLength
+			? _types.structNameOf(from, nullptr) : nullptr;
+		const bool sameType = from == to || (named && *named == type.namedType);
+		return argument.kind == OverloadArgument::Kind::Variable && argument.inConstant && sameType
 			&& type.enumName == (argument.tag ? *argument.tag : std::string()) ? exact(1) : none;
 	}
 	if (enumArgument && from != _intType) {
@@ -518,6 +522,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id block;
 		uint32_t depth;
 		const FunctionDecl* helper;
+		std::optional<size_t> callerOrderOverride;
 		Id pending;
 		Id pendingAddress;
 		Id functionId;
@@ -525,12 +530,13 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id builderFunction;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
-		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _pendingObject,
-		_pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
+		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _callerOrderOverride,
+		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
 	_jumpTargets.clear();
+	_callerOrderOverride.reset();
 	_pendingObject = InvalidId;
 	_pendingAddress = InvalidId;
 	const auto restore = [&] {
@@ -542,6 +548,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_currentBlock = saved.block;
 		_controlDepth = saved.depth;
 		_helper = saved.helper;
+		_callerOrderOverride = saved.callerOrderOverride;
 		_pendingObject = saved.pending;
 		_pendingAddress = saved.pendingAddress;
 		_functionId = saved.functionId;
@@ -828,6 +835,81 @@ static void bindToFileScope(Expression& expression) {
 	}
 }
 
+namespace {
+
+struct CallerOrderGuard {
+	std::optional<size_t>& slot;
+	std::optional<size_t> saved;
+	CallerOrderGuard(std::optional<size_t>& slot, size_t order) : slot(slot), saved(slot) { slot = order; }
+	~CallerOrderGuard() { slot = saved; }
+	CallerOrderGuard(const CallerOrderGuard&) = delete;
+	CallerOrderGuard& operator=(const CallerOrderGuard&) = delete;
+};
+
+} // namespace
+
+// An unevaluated sizeof inside a default argument may name parameters up to and including the parameter
+// itself at the declaration that wrote the default, which may differ from the definition's names and are
+// not in the caller's scope when the call supplies the default.
+void Emitter::foldDefaultSizeof(Expression& expression, const Parameter& target, const FunctionDecl& definition,
+	size_t parameterIndex) {
+	if (expression.kind == ExpressionKind::Sizeof && expression.left) {
+		struct ScopeGuard {
+			std::map<std::string, Binding>& bindings;
+			const FunctionDecl*& helper;
+			std::map<std::string, Binding> savedBindings;
+			const FunctionDecl* savedHelper;
+			~ScopeGuard() {
+				bindings = std::move(savedBindings);
+				helper = savedHelper;
+			}
+		} guard{ _bindings, _helper, std::move(_bindings), _helper };
+		_bindings.clear();
+		FunctionDecl scopeDecl;
+		scopeDecl.order = target.defaultOrder;
+		if (target.defaultParameters) {
+			for (const auto& [name, type]: *target.defaultParameters) {
+				Parameter parameter;
+				parameter.name = name;
+				parameter.type = type;
+				scopeDecl.parameters.push_back(std::move(parameter));
+			}
+		} else {
+			for (size_t i = 0; i <= parameterIndex && i < definition.parameters.size(); ++i) {
+				scopeDecl.parameters.push_back(definition.parameters[i]);
+			}
+		}
+		_helper = &scopeDecl;
+		for (const Parameter& parameter: scopeDecl.parameters) {
+			if (parameter.name.empty()) {
+				continue;
+			}
+			Binding bound;
+			bound.pointeeMsl = parameter.type;
+			_bindings[parameter.name] = std::move(bound);
+		}
+		const uint64_t bytes = sizeofOperand(*expression.left);
+		expression.kind = ExpressionKind::IntLiteral;
+		expression.intKind = ScalarKind::ULong;
+		expression.isSizeof = true;
+		expression.intValue = bytes;
+		expression.left.reset();
+		return;
+	}
+	if (expression.left) {
+		foldDefaultSizeof(*expression.left, target, definition, parameterIndex);
+	}
+	if (expression.right) {
+		foldDefaultSizeof(*expression.right, target, definition, parameterIndex);
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		foldDefaultSizeof(*argument, target, definition, parameterIndex);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		foldDefaultSizeof(*element.value, target, definition, parameterIndex);
+	}
+}
+
 ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects,
 	std::vector<Id>& prepared) {
 	if (call.arguments.size() + objects >= definition.parameters.size()) {
@@ -836,12 +918,15 @@ ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const Functi
 	// The call tree is shared by every emission of it, so the completed call is a copy of this emission's.
 	ExpressionPtr completed = cloneExpression(call);
 	while (completed->arguments.size() + objects < definition.parameters.size()) {
-		const Parameter& missing = definition.parameters[completed->arguments.size() + objects];
+		const size_t parameterIndex = completed->arguments.size() + objects;
+		const Parameter& missing = definition.parameters[parameterIndex];
 		if (!missing.defaultValue) {
 			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
 				+ "\", whose default argument is not known here");
 		}
+		const CallerOrderGuard orderGuard(_callerOrderOverride, missing.defaultOrder);
 		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
+		foldDefaultSizeof(*completed->arguments.back(), missing, definition, parameterIndex);
 		bindToFileScope(*completed->arguments.back());
 		if (!prepared.empty()) {
 			prepared.push_back(emitExpression(*completed->arguments.back()));
@@ -862,17 +947,6 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	noteCall(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&written);
-		_referenceCalls.insert(&call);
-	}
-	// The completed copy dies with this call; its address must not stay in the set for a later node to match.
-	struct Forget {
-		std::set<const Expression*>& set;
-		const Expression* node;
-		~Forget() { set.erase(node); }
-	};
-	std::optional<Forget> forget;
-	if (completed && definition.returnsReference) {
-		forget.emplace(Forget{ _referenceCalls, &call });
 	}
 	// The scan before emission does not follow argument-dependent lookup or template instances, so a
 	// caller it did not mark would share one body between entry points and call the first one's sampler. With
@@ -898,13 +972,67 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	};
 	const size_t first = receiver ? 1 : 0;
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
-	if (first) {
-		if (!validMemberReceiver(definition, *receiver)) {
-			throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
-				? "the member function \"" + definition.name + "\" is marked constant, and the object is not in the constant address space"
-				: "the member function \"" + definition.name + "\" is called on an object in device, constant or threadgroup memory, "
-					"which Apple rejects (mark it constant, or copy the object to a local first)");
+	const bool isAssignOp = isAssignmentOperatorCall(written);
+	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
+		const Parameter& parameter = definition.parameters[first + i];
+		std::optional<CallerOrderGuard> orderGuard;
+		if (i >= written.arguments.size()) {
+			orderGuard.emplace(_callerOrderOverride, parameter.defaultOrder);
 		}
+		if (first + i < helper.resourceStructs.size() && helper.resourceStructs[first + i]) {
+			return std::nullopt;
+		}
+		if (parameter.type.resource != ResourceKind::None) {
+			return resourceArgument(*call.arguments[i], parameter, definition.name);
+		}
+		if (parameter.type.isPointer) {
+			return helper.parameterTypes[first + i] != InvalidId
+				? std::optional<Id>(arrays[first + i]) : std::nullopt;
+		}
+		if (parameter.isReference && parameter.type.addressSpace == AddressSpace::Constant) {
+			const Id value = constantReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1,
+				prepared.empty() ? InvalidId : prepared[i]);
+			if (parameter.type.enumName.empty()) {
+				argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
+			}
+			return convertImplicit(value, helper.parameterTypes[first + i]);
+		}
+		if (parameter.isMutableReference()) {
+			const Id ref = referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts);
+			// An enum-typed parameter is an exact match for an enum argument, which beats the
+			// int promotion a library signature would need; leaving no operand reads as no
+			// match, same as any other type the library's signatures do not model.
+			if (parameter.type.enumName.empty()) {
+				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(ref));
+			}
+			return ref;
+		}
+		requireEnumValue(parameter.type.enumName, *call.arguments[i],
+			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
+		const Id value = prepared.empty() ? emitExpression(*call.arguments[i]) : prepared[i];
+		if (parameter.type.enumName.empty()) {
+			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
+		}
+		try {
+			return convertImplicit(value, helper.parameterTypes[first + i]);
+		} catch (const CompileError& error) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""
+				+ definition.name + "\" cannot be converted to the parameter type "
+				+ typeName(definition.parameters[first + i].type) + ": " + error.what());
+		}
+	};
+	if (first && !validMemberReceiver(definition, *receiver)) {
+		throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
+			? "the member function \"" + definition.name + "\" is marked constant, and the object is not in the constant address space"
+			: "the member function \"" + definition.name + "\" is called on an object in device, constant or threadgroup memory, "
+				"which Apple rejects (mark it constant, or copy the object to a local first)");
+	}
+	// C++17 sequences the RHS of = and op= before the LHS (receiver or first parameter), for every receiver kind.
+	std::optional<Id> assignRhs;
+	if (isAssignOp && first == 1 && call.arguments.size() == 1) {
+		assignRhs = evaluateArgument(0);
+	}
+	if (first) {
 		if (definition.parameters[0].isMutableReference()) {
 			// A non-const member function writes the object it is called on, so "this" is a reference
 			// parameter: the receiver goes the way a non-const reference argument does (the variable's own
@@ -971,9 +1099,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 					throw CompileError("the member function \"" + definition.name + "\" is not const, and the object it is "
 						"called on is a temporary, which cannot bind its \"this\" as a reference");
 				}
-				// The receiver was already loaded once to find its struct; it is named again as a place, so an
-				// index with a side effect would run twice.
-				if (!pure(pure, *place)) {
+				// When findHelper already loaded the receiver to find its struct, naming it again as a place
+				// would run a side-effecting index twice.
+				if (_pendingObject != InvalidId && !pure(pure, *place)) {
 					throw CompileError("the object \"" + definition.name + "\" writes is named by an expression with a "
 						"side effect, which is not lowered; name it with a variable first");
 				}
@@ -989,56 +1117,23 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
 		}
 	}
-	for (size_t i = 0; i < call.arguments.size(); ++i) {
-		const Parameter& parameter = definition.parameters[first + i];
-		if (first + i < helper.resourceStructs.size() && helper.resourceStructs[first + i]) {
-			continue;
+	if (isAssignOp && first == 1 && call.arguments.size() == 1) {
+		if (assignRhs) {
+			operands.push_back(*assignRhs);
 		}
-		if (parameter.type.resource != ResourceKind::None) {
-			operands.push_back(resourceArgument(*call.arguments[i], parameter, definition.name));
-			continue;
+	} else if (isAssignOp && first == 0 && call.arguments.size() == 2) {
+		const std::optional<Id> rhs = evaluateArgument(1);
+		if (const std::optional<Id> lhs = evaluateArgument(0)) {
+			operands.push_back(*lhs);
 		}
-
-		if (parameter.type.isPointer) {
-			if (helper.parameterTypes[first + i] != InvalidId) {
-				operands.push_back(arrays[first + i]);
+		if (rhs) {
+			operands.push_back(*rhs);
+		}
+	} else {
+		for (size_t i = 0; i < call.arguments.size(); ++i) {
+			if (const std::optional<Id> arg = evaluateArgument(i)) {
+				operands.push_back(*arg);
 			}
-			continue;
-		}
-
-		if (parameter.isReference && parameter.type.addressSpace == AddressSpace::Constant) {
-			const Id value = constantReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1,
-				prepared.empty() ? InvalidId : prepared[i]);
-			if (parameter.type.enumName.empty()) {
-				argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
-			}
-			operands.push_back(convertImplicit(value, helper.parameterTypes[first + i]));
-			continue;
-		}
-
-		if (parameter.isMutableReference()) {
-			operands.push_back(referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts));
-			// An enum-typed parameter is an exact match for an enum argument, which beats the
-			// int promotion a library signature would need; leaving no operand reads as no
-			// match, same as any other type the library's signatures do not model.
-			if (parameter.type.enumName.empty()) {
-				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(operands.back()));
-			}
-			continue;
-		}
-
-		requireEnumValue(parameter.type.enumName, *call.arguments[i],
-			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
-		const Id value = prepared.empty() ? emitExpression(*call.arguments[i]) : prepared[i];
-		if (parameter.type.enumName.empty()) {
-			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
-		}
-		try {
-			operands.push_back(convertImplicit(value, helper.parameterTypes[first + i]));
-		} catch (const CompileError& error) {
-			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""
-				+ definition.name + "\" cannot be converted to the parameter type "
-				+ typeName(definition.parameters[first + i].type) + ": " + error.what());
 		}
 	}
 

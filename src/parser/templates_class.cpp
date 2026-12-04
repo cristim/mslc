@@ -842,6 +842,11 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		FunctionDecl& member = _unit.helpers[i];
 		member.isLocal = true;
 		member.order = instanceOrder;
+		for (Parameter& parameter: member.parameters) {
+			if (parameter.hasDefault) {
+				parameter.defaultOrder = instanceOrder;
+			}
+		}
 		member.globalsBefore = definition.globalsBefore;
 	}
 	// A member function template of the instance is declared where the class template is, and reads the
