@@ -78,7 +78,12 @@ votes and broadcasts under divergent control flow, where the scans and reduction
 compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
 undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
 
-Still refused: `quad_is_helper_thread` (a fragment-only helper-invocation query, not lowered yet).
+`quad_is_helper_thread` lowers to the fragment stage's `HelperInvocation` input builtin (needing no subgroup
+capability) and constant `false` in vertex and kernel functions, matching Apple (`tests/diffcheck/graphics/quad_is_helper_thread.metal`,
+`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`). After `discard_fragment()`, Apple demotes the
+fragment to a helper thread so `quad_is_helper_thread()` returns `true` for it; `mslc` lowers `discard_fragment()`
+to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `OpIsHelperInvocationEXT`, so
+`quad_is_helper_thread()` after `discard_fragment()` in a quad does not match Apple.
 
 ## Texture atomics
 

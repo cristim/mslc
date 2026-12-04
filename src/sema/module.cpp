@@ -157,6 +157,14 @@ void Emitter::emitEntryPoint(Id functionType) {
 		emitHelper(*_helperQueue[i]);
 	}
 	_helperQueue.clear();
+
+	if (_entryPoint->stage == Stage::Fragment && _helperInvocation != InvalidId) {
+		const std::set<const FunctionDecl*> reached = reachedFunctions();
+		if (std::any_of(reached.begin(), reached.end(),
+			[&](const FunctionDecl* function) { return _helperInvocationReaders.count(function) > 0; })) {
+			_builder.appendEntryPointInterface(_entryPointId, _helperInvocation);
+		}
+	}
 }
 
 void Emitter::linkageAttributes(Id function, const std::string& name, uint32_t type) {
