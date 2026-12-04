@@ -691,7 +691,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		declarePointerLocal(declaration, type);
 		return;
 	}
-	if (type.isPointer && type.addressSpace == AddressSpace::Thread) {
+	if (type.isPointer && (type.addressSpace == AddressSpace::Thread || type.addressSpace == AddressSpace::Threadgroup)) {
 		declareArrayPointerLocal(declaration, type);
 		return;
 	}
