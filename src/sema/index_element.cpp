@@ -290,7 +290,8 @@ Id Emitter::emitConditionalIndex(const Expression& expression, bool allowVoid) {
 	beginBlock(falseLabel);
 	Id falseValue = emitIndex(*falseExpr, false, allowVoid);
 	const Id falseEnd = _currentBlock;
-	const bool hasValue = trueValue != InvalidId && falseValue != InvalidId;
+	const bool hasValue = trueValue != InvalidId && falseValue != InvalidId
+		&& _builder.typeOf(trueValue) != _voidType && _builder.typeOf(falseValue) != _voidType;
 	const Id type = hasValue ? conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue)) : InvalidId;
 	if (hasValue) {
 		falseValue = toConditionalType(falseValue, type);
