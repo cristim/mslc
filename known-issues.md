@@ -237,8 +237,8 @@ declared and copied into each call (to a copy of it, so one emission never chang
 file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
 Apple refuses. A default on a pointer, array, texture, sampler or non-const
 reference parameter and on an entry point's parameter is refused. Declarations of one helper share their defaults
-(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does). A
-call written above the declaration that adds the default is accepted, where Apple refuses it.
+(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does),
+and calls above the declaration that added a default do not see it, matching Apple.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 

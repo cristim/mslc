@@ -593,6 +593,53 @@ static void bindToFileScope(Expression& expression) {
 	}
 }
 
+// An unevaluated sizeof inside a default argument may name earlier parameters of the callee, which are not in
+// the caller's scope when the call supplies the default; size it against those parameters before binding to file scope.
+void Emitter::foldDefaultSizeof(Expression& expression, const FunctionDecl& definition, size_t parameterCount) {
+	if (expression.kind == ExpressionKind::Sizeof && expression.left) {
+		struct ScopeGuard {
+			std::map<std::string, Binding>& bindings;
+			const FunctionDecl*& helper;
+			std::map<std::string, Binding> savedBindings;
+			const FunctionDecl* savedHelper;
+			~ScopeGuard() {
+				bindings = std::move(savedBindings);
+				helper = savedHelper;
+			}
+		} guard{ _bindings, _helper, std::move(_bindings), _helper };
+		_bindings.clear();
+		_helper = &definition;
+		for (size_t i = 0; i < parameterCount; ++i) {
+			const Parameter& parameter = definition.parameters[i];
+			if (parameter.name.empty()) {
+				continue;
+			}
+			Binding bound;
+			bound.pointeeMsl = parameter.type;
+			_bindings[parameter.name] = std::move(bound);
+		}
+		const uint64_t bytes = sizeofOperand(*expression.left);
+		expression.kind = ExpressionKind::IntLiteral;
+		expression.intKind = ScalarKind::ULong;
+		expression.isSizeof = true;
+		expression.intValue = bytes;
+		expression.left.reset();
+		return;
+	}
+	if (expression.left) {
+		foldDefaultSizeof(*expression.left, definition, parameterCount);
+	}
+	if (expression.right) {
+		foldDefaultSizeof(*expression.right, definition, parameterCount);
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		foldDefaultSizeof(*argument, definition, parameterCount);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		foldDefaultSizeof(*element.value, definition, parameterCount);
+	}
+}
+
 ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects,
 	std::vector<Id>& prepared) {
 	if (call.arguments.size() + objects >= definition.parameters.size()) {
@@ -601,12 +648,14 @@ ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const Functi
 	// The call tree is shared by every emission of it, so the completed call is a copy of this emission's.
 	ExpressionPtr completed = cloneExpression(call);
 	while (completed->arguments.size() + objects < definition.parameters.size()) {
-		const Parameter& missing = definition.parameters[completed->arguments.size() + objects];
+		const size_t parameterIndex = completed->arguments.size() + objects;
+		const Parameter& missing = definition.parameters[parameterIndex];
 		if (!missing.defaultValue) {
 			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
 				+ "\", whose default argument is not known here");
 		}
 		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
+		foldDefaultSizeof(*completed->arguments.back(), definition, parameterIndex);
 		bindToFileScope(*completed->arguments.back());
 		if (!prepared.empty()) {
 			prepared.push_back(emitExpression(*completed->arguments.back()));
@@ -627,17 +676,6 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	noteCall(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&written);
-		_referenceCalls.insert(&call);
-	}
-	// The completed copy dies with this call; its address must not stay in the set for a later node to match.
-	struct Forget {
-		std::set<const Expression*>& set;
-		const Expression* node;
-		~Forget() { set.erase(node); }
-	};
-	std::optional<Forget> forget;
-	if (completed && definition.returnsReference) {
-		forget.emplace(Forget{ _referenceCalls, &call });
 	}
 	// The scan before emission does not follow argument-dependent lookup or template instances, so a
 	// caller it did not mark would share one body between entry points and call the first one's sampler. With

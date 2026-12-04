@@ -721,13 +721,11 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		}
 	}
 	// validateHelpers checked the calls of a plain helper by name (arity, declared above, defined);
-	// an instance's calls are checked by resolving them.
+	// an instance's calls, and non-operator calls skipped because of using-alternatives or ADL, are checked by resolving them.
 	if (!templates.empty() || call.left->hasTemplateArguments || set.size() > 1
-		|| (isInstance(_helper) && !set.empty())) {
+		|| (!set.empty() && (isInstance(_helper) || (!_operatorCallNodes.count(&call) && names.size() > 1)))) {
 		return resolveOverload(call, set, templates, adl, prepared);
 	}
-	// One function found among several names (argument-dependent lookup found the only one) is
-	// still checked as a chosen one; a name found alone was checked by validateHelpers.
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();
 }
 

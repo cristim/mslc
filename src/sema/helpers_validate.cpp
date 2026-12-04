@@ -316,7 +316,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
-			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size())) {
+			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), caller.order)) {
 				throw CompileError("call to \"" + name + "\" passes " + std::to_string(call->arguments.size())
 					+ " arguments, and it takes " + std::to_string(declared->second->parameters.size()));
 			}

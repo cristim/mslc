@@ -202,10 +202,14 @@ bool Parser::tryParseHelperFunction() {
 		return other.name == decl.name && sameParameterTypes(other, decl);
 	});
 	// Declarations of one function share their defaults ([dcl.fct.default]): this one takes the defaults an earlier
-	// one gave, an earlier one takes the defaults this one adds, and giving one again is an error.
+	// one gave, an earlier one takes the defaults this one adds, and giving one again is an error. Each default
+	// keeps the order of the declaration that wrote it so calls above it do not see it.
 	std::vector<bool> written;
-	for (const Parameter& parameter: decl.parameters) {
+	for (Parameter& parameter: decl.parameters) {
 		written.push_back(parameter.hasDefault);
+		if (parameter.hasDefault) {
+			parameter.defaultOrder = decl.order;
+		}
 	}
 	for (FunctionDecl& other: _unit.helpers) {
 		if (other.name != decl.name || !sameParameterTypes(other, decl)) {
@@ -217,6 +221,7 @@ bool Parser::tryParseHelperFunction() {
 				if (written[i]) {
 					other.parameters[i].hasDefault = true;
 					other.parameters[i].defaultValue = parameter.defaultValue;
+					other.parameters[i].defaultOrder = decl.order;
 				}
 				continue;
 			}
@@ -226,6 +231,7 @@ bool Parser::tryParseHelperFunction() {
 			}
 			parameter.hasDefault = true;
 			parameter.defaultValue = other.parameters[i].defaultValue;
+			parameter.defaultOrder = other.parameters[i].defaultOrder;
 		}
 	}
 	requireDefaultsContiguous(decl, quoted);

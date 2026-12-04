@@ -190,7 +190,8 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 	for (HelperFunction* candidate: named) {
 		const FunctionDecl& definition = *candidate->definition;
 		if (total > 1
-			&& (candidate->firstOrder > callerOrder() || !acceptsArgumentCount(definition.parameters, call.arguments.size()))) {
+			&& (candidate->firstOrder > callerOrder()
+				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(), callerOrder()))) {
 			continue;
 		}
 		// Not deduced yet. The one function a call can name is emitted here to learn it; with overloads,
@@ -262,11 +263,13 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		if (entry->firstOrder > callerOrder() && !(isInstance(_helper) && adl.count(entry->definition->name))) {
+		const bool viaAdl = isInstance(_helper) && adl.count(entry->definition->name);
+		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}
 		visible.push_back(entry);
-		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects)) {
+		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects,
+				viaAdl ? SIZE_MAX : callerOrder())) {
 			candidates.push_back(entry);
 		}
 	}
