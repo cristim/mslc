@@ -85,6 +85,14 @@ fragment to a helper thread so `quad_is_helper_thread()` returns `true` for it; 
 to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `OpIsHelperInvocationEXT`, so
 `quad_is_helper_thread()` after `discard_fragment()` in a quad does not match Apple.
 
+`simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
+measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
+`uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
+`thread auto& r = vote;` is refused as an auto reference to an enum. `declareSubgroupLaneInputs` does not scan
+instantiated template bodies, so a subgroup builtin that needs `SubgroupSize` or `SubgroupLocalInvocationId` (`simd_vote.all()`,
+`quad_shuffle`) and is called only inside a function template yields a module that fails `spirv-val`; call it from the kernel
+or a non-template helper as well.
+
 ## Texture atomics
 
 `atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
