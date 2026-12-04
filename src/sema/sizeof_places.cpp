@@ -53,7 +53,7 @@ void rejectPlaceThroughConditional(const Expression& target, const char* what) {
 // store in the helper is a store to it. Only a place in the thread's own
 // storage can be passed, since the parameter is a pointer into it.
 Id Emitter::referenceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts) {
+	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress) {
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + function + "\"";
 	if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 		&& argument.kind != ExpressionKind::Member) {
@@ -77,13 +77,14 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	}
 	if (root.kind == ExpressionKind::Identifier) {
 		const Binding* binding = findBinding(root);
-		if ((binding && binding->readOnly) || (!binding && _constants.count(root.name))) {
+		if ((binding && binding->readOnly) || (!binding && _constants.count(root.name))
+			|| hasConstMember(argument)) {
 			throw CompileError(what + " is const or in constant memory, and parameter \""
 				+ parameter.name + "\" is a reference that can change it");
 		}
 	}
 
-	const Id address = emitPlaceAddress(argument);
+	const Id address = preAddress != InvalidId ? preAddress : emitPlaceAddress(argument);
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (!storageClass || *storageClass != spirv::StorageClass::Function) {
 		throw CompileError(what + " is not a variable of this function; a reference parameter takes "
@@ -173,9 +174,7 @@ std::optional<Type> Emitter::placeType(const Expression& place) {
 		}
 		case ExpressionKind::Index: {
 			if (const StructDecl* owner = indexOperatorOwner(place)) {
-				const HelperFunction* op = indexOperatorHelper(*owner);
-				return !op || place.arguments.size() != 1 || returnsVoid(*op->definition)
-					? std::nullopt : std::optional<Type>(op->definition->returnType);
+				return place.arguments.size() != 1 ? std::nullopt : commonIndexOperatorReturnType(*owner);
 			}
 			std::optional<Type> type = placeType(*place.left);
 			if (!type) {
@@ -334,6 +333,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	};
 	// Whether a place cannot be written: a const object, one in the constant address space, or a member of one.
 	const auto readOnly = [&](const Expression& place) {
+		if (hasConstMember(place)) {
+			return true;
+		}
 		const Expression* found = &storeRoot(place);
 		if (pointerMemberType(*found)) {
 			// Through the pointer its pointee decides; the pointer itself is part of its struct.
@@ -384,15 +386,102 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 			} else if (expression.kind == ExpressionKind::Index) {
 				if (const StructDecl* owner = indexOperatorOwner(expression)) {
-					const HelperFunction* op = indexOperatorHelper(*owner);
-					if (!op || expression.arguments.size() != 1 || returnsVoid(*op->definition)
-						|| !sizeofExpressionType(*expression.left) || !validMemberReceiver(*op->definition, *expression.left)) {
+					if (expression.arguments.size() != 1 || !sizeofExpressionType(*expression.left)) {
 						return std::nullopt;
 					}
-					const Parameter& idx = op->definition->parameters[1];
 					const std::optional<Type> arg = sizeofExpressionType(*expression.arguments[0]);
-					return !arg || idx.isReference || idx.type.addressSpace != AddressSpace::None || !converts(idx.type, *arg)
-						? std::nullopt : std::optional<Type>(op->definition->returnType);
+					if (!arg) {
+						return std::nullopt;
+					}
+					std::optional<bool> receiverConst;
+					const OverloadArgument receiverObj = classifyReceiver(*expression.left, receiverConst, false);
+					if (!receiverConst) {
+						return std::nullopt;
+					}
+					OverloadArgument argInfo = classifyArgument(*expression.arguments[0]);
+					if (!arg->enumName.empty()) {
+						argInfo.tag = arg->enumName;
+					}
+					const auto indexTypeCost = [&](const OverloadArgument& argInfo, const Type& argType,
+						const Parameter& parameter) {
+						const ConversionCost none;
+						const Type& type = parameter.type;
+						const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
+						if (type.isPointer || type.arrayLength || type.resource != ResourceKind::None
+							|| argType.isPointer || argType.arrayLength || argType.resource != ResourceKind::None) {
+							return none;
+						}
+						const bool sameShape = sameValueType(argType, type);
+						const bool enumArgument = !argType.enumName.empty();
+						if (parameter.isReference && type.addressSpace == AddressSpace::Constant) {
+							if (argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant
+								&& isVectorComponent(*argInfo.expression)) {
+								throw CompileError("an argument that is a component of a constant vector chooses among overloads "
+									"one of which takes a constant reference; Apple binds it and errors, which is not modelled");
+							}
+							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant && sameShape ? exact(1) : none;
+						}
+						if (enumArgument && argType.scalar != ScalarKind::Int) {
+							throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
+								"lowered yet (it promotes to its own type)");
+						}
+						if (parameter.isMutableReference()) {
+							return argInfo.changeable && sameShape ? exact(0) : none;
+						}
+						const int qualification = parameter.isReference ? 1 : -1;
+						if (parameter.isReference && argInfo.kind == OverloadArgument::Kind::Variable && !argInfo.inThread
+							&& sameShape) {
+							return none;
+						}
+						if (!type.enumName.empty()) {
+							return enumArgument && argType.enumName == type.enumName ? exact(qualification) : none;
+						}
+						if (!enumArgument && sameShape) {
+							return exact(qualification);
+						}
+						if (!type.namedType.empty()) {
+							return argType.namedType == type.namedType
+								&& !(parameter.isReference && argInfo.kind == OverloadArgument::Kind::Variable && !argInfo.inThread)
+								? exact(qualification) : none;
+						}
+						if (!argType.isScalar() || argType.isMatrix() || !argType.namedType.empty()
+							|| (enumArgument && argType.enumName == "metal::component")) {
+							return none;
+						}
+						if (type.isVector()) {
+							return type.isMatrix() || !type.namedType.empty() ? none : ConversionCost { kSplat, -1 };
+						}
+						if (type.isMatrix() || !type.namedType.empty() || !type.isScalar() || type.scalar == ScalarKind::Void) {
+							return none;
+						}
+						return scalarConversionCost(argType.scalar, type.scalar, enumArgument);
+					};
+					std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>> viable;
+					for (HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
+						if (op->definition->parameters.size() != 2) {
+							continue;
+						}
+						const ConversionCost rCost = receiverCost(receiverObj, *receiverConst, op->definition->parameters[0]);
+						if (rCost.rank == kNoConversion) {
+							continue;
+						}
+						const Parameter& idx = op->definition->parameters[1];
+						if (idx.type.isPointer || idx.type.arrayLength || idx.type.resource != ResourceKind::None) {
+							return std::nullopt;
+						}
+						const ConversionCost aCost = indexTypeCost(argInfo, *arg, idx);
+						if (aCost.rank == kNoConversion) {
+							continue;
+						}
+						viable.push_back({ op, { rCost, aCost } });
+					}
+					if (viable.empty()) {
+						return std::nullopt;
+					}
+					const HelperFunction* winner = selectBestOverload("operator[]", viable);
+					const Type& returned = returnTypeOf(*winner->definition);
+					return returned.isAuto || returnsVoid(*winner->definition)
+						? std::nullopt : std::optional<Type>(returned);
 				}
 			}
 			return sizeofPlaceType(expression);
@@ -659,9 +748,7 @@ std::optional<Type> Emitter::computedPartType(const Expression& part) {
 		return arrayExpressionType(part);
 	}
 	if (const StructDecl* owner = indexOperatorOwner(part)) {
-		const HelperFunction* op = indexOperatorHelper(*owner);
-		return !op || returnsVoid(*op->definition) ? std::nullopt
-			: std::optional<Type>(op->definition->returnType);
+		return part.arguments.size() != 1 ? std::nullopt : commonIndexOperatorReturnType(*owner);
 	}
 	std::optional<Type> type = computedPartType(*part.left);
 	if (!type) {

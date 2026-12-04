@@ -248,6 +248,7 @@ class Emitter {
 	std::vector<HelperFunction*> _helperQueue;
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
+	Id _pendingAddress = InvalidId;
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -609,7 +610,11 @@ uint32_t descriptorSet() const {
 	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
-	HelperFunction* indexOperatorHelper(const StructDecl& owner);
+	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
+	void prepareIndexReceiver(const Expression& receiver);
+	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
+	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
+		std::vector<Id>& prepared, bool discard = false);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);
 	bool isTemporaryPart(const Expression& target);
@@ -760,10 +765,20 @@ uint32_t descriptorSet() const {
 		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
+	bool hasConstMember(const Expression& expression);
+	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
+	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
+		bool allowEmit = true);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
+	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, bool enumArgument) const;
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
+	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
+	std::string describeOverloads(const std::vector<HelperFunction*>& entries) const;
+	HelperFunction* selectBestOverload(const std::string& name,
+		const std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>>& viable,
+		const std::function<bool(const HelperFunction*, const HelperFunction*)>& moreSpecialized = {}) const;
 	std::string linkageName(const FunctionDecl& helper) const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}
@@ -800,7 +815,8 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
+		Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
