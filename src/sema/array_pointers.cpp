@@ -72,10 +72,13 @@ bool isComparison(BinaryOperator op) {
 
 } // namespace
 
-// A one-dimensional thread local array: the base a thread pointer local can point into.
+// A one-dimensional array in the function's own storage (a thread local, a threadgroup variable or a
+// threadgroup argument): the only thing a thread or threadgroup pointer local can point into.
 bool Emitter::isPointerBaseArray(const Binding& binding) const {
 	return binding.pointerBase.empty() && binding.isPointer && !binding.isBuffer
-		&& binding.bufferPointeeType == InvalidId && binding.storageClass == spirv::StorageClass::Function
+		&& binding.bufferPointeeType == InvalidId
+		&& (binding.storageClass == spirv::StorageClass::Function
+			|| binding.storageClass == spirv::StorageClass::Workgroup)
 		&& binding.pointeeMsl.arrayRank() == 1 && !binding.pointeeMsl.isStdArray && !binding.pointeeMsl.isAtomic;
 }
 
@@ -391,8 +394,8 @@ const Expression* Emitter::lowerArrayPointers(const Expression& expression, bool
 	return _loweredPointerExpressions.back().get();
 }
 
-// A thread pointer local into a local array. Vulkan cannot keep a Function pointer in a variable, so the
-// pointer is two compile-time facts: the array it points into, fixed here, and an int offset variable that
+// A thread or threadgroup pointer local. Vulkan cannot keep a Function or Workgroup pointer in a variable, so
+// the pointer is two compile-time facts: the array it points into, fixed here, and an int offset variable that
 // moves. rewriteArrayPointers turns each use into an access on the array.
 void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared) {
 	const std::string quoted = "\"" + declaration.name + "\"";
@@ -409,9 +412,12 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 			"function's own storage (&a[i], a, a + n, or another such pointer local); that is not lowered");
 	}
 	const Binding array = _bindings.at(value->base);
-	if (declared.addressSpace != AddressSpace::None && declared.addressSpace != AddressSpace::Thread) {
+	const bool threadgroup = array.storageClass == spirv::StorageClass::Workgroup;
+	if (declared.addressSpace != AddressSpace::None
+		&& declared.addressSpace != (threadgroup ? AddressSpace::Threadgroup : AddressSpace::Thread)) {
 		throw CompileError("the pointer " + quoted + " is in the " + addressSpaceName(declared.addressSpace)
-			+ " address space, but points into thread memory, and Metal does not convert between address spaces");
+			+ " address space, but points into " + (threadgroup ? "threadgroup" : "thread")
+			+ " memory, and Metal does not convert between address spaces");
 	}
 	Type element = array.pointeeMsl;
 	element.dropOuterDimension();

@@ -108,20 +108,24 @@ Apple on a `texture_buffer`.
   not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
-## Pointer locals: device, constant, and thread arrays
+## Pointer locals: device, constant, thread and threadgroup
 
 A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
 `p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer (read, or written with `=`, `op=`, `++`), `*p++`, `*--p`, `*(p + n)`,
 `(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
 PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
 bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
-A `thread` pointer local into a one-dimensional local array (`thread float* p = &local[1];`, `auto q = &local[2];`,
-`p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`, `p->m`,
-`p->x = ...`) lowers as the array binding plus an int offset variable (`tests/diffcheck/kernel/pointer_local_thread_array.metal`).
-Not lowered, though Apple accepts them: `threadgroup` pointer locals (`threadgroup float* p = sh + 1;`). Also not lowered: a pointer local without an address space, an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
-comparison with `nullptr` or a null pointer, `*p++` on a kernel pointer parameter (a pointer local takes it),
-a pointer local used as a value other than the forms above (stored in a struct, returned, passed to a helper); a `bool` pointee on a buffer pointer, and
-a conditional whose arms assign or can trap (both arms are evaluated).
+A `thread` or `threadgroup` pointer local into a one-dimensional local array, a threadgroup variable, or a
+`[[threadgroup(n)]]` kernel argument (`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`,
+`auto q = &local[2];`, `p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`,
+`p->m`, `p->x = ...`) lowers as that array binding fixed at declaration plus an int offset variable
+(`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
+Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
+2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
+a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`, a
+pointer local without an address space, an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
+comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
+a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
 ## Assignment sequencing follows C++17
 
