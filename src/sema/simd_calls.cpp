@@ -26,7 +26,7 @@ enum class SimdKind {
 	QuadScan,
 	// The quad forms of the votes and elections.
 	QuadAll, QuadAny, QuadIsFirst, QuadBroadcastFirst, QuadBallot,
-	// quad_is_helper_thread: a fragment's helper-invocation flag, constant false in any other stage.
+	// quad_is_helper_thread and simd_is_helper_thread: a fragment's helper-invocation flag, constant false in any other stage.
 	IsHelperThread,
 };
 enum class SimdOperator { Sum, Product, Min, Max, And, Or, Xor, Direct, Up, Down, Xored };
@@ -98,6 +98,7 @@ constexpr SimdFunction kSimdFunctions[] = {
 	{ "quad_broadcast_first", SimdKind::QuadBroadcastFirst, SimdOperator::Sum, kReduce, true },
 	{ "quad_ballot", SimdKind::QuadBallot, SimdOperator::Sum, kReduce, true },
 	{ "quad_is_helper_thread", SimdKind::IsHelperThread, SimdOperator::Sum, kReduce, true },
+	{ "simd_is_helper_thread", SimdKind::IsHelperThread, SimdOperator::Sum, kReduce, true },
 };
 
 const SimdFunction* findSimdFunction(const std::string& name) {
@@ -135,7 +136,7 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 
 	if (function.kind == SimdKind::IsHelperThread) {
 		if (_entryPoint == &_libraryScope) {
-			throw StageError("quad_is_helper_thread() lowers differently in fragment and non-fragment stages");
+			throw StageError(name + "() lowers differently in fragment and non-fragment stages");
 		}
 		// Only a fragment has helper threads (Apple accepts the call elsewhere and nothing there is one).
 		if (_entryPoint->stage != Stage::Fragment) {

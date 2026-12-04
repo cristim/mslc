@@ -81,7 +81,7 @@ class Emitter {
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
-	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() in a
+	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() or simd_is_helper_thread() in a
 	// fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
 	std::set<const FunctionDecl*> _helperInvocationReaders;
