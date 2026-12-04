@@ -68,6 +68,32 @@ bool Emitter::isPointerBaseArray(const Binding& binding) const {
 		&& binding.pointeeMsl.arrayRank() == 1 && !binding.pointeeMsl.isStdArray && !binding.pointeeMsl.isAtomic;
 }
 
+const Binding* Emitter::arrayPointerBinding(const Expression& expression) const {
+	switch (expression.kind) {
+		case ExpressionKind::Identifier: {
+			if (expression.fileScope) return nullptr;
+			const auto found = _bindings.find(expression.name);
+			if (found == _bindings.end()) return nullptr;
+			if (!found->second.pointerBase.empty() || isPointerBaseArray(found->second)) {
+				return &found->second;
+			}
+			return nullptr;
+		}
+		case ExpressionKind::Binary:
+			if (expression.binaryOperator != BinaryOperator::Add
+				&& expression.binaryOperator != BinaryOperator::Subtract) {
+				return nullptr;
+			}
+			if (const Binding* left = expression.left ? arrayPointerBinding(*expression.left) : nullptr) {
+				return left;
+			}
+			return expression.binaryOperator == BinaryOperator::Add && expression.right
+				? arrayPointerBinding(*expression.right) : nullptr;
+		default:
+			return nullptr;
+	}
+}
+
 bool Emitter::mentionsArrayPointer(const Expression& expression) const {
 	if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 		const auto found = _bindings.find(expression.name);
@@ -369,6 +395,9 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 		const auto plain = [](Type t) {
 			t.isConst = t.isPointer = t.isPointerConst = false;
 			t.addressSpace = AddressSpace::None;
+			if (!t.enumName.empty()) {
+				t.namedType = t.enumName;
+			}
 			return typeName(t);
 		};
 		if (plain(declared) != plain(element)) {
@@ -381,9 +410,14 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 				: "cannot initialize a pointer to non-const (" + quoted + ") from a pointer to const");
 		}
 	}
-	if (value->base.front() != '<') {
-		const std::string alias = "<array " + std::to_string(_arrayPointerLocals) + " of " + value->base + ">";
-		_bindings[alias] = array;
+	const bool readOnly = declared.isAuto ? value->readOnly : declared.isConst;
+	if (value->base.front() != '<' || (readOnly && !array.readOnly)) {
+		const std::string alias = std::string(readOnly ? "<const array " : "<array ")
+			+ std::to_string(_arrayPointerLocals) + " of " + value->base + ">";
+		Binding aliasBinding = array;
+		aliasBinding.readOnly = readOnly;
+		aliasBinding.pointeeMsl.isConst = aliasBinding.pointeeMsl.isConst || readOnly;
+		_bindings[alias] = aliasBinding;
 		value->base = alias;
 	}
 	Type intType;
@@ -400,8 +434,11 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 	Binding bound;
 	bound.pointerBase = value->base;
 	bound.pointerOffset = offsetName;
-	bound.readOnly = declared.isAuto ? value->readOnly : declared.isConst;
+	bound.readOnly = readOnly;
 	bound.pointerConst = declared.isPointerConst;
+	bound.pointeeMsl = element;
+	bound.pointeeMsl.isPointer = true;
+	bound.pointeeMsl.isConst = bound.readOnly;
 	_bindings[declaration.name] = bound;
 	++_arrayPointerLocals;
 }
