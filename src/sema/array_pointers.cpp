@@ -76,7 +76,9 @@ bool isComparison(BinaryOperator op) {
 // threadgroup argument): the only thing a thread or threadgroup pointer local can point into.
 bool Emitter::isPointerBaseArray(const Binding& binding) const {
 	return binding.pointerBase.empty() && binding.isPointer && !binding.isBuffer
-		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass)
+		&& binding.bufferPointeeType == InvalidId
+		&& (binding.storageClass == spirv::StorageClass::Function
+			|| binding.storageClass == spirv::StorageClass::Workgroup)
 		&& binding.pointeeMsl.arrayRank() == 1 && !binding.pointeeMsl.isStdArray && !binding.pointeeMsl.isAtomic;
 }
 
