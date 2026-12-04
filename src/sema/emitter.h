@@ -187,6 +187,14 @@ class Emitter {
 	// The kernel's [[threads_per_threadgroup]] parameter, and the spec constants
 	// that hold the workgroup size it reads.
 	const Parameter* _threadsPerThreadgroup = nullptr;
+	// The parameters whose value is derived from a builtin or the workgroup size.
+	struct DerivedBuiltin {
+		const Parameter* parameter;
+		ParameterAttributes::Builtin builtin;
+		// The Input variable it is computed from, when it has one.
+		std::optional<spirv::BuiltInValue> source;
+	};
+	std::vector<DerivedBuiltin> _derivedBuiltins;
 	Id _localSize[3] = { InvalidId, InvalidId, InvalidId };
 	// The grid size of a kernel that skips the threads outside it (ModuleOptions::maskGridSize): three
 	// spec constants shared by the module, and the Input variable of the thread position in the grid
@@ -300,6 +308,7 @@ uint32_t descriptorSet() const {
 	Id elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
 		bool negateOffset = false);
 	void loadThreadsPerThreadgroup();
+	void loadDerivedBuiltins();
 	void declareGridMaskInput();
 	void emitGridMask();
 	// The address of a packed vector's storage, viewed as a pointer to the

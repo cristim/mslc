@@ -467,7 +467,9 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 // A subgroup builtin as a variable of its own, for the functions that need a lane's index or the subgroup's
 // size without the kernel having asked for them as attributes. One per entry point, in its interface.
 Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
-	_types.requireCapability(spirv::Capability::GroupNonUniform);
+	if (builtin != spirv::BuiltIn::LocalInvocationIndex) {
+		_types.requireCapability(spirv::Capability::GroupNonUniform);
+	}
 	Id& variable = _subgroupBuiltins[static_cast<uint32_t>(builtin)];
 	if (variable == InvalidId) {
 		const spirv::Section section = _builder.section();

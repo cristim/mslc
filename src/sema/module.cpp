@@ -143,6 +143,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	preloadBufferBases();
 	loadStageInputs();
 	loadThreadsPerThreadgroup();
+	loadDerivedBuiltins();
 	copyWrittenBuiltins();
 	emitGridMask();
 	emitFunctionBody(*_entryPoint->body);
@@ -395,6 +396,7 @@ std::string Emitter::run() {
 		_outputs.clear();
 		_stageIn = nullptr;
 		_threadsPerThreadgroup = nullptr;
+		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
 		_subgroupBuiltins.clear();
 		_masksGridSize = false;

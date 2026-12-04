@@ -30,6 +30,14 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 			return "simdgroup_index_in_threadgroup";
 		case ParameterAttributes::Builtin::ThreadsPerSimdgroup: return "threads_per_simdgroup";
 		case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup: return "simdgroups_per_threadgroup";
+		case ParameterAttributes::Builtin::ThreadIndexInQuadgroup: return "thread_index_in_quadgroup";
+		case ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup:
+			return "quadgroup_index_in_threadgroup";
+		case ParameterAttributes::Builtin::QuadgroupsPerThreadgroup: return "quadgroups_per_threadgroup";
+		case ParameterAttributes::Builtin::DispatchQuadgroupsPerThreadgroup:
+			return "dispatch_quadgroups_per_threadgroup";
+		case ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup:
+			return "dispatch_simdgroups_per_threadgroup";
 		case ParameterAttributes::Builtin::None: break;
 	}
 
@@ -50,10 +58,15 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::ThreadgroupsPerGrid:
 		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
 		case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup:
+		case ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup:
+		case ParameterAttributes::Builtin::QuadgroupsPerThreadgroup:
+		case ParameterAttributes::Builtin::DispatchQuadgroupsPerThreadgroup:
+		case ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup:
 			return stage == Stage::Kernel;
-		// Apple takes these two in a fragment function as well, and rejects them in a vertex one.
+		// Apple takes these three in a fragment function as well, and rejects them in a vertex one.
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 		case ParameterAttributes::Builtin::ThreadsPerSimdgroup:
+		case ParameterAttributes::Builtin::ThreadIndexInQuadgroup:
 			return stage == Stage::Kernel || stage == Stage::Fragment;
 		case ParameterAttributes::Builtin::VertexID:
 		case ParameterAttributes::Builtin::InstanceID:
@@ -299,6 +312,8 @@ void Emitter::declareParameters() {
 	std::set<spirv::BuiltInValue> fragmentBuiltinsSeen;
 	bool sampleMaskSeen = false;
 	std::optional<ScalarKind> subgroupScalar;
+	std::optional<ScalarKind> quadgroupScalar;
+	std::set<ParameterAttributes::Builtin> derivedBuiltinsSeen;
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
 		const ParameterAttributes& attributes = parameter.attributes;
@@ -396,6 +411,59 @@ void Emitter::declareParameters() {
 				}
 
 				_threadsPerThreadgroup = &parameter;
+				continue;
+			}
+
+			// The quadgroup attributes and dispatch_simdgroups_per_threadgroup are values derived from a
+			// builtin or the workgroup size, so they are locals set up at the start of the function, not
+			// Input variables of their own (loadDerivedBuiltins).
+			const ParameterAttributes::Builtin builtinKind = *parameter.attributes.builtin;
+			if (builtinKind == ParameterAttributes::Builtin::ThreadIndexInQuadgroup
+				|| builtinKind == ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup
+				|| builtinKind == ParameterAttributes::Builtin::QuadgroupsPerThreadgroup
+				|| builtinKind == ParameterAttributes::Builtin::DispatchQuadgroupsPerThreadgroup
+				|| builtinKind == ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup) {
+				if (!builtinAllowedInStage(builtinKind, _entryPoint->stage)) {
+					throw CompileError(std::string("builtin \"") + builtinName(builtinKind)
+						+ "\" is not available in a "
+						+ (_entryPoint->stage == Stage::Kernel ? "kernel"
+							: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
+						+ " function (parameter \"" + parameter.name + "\")");
+				}
+				if (!derivedBuiltinsSeen.insert(builtinKind).second) {
+					throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
+						builtinName(builtinKind) + "]], which a function takes once");
+				}
+				if (parameter.type.vectorWidth > 0 || parameter.type.isMatrix() || parameter.type.arrayLength
+					|| !parameter.type.namedType.empty() || parameter.isReference || parameter.type.isPointer
+					|| parameter.type.isAtomic
+					|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort)) {
+					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
+						builtinName(builtinKind) + "]], which has to be a uint or ushort scalar");
+				}
+				// Apple takes the attributes of one group, the simdgroup ones (dispatch_simdgroups_per_threadgroup
+				// among them) or the quadgroup ones, in a single type; the two groups may differ from each other.
+				const bool simdGroup = builtinKind == ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup;
+				std::optional<ScalarKind>& groupScalar = simdGroup ? subgroupScalar : quadgroupScalar;
+				if (groupScalar && *groupScalar != parameter.type.scalar) {
+					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
+						builtinName(builtinKind) + "]], which has to be the same type as the "
+						"function's other " + (simdGroup ? "simdgroup" : "quadgroup") + " attributes");
+				}
+				groupScalar = parameter.type.scalar;
+				if (builtinKind == ParameterAttributes::Builtin::ThreadIndexInQuadgroup
+					|| builtinKind == ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup) {
+					_types.requireCapability(spirv::Capability::GroupNonUniform);
+				}
+				std::optional<spirv::BuiltInValue> source;
+				if (builtinKind == ParameterAttributes::Builtin::ThreadIndexInQuadgroup) {
+					source = spirv::BuiltIn::SubgroupLocalInvocationId;
+				} else if (builtinKind == ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup) {
+					source = spirv::BuiltIn::LocalInvocationIndex;
+				} else if (builtinKind == ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup) {
+					source = spirv::BuiltIn::NumSubgroups;
+				}
+				_derivedBuiltins.push_back({ &parameter, builtinKind, source });
 				continue;
 			}
 			const spirv::BuiltInValue spvBuiltin = [&]() {
@@ -659,7 +727,7 @@ void Emitter::declareParameters() {
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
-			if (subgroupParameter) {
+			if (subgroupParameter || spvBuiltin == spirv::BuiltIn::LocalInvocationIndex) {
 				_subgroupBuiltins[static_cast<uint32_t>(spvBuiltin)] = id;
 			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
@@ -696,6 +764,14 @@ void Emitter::declareParameters() {
 			continue;
 		}
 		declareBufferParameter(parameter, index, bindingIndex);
+	}
+
+	// The Input variables the derived builtins read, in the interface like any other. The one a
+	// parameter declared itself is reused.
+	for (const DerivedBuiltin& derived: _derivedBuiltins) {
+		if (derived.source) {
+			subgroupBuiltin(*derived.source);
+		}
 	}
 
 	// One block for every buffer parameter, at binding 0. It is emitted here

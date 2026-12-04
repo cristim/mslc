@@ -18,6 +18,17 @@ Vulkan's subgroup is whatever the device runs (lavapipe reports 16). A kernel th
 width. Compare `group * width + lane`, not `width`, across the two: that is the thread's index in its threadgroup on
 either. Apple takes the four in one function in a single type, uint or ushort, and mslc diagnoses a mix. Apple takes
 `thread_index_in_simdgroup` and `threads_per_simdgroup` in a fragment function too; the other two are kernel only.
+`[[thread_index_in_quadgroup]]` (`SubgroupLocalInvocationId & 3`, kernel and fragment), `[[quadgroup_index_in_threadgroup]]`
+(`LocalInvocationIndex >> 2`), `[[quadgroups_per_threadgroup]]` and `[[dispatch_quadgroups_per_threadgroup]]` (both
+`ceil(workgroup size / 4)`) and `[[dispatch_simdgroups_per_threadgroup]]` (`NumSubgroups`) are lowered the same way, and
+Apple takes the quadgroup ones in one type, and `dispatch_simdgroups_per_threadgroup` in one type with the simdgroup attributes (the two groups may differ). On Apple, `quadgroups_per_threadgroup` is the
+size of the threadgroup this thread is in, so a partial last threadgroup of a `dispatchThreads` reports fewer (grid 14,
+threadgroup 6: 2 in the full ones, 1 in the last), while `dispatch_quadgroups_per_threadgroup` is ceil(6 / 4) = 2
+everywhere. mslc cannot see a partial threadgroup (Vulkan dispatches whole ones and the shader masks the rest,
+`_masksGridSize`), so it returns the dispatch value for both: a kernel reading `quadgroups_per_threadgroup` in a
+partial last threadgroup differs. Same for `dispatch_simdgroups_per_threadgroup` against `simdgroups_per_threadgroup`
+(both `NumSubgroups` here). Probes: `tests/probes/builtins/quadgroup_*.metal`; diffcheck with a uniform dispatch:
+`tests/diffcheck/kernel/quadgroup_attributes.metal`, `tests/diffcheck/graphics/quadgroup_lane.metal`.
 Apple's rule that `[[thread_position_in_grid]]` and its siblings agree in width ("all scalar or all vectors of the same
 size") is not checked by mslc.
 
