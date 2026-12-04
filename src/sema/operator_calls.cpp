@@ -40,6 +40,9 @@ static const char* overloadableSpelling(BinaryOperator op) {
 // The struct an operand is a value of: structOf, except that a buffer or helper parameter that is a pointer to
 // a struct is not one, so pointer arithmetic on it keeps its own lowering.
 const StructDecl* Emitter::structValueOf(const Expression& operand) {
+	if (arrayExpressionType(operand)) {
+		return nullptr;
+	}
 	const StructDecl* decl = structOf(operand);
 	if (decl && operand.kind == ExpressionKind::Identifier) {
 		const auto& table = operand.fileScope ? _fileScopeBound : _bindings;
@@ -49,6 +52,36 @@ const StructDecl* Emitter::structValueOf(const Expression& operand) {
 		}
 	}
 	return decl;
+}
+
+bool Emitter::hasUserCopyAssignment(const std::string& structName) {
+	for (const HelperFunction* overload: helpersNamed(structName + "::operator=")) {
+		const Type& taken = overload->definition->parameters.back().type;
+		if (taken.namedType == structName && !taken.isPointer && !taken.arrayLength) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool Emitter::memberHasUserCopyAssignment(const StructDecl& decl, std::string& memberStruct, int depth) {
+	if (depth > 32) {
+		return false;
+	}
+	for (const StructField& field: decl.fields) {
+		if (field.type.isPointer || field.type.namedType.empty()) {
+			continue;
+		}
+		if (hasUserCopyAssignment(field.type.namedType)) {
+			memberStruct = field.type.namedType;
+			return true;
+		}
+		if (const StructDecl* nested = _unit.findStruct(field.type.namedType);
+			nested && memberHasUserCopyAssignment(*nested, memberStruct, depth + 1)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // The name an operator function of a unary expression has ("operator unary-"), empty for one not lowered.
@@ -85,6 +118,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (structValueOf(*expression.left) && (expression.left->kind == ExpressionKind::Call
 					|| expression.left->kind == ExpressionKind::Index
 					|| expression.left->kind == ExpressionKind::Member
+					|| expression.left->kind == ExpressionKind::InitList
 					|| (expression.left->kind == ExpressionKind::Identifier && _bindings.count(expression.left->name)))) {
 				name = "operator()";
 			}
@@ -92,6 +126,9 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		case ExpressionKind::Assign:
 			if (expression.compoundOperator && *overloadableSpelling(*expression.compoundOperator)) {
 				name = std::string("operator") + overloadableSpelling(*expression.compoundOperator) + "=";
+				second = expression.right.get();
+			} else if (!expression.compoundOperator) {
+				name = "operator=";
 				second = expression.right.get();
 			}
 			break;
@@ -120,6 +157,34 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		return nullptr;
 	}
 	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
+		&& !second->constructType) {
+		throw CompileError("assigning a braced list to a struct with " + name + " is not lowered yet; "
+			"write the type name, as " + owner->name + "{...}");
+	}
+	// operator= is a member only. Without one, or with none that takes the struct when the right side is one, the
+	// assignment is the implicit copy.
+	if (name == "operator=") {
+		const bool copies = member && hasUserCopyAssignment(owner->name);
+		if (!member) {
+			return nullptr;
+		}
+		if (!copies) {
+			if (structValueOf(*second) == owner) {
+				return nullptr;
+			}
+			// A dependent template or auto-returning RHS has no static struct type yet; emit and lift to check.
+			if (secondMayProduceStruct(*second)) {
+				Id produced = InvalidId;
+				discardLifted([&] { produced = emitExpression(*second); });
+				TypeTable::StructForm form;
+				if (produced != InvalidId && _types.structForm(_builder.typeOf(produced), form)
+					&& form.name == owner->name) {
+					return nullptr;
+				}
+			}
+		}
+	}
 	if (expression.kind == ExpressionKind::Call && !member) {
 		throw CompileError("a struct value is called, and its struct has no member operator()");
 	}
@@ -169,6 +234,74 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 }
 
 
+bool Emitter::isAssignmentOperatorCall(const Expression& call) const {
+	if (!_operatorCallNodes.count(&call) || !call.left) {
+		return false;
+	}
+	const std::string* name = nullptr;
+	if (call.left->kind == ExpressionKind::Member && call.arguments.size() == 1) {
+		name = &call.left->memberName;
+	} else if (call.left->kind == ExpressionKind::Identifier && call.arguments.size() == 2) {
+		name = &call.left->name;
+	} else {
+		return false;
+	}
+	const size_t tail = name->rfind("::");
+	const std::string_view bare(*name);
+	const std::string_view op = tail == std::string::npos ? bare : bare.substr(tail + 2);
+	return op == "operator="
+		|| (op.size() > 9 && op.compare(0, 8, "operator") == 0 && op.back() == '='
+			&& op != "operator==" && op != "operator!=" && op != "operator<=" && op != "operator>=");
+}
+
+bool Emitter::secondMayProduceStruct(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Call: {
+			if (expression.left->kind == ExpressionKind::Identifier) {
+				if (callsDependentTemplate(expression)) {
+					return true;
+				}
+				for (const HelperFunction* candidate: helpersCalled(expression)) {
+					if (returnTypeOf(*candidate->definition).isAuto) {
+						return true;
+					}
+				}
+				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
+					std::vector<TemplateArgument> arguments;
+					const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+						: templatePattern(*declaration, expression.left->templateArguments, arguments);
+					if (pattern && pattern->returnType.isAuto) {
+						return true;
+					}
+				}
+				return false;
+			}
+			if (expression.left->kind == ExpressionKind::Member) {
+				if (const StructDecl* owner = structOf(*expression.left->left)) {
+					if (!memberTemplatesOf(owner->name, expression.left->memberName).empty()) {
+						return true;
+					}
+					for (const HelperFunction* overload: helpersNamed(owner->name + "::" + expression.left->memberName)) {
+						if (returnTypeOf(*overload->definition).isAuto) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+		case ExpressionKind::Conditional:
+			return secondMayProduceStruct(*expression.arguments[0])
+				|| secondMayProduceStruct(*expression.arguments[1]);
+		case ExpressionKind::Comma:
+			return secondMayProduceStruct(*expression.right);
+		case ExpressionKind::Assign:
+			return secondMayProduceStruct(*expression.left) || secondMayProduceStruct(*expression.right);
+		default:
+			return false;
+	}
+}
+
 // The checks the by-name walkers make for a call, made for the function an operator call selected: the walkers
 // never see an operator, and an overload the call does not choose is not their business.
 void Emitter::checkOperatorCallee(const Expression& call, const HelperFunction& helper) {
@@ -190,6 +323,12 @@ bool Emitter::receiverIsStructCall(const Expression& expression) {
 	switch (expression.kind) {
 		case ExpressionKind::Binary: case ExpressionKind::Unary: case ExpressionKind::Assign:
 			return operatorCall(expression) != nullptr;
+		case ExpressionKind::Index:
+			return indexOperatorOwner(expression) != nullptr && structOf(expression) != nullptr;
+		case ExpressionKind::Comma:
+			return receiverIsStructCall(*expression.right);
+		case ExpressionKind::Conditional:
+			return isComputedValue(expression) && structOf(expression) != nullptr;
 		case ExpressionKind::Call: case ExpressionKind::InitList: return structOf(expression) != nullptr;
 		default: return false;
 	}

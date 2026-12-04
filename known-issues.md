@@ -78,7 +78,12 @@ votes and broadcasts under divergent control flow, where the scans and reduction
 compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
 undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
 
-Still refused: `quad_is_helper_thread` (a fragment-only helper-invocation query, not lowered yet).
+`quad_is_helper_thread` lowers to the fragment stage's `HelperInvocation` input builtin (needing no subgroup
+capability) and constant `false` in vertex and kernel functions, matching Apple (`tests/diffcheck/graphics/quad_is_helper_thread.metal`,
+`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`). After `discard_fragment()`, Apple demotes the
+fragment to a helper thread so `quad_is_helper_thread()` returns `true` for it; `mslc` lowers `discard_fragment()`
+to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `OpIsHelperInvocationEXT`, so
+`quad_is_helper_thread()` after `discard_fragment()` in a quad does not match Apple.
 
 ## Texture atomics
 
@@ -95,36 +100,40 @@ Apple on a `texture_buffer`.
   host has to bind a view of that format; Apple takes whatever format the texture has.
 - Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
   call is refused.
-- Values were compared against Apple's GPU on lavapipe for `texture_buffer` only (`--grid 1`). `diffcheck` seeds an RGBA32
-  image for a 2D, 3D or array texture, which is not the R32 image the atomic declares, so the coordinate and layer
-  arguments of those kinds are checked by `spirv-val` and the disassembly, not by values. Several
-  threads that compare-exchange one texel race, and Apple's lockstep order is not reproduced.
+- Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
+  (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
+  R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
+  or `R32i`. Coordinate and layer arguments of 1D, 3D and array texture atomics are checked by `spirv-val` and the
+  disassembly, not by values. Several threads that compare-exchange one texel race, and Apple's lockstep order is
+  not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
 
-## Pointer locals: device and constant only
+## Pointer locals: device, constant, thread and threadgroup
 
 A `device` or `constant` pointer local (`device const float* p = in + i;`, `auto p = in + i;`, `p += n`, `++p`,
 `p = c ? a : b`, `p != end`, `p[i]`, `*p`, `p->m`, `p->x` on a vector pointer (read, or written with `=`, `op=`, `++`), `*p++`, `*--p`, `*(p + n)`,
 `(p - 1)[0]`, `(p - 1)->m`, passing `p` or `p + n` to a helper) is a Function variable holding a
 PhysicalStorageBuffer pointer to one element; a pointer-valued expression that is not a name (`p - 1`, `p++`) is
 bound for the one access that uses it (`tests/diffcheck/kernel/pointer_local_forms.metal` agrees with Apple).
-Not lowered, though Apple accepts them: `thread` and `threadgroup` pointer locals
-(`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`, `auto p = &local[1];`). Vulkan without
-VariablePointers cannot keep a Function or Workgroup pointer in a variable, so they would need the array they
-point into fixed at compile time plus a moving offset threaded through every access path (`emitLocalArrayIndex`,
-`emitMemberAddress`, the helper specialisations); that is a separate change. Also not lowered: a pointer local
-without an address space, an array of pointers, a pointer to a pointer, `p - q` (pointer difference), a
-comparison with `nullptr` or a null pointer, `*p++` on a kernel pointer parameter (a pointer local takes it),
-a pointer local used as a value other than the forms above (stored in a struct, returned); a `bool` pointee, and
-a conditional whose arms assign or can trap (both arms are evaluated).
+A `thread` or `threadgroup` pointer local into a one-dimensional local array, a threadgroup variable, or a
+`[[threadgroup(n)]]` kernel argument (`thread float* p = &local[1];`, `threadgroup float* p = sh + 1;`,
+`auto q = &local[2];`, `p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`,
+`p->m`, `p->x = ...`) lowers as that array binding fixed at declaration plus an int offset variable
+(`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
+Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
+2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
+a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`, a
+pointer local without an address space, an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
+comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
+a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
 ## Assignment sequencing follows C++17
 
 The right operand of `=` and of the compound operators is evaluated before the left (what Apple does), when either side
-has a call of a program function, an atomic, `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
-`*r++ += *r`, `base[bump(c)] = bump(c)` and `v[0].yz += (v--)->xw` match Apple by value
-(`tests/diffcheck/kernel/pointer_local_order*.metal`). An assignment without such a side effect keeps its operand order,
-which nothing can observe. The value of an assignment to an element is read from the address the store used.
+has a call of a program function, an atomic (free or a texture method), `++`, `--` or a nested assignment: `*p++ = *p`, `q[0] = *q++`,
+`*r++ += *r`, `base[bump(c)] = bump(c)`, `v[0].yz += (v--)->xw` and `r[... t.atomic_fetch_add ...] = t.atomic_fetch_add(...)`
+match Apple by value (`tests/diffcheck/kernel/pointer_local_order*.metal`, `tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
+An assignment without such a side effect keeps its operand order, which nothing can observe. The value of an assignment to an element is read from the address the store used.
 ## atomic_float needs VK_EXT_shader_atomic_float
 
 `device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
@@ -237,8 +246,9 @@ declared and copied into each call (to a copy of it, so one emission never chang
 file scope. A default whose name is not declared by then, or that is on an explicit specialization, is accepted where
 Apple refuses. A default on a pointer, array, texture, sampler or non-const
 reference parameter and on an entry point's parameter is refused. Declarations of one helper share their defaults
-(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does). A
-call written above the declaration that adds the default is accepted, where Apple refuses it.
+(a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does),
+and calls above the declaration that added a default (including calls inside another default argument) do not see it,
+matching Apple.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 
@@ -1378,29 +1388,34 @@ Apple (`xcrun metal`). Two files do not compile on Apple either, so mslc's refus
 `language.metal` (struct `operator+` and `operator*`, #454) is accepted by Apple and still refused by mslc.
 ## Operator overloads on structs: only the binary operators are lowered (#454)
 ## Operator overloads on structs: binary and unary + - ! ~ are lowered (#454)
-## Operator overloads on structs (#454, #459)
+## Operator overloads on structs (#454, #459, #469, #470)
 
-A unary, binary or compound-assignment expression, a `++`/`--` step and a call `s(args)` on a struct is the call of
-its operator function: the left operand's member when its struct has one, else a free function found by
-argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == != && ||`, unary `+ - ! ~`, `+=` and the
-other compound forms, prefix and postfix `++` and `--`, `operator()`, `operator[]`, and several members of one
-operator (overloaded by their parameters). The unary and binary forms of a symbol are different functions.
-`&&` and `||` evaluate both operands, as in C++. A reference-returning operator returns a copy of what it
-refers to, as any helper that returns a reference does. Tests: `tests/diffcheck/kernel/struct_*operators*.metal`
-(compared with Apple by value), `tests/probes/overloads/operator_*`.
+A unary, binary or compound-assignment expression, an assignment `=`, a `++`/`--` step and a call `s(args)` on a
+struct is the call of its operator function: the left operand's member (`operator=` is member-only) when its struct
+has one, else a free function found by argument-dependent lookup. Lowered: `+ - * / % & | ^ << >> < <= > >= == !=
+&& ||`, unary `+ - ! ~`, `=`, `+=` and the other compound forms, prefix and postfix `++` and `--`, `operator()`,
+`operator[]` in read contexts (including overloaded `const`/non-`const`/`const constant` and index-type overloads,
+with `this` qualifier and address-space ranking), and several members of one operator (overloaded by their
+parameters). Without a user copy `operator=`, assigning the struct keeps the implicit copy. The unary and binary
+forms of a symbol are different functions. `&&` and `||` evaluate both operands, as in C++. A reference-returning
+operator returns a copy of what it refers to, as any helper that returns a reference does. Tests:
+`tests/diffcheck/kernel/struct_*operators*.metal`, `tests/diffcheck/kernel/struct_index_overload.metal` and
+`tests/diffcheck/kernel/struct_copy_assignment.metal` (compared with Apple by value), `tests/probes/overloads/operator_*`,
+`tests/probes/types/struct_operator_subscript_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- Any other operator function (`operator=`, `->`, `,`, conversions, `new`).
-- `(a += b) += c` and `++(++a)` when the operator returns a reference (`A&`): the receiver is the object the first
-  call refers to, and mslc returns a copy of it. (The value of one step or compound assignment, `V c = ++a;` or
-  `(a += b).x`, is lowered, as the copy the operator returns; an operator that returns by value chains.)
+- Any other operator function (`->`, `,`, conversions, `new`).
+- Assigning a braced list (`a = {5.0}`) to a struct with `operator=` or `op=`: write `S{...}` instead.
+- Assigning a struct `T` or `array<S, N>` whose member or element has a user-defined copy `operator=` (when `T` has
+  no matching copy `operator=` of its own): refused rather than silently doing a raw copy.
+- `(a = b) = c`, `(a += b) += c` and `++(++a)` when the operator returns a reference (`A&`): the receiver is the object
+  the first call refers to, and mslc returns a copy of it. (The value of one step or assignment, `V c = ++a;`,
+  `a = b = c;` or `(a = b).x`, is lowered, as the copy the operator returns; an operator that returns by value chains.)
 - An operator on an enum (`int operator|(E, E)`): the declaration is refused, since only struct operands dispatch.
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
-- Two `operator()` overloads that differ only in the address space of `this` (`const` and `const constant`):
-  "call ... is ambiguous".
 - An operator only declared (a library import) or declared below its use is refused at the use.
-- Overloaded `operator[]` members.
+- Lvalue writes through a reference-returning `operator[]` (`a[1] = 5.0;`): refused with `expression is not assignable` (open under `cristim/mslc#470` Slice B).
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.

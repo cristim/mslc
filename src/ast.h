@@ -2,6 +2,7 @@
 
 #include "lexer.h"
 
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -271,6 +272,10 @@ struct Parameter {
 	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
 	bool hasDefault = false;
 	std::shared_ptr<const Expression> defaultValue;
+	// The declaration order that supplied this default, so calls above that declaration do not see it.
+	size_t defaultOrder = 0;
+	// Parameter names and types at the declaration that supplied this default, for unevaluated sizeof.
+	std::shared_ptr<const std::vector<std::pair<std::string, Type>>> defaultParameters;
 
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
@@ -361,6 +366,10 @@ struct Expression {
 	// of the same size ("static_cast from 'float4' to 'float3' is not allowed"
 	// in Apple's compiler, where float3(v4) is accepted).
 	bool convertsOnly = false;
+
+	// An offset operand rewritten from pointer arithmetic (p + n, p - n, p += n, &a[n]),
+	// which must evaluate to a scalar integer (or bool/unscoped enum), not a float or vector.
+	bool requireInteger = false;
 
 	// Identifier: standard library names (without "metal::") visible beside a user declaration,
 	// so a call is resolved against both.
@@ -794,8 +803,8 @@ struct FunctionDecl {
 bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b);
 
 // Whether a call with this many arguments (the object of a member call included) fits the parameters: the
-// ones past the arguments all have a default.
-bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count);
+// ones past the arguments all have a default visible at atOrder.
+bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder = SIZE_MAX);
 
 // A deep copy of an expression, for a default argument that every call site takes its own copy of.
 ExpressionPtr cloneExpression(const Expression& expression);

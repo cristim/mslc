@@ -30,6 +30,26 @@ class Emitter {
 	std::map<const Expression*, const Expression*> _pointerTempOf;
 	std::map<const Expression*, const Expression*> _arrowIndexed;
 	const Expression* vectorArrowAsIndex(const Expression& expression);
+	// Thread and threadgroup pointer locals (array_pointers.cpp): how many are declared, and the rewritten
+	// expressions that replace each use of one.
+	struct ArrayPointerValue {
+		std::string base;
+		ExpressionPtr offset;
+		bool readOnly = false;
+	};
+	uint32_t _arrayPointerLocals = 0;
+	std::deque<ExpressionPtr> _loweredPointerExpressions;
+	bool isPointerBaseArray(const Binding& binding) const;
+	const Binding* arrayPointerBinding(const Expression& expression) const;
+	bool mentionsArrayPointer(const Expression& expression) const;
+	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
+	void requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
+		const std::string& what);
+	void requireStorableThroughPointer(const Expression& target);
+	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	ExpressionPtr integerStep(const Expression& operand);
+	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
+	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
 	// File-scope constants, keyed by name. Separate from _bindings because a
 	// constant belongs to the module rather than to the entry point, and an
 	// entry point's own names are looked up first.
@@ -61,8 +81,10 @@ class Emitter {
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
-	// The functions whose emitted code calls get_num_samples(), kept the same way.
+	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() in a
+	// fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
+	std::set<const FunctionDecl*> _helperInvocationReaders;
 	// The file-scope samplers, by name, and the ones the entry point being
 	// emitted names, which are looked up after its own parameters and locals.
 	std::map<std::string, const VariableDeclaration*> _fileScopeSamplers;
@@ -173,7 +195,8 @@ class Emitter {
 	Id _globalInvocationVariable = InvalidId;
 	std::map<uint32_t, Id> _subgroupBuiltins;
 	bool _masksGridSize = false;
-	// The sample count get_num_samples() reads, one spec constant for the module.
+	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
+	Id _helperInvocation = InvalidId;
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
 	// Framebuffer fetch: a [[color(n)]] parameter and the value it is read into.
@@ -225,6 +248,7 @@ class Emitter {
 	std::vector<HelperFunction*> _helperQueue;
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
+	Id _pendingAddress = InvalidId;
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -584,8 +608,18 @@ uint32_t descriptorSet() const {
 	bool receiverIsStructCall(const Expression& expression);
 	const Type* returnedByChoice(const Expression& call, const std::vector<const Type*>& candidates);
 	void checkOperatorCallee(const Expression& call, const HelperFunction& helper);
+	bool isAssignmentOperatorCall(const Expression& call) const;
+	bool secondMayProduceStruct(const Expression& expression);
 	const Expression* operatorCall(const Expression& expression);
 	const StructDecl* structValueOf(const Expression& operand);
+	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
+	void prepareIndexReceiver(const Expression& receiver);
+	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
+	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
+		std::vector<Id>& prepared, bool discard = false);
+	bool hasUserCopyAssignment(const std::string& structName);
+	bool memberHasUserCopyAssignment(const StructDecl& decl, std::string& memberStruct, int depth = 0);
+	void rejectImplicitMemberCopyAssignment(const Expression& left);
 	HelperFunction* indexOperatorHelper(const StructDecl& owner);
 	bool validMemberReceiver(const FunctionDecl& definition, const Expression& receiver);
 	bool isComputedValue(const Expression& expression);
@@ -683,6 +717,7 @@ uint32_t descriptorSet() const {
 	// A member call's receiver is the argument of the first parameter, "this", and is already evaluated.
 	// A call that leaves out trailing arguments takes the defaults of the function it chose: a copy of each is
 	// appended to a copy of the call (returned; null when none is missing), and its value to prepared when that holds the others.
+	void foldDefaultSizeof(Expression& expression, const Parameter& target, const FunctionDecl& definition, size_t parameterIndex);
 	ExpressionPtr takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects, std::vector<Id>& prepared);
 	HelperFunction* resolveOverload(const Expression& call, const std::vector<HelperFunction*>& set,
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
@@ -691,7 +726,9 @@ uint32_t descriptorSet() const {
 	std::vector<const FunctionTemplate*> memberTemplatesOf(const std::string& owner, const std::string& member) const;
 	std::set<std::string> _memberTemplateNames;
 	const Type* returningType(const Expression& call, std::string (*aspect)(const Type&));
-	size_t callerOrder() const { return (_helper ? _helper : _entryPoint)->order; }
+	// Non-empty while emitting a default argument expression, pinning lookup to the declaration that wrote it.
+	std::optional<size_t> _callerOrderOverride;
+	size_t callerOrder() const { return _callerOrderOverride.value_or((_helper ? _helper : _entryPoint)->order); }
 	// Where a call is instantiated, as clang places it: for a call in a template's instance, after the function
 	// outside any template whose call led to the instance; for any other call, the caller.
 	size_t instantiationOrder() const {
@@ -737,10 +774,20 @@ uint32_t descriptorSet() const {
 		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
+	bool hasConstMember(const Expression& expression);
+	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
+	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
+		bool allowEmit = true);
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
+	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, bool enumArgument) const;
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
+	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
+	std::string describeOverloads(const std::vector<HelperFunction*>& entries) const;
+	HelperFunction* selectBestOverload(const std::string& name,
+		const std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>>& viable,
+		const std::function<bool(const HelperFunction*, const HelperFunction*)>& moreSpecialized = {}) const;
 	std::string linkageName(const FunctionDecl& helper) const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}
@@ -777,7 +824,8 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
+		Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
@@ -805,6 +853,7 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void declareSubgroupLaneInputs();
+	Id helperInvocationInput();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

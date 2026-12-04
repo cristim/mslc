@@ -239,11 +239,37 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		}
 		case ExpressionKind::Index: {
 			if (const StructDecl* owner = indexOperatorOwner(expression)) {
-				const HelperFunction* op = indexOperatorHelper(*owner);
-				if (!op) { return std::nullopt; }
-				const Type& returned = op->definition->returnType;
-				return returned.isPointer || returned.arrayLength ? std::nullopt
-					: std::optional<std::string>(returned.enumName);
+				if (expression.arguments.size() != 1) {
+					return std::nullopt;
+				}
+				std::optional<std::string> agreed;
+				bool disagree = false;
+				for (const HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
+					if (op->definition->parameters.size() != 2) {
+						continue;
+					}
+					const Type& returned = returnTypeOf(*op->definition);
+					if (returned.isAuto || returned.isPointer || returned.arrayLength) {
+						disagree = true;
+						break;
+					}
+					if (agreed && *agreed != returned.enumName) {
+						disagree = true;
+						break;
+					}
+					agreed = returned.enumName;
+				}
+				if (!disagree) {
+					return agreed;
+				}
+				std::vector<Id> prepared;
+				const HelperFunction* chosen = resolveIndexOverload(expression, *owner, prepared, true);
+				if (!chosen) {
+					return std::nullopt;
+				}
+				const Type& returned = returnTypeOf(*chosen->definition);
+				return returned.isAuto || returned.isPointer || returned.arrayLength
+					? std::nullopt : std::optional<std::string>(returned.enumName);
 			}
 			if (const Type* pointer = pointerMemberType(*expression.left)) {
 				return pointer->enumName;
@@ -255,6 +281,10 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 					&& (!local->second.isBuffer || !local->second.pointeeMsl.arrayLength)) {
 					return local->second.pointeeMsl.enumName;
 				}
+			}
+			if (const Binding* pointer = arrayPointerBinding(*expression.left);
+				pointer && pointer->pointeeMsl.innerArrayLengths.empty()) {
+				return pointer->pointeeMsl.enumName;
 			}
 			if (const std::optional<Type> resolved = placeType(expression);
 				resolved && !resolved->isPointer && !resolved->arrayLength) {
@@ -610,6 +640,14 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
+	if (arrayPointerValue(initializer, true)) {
+		Type pointer = declaration.type;
+		pointer.isPointer = true;
+		pointer.isPointerConst = declaration.type.isConst;
+		pointer.isConst = false;
+		declareArrayPointerLocal(declaration, pointer);
+		return;
+	}
 	if (pointerForm(initializer)) {
 		// auto p = in + i: a pointer local of the pointer's own type.
 		const Binding* root = pointerRoot(initializer);
@@ -681,6 +719,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	if (type.isPointer && !declaration.isReference && (type.addressSpace == AddressSpace::Device
 		|| type.addressSpace == AddressSpace::Constant)) {
 		declarePointerLocal(declaration, type);
+		return;
+	}
+	if (type.isPointer && (type.addressSpace == AddressSpace::Thread || type.addressSpace == AddressSpace::Threadgroup)) {
+		declareArrayPointerLocal(declaration, type);
 		return;
 	}
 	if (type.isPointer) {

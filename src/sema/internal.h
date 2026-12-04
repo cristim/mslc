@@ -259,6 +259,10 @@ struct Binding {
 	// can be assigned, stepped and compared; the pointer is loaded at each use.
 	bool pointerVariable = false;
 	bool pointerConst = false;
+	// A thread or threadgroup pointer local: no variable holds it. It names the array binding it points into
+	// and the int variable holding its element offset, and each use is rewritten into an access on them.
+	std::string pointerBase;
+	std::string pointerOffset;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the

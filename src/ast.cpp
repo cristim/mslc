@@ -229,12 +229,12 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	return nullptr;
 }
 
-bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count) {
+bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {
 	if (count > parameters.size()) {
 		return false;
 	}
 	return std::all_of(parameters.begin() + count, parameters.end(),
-		[](const Parameter& parameter) { return parameter.hasDefault; });
+		[atOrder](const Parameter& parameter) { return parameter.hasDefault && parameter.defaultOrder <= atOrder; });
 }
 
 ExpressionPtr cloneExpression(const Expression& expression) {
@@ -252,6 +252,7 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->isDereference = expression.isDereference;
 	copy->isArrow = expression.isArrow;
 	copy->convertsOnly = expression.convertsOnly;
+	copy->requireInteger = expression.requireInteger;
 	copy->stdlibBeside = expression.stdlibBeside;
 	copy->overloadNames = expression.overloadNames;
 	copy->unqualifiedCall = expression.unqualifiedCall;

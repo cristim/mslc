@@ -283,10 +283,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 	}
 
 	std::map<std::string, std::set<std::string>> calls;
-	const auto check = [&](const FunctionDecl& caller) {
-		std::vector<const Expression*> found;
-		collectCalls(*caller.body, found);
-
+	const auto checkCalls = [&](const FunctionDecl& caller, const std::vector<const Expression*>& found, size_t atOrder) {
 		for (const Expression* call: found) {
 			if (call->left->kind != ExpressionKind::Identifier) {
 				continue;
@@ -302,7 +299,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			}
 			// A template declared above the caller competes with the helper; one below is no candidate.
 			if (std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
-				return declaration.name == name && declaration.order <= caller.order;
+				return declaration.name == name && declaration.order <= atOrder;
 			})) {
 				continue;
 			}
@@ -312,11 +309,11 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				continue;
 			}
 
-			if (declared->second->order > caller.order && !unit.sameClassTemplate(caller.name, name)) {
+			if (declared->second->order > atOrder && !unit.sameClassTemplate(caller.name, name)) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
-			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size())) {
+			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), atOrder)) {
 				throw CompileError("call to \"" + name + "\" passes " + std::to_string(call->arguments.size())
 					+ " arguments, and it takes " + std::to_string(declared->second->parameters.size()));
 			}
@@ -330,6 +327,19 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			if (caller.isHelper()) {
 				calls[caller.name].insert(name);
 			}
+		}
+	};
+	const auto check = [&](const FunctionDecl& caller) {
+		std::vector<const Expression*> found;
+		collectCalls(*caller.body, found);
+		checkCalls(caller, found, caller.order);
+		for (const Parameter& parameter: caller.parameters) {
+			if (!parameter.defaultValue) {
+				continue;
+			}
+			std::vector<const Expression*> defaultCalls;
+			collectCalls(*parameter.defaultValue, defaultCalls);
+			checkCalls(caller, defaultCalls, parameter.defaultOrder);
 		}
 	};
 

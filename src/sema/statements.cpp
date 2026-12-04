@@ -76,7 +76,8 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 }
 
 // Whether evaluating an expression can change state another part of the same assignment reads: a call of a
-// function of the program or an atomic, ++, -- or a nested assignment. A builtin such as sample or sin cannot.
+// function of the program, an atomic (free or a texture method), ++, -- or a nested
+// assignment. A builtin such as sample or sin cannot.
 bool Emitter::hasSideEffects(const Expression& e) {
 	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
 		return true;
@@ -87,7 +88,8 @@ bool Emitter::hasSideEffects(const Expression& e) {
 			if (name.find("atomic_") != std::string::npos || !isMSLBuiltinName(name)) {
 				return true;
 			}
-		} else if (e.left->kind == ExpressionKind::Member && e.left->left && structOf(*e.left->left)) {
+		} else if (e.left->kind == ExpressionKind::Member && e.left->left
+			&& (structOf(*e.left->left) || e.left->memberName.rfind("atomic_", 0) == 0)) {
 			return true;
 		}
 	}
@@ -202,6 +204,10 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 }
 
 void Emitter::emitExpressionStatement(const Expression& expression) {
+	if (const Expression* lowered = lowerArrayPointers(expression, true)) {
+		emitExpressionStatement(*lowered);
+		return;
+	}
 	// (void)e and static_cast<void>(e): e is evaluated for its effects and its
 	// value dropped, so an assignment or a call in it still happens.
 	if (isVoidCast(expression)) {
@@ -336,6 +342,33 @@ const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
 	return &member;
 }
 
+void Emitter::rejectImplicitMemberCopyAssignment(const Expression& left) {
+	if (const auto arr = arrayExpressionType(left); arr && !arr->namedType.empty() && !arr->isPointer) {
+		std::string memberStruct;
+		const StructDecl* elem = _unit.findStruct(arr->namedType);
+		if (hasUserCopyAssignment(arr->namedType)
+			|| (elem && memberHasUserCopyAssignment(*elem, memberStruct))) {
+			throw CompileError("assigning an array of \"" + arr->namedType + "\", which has a user-defined "
+				"copy operator=, is not lowered yet; assign its elements instead");
+		}
+		return;
+	}
+	if (pointerForm(left)) {
+		return;
+	}
+	if (const std::optional<Type> place = placeType(left); place && place->isPointer) {
+		return;
+	}
+	if (const StructDecl* decl = structOf(left)) {
+		std::string memberStruct;
+		if (memberHasUserCopyAssignment(*decl, memberStruct)) {
+			throw CompileError("assigning \"" + decl->name + "\", whose member \"" + memberStruct
+				+ "\" has a user-defined copy operator=, is not lowered yet; assign its members or define "
+				"operator= on \"" + decl->name + "\"");
+		}
+	}
+}
+
 void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	std::optional<BinaryOperator> compound) {
 	if (assignResourceField(left, right, compound.has_value())) {
@@ -349,6 +382,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		return;
 	}
 	requireStorable(left);
+	if (!compound) {
+		rejectImplicitMemberCopyAssignment(left);
+	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
 	if (left.kind == ExpressionKind::InitList || left.kind == ExpressionKind::Call) {

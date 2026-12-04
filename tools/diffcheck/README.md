@@ -242,6 +242,11 @@ swapped between bindings, an unswapped sample coordinate, two samplers swapped b
 or `get_depth` query lane, a cube array layer-face stride of 5 instead of 6, and a wrong cube sample direction.
 Each is reported as a mismatch while the baselines match.
 
+A writable texture mslc declares `R32ui` or `R32i` (the one a texture atomic needs) runs as a one-component R32 texture
+on both sides (manifest type token `uint1` or `int1`), and Apple's copy carries `MTLTextureUsageShaderAtomic`; without
+that usage Apple's atomic methods read the raw tiled memory and return another texel's value. The texture is 4x4, so
+a kernel using texture atomics needs `grid=16` for each thread to own a texel (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
+
 ## Kernel texel buffers
 
 A kernel with `texture_buffer<T, access>` arguments (T: float, half, int, uint, short or ushort; access read,

@@ -415,14 +415,18 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	// what the lifted code reads is not read
 	const auto functionConstantReads = _functionConstantReads;
 	const auto numSamplesReaders = _numSamplesReaders;
+	const auto helperInvocationReaders = _helperInvocationReaders;
+	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
 	emit();
 	_builder.takeFunctionsFrom(mark);
 	_builder.truncateLocals(locals);
+	_pointerTempOf = pointerTempOf;
 	// An auto function first called in the lifted code was emitted whole and is kept (deduceReturnType put
 	// its body aside), and it is not emitted again: what it reads stays read.
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;
 	std::set<const FunctionDecl*> keptReaders;
+	std::set<const FunctionDecl*> keptHelperReaders;
 	for (const auto& [function, type]: _deducedReturns) {
 		if (deducedBefore.count(function)) {
 			continue;
@@ -433,13 +437,18 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		if (_numSamplesReaders.count(function)) {
 			keptReaders.insert(function);
 		}
+		if (_helperInvocationReaders.count(function)) {
+			keptHelperReaders.insert(function);
+		}
 	}
 	_functionConstantReads = functionConstantReads;
 	_numSamplesReaders = numSamplesReaders;
+	_helperInvocationReaders = helperInvocationReaders;
 	for (auto& [function, reads]: keptReads) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());
 	}
 	_numSamplesReaders.insert(keptReaders.begin(), keptReaders.end());
+	_helperInvocationReaders.insert(keptHelperReaders.begin(), keptHelperReaders.end());
 	// A short-circuit or ?: inside the element moved these to a label that the lift removed.
 	_currentBlock = block;
 	_terminated = terminated;

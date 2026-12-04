@@ -162,8 +162,12 @@ static bool hasIndex(const Expression& left) {
 }
 
 Id Emitter::emitExpression(const Expression& expression) {
+	if (const Expression* lowered = lowerArrayPointers(expression)) {
+		return emitExpression(*lowered);
+	}
 	const auto fileScopeView = viewFileScope(expression);
-	switch (expression.kind) {
+	const Id result = [&]() -> Id {
+		switch (expression.kind) {
 		case ExpressionKind::IntLiteral: {
 			// The literal's own type, which the parser took from its spelling:
 			// "-1" is a negated int and "3000000000" a long, so neither wraps.
@@ -257,6 +261,15 @@ Id Emitter::emitExpression(const Expression& expression) {
 	// A braced list without a type is only spelled in an initialiser, so reaching one here means the source
 	// used it as a value, which MSL does not allow.
 	throw CompileError("this expression cannot be used as a value");
+	}();
+	if (expression.requireInteger) {
+		const Id type = _builder.typeOf(result);
+		if (type != _boolType && (_types.vectorWidth(type) != 1 || _types.bitWidth(type) == 0 || _types.isFloat(type))) {
+			throw CompileError("pointer arithmetic takes an integer, not a floating-point or non-scalar value");
+		}
+		requireEnumValue("", expression, "pointer arithmetic");
+	}
+	return result;
 }
 
 // ++x and --x: x += 1 or x -= 1. With the value wanted, a prefix step yields the new value and a postfix step the

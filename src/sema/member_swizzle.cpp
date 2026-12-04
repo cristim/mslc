@@ -154,8 +154,26 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		// An element of a buffer has the buffer's own type; a struct's operator[] yields its return type.
 		case ExpressionKind::Index: {
 			if (const StructDecl* owner = indexOperatorOwner(expression)) {
-				const HelperFunction* op = indexOperatorHelper(*owner);
-				const Type* returned = op ? &op->definition->returnType : nullptr;
+				if (expression.arguments.size() != 1) {
+					return nullptr;
+				}
+				std::vector<HelperFunction*> ops = helpersNamed(owner->name + "::operator[]");
+				ops.erase(std::remove_if(ops.begin(), ops.end(), [](const HelperFunction* op) {
+					return op->definition->parameters.size() != 2;
+				}), ops.end());
+				if (ops.empty() || (ops.size() == 1 && returnTypeOf(*ops.front()->definition).isAuto)) {
+					return nullptr;
+				}
+				std::vector<const Type*> overloads;
+				for (const HelperFunction* op: ops) {
+					if (returnTypeOf(*op->definition).isAuto) {
+						throw CompileError("the overloads of \"" + op->definition->name + "\" include one whose "
+							"return type is deduced, which this use of the call depends on; assign the call to a "
+							"variable first");
+					}
+					overloads.push_back(&returnTypeOf(*op->definition));
+				}
+				const Type* returned = returnedByChoice(expression, overloads);
 				return !returned || returned->namedType.empty() || returned->isPointer || returned->arrayLength
 					? nullptr : _unit.findStruct(returned->namedType);
 			}
@@ -176,10 +194,13 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		case ExpressionKind::Comma: return structOf(*expression.right);
 
 		case ExpressionKind::Binary:
-		case ExpressionKind::Unary:
-		case ExpressionKind::Assign: {
+		case ExpressionKind::Unary: {
 			const Expression* call = operatorCall(expression);
 			return call ? structOf(*call) : nullptr;
+		}
+		case ExpressionKind::Assign: {
+			const Expression* call = operatorCall(expression);
+			return call ? structOf(*call) : structOf(*expression.left);
 		}
 
 		// S{...} is a value of the struct it names.
