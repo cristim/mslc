@@ -477,7 +477,13 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 	const size_t structOrder = _functionOrder++;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		if (!_instanceHelpers.count(i)) {
-			_unit.helpers[i].order = structOrder;
+			FunctionDecl& member = _unit.helpers[i];
+			member.order = structOrder;
+			for (Parameter& parameter: member.parameters) {
+				if (parameter.hasDefault) {
+					parameter.defaultOrder = structOrder;
+				}
+			}
 		}
 	}
 	// A member template is read where the struct ends, with every member it can name in hand.

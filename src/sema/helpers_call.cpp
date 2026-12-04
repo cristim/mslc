@@ -593,9 +593,24 @@ static void bindToFileScope(Expression& expression) {
 	}
 }
 
-// An unevaluated sizeof inside a default argument may name earlier parameters of the callee, which are not in
-// the caller's scope when the call supplies the default; size it against those parameters before binding to file scope.
-void Emitter::foldDefaultSizeof(Expression& expression, const FunctionDecl& definition, size_t parameterCount) {
+namespace {
+
+struct CallerOrderGuard {
+	std::optional<size_t>& slot;
+	std::optional<size_t> saved;
+	CallerOrderGuard(std::optional<size_t>& slot, size_t order) : slot(slot), saved(slot) { slot = order; }
+	~CallerOrderGuard() { slot = saved; }
+	CallerOrderGuard(const CallerOrderGuard&) = delete;
+	CallerOrderGuard& operator=(const CallerOrderGuard&) = delete;
+};
+
+} // namespace
+
+// An unevaluated sizeof inside a default argument may name parameters up to and including the parameter
+// itself at the declaration that wrote the default, which may differ from the definition's names and are
+// not in the caller's scope when the call supplies the default.
+void Emitter::foldDefaultSizeof(Expression& expression, const Parameter& target, const FunctionDecl& definition,
+	size_t parameterIndex) {
 	if (expression.kind == ExpressionKind::Sizeof && expression.left) {
 		struct ScopeGuard {
 			std::map<std::string, Binding>& bindings;
@@ -608,9 +623,22 @@ void Emitter::foldDefaultSizeof(Expression& expression, const FunctionDecl& defi
 			}
 		} guard{ _bindings, _helper, std::move(_bindings), _helper };
 		_bindings.clear();
-		_helper = &definition;
-		for (size_t i = 0; i < parameterCount; ++i) {
-			const Parameter& parameter = definition.parameters[i];
+		FunctionDecl scopeDecl;
+		scopeDecl.order = target.defaultOrder;
+		if (target.defaultParameters) {
+			for (const auto& [name, type]: *target.defaultParameters) {
+				Parameter parameter;
+				parameter.name = name;
+				parameter.type = type;
+				scopeDecl.parameters.push_back(std::move(parameter));
+			}
+		} else {
+			for (size_t i = 0; i <= parameterIndex && i < definition.parameters.size(); ++i) {
+				scopeDecl.parameters.push_back(definition.parameters[i]);
+			}
+		}
+		_helper = &scopeDecl;
+		for (const Parameter& parameter: scopeDecl.parameters) {
 			if (parameter.name.empty()) {
 				continue;
 			}
@@ -627,16 +655,16 @@ void Emitter::foldDefaultSizeof(Expression& expression, const FunctionDecl& defi
 		return;
 	}
 	if (expression.left) {
-		foldDefaultSizeof(*expression.left, definition, parameterCount);
+		foldDefaultSizeof(*expression.left, target, definition, parameterIndex);
 	}
 	if (expression.right) {
-		foldDefaultSizeof(*expression.right, definition, parameterCount);
+		foldDefaultSizeof(*expression.right, target, definition, parameterIndex);
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
-		foldDefaultSizeof(*argument, definition, parameterCount);
+		foldDefaultSizeof(*argument, target, definition, parameterIndex);
 	}
 	for (const InitializerElement& element: expression.elements) {
-		foldDefaultSizeof(*element.value, definition, parameterCount);
+		foldDefaultSizeof(*element.value, target, definition, parameterIndex);
 	}
 }
 
@@ -654,8 +682,9 @@ ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const Functi
 			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
 				+ "\", whose default argument is not known here");
 		}
+		const CallerOrderGuard orderGuard(_callerOrderOverride, missing.defaultOrder);
 		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
-		foldDefaultSizeof(*completed->arguments.back(), definition, parameterIndex);
+		foldDefaultSizeof(*completed->arguments.back(), missing, definition, parameterIndex);
 		bindToFileScope(*completed->arguments.back());
 		if (!prepared.empty()) {
 			prepared.push_back(emitExpression(*completed->arguments.back()));
@@ -769,6 +798,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	}
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
+		std::optional<CallerOrderGuard> orderGuard;
+		if (i >= written.arguments.size()) {
+			orderGuard.emplace(_callerOrderOverride, parameter.defaultOrder);
+		}
 		if (first + i < helper.resourceStructs.size() && helper.resourceStructs[first + i]) {
 			continue;
 		}

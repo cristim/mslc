@@ -553,6 +553,8 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 			if (primaryParameters[i].hasDefault && !instance.decl.parameters[i].hasDefault) {
 				instance.decl.parameters[i].hasDefault = true;
 				instance.decl.parameters[i].defaultValue = primaryParameters[i].defaultValue;
+				instance.decl.parameters[i].defaultOrder = primaryParameters[i].defaultOrder;
+				instance.decl.parameters[i].defaultParameters = primaryParameters[i].defaultParameters;
 			}
 		}
 	}

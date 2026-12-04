@@ -274,6 +274,8 @@ struct Parameter {
 	std::shared_ptr<const Expression> defaultValue;
 	// The declaration order that supplied this default, so calls above that declaration do not see it.
 	size_t defaultOrder = 0;
+	// Parameter names and types at the declaration that supplied this default, for unevaluated sizeof.
+	std::shared_ptr<const std::vector<std::pair<std::string, Type>>> defaultParameters;
 
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.

@@ -238,7 +238,8 @@ file scope. A default whose name is not declared by then, or that is on an expli
 Apple refuses. A default on a pointer, array, texture, sampler or non-const
 reference parameter and on an entry point's parameter is refused. Declarations of one helper share their defaults
 (a later one may add a default to an earlier parameter or a prototype's; repeating one is refused, as Apple does),
-and calls above the declaration that added a default do not see it, matching Apple.
+and calls above the declaration that added a default (including calls inside another default argument) do not see it,
+matching Apple.
 
 ## Class template specializations, alias templates and member types: what is not lowered (#416)
 

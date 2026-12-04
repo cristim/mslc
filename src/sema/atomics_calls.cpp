@@ -708,7 +708,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 	const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
 	// Apple binds a call that does not depend on the template's parameters where the template is declared,
 	// so a function declared below it, found only by the end-of-file lookup, must not take such a call.
-	if (isInstance(_helper) && !adl.empty() && !dependsOnTemplate(call)) {
+	if (!_callerOrderOverride && isInstance(_helper) && !adl.empty() && !dependsOnTemplate(call)) {
 		const auto below = std::any_of(set.begin(), set.end(), [&](const HelperFunction* entry) {
 			return entry->firstOrder > callerOrder() && adl.count(entry->definition->name);
 		}) || std::any_of(templates.begin(), templates.end(), [&](const FunctionTemplate* declaration) {
@@ -721,9 +721,11 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		}
 	}
 	// validateHelpers checked the calls of a plain helper by name (arity, declared above, defined);
-	// an instance's calls, and non-operator calls skipped because of using-alternatives or ADL, are checked by resolving them.
+	// an instance's calls, default-argument calls, and non-operator calls skipped because of using-alternatives
+	// or ADL, are checked by resolving them.
 	if (!templates.empty() || call.left->hasTemplateArguments || set.size() > 1
-		|| (!set.empty() && (isInstance(_helper) || (!_operatorCallNodes.count(&call) && names.size() > 1)))) {
+		|| (!set.empty() && (_callerOrderOverride || isInstance(_helper)
+			|| (!_operatorCallNodes.count(&call) && names.size() > 1)))) {
 		return resolveOverload(call, set, templates, adl, prepared);
 	}
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();

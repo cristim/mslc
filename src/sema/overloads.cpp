@@ -83,7 +83,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 			const std::vector<HelperFunction*> found = helpersNamed(associated);
 			const std::vector<const FunctionTemplate*> foundTemplates = templatesNamed(associated);
 			// An instance is looked up again where clang instantiates it, at the end of the file.
-			const bool anywhere = isInstance(_helper);
+			const bool anywhere = !_callerOrderOverride && isInstance(_helper);
 			const bool visible = anywhere ? !(found.empty() && foundTemplates.empty())
 				: std::any_of(found.begin(), found.end(), [&](const HelperFunction* entry) {
 					return entry->firstOrder <= callerOrder();
@@ -143,7 +143,7 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(isInstance(_helper) && adl.count(name))
+			if (declaration->order > callerOrder() && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))
 				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
 				continue;
 			}
@@ -262,8 +262,9 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	const bool onlyTemplates = call.left->hasTemplateArguments;
 	std::vector<HelperFunction*> visible;
 	std::vector<HelperFunction*> candidates;
+	const bool dependent = !_callerOrderOverride && isInstance(_helper) && dependsOnTemplate(call);
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		const bool viaAdl = isInstance(_helper) && adl.count(entry->definition->name);
+		const bool viaAdl = dependent && adl.count(entry->definition->name);
 		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}

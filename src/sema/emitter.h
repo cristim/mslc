@@ -683,7 +683,7 @@ uint32_t descriptorSet() const {
 	// A member call's receiver is the argument of the first parameter, "this", and is already evaluated.
 	// A call that leaves out trailing arguments takes the defaults of the function it chose: a copy of each is
 	// appended to a copy of the call (returned; null when none is missing), and its value to prepared when that holds the others.
-	void foldDefaultSizeof(Expression& expression, const FunctionDecl& definition, size_t parameterCount);
+	void foldDefaultSizeof(Expression& expression, const Parameter& target, const FunctionDecl& definition, size_t parameterIndex);
 	ExpressionPtr takeDefaultArguments(const Expression& call, const FunctionDecl& definition, size_t objects, std::vector<Id>& prepared);
 	HelperFunction* resolveOverload(const Expression& call, const std::vector<HelperFunction*>& set,
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
@@ -692,7 +692,9 @@ uint32_t descriptorSet() const {
 	std::vector<const FunctionTemplate*> memberTemplatesOf(const std::string& owner, const std::string& member) const;
 	std::set<std::string> _memberTemplateNames;
 	const Type* returningType(const Expression& call, std::string (*aspect)(const Type&));
-	size_t callerOrder() const { return (_helper ? _helper : _entryPoint)->order; }
+	// Non-empty while emitting a default argument expression, pinning lookup to the declaration that wrote it.
+	std::optional<size_t> _callerOrderOverride;
+	size_t callerOrder() const { return _callerOrderOverride.value_or((_helper ? _helper : _entryPoint)->order); }
 	// Where a call is instantiated, as clang places it: for a call in a template's instance, after the function
 	// outside any template whose call led to the instance; for any other call, the caller.
 	size_t instantiationOrder() const {
