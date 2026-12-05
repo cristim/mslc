@@ -1,6 +1,9 @@
 // EXPECT: valid
 // DISASM: OpBitcast %_ptr_PhysicalStorageBuffer_half
 // DISASM: OpBitcast %_ptr_PhysicalStorageBuffer_v2half
+// RUN: grid=16 local=4 cases=3
+// DIFFCHECK-BYTE-LAYOUT: in mslc stores the anonymous union as bytes, Apple reflects typed scalars
+// DIFFCHECK-BYTE-LAYOUT: scratch mslc stores the anonymous union as bytes, Apple reflects typed scalars
 //
 // An anonymous union in a struct (ggml's block_q4_1 has this shape): every alternative starts at the
 // union's offset, an anonymous struct is one alternative, and the struct is as big as its largest
