@@ -325,8 +325,9 @@ Id TypeTable::valueStruct(const std::string& name) {
 	}
 	requireNoResourceMembers(*decl);
 	if (decl->unionCount != 0) {
-		throw CompileError("struct \"" + name + "\" has an anonymous union, so it is lowered only where it is read and "
-			"written in a buffer, member by member; a copy, a local, an argument or a return of it is not");
+		throw CompileError("struct \"" + name + "\" has an anonymous union, so it has no value form: it is lowered only where it is read and "
+			"written in a buffer, member by member, and a copy, a local, an argument, a return or a member of another "
+			"struct (or an array of it) is not");
 	}
 	_valueStructs.emplace(name, InvalidId);
 	std::vector<Id> fieldTypes;

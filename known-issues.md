@@ -1456,7 +1456,7 @@ read-write probe on a device buffer, byte-identical on the Apple GPU and lavapip
 do itself: it reads buffer layouts from the SPIR-V and sees bytes where the union is).
 
 - Refused, with a diagnostic: a value of such a struct (a local, a copy, an argument, a return, a brace
-  initializer, a file-scope constant), because a value has no byte storage for the alternatives to share; a
+  initializer, a file-scope constant, a member of another struct or an array of it), because a value has no byte storage for the alternatives to share; a
   union member that is not a scalar or a vector (an array, a matrix, a struct, a packed vector, a bool); a union
   nested in a union; an anonymous struct outside a union; a union with a declarator (`union { ... } u;`).
 - Not lowered: `union U { ... };` and `typedef union { ... } T;` as a type of their own. ggml's `iq1m_scale_t`
