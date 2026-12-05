@@ -1454,3 +1454,7 @@ argument of an `atomic_*_explicit` function. mslc accepts the enumerator spelled
 `metal::memory_order::memory_order_relaxed`, and rejects the rest, including `(memory_order)0`,
 `memory_order(0)` and a `constexpr memory_order` constant. Apple rejects a non-constant order, a plain `0`
 and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order` does not parse yet.
+
+A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
+atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
+check compares the spelled name, and looks up only file-scope constants.
