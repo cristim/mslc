@@ -280,9 +280,9 @@ void Parser::parseFunctionTypeTypedef() {
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a typedef name after decltype(...)");
 	}
+	const size_t line = this->line();
 	const std::string name = qualify(std::string(advance().text));
 	expect(TokenKind::Semicolon, "after a typedef of decltype");
-	const size_t line = this->line();
 
 	declareName(name, "typedef");
 	_functionTypedefs[name] = { std::move(candidateNames), std::move(explicitArgs), spelledText, line, std::nullopt };

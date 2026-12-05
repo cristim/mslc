@@ -1,4 +1,4 @@
-// EXPECT: error does not name an entry-point template that these arguments fully specify
+// EXPECT: error at line 7 does not name an entry-point template that these arguments fully specify
 // Apple rejects a decltype(k<...>) that no specialisation fits, even when the typedef is never used.
 #include <metal_stdlib>
 using namespace metal;
