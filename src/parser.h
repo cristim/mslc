@@ -759,6 +759,7 @@ private:
 	ExpressionPtr parseConditional();
 	ExpressionPtr parseCast();
 	ExpressionPtr parseNamedCast();
+	ExpressionPtr parsePointerCast();
 
 	std::optional<Type> peekCastTargetName(size_t& nameTokens);
 	ExpressionPtr parseLogicalOr();
