@@ -1,4 +1,4 @@
-// EXPECT: error any other operator on a matrix is not lowered yet
+// EXPECT: error only *, + and - between matrices
 //
 // Apple rejects this on a matrix.
 kernel void matrix_remainder_rejected(device float4x4 *out [[buffer(0)]], device const float4x4 *m [[buffer(1)]],

@@ -1451,6 +1451,6 @@ Apple accepts, and mslc refuses (each a loud error):
 `m + m`, `m - m` (one type), `m / s` (the matrix's own component type, not an int or a half beside a float matrix),
 `m += m`, `m -= m` and `m /= s` (the scalar converts, as for `*=`) are lowered column by column. Apple rejects the
 rest, and mslc rejects them with its own message: unary `-` and `+`, `m + s`, `m - s`, `s / m`, `m / m`, `m == m`,
-`m != m`, `m *= m`, `m /= m`, `++m`, and two matrices of different component types. Nothing Apple accepts on a
+`m != m`, `m *= m`, `m /= m`, `++m` and `--m`, and two matrices of different component types. Nothing Apple accepts on a
 matrix is left unlowered by this list. The `/` and `/=` forms use the vector divide per column, so they carry the
 divide rounding of #389 for half.

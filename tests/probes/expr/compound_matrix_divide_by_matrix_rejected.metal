@@ -1,4 +1,4 @@
-// EXPECT: error operator /= takes a scalar on the right of a matrix
+// EXPECT: error operator /= takes a scalar on the right of a matrix (or, for
 //
 // Apple rejects this on a matrix.
 kernel void compound_matrix_divide_by_matrix_rejected(device float4x4 *out [[buffer(0)]], device const float4x4 *m [[buffer(1)]],
