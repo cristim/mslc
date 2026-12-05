@@ -1193,6 +1193,23 @@ with a struct member inside a buffer is refused, and a buffer of empty structs i
 spirv-val, not run (diffcheck has no scalar layout for it).
 
 
+## Anonymous unions in a struct (#478)
+
+An anonymous `union { ... };` (also `__extension__ union`) in a struct body is lowered: the struct holds the union as
+one byte array at the union's offset, and a member is read or written through a pointer of its own type at its byte
+offset in it (every alternative starts there; an anonymous `struct { ... };` inside the union is one alternative; the
+struct's size is the largest alternative, as `sizeof` and Apple agree). Checked against Apple by execution (a
+read-write probe on a device buffer, byte-identical on the Apple GPU and lavapipe, which the diffcheck harness cannot
+do itself: it reads buffer layouts from the SPIR-V and sees bytes where the union is).
+
+- Refused, with a diagnostic: a value of such a struct (a local, a copy, an argument, a return, a brace
+  initializer, a file-scope constant, a member of another struct or an array of it), because a value has no byte storage for the alternatives to share; a
+  union member that is not a scalar or a vector (an array, a matrix, a struct, a packed vector, a bool); a union
+  nested in a union; an anonymous struct outside a union; a union with a declarator (`union { ... } u;`).
+- Not lowered: `union U { ... };` and `typedef union { ... } T;` as a type of their own. ggml's `iq1m_scale_t`
+  (`typedef union { half f16; uint16_t u16; }`, used as a local that is written through one member and read
+  through the other) is the one that stops the ggml kernels now.
+
 ## texture_buffer is compile-checked only, not run against Apple (#359)
 
 `texture_buffer<float|half|int|uint|short|ushort, access::read|write|read_write>` lowers to a Dim
