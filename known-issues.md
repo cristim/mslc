@@ -738,6 +738,10 @@ Refusals, not miscompiles; each fails with a diagnostic.
 - A member with a user constructor, `struct OC { Ctor k; float c; }; OC o{1.0f, 2.0f};`: Apple calls
   `Ctor(float)`; mslc rejects brace initialisation involving declared constructors.
 - A member struct with an array member reached by elision is rejected as not lowered (arrays: #131).
+- An empty brace initialiser with a deduced length (`float d[]{};`, `float d[] = {};`) is refused ("has no size and needs an
+  initialiser list"). Apple accepts it as a zero-length array; mslc has no zero-length array type.
+- Other deduced-length brace forms Apple accepts and mslc refuses loudly: brace elision (`float m[][2]{1,2,3,4}`,
+  `S w[]{1,2,3,4}`), a deduced array in a for-init (`for (float w[]{1,2};;)`), and `threadgroup float w[]{1,2}`.
 
 ## [[fallthrough]] placement: two shapes still differ from Apple (#355)
 
