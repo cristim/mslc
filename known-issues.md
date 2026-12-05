@@ -157,6 +157,9 @@ Apple assumes) or a scalar integer (`(device const uint8_t*)p.in` with `ulong in
 to 64 bits). `tests/diffcheck/kernel/pointer_cast_forms.metal` and `pointer_cast_uses.metal` agree with Apple; the
 integer operand is checked by its disassembly, since the harness has no buffer address to pass.
 
+A load or store through a cast at a misaligned address (`*(device const ushort*)(r + 1)`) is emitted with the
+target's natural alignment. It is undefined in the source: Apple aligns the address down, lavapipe reads the true bytes.
+
 Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer (`(threadgroup float*)shmem`
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
