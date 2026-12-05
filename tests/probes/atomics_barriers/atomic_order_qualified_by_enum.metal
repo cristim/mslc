@@ -3,6 +3,11 @@
 // DISASM: OpAtomicLoad
 // DISASM: OpAtomicStore
 // DISASM: OpAtomicUMax
+// DISASM-MATCH: OpAtomicStore %[0-9]+ %uint_1[^ ]* %uint_0[^ ]* %[^ ]+
+// DISASM-MATCH: OpAtomicIAdd %uint %[0-9]+ %uint_1[^ ]* %uint_0[^ ]* %[^ ]+
+// DISASM-MATCH: OpAtomicUMax %uint %[0-9]+ %uint_1[^ ]* %uint_0[^ ]* %[^ ]+
+// DISASM-MATCH: OpAtomicLoad %uint %[0-9]+ %uint_1[^ ]* %uint_0[^ ]*
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[0-9]+ %uint_1[^ ]* %uint_0[^ ]* %uint_0[^ ]*
 // Apple accepts the enumerator spelled through its enumeration name, for every atomic function.
 #include <metal_stdlib>
 using namespace metal;
