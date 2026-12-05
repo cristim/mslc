@@ -5,3 +5,4 @@ using namespace metal;
 template <typename T, short F>
 kernel void k(device T* out [[buffer(0)]]) { out[0] = (T)F; }
 typedef decltype(k<float>) k_t;
+kernel void z(device int* o [[buffer(0)]]) { o[0] = 1; }
