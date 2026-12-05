@@ -1447,3 +1447,5 @@ Apple accepts, and mslc refuses (each a loud error):
   operand that is a call among overloads differing in return type is then refused where it was not.
 - An empty brace initialiser with a deduced length (`float d[]{};`, `float d[] = {};`) is refused ("has no size and needs an
   initialiser list"). Apple accepts it as a zero-length array; mslc has no zero-length array type.
+- Other deduced-length brace forms Apple accepts and mslc refuses loudly: brace elision (`float m[][2]{1,2,3,4}`,
+  `S w[]{1,2,3,4}`), a deduced array in a for-init (`for (float w[]{1,2};;)`), and `threadgroup float w[]{1,2}`.
