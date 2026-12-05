@@ -9,6 +9,15 @@ differs by tens of ULP (a float 4x4 by up to ~150). Both agree bit-for-bit on ex
 inputs (`tests/diffcheck/determinant_transpose_kernel.metal`). Matching Apple would need Apple's own
 expansion order and operation fusing, which is not known.
 
+## Matrix arithmetic beyond *, +, - and / by a scalar (#482)
+
+`m + m`, `m - m` (one type), `m / s` (the matrix's own component type, not an int or a half beside a float matrix),
+`m += m`, `m -= m` and `m /= s` (the scalar converts, as for `*=`) are lowered column by column. Apple rejects the
+rest, and mslc rejects them with its own message: unary `-` and `+`, `m + s`, `m - s`, `s / m`, `m / m`, `m == m`,
+`m != m`, `m *= m`, `m /= m`, `++m` and `--m`, and two matrices of different component types. Nothing Apple accepts on a
+matrix is left unlowered by this list. The `/` and `/=` forms use the vector divide per column, so they carry the
+divide rounding of #389 for half.
+
 ## Simdgroup attributes see the device's subgroup, not Apple's 32
 
 `[[thread_index_in_simdgroup]]`, `[[simdgroup_index_in_threadgroup]]`, `[[threads_per_simdgroup]]` and
