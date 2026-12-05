@@ -163,6 +163,16 @@ std::string builtinCalleeName(const std::string& name) {
 	return name;
 }
 
+// Apple accepts the one enumerator of metal::memory_order under any of its qualified spellings (the
+// enumeration's own name included) and rejects every other argument, a non-constant one among them.
+// Implementation limit: a constant cast to memory_order, such as (memory_order)0, is rejected.
+static bool isRelaxedOrder(const Expression& order) {
+	return order.kind == ExpressionKind::Identifier
+		&& (order.name == "memory_order_relaxed" || order.name == "metal::memory_order_relaxed"
+			|| order.name == "memory_order::memory_order_relaxed"
+			|| order.name == "metal::memory_order::memory_order_relaxed");
+}
+
 Id Emitter::emitAtomicCall(const Expression& expression) {
 	const std::string name = builtinCalleeName(expression.left->name);
 	const bool isStore = name == "atomic_store_explicit";
@@ -181,8 +191,7 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 			+ (isLoad ? "" : "the value, ") + "and memory_order_relaxed");
 	}
 	const Expression& order = *expression.arguments.back();
-	if (order.kind != ExpressionKind::Identifier
-		|| (order.name != "memory_order_relaxed" && order.name != "metal::memory_order_relaxed")) {
+	if (!isRelaxedOrder(order)) {
 		throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
 	}
 
@@ -265,8 +274,7 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	}
 	for (size_t i = 3; i < 5; ++i) {
 		const Expression& order = *expression.arguments[i];
-		if (order.kind != ExpressionKind::Identifier
-			|| (order.name != "memory_order_relaxed" && order.name != "metal::memory_order_relaxed")) {
+		if (!isRelaxedOrder(order)) {
 			throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
 		}
 	}

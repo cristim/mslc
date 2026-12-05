@@ -1445,3 +1445,12 @@ Apple accepts, and mslc refuses (each a loud error):
   or merged by OpPhi under Vulkan 1.3, which is why only the single-terminal-return form can be inlined.
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
+
+## Atomic memory order spelled as a cast
+
+`memory_order` has one enumerator, so Apple accepts any constant that evaluates to it as the order
+argument of an `atomic_*_explicit` function. mslc accepts the enumerator spelled `memory_order_relaxed`,
+`metal::memory_order_relaxed`, `memory_order::memory_order_relaxed` and
+`metal::memory_order::memory_order_relaxed`, and rejects the rest, including `(memory_order)0`,
+`memory_order(0)` and a `constexpr memory_order` constant. Apple rejects a non-constant order, a plain `0`
+and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order` does not parse yet.
