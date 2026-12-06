@@ -1,5 +1,5 @@
 // EXPECT: error a local atomic
 kernel void k(device uint *o [[buffer(0)]]) {
-  threadgroup atomic_uint a[2];
-
+  threadgroup atomic_uint a[2][2];
+  o[0] = 1;
 }
