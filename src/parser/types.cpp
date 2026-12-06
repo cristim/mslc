@@ -331,6 +331,9 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 		&& element.addressSpace == AddressSpace::None && !element.isAtomic && !element.isPacked
 		&& !element.isVector() && !element.isMatrix() && !element.arrayLength
 		&& element.resource == ResourceKind::None && element.namedType.empty() && element.enumName.empty();
+	if (element.namedType.size() > 2 && element.namedType.front() == '<' && element.namedType.back() == '>') {
+		throw CompileError("atomic<T> with a template parameter as T is not supported yet; write the element type");
+	}
 	if (!plainScalar || (element.scalar != ScalarKind::Int && element.scalar != ScalarKind::UInt
 		&& element.scalar != ScalarKind::Float)) {
 		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "

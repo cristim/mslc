@@ -15,5 +15,6 @@ kernel void tg(device uint* out [[buffer(0)]], device atomic<uint>* hits [[buffe
     atomic_fetch_add_explicit(&hits[g & 3u], 1u, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     out[g] = uint(atomic_load_explicit(&bins[l & 3u], memory_order_relaxed)) * 100u
-        + atomic_load_explicit(&total, memory_order_relaxed);
+        + atomic_load_explicit(&total, memory_order_relaxed)
+        + uint(sizeof(atomic<int>) + sizeof(atomic<uint>) + sizeof(atomic<float>) + sizeof(atomic_uint)) * 10000u;
 }

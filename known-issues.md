@@ -1532,3 +1532,10 @@ elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threa
 refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
 bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
 type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+`atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
+a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
+threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+`foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
+
