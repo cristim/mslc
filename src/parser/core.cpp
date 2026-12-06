@@ -9,8 +9,9 @@ const Token& Parser::lookahead(size_t offset) const {
 
 // <metal_uniform>'s uniform<T> is a hint that every thread of a group holds the same value, and it
 // converts to and from T. mslc treats every value as non-uniform already, so uniform<T> is read as T
-// and make_uniform(x) as (x). Only a scalar or vector name is rewritten, as Apple accepts only those;
-// anything else is left, and stops the parse as an unknown name. A user's own make_uniform is kept.
+// and make_uniform(x) as (x). Only a scalar or vector type name (bool, the integer types including
+// "unsigned int", half, float, with an optional 2 to 4) is rewritten, as Apple accepts only those; anything
+// else is left, and stops the parse as an unknown name. A user's own make_uniform is kept.
 void Parser::stripUniform(std::vector<Token>& tokens) {
 	const auto is = [&](size_t i, TokenKind kind, std::string_view text = {}) {
 		return i < tokens.size() && tokens[i].kind == kind && (text.empty() || tokens[i].text == text);
@@ -49,14 +50,6 @@ void Parser::stripUniform(std::vector<Token>& tokens) {
 		const size_t n = out.size();
 		const bool qualified = n >= 2 && out[n - 1].kind == TokenKind::ColonColon && out[n - 2].text == "metal";
 		const size_t before = qualified ? n - 2 : n;
-		const bool member = n >= 1 && (out[n - 1].kind == TokenKind::Dot || out[n - 1].kind == TokenKind::Arrow
-			|| (!qualified && out[n - 1].kind == TokenKind::ColonColon)
-			|| (before >= 1 && out[before - 1].kind == TokenKind::Identifier
-				&& (out[before - 1].text == "struct" || out[before - 1].text == "class")));
-		if (member) {
-			out.push_back(tokens[i]);
-			continue;
-		}
 		if (isMake) {
 			if (userMake || !is(i + 1, TokenKind::LParen)) {
 				out.push_back(tokens[i]);
@@ -65,20 +58,34 @@ void Parser::stripUniform(std::vector<Token>& tokens) {
 			out.resize(before);
 			continue;
 		}
-		// uniform < name > or uniform < metal :: name >
+		// uniform < T > with T a scalar or vector type name, spelled alone or after "metal::". Any other
+		// name may be a variable ("uniform < n >> 1"), so it is never read as a template argument.
 		size_t at = i + 2;
 		if (is(at, TokenKind::Identifier, "metal") && is(at + 1, TokenKind::ColonColon)) {
 			at += 2;
 		}
-		const bool matrix = is(at, TokenKind::Identifier) && tokens[at].text.size() >= 3
-			&& tokens[at].text[tokens[at].text.size() - 2] == 'x'
-			&& isdigit(static_cast<unsigned char>(tokens[at].text.back()))
-			&& isdigit(static_cast<unsigned char>(tokens[at].text[tokens[at].text.size() - 3]));
-		// A ">>" closes uniform and an enclosing template, so uniform is then an argument; a variable
-		// named uniform in "uniform < n >> 1" is not.
-		const bool nested = before >= 1 && (out[before - 1].kind == TokenKind::Less || out[before - 1].kind == TokenKind::Comma);
-		if (!is(i + 1, TokenKind::Less) || !is(at, TokenKind::Identifier) || matrix
-			|| !(is(at + 1, TokenKind::Greater) || (is(at + 1, TokenKind::ShiftRight) && nested))) {
+		const auto isScalarName = [&](size_t k) {
+			static const std::set<std::string_view> names = {"bool", "char", "uchar", "short", "ushort", "int", "uint",
+				"long", "ulong", "half", "float"};
+			if (!is(k, TokenKind::Identifier)) {
+				return false;
+			}
+			std::string_view name = tokens[k].text;
+			if (!name.empty() && isdigit(static_cast<unsigned char>(name.back())) && name.back() >= '2' && name.back() <= '4') {
+				name.remove_suffix(1);
+			}
+			return names.count(name) != 0;
+		};
+		if (is(at, TokenKind::Identifier, "unsigned")) {
+			static const std::set<std::string_view> follow = {"char", "short", "int", "long"};
+			if (is(at + 1, TokenKind::Identifier) && follow.count(tokens[at + 1].text)) {
+				++at;
+			}
+		} else if (!isScalarName(at)) {
+			out.push_back(tokens[i]);
+			continue;
+		}
+		if (!is(i + 1, TokenKind::Less) || !(is(at + 1, TokenKind::Greater) || is(at + 1, TokenKind::ShiftRight))) {
 			out.push_back(tokens[i]);
 			continue;
 		}
