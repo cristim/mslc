@@ -113,6 +113,10 @@ void Emitter::emitEntryPoint(Id functionType) {
 		_builder.setSection(spirv::Section::ExecutionModes);
 		_builder.emit(spirv::OpExecutionMode, { _entryPointId,
 			static_cast<uint32_t>(spirv::ExecutionMode::OriginUpperLeft) });
+		if (_entryPoint->earlyFragmentTests) {
+			_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+				static_cast<uint32_t>(spirv::ExecutionMode::EarlyFragmentTests) });
+		}
 		if (const StructDecl* decl = structValue(_entryPoint->returnType)) {
 			for (const StructField& field: decl->fields) {
 				if (field.attributes.stencil) {
@@ -122,6 +126,9 @@ void Emitter::emitEntryPoint(Id functionType) {
 				}
 				if (!field.attributes.depthMode) {
 					continue;
+				}
+				if (_entryPoint->earlyFragmentTests) {
+					throw CompileError("a [[depth]] output cannot be used in a fragment function with [[early_fragment_tests]]");
 				}
 				_builder.emit(spirv::OpExecutionMode, { _entryPointId,
 					static_cast<uint32_t>(spirv::ExecutionMode::DepthReplacing) });

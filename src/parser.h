@@ -670,6 +670,10 @@ private:
 	void skipStatement();
 	void skipFunctionAttribute();
 	bool skipStandardFunctionAttribute(bool forTemplateInstance = false);
+	// "[[kernel]] void f(...)" and its siblings: reads the [[...]] lists ahead of an entry point and, when
+	// they or the stage keyword after them name a stage, parses the whole declaration. False, with nothing
+	// consumed, for lists that belong to a helper.
+	bool tryParseAttributedEntryPoint();
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded
 	// where the types are known.
 	void closeAngle(const char* what);
