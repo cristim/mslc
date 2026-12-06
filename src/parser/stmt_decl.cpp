@@ -646,6 +646,20 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 			"coord", "address", "s_address", "t_address", "r_address", "filter",
 			"mag_filter", "min_filter", "mip_filter", "compare_func", "max_anisotropy", "lod_clamp", "border_color",
 		};
+		// weighted_average is the default reduction and what a Vulkan sampler without a reduction
+		// mode does, so it needs no state; minimum and maximum would be dropped silently.
+		if (family == "reduction" && lookahead(1).kind == TokenKind::Identifier
+			&& lookahead(1).text == "weighted_average") {
+			advance();
+			advance();
+			if (!match(TokenKind::Comma)) {
+				break;
+			}
+			if (at(closing)) {
+				throw CompileError("expected a sampler option after ',' in a sampler's option list");
+			}
+			continue;
+		}
 		if (unlowered.count(family)) {
 			throw CompileError("the sampler option \"" + family + "\" is accepted by Apple but not lowered: Vulkan "
 				"selects it with VkSamplerReductionMode (VK_EXT_sampler_filter_minmax) and the reflection's sampler "
@@ -668,29 +682,32 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 				const double value = kind() == TokenKind::IntegerLiteral ? static_cast<double>(current().integerValue)
 					: current().floatValue;
 				advance();
-				if (!std::isfinite(value) || std::fabs(value) > std::numeric_limits<float>::max()) {
+				// MAXFLOAT is 3.40282347e+38F: above FLT_MAX as a double, but a float literal rounds to it.
+				if (!std::isfinite(value) || std::fabs(value) >= 0x1.ffffffp127) {
 					throw CompileError("\"" + family + "\" takes a finite float");
 				}
 				return negative ? -value : value;
 			};
 			if (family == "max_anisotropy") {
 				const double value = number();
-				if (value < 1 || value > 16 || value != static_cast<uint32_t>(value)) {
-					throw CompileError("max_anisotropy takes an integer from 1 to 16");
+				if (value < 0 || value > 16 || value != static_cast<uint32_t>(value)) {
+					throw CompileError("max_anisotropy takes an integer from 0 to 16 (Apple accepts any value; 0 is anisotropy off, like 1)");
 				}
 				if (assigned.insert("anisotropy").second) {
-					state.anisotropy = static_cast<uint32_t>(value);
+					state.anisotropy = value == 0 ? 1 : static_cast<uint32_t>(value);
 				}
 			} else {
 				const double low = number();
 				expect(TokenKind::Comma, "between the bounds of lod_clamp");
 				const double high = number();
-				if (low < 0 || high < low) {
-					throw CompileError("lod_clamp takes a lower bound of at least 0 and an upper bound not below it");
+				if (low < 0) {
+					throw CompileError("lod_clamp takes a lower bound of at least 0");
 				}
 				if (assigned.insert("lod").second) {
+					// Apple accepts an inverted range; a Vulkan sampler needs maxLod >= minLod, so the
+					// range collapses to the lower bound.
 					state.lodMin = static_cast<float>(low);
-					state.lodMax = static_cast<float>(high);
+					state.lodMax = static_cast<float>(high < low ? low : high);
 				}
 			}
 			expect(TokenKind::RParen, ("to close \"" + family + "\"").c_str());
