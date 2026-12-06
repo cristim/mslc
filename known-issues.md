@@ -1317,6 +1317,9 @@ Apple accepts, and mslc refuses (each is a loud error):
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
+- A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
+  "& of something that is not a whole buffer or one of its elements". Stores to an element or a column
+  of a buffer, struct-member or threadgroup matrix (`o[i][1][2] = x`, `o[i][3] = v`, `.xy`, compound, `++`) are lowered.
 - `alignof(array<...>)`; `f().size()`, `f().back()` and the other member calls on anything but a declared
   object (the parser folds only a declared name, element or member); `array<A,2> n = {a, b}` (arrays as
   elements of a braced list); `typedef array<float,3> v3; v3 m[2];`; `array<float,3> a{...}` and `b(a)`

@@ -781,6 +781,23 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 			"member or a buffer element");
 	}
 
+	// m[c] as a place, where m is a matrix in a buffer, a struct member or threadgroup memory:
+	// the column's own address, which a store, a swizzle store or a further [r] then uses.
+	if (const auto* matrix = _types.matrixInfo(vectorType)) {
+		Id column = InvalidId;
+		if (const auto literal = literalIndex(*expression.arguments[0])) {
+			if (*literal < 0 || *literal >= static_cast<int64_t>(matrix->columns)) {
+				throw CompileError("the index " + std::to_string(*literal) + " is outside a matrix of "
+					+ std::to_string(matrix->columns) + " columns");
+			}
+			column = constantU32(static_cast<uint32_t>(*literal));
+		} else {
+			column = stepIndex(*expression.arguments[0], "matrix column");
+		}
+		return _builder.emitTyped(spirv::OpAccessChain, _types.pointer(*storageClass, matrix->column),
+			{ address, column });
+	}
+
 	const Id component = _types.componentOf(vectorType);
 	if (component == InvalidId) {
 		throw CompileError(notAVector);
