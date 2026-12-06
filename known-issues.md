@@ -204,8 +204,8 @@ compares every pair of special values with an Apple GPU).
 same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgreater`/`isless` and kin,
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
-name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
+name, though Apple accepts them: `ilogb` (`ldexp`, `frexp`, `modf`, `nextafter`, `length_squared` and
+`distance_squared` lower now); `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
 (probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
@@ -218,6 +218,11 @@ the GLSL.std.450 instructions: a driver forms the two exponentials separately, s
 infinity for an argument of 89 (the float result is finite, about 2.2e38, up to 89.4) and are not accurate near zero
 (sinh(1e-7) came back 19% off on lavapipe). `tanh`, `asinh`, `acosh` and `atanh` still use the instructions, and
 differ from Apple by a few ULP on NVIDIA and, on lavapipe, near zero and for arguments near the float maximum.
+A half `tanh`, `asinh`, `acosh` or `atanh`, and `pow` or `atan2` of a half beside an integer (`pow(7.5h, 2)`), is
+computed in float and narrowed, as Apple does (probe `math_half_widened`, diffcheck `half_math_widened`): in half
+`asinh(3000h)` overflowed to infinity (Apple 8.70) and `atanh(1e-4h)` came back 0. Other mixed half and float
+calls (`mix(half3, half3, float)`) still compute in half, up to a half ULP off Apple. `ldexp(floatN, uintN)` is
+refused, as Apple has no overload for it: a vector exponent has to be an `intN`.
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
