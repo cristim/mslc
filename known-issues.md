@@ -853,7 +853,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   `typedef S T; T{1,2}` works, at statement start too.
 - A struct with an array member is brace-initialised with the array in its own braces (`A x{{1,2},3}`, designators
   included). Still refused where Apple accepts: brace elision into the array member (`A x{1,2,3}`),
-  indexing a temporary (`S{{1,2},3}.a[1]`), a braced return from an entry point (a helper's `return {1,2};` works, #362), and the
+  indexing a temporary (`S{{1,2},3}.a[1]`), and the
   parenthesised copy `A z(A{{1},2})` ("constructing a A is not lowered yet", as for any struct).
 - File-scope `constant` structs with a positional or array-member initialiser (a plain `constant P g = {1, 4};` gets the same "initialised by field name" error; designators on a plain struct work), which Apple accepts: `constant Q g =
   {{1,2,3},4};` ("initialised by field name, so a has to be named"), `constant Q g{{1,2,3},4};` (the same
@@ -1524,3 +1524,12 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## Brace construction of vectors and matrices, `T()`, braced entry-point returns (#484)
+
+`float4{1,2,3,4}`, `float2x2{float2, float2}`, `half4{...}`, `float{}`, `T()` (zero in every component) and `return {...}`
+from a vertex, fragment or kernel entry point are lowered as the braced list of that type, as Apple does. Fewer elements
+zero-fill the rest. The refusals match Apple's rejections: more elements than components, a vector element inside a
+vector list (`float4{float2(1),2,3}`), a non-constant narrowing (`float4{1,2,3,i}` with an `int i`). Still refused where
+Apple accepts: a matrix list of scalars with more than one per column (`float2x2{1,2,3,4}`; Apple ignores the excess, mslc
+asks for one per column), and assigning a braced list to an existing vector (`a = {1,2,3,4};`).
