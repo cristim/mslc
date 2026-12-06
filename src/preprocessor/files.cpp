@@ -78,7 +78,8 @@ typedef float4x4 simd_float4x4;
 	// Each reads as <metal_stdlib> itself, so the two share one include-once state.
 	// Apple has the rest of the metal_* family; mslc does not declare what they hold.
 	constexpr const char* kStdlibSubHeaders[] = {"<metal_texture>", "<metal_math>", "<metal_common>",
-		"<metal_geometric>", "<metal_integer>", "<metal_relational>", "<metal_graphics>", "<metal_types>", "<metal_atomic>", "<metal_pack>"};
+		"<metal_geometric>", "<metal_integer>", "<metal_relational>", "<metal_graphics>", "<metal_types>", "<metal_atomic>", "<metal_pack>",
+		"<metal_array>", "<metal_numeric>", "<metal_config>", "<metal_compute>", "<metal_simdgroup>", "<metal_uniform>"};
 
 }
 
