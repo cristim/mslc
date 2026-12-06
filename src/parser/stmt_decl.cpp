@@ -403,7 +403,7 @@ StatementPtr Parser::parseStatement() {
 				|| (resolveTypeName(name, typedefOf) && _unit.findStruct(typedefOf.namedType) != nullptr));
 		size_t arrayTokens = 0;
 		const bool stdArrayType = (kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
-			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atTraitType(arrayTokens));
+			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atTraitType(arrayTokens));
 		const bool looksLikeType = !bracedTemporary &&
 			((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name) && (resolveTypeName(name, probe)
 				|| isTypeQualifier(name) || isResourceTypeName(name)
