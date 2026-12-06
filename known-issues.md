@@ -1524,3 +1524,10 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## Over-accepts of Apple-invalid source that stay
+
+A reference without an address space is still accepted: `void f(float& x)`, `const float&`, `T&` in a template, `auto& b = a`, a
+struct member function's `S&` and a local `float& b = a`. Apple rejects every one with "reference type must have explicit
+address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
+fixing it is a probe rewrite of its own and is left to a separate change.

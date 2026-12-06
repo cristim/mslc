@@ -27,6 +27,9 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 		}
 	}
 	if (isTypeName(builtin, out) || isSimdVectorName(text, out)) {
+		if (out.scalar == ScalarKind::Double) {
+			throw CompileError("'double' is not supported in Metal");
+		}
 		if (out.isPacked && out.scalar == ScalarKind::Bool) {
 			throw CompileError("\"" + std::string(text) + "\" is not supported: a bool vector has "
 				"no storage layout in mslc");
