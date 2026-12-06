@@ -189,6 +189,10 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 		emitBarrierCall(call);
 		return true;
 	}
+	if (name == "atomic_thread_fence") {
+		emitFenceCall(call);
+		return true;
+	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "write") {
 		emitTextureWrite(call, textureReceiver(call));
 		return true;
