@@ -134,6 +134,10 @@ ExpressionPtr Parser::parseMultiplicative() {
 // "(", so a type is taken only where one can begin and ")" follows it.
 ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
+	const bool wantsAlignment = current().text == "alignof";
+	const auto measureType = [&](const Type& type) {
+		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
+	};
 	advance();
 
 	if (at(TokenKind::LParen)) {
@@ -182,7 +186,7 @@ ExpressionPtr Parser::parseSizeof() {
 					expression->intValue = 1;
 					return expression;
 				}
-				expression->intValue = sizeofType(type, _unit);
+				expression->intValue = measureType(type);
 				return expression;
 			}
 		}
@@ -199,16 +203,19 @@ ExpressionPtr Parser::parseSizeof() {
 		expression->kind = ExpressionKind::IntLiteral;
 		expression->intKind = ScalarKind::ULong;
 		expression->isSizeof = true;
-		expression->intValue = sizeofType(*declared, _unit);
+		expression->intValue = measureType(*declared);
 		expression->left.reset();
 		return expression;
+	}
+	if (wantsAlignment) {
+		throw CompileError("alignof of this expression is not supported; write alignof(<type>) or name a declared object");
 	}
 	measure(*expression);
 	return expression;
 }
 
 ExpressionPtr Parser::parseUnary() {
-	if (atKeyword("sizeof")) {
+	if (atKeyword("sizeof") || atKeyword("alignof")) {
 		return parseSizeof();
 	}
 
