@@ -316,6 +316,8 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "step", 2, MathShape::Componentwise, 48, kNoInstruction, kNoInstruction, false },
 	{ "smoothstep", 3, MathShape::Componentwise, 49, kNoInstruction, kNoInstruction, false },
 	{ "fma", 3, MathShape::Componentwise, 50, kNoInstruction, kNoInstruction },
+	{ "ilogb", 1, MathShape::Ilogb, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "divide", 2, MathShape::Divide, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "nextafter", 2, MathShape::NextAfter, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "length_squared", 1, MathShape::LengthSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
 	{ "distance_squared", 2, MathShape::DistanceSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
@@ -379,6 +381,26 @@ constexpr PackBuiltin kPackBuiltins[] = {
 	{ "unpack_snorm2x16_to_float", false, PackEncoding::Snorm, 2, 16, ScalarKind::Float },
 	{ "unpack_snorm2x16_to_half", false, PackEncoding::Snorm, 2, 16, ScalarKind::Half },
 };
+
+constexpr FieldPackBuiltin kFieldPackBuiltins[] = {
+	{ "pack_float_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "pack_half_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "pack_float_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "pack_half_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+	{ "unpack_unorm10a2_to_float", false, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "unpack_unorm10a2_to_half", false, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "unpack_unorm565_to_float", false, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "unpack_unorm565_to_half", false, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+};
+
+const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name) {
+	for (const FieldPackBuiltin& builtin: kFieldPackBuiltins) {
+		if (name == builtin.name) {
+			return &builtin;
+		}
+	}
+	return nullptr;
+}
 
 const PackBuiltin* findPackBuiltin(const std::string& name) {
 	for (const PackBuiltin& builtin: kPackBuiltins) {

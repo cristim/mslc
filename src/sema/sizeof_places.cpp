@@ -619,7 +619,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			}
 			const bool competesWithStdlib = std::any_of(beside.begin(), beside.end(), [](const std::string& sub) {
 				return sub == "select" || sub == "precise::select" || sub == "fast::select"
-					|| sub == "all" || sub == "any" || findPackBuiltin(sub) != nullptr
+					|| sub == "all" || sub == "any" || findPackBuiltin(sub) != nullptr || findFieldPackBuiltin(sub) != nullptr
 					|| findScopedMathBuiltin("metal::" + sub).has_value();
 			});
 			if (set.size() != 1 || competesWithStdlib

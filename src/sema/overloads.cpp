@@ -96,7 +96,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 			if (visible && std::find(names.begin(), names.end(), associated) == names.end()) {
 				// The library's own overloads compete with it, which mslc does not model here.
 				// (A struct argument matches no library overload, so there is nothing to compete with.)
-				if (!decl && (isMSLBuiltinName(last) || findMathBuiltin(last) || findPackBuiltin(last))) {
+				if (!decl && (isMSLBuiltinName(last) || findMathBuiltin(last) || findPackBuiltin(last) || findFieldPackBuiltin(last))) {
 					throw CompileError("argument-dependent lookup finds \"" + associated + "\", which competes with the "
 						"standard library's \"" + last + "\"; Apple resolves the two by overload, which mslc "
 						"does not model");
