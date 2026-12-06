@@ -855,10 +855,11 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   included). Still refused where Apple accepts: brace elision into the array member (`A x{1,2,3}`),
   indexing a temporary (`S{{1,2},3}.a[1]`), a braced return from an entry point (a helper's `return {1,2};` works, #362), and the
   parenthesised copy `A z(A{{1},2})` ("constructing a A is not lowered yet", as for any struct).
-- File-scope `constant` structs with a positional or array-member initialiser (a plain `constant P g = {1, 4};` gets the same "initialised by field name" error; designators on a plain struct work), which Apple accepts: `constant Q g =
-  {{1,2,3},4};` ("initialised by field name, so a has to be named"), `constant Q g{{1,2,3},4};` (the same
-  field-name error, now that a brace list is accepted in place of "=") and `constant Q g = {.a = {1,2,3}, .s = 4};`
-  ("a constant of \"\" is not a struct this source declares").
+- File-scope `constant` structs now take an ordered list (`constant P g = {1, 4};`, `P{...}`, nested and arrays of structs,
+  a list that stops early zero-fills). Still refused where Apple accepts: an array member (`constant Q g = {{1,2,3},4};`
+  gives "a constant of \"\" is not a struct this source declares"), and reading a nested struct field of a non-array struct
+  constant (`g.n.x` gives "\"g\" is not a parameter or local"; `g[i].n.x` on an array works). Designators out of
+  declaration order (`{.b = 2, .a = 1}`) are refused.
 - A file-scope `constant` of a scalar, vector or array takes its brace list with or without "=" (#390); a vector's
   brace list still requires all of its components (an empty or partial list such as `constant int4 z{};` or
   `constant int4 v{1, 2};` is refused, where a scalar or array zero-fills). A bool
