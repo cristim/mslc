@@ -308,9 +308,36 @@ void Emitter::declareParameters() {
 		}
 	}
 
-	std::set<spirv::BuiltInValue> subgroupBuiltinsSeen;
-	std::set<spirv::BuiltInValue> fragmentBuiltinsSeen;
-	bool sampleMaskSeen = false;
+	// Apple takes each built-in attribute once per function, and the position-like attributes in one
+	// shape: all scalars, or all vectors of the same width. Its thread_index_in_threadgroup has to be a
+	// uint when thread_position_in_threadgroup is one. Vulkan forbids two Input variables of one BuiltIn.
+	std::set<spirv::BuiltInValue> inputBuiltinsSeen;
+	std::optional<uint32_t> positionWidth;
+	std::optional<ScalarKind> localPositionScalar;
+	std::optional<ScalarKind> localIndexScalar;
+	const auto checkPositionAttributes = [&](const Parameter& parameter) {
+		using Builtin = ParameterAttributes::Builtin;
+		const Builtin builtin = *parameter.attributes.builtin;
+		const std::string name = std::string("parameter \"") + parameter.name + "\" is [[" + builtinName(builtin) + "]]";
+		if (builtin == Builtin::ThreadIndexInThreadgroup) {
+			localIndexScalar = parameter.type.scalar;
+		} else if (builtin == Builtin::ThreadPositionInThreadgroup) {
+			localPositionScalar = parameter.type.scalar;
+		}
+		if (localIndexScalar == ScalarKind::UShort && localPositionScalar == ScalarKind::UInt) {
+			throw CompileError(name + ", which has to be a uint when thread_position_in_threadgroup is a "
+				"uint or a vector of uints");
+		}
+		if (builtin == Builtin::ThreadPositionInGrid || builtin == Builtin::ThreadgroupPositionInGrid
+			|| builtin == Builtin::ThreadPositionInThreadgroup || builtin == Builtin::ThreadsPerThreadgroup
+			|| builtin == Builtin::ThreadgroupsPerGrid) {
+			if (positionWidth && *positionWidth != parameter.type.vectorWidth) {
+				throw CompileError(name + ", which has to be a scalar when the function's other position "
+					"attributes are scalars, or a vector of the same width when they are vectors");
+			}
+			positionWidth = parameter.type.vectorWidth;
+		}
+	};
 	std::optional<ScalarKind> subgroupScalar;
 	std::optional<ScalarKind> quadgroupScalar;
 	std::set<ParameterAttributes::Builtin> derivedBuiltinsSeen;
@@ -410,6 +437,7 @@ void Emitter::declareParameters() {
 						+ "\"; a function takes it once");
 				}
 
+				checkPositionAttributes(parameter);
 				_threadsPerThreadgroup = &parameter;
 				continue;
 			}
@@ -596,6 +624,12 @@ void Emitter::declareParameters() {
 				_hasFragCoordInput = true;
 			}
 
+			if (spvBuiltin != spirv::BuiltIn::FragCoord && !inputBuiltinsSeen.insert(spvBuiltin).second) {
+				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
+					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+			}
+			checkPositionAttributes(parameter);
+
 			// Apple takes a compute id as uint or ushort, scalar or up to three
 			// wide, and rejects int, float and a fourth lane.
 			const bool computeId = spvBuiltin == spirv::BuiltIn::GlobalInvocationId
@@ -630,18 +664,9 @@ void Emitter::declareParameters() {
 
 			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
-			if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
-				&& !fragmentBuiltinsSeen.insert(spvBuiltin).second) {
-				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
-			}
 			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
 				|| spvBuiltin == spirv::BuiltIn::NumSubgroups;
-			if (subgroupParameter && !subgroupBuiltinsSeen.insert(spvBuiltin).second) {
-				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
-			}
 			// Apple takes the simdgroup attributes of one function in a single type, uint or ushort.
 			if (subgroupParameter && subgroupScalar && *subgroupScalar != parameter.type.scalar) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[" +
@@ -656,13 +681,6 @@ void Emitter::declareParameters() {
 					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
 					|| parameter.type.isPointer || parameter.type.isAtomic)) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
-			}
-			if (spvBuiltin == spirv::BuiltIn::SampleMask) {
-				if (sampleMaskSeen) {
-					throw CompileError("parameter \"" + parameter.name + "\" repeats [[sample_mask]], which a "
-						"function takes once");
-				}
-				sampleMaskSeen = true;
 			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
