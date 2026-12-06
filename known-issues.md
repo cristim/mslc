@@ -1524,3 +1524,11 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## Literal forms and alignof
+
+Binary literals, digit separators, hex floats and single-character literals (`'a'`, `'\n'`, `'\x41'`, `'\101'`)
+are read. A character literal is an `int` here, as in C; Apple types it `char`, so `sizeof('a')` is 4 in mslc and 1 in
+Apple. mslc rejects what Apple accepts with a warning: a multi-character constant (`'ab'`) and a character code above
+127 (`'\xff'`, which is negative in Apple). `alignof` takes a type or the name of a declared object; `alignof` of any
+other expression, which Apple takes as a GNU extension, is refused.

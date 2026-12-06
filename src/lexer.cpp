@@ -144,6 +144,9 @@ namespace {
 		if (text.size() > 1 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
 			base = 16;
 			i = 2;
+		} else if (text.size() > 1 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) {
+			base = 2;
+			i = 2;
 		} else if (text.size() > 1 && text[0] == '0') {
 			base = 8;
 			i = 1;
@@ -154,6 +157,9 @@ namespace {
 		uint64_t value = 0;
 		for (; i < text.size(); ++i) {
 			const char c = text[i];
+			if (c == '\'') {
+				continue;
+			}
 			unsigned digit = 0;
 			if (c >= '0' && c <= '9') {
 				digit = static_cast<unsigned>(c - '0');
@@ -174,7 +180,7 @@ namespace {
 			value = value * base + digit;
 		}
 
-		token.integerDigitsInvalid = token.integerDigitsInvalid || (base == 16 && i == first);
+		token.integerDigitsInvalid = token.integerDigitsInvalid || ((base == 16 || base == 2) && i == first);
 		token.integerValue = value;
 	}
 
@@ -354,27 +360,127 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 			continue;
 		}
 
+		// A character literal is an int holding the character's code: 'a', '\n', '\x41', '\0'.
+		// One character or one escape only; a code above 127 or a multi-character literal is
+		// left as the stray ' it was, so the error stays loud.
+		if (c == '\'') {
+			const size_t start = i;
+			size_t j = i + 1;
+			uint64_t value = 0;
+			bool good = false;
+			if (j + 1 < size && source[j] == '\\') {
+				const char e = source[j + 1];
+				j += 2;
+				good = true;
+				switch (e) {
+					case 'n': value = '\n'; break;
+					case 't': value = '\t'; break;
+					case 'r': value = '\r'; break;
+					case 'a': value = '\a'; break;
+					case 'b': value = '\b'; break;
+					case 'f': value = '\f'; break;
+					case 'v': value = '\v'; break;
+					case '\\': case '\'': case '"': case '?': value = static_cast<unsigned char>(e); break;
+					case 'x': {
+						size_t digits = 0;
+						for (; j < size && std::isxdigit(static_cast<unsigned char>(source[j])); ++j, ++digits) {
+							const char h = source[j];
+							value = value * 16 + (std::isdigit(static_cast<unsigned char>(h)) ? static_cast<unsigned>(h - '0')
+								: static_cast<unsigned>(std::tolower(h) - 'a') + 10);
+							good = good && value <= 127;
+						}
+						good = good && digits > 0;
+						break;
+					}
+					default:
+						good = e >= '0' && e <= '7';
+						if (good) {
+							value = static_cast<unsigned>(e - '0');
+							for (size_t digits = 1; digits < 3 && j < size && source[j] >= '0' && source[j] <= '7'; ++digits, ++j) {
+								value = value * 8 + static_cast<unsigned>(source[j] - '0');
+							}
+							good = value <= 127;
+						}
+						break;
+				}
+			} else if (j < size && source[j] != '\'' && source[j] != '\n' && static_cast<unsigned char>(source[j]) < 128) {
+				value = static_cast<unsigned char>(source[j]);
+				++j;
+				good = true;
+			}
+
+			if (good && j < size && source[j] == '\'') {
+				i = j + 1;
+				Token token;
+				token.kind = TokenKind::IntegerLiteral;
+				token.offset = start;
+				token.line = line;
+				token.text = source.substr(start, i - start);
+				token.integerValue = value;
+				place(token);
+				tokens.push_back(token);
+				continue;
+			}
+		}
+
 		// numeric literal
 		if (std::isdigit(static_cast<unsigned char>(c)) || (c == '.' && i + 1 < size && std::isdigit(static_cast<unsigned char>(source[i + 1])))) {
 			const size_t start = i;
 			bool isFloat = false;
 
+			// A digit separator is a ' between two digits of the same run, as in 1'000.
+			auto scanDigits = [&](auto isDigit) {
+				while (i < size) {
+					if (isDigit(source[i])) {
+						++i;
+					} else if (source[i] == '\'' && i > start && isDigit(source[i - 1]) && i + 1 < size && isDigit(source[i + 1])) {
+						++i;
+					} else {
+						break;
+					}
+				}
+			};
+			const auto isDecimalDigit = [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; };
+			const auto isHexDigit = [](char ch) { return std::isxdigit(static_cast<unsigned char>(ch)) != 0; };
+
+			bool isHexFloat = false;
 			if (c == '0' && i + 1 < size && (source[i + 1] == 'x' || source[i + 1] == 'X')) {
 				i += 2;
-				while (i < size && std::isxdigit(static_cast<unsigned char>(source[i]))) {
-					++i;
+				scanDigits(isHexDigit);
+
+				// 0x1.8p1 and 0x1p3: a hex float needs its binary exponent, and a
+				// fraction without one is no literal.
+				if (i < size && (source[i] == '.' || source[i] == 'p' || source[i] == 'P')) {
+					isFloat = true;
+					isHexFloat = true;
+					if (source[i] == '.') {
+						++i;
+						scanDigits(isHexDigit);
+					}
+					const bool hasExponent = i < size && (source[i] == 'p' || source[i] == 'P');
+					if (hasExponent) {
+						++i;
+						if (i < size && (source[i] == '+' || source[i] == '-')) {
+							++i;
+						}
+					}
+					const size_t exponentDigits = i;
+					scanDigits(isDecimalDigit);
+					if (!hasExponent || i == exponentDigits) {
+						invalid(InvalidReason::MalformedNumber, start, start);
+						continue;
+					}
 				}
+			} else if (c == '0' && i + 1 < size && (source[i + 1] == 'b' || source[i + 1] == 'B')) {
+				i += 2;
+				scanDigits(isDecimalDigit);
 			} else {
-				while (i < size && std::isdigit(static_cast<unsigned char>(source[i]))) {
-					++i;
-				}
+				scanDigits(isDecimalDigit);
 
 				if (i < size && source[i] == '.') {
 					isFloat = true;
 					++i;
-					while (i < size && std::isdigit(static_cast<unsigned char>(source[i]))) {
-						++i;
-					}
+					scanDigits(isDecimalDigit);
 				}
 
 				if (i < size && (source[i] == 'e' || source[i] == 'E')) {
@@ -383,9 +489,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 					if (i < size && (source[i] == '+' || source[i] == '-')) {
 						++i;
 					}
-					while (i < size && std::isdigit(static_cast<unsigned char>(source[i]))) {
-						++i;
-					}
+					scanDigits(isDecimalDigit);
 				}
 			}
 
@@ -406,7 +510,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 				// A float takes no u, and a hex literal has no f or h suffix: the
 				// f is one of its digits and an h makes no literal.
 				const bool isMisplaced = ((suffix == 'u' || suffix == 'U') && isFloat)
-					|| (isHex && (suffix == 'h' || suffix == 'H'));
+					|| (isHex && !isHexFloat && (suffix == 'h' || suffix == 'H'));
 				if (isMisplaced) {
 					++i;
 					invalid(InvalidReason::MalformedNumber, start, start);
@@ -436,7 +540,13 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 
 			if (isFloat) {
 				token.kind = TokenKind::FloatLiteral;
-				token.floatValue = std::strtod(std::string(token.text).c_str(), nullptr);
+				std::string digits;
+				for (const char ch: token.text) {
+					if (ch != '\'') {
+						digits += ch;
+					}
+				}
+				token.floatValue = std::strtod(digits.c_str(), nullptr);
 			} else {
 				token.kind = TokenKind::IntegerLiteral;
 				readInteger(token);
