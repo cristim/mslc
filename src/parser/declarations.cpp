@@ -116,8 +116,19 @@ bool Parser::tryParseAttributedEntryPoint() {
 	const auto stageName = [](Stage stage) {
 		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
 	};
+	bool mine = false;
+	int maxThreadsLists = 0;
 	try {
 		while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			// A list that names one of these is read here, so a bad argument keeps its own diagnostic instead
+			// of falling back to the helper path's.
+			for (size_t i = _position + 2; i + 1 < _tokens.size() && !(_tokens[i].kind == TokenKind::RBracket
+				&& _tokens[i + 1].kind == TokenKind::RBracket); ++i) {
+				const std::string_view text = _tokens[i].text;
+				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
+					|| text == "fragment" || text == "early_fragment_tests"
+					|| text == "max_total_threads_per_threadgroup"));
+			}
 			std::set<std::string> seen;
 			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string&) {
 				const bool isStage = name == "kernel" || name == "vertex" || name == "fragment";
@@ -129,28 +140,31 @@ bool Parser::tryParseAttributedEntryPoint() {
 				} else if (name == "early_fragment_tests") {
 					early = true;
 				} else if (name == "max_total_threads_per_threadgroup") {
-					if (!argument) {
+					if (++maxThreadsLists > 1) {
+						problem = "attribute 'max_total_threads_per_threadgroup' cannot appear more than once on a declaration";
+					} else if (!argument) {
 						problem = "'max_total_threads_per_threadgroup' attribute requires an argument";
 					} else if (*argument == 0) {
 						problem = "invalid value for 'max_total_threads_per_threadgroup' attribute";
 					}
 					maxThreads = argument.value_or(1);
+				} else if (name == "maybe_unused") {
+					if (argument) {
+						problem = "[[maybe_unused]] takes no argument";
+					}
 				} else if (unknown.empty()) {
 					unknown = name;
 				}
 			});
 		}
 	} catch (const CompileError&) {
+		if (mine) {
+			throw;
+		}
 		_position = start;
 		return false;
 	}
 
-	// Lists naming no stage and carrying nothing of mine belong to the declaration's own path (a helper's
-	// [[maybe_unused]], or the diagnostic that refuses one ahead of an entry point keyword).
-	if (stages.empty() && !early && !maxThreads) {
-		_position = start;
-		return false;
-	}
 	for (const Stage keyword: { Stage::Kernel, Stage::Vertex, Stage::Fragment }) {
 		if (atKeyword(stageName(keyword))) {
 			stages.push_back(keyword);

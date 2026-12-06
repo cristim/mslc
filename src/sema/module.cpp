@@ -120,6 +120,9 @@ void Emitter::emitEntryPoint(Id functionType) {
 		if (const StructDecl* decl = structValue(_entryPoint->returnType)) {
 			for (const StructField& field: decl->fields) {
 				if (field.attributes.stencil) {
+					if (_entryPoint->earlyFragmentTests) {
+						throw CompileError("a [[stencil]] output cannot be used in a fragment function with [[early_fragment_tests]]");
+					}
 					_builder.emit(spirv::OpExecutionMode, { _entryPointId,
 						static_cast<uint32_t>(spirv::ExecutionMode::StencilRefReplacingEXT) });
 					continue;

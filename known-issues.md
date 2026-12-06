@@ -1534,4 +1534,6 @@ check compares the spelled name, and looks up only file-scope constants.
 non-template function, `[[user_annotation("s")]]` and `[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes
 both only at `-std=metal4.0`, and mslc has no language-version switch), a namespaced spelling such as
 `[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
-point. A prototype of an entry point (`kernel void k(...);`) does not parse either, with or without an attribute.
+point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
+4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and
+`--local-size 256` compiles, where Apple fails at pipeline creation. A prototype of an entry point (`kernel void k(...);`) does not parse either, with or without an attribute.
