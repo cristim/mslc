@@ -7,6 +7,94 @@ const Token& Parser::lookahead(size_t offset) const {
 	return index < _tokens.size() ? _tokens[index] : _tokens.back();
 }
 
+// <metal_uniform>'s uniform<T> is a hint that every thread of a group holds the same value, and it
+// converts to and from T. mslc treats every value as non-uniform already, so uniform<T> is read as T
+// and make_uniform(x) as (x). Only a scalar or vector name is rewritten, as Apple accepts only those;
+// anything else is left, and stops the parse as an unknown name. A user's own make_uniform is kept.
+void Parser::stripUniform(std::vector<Token>& tokens) {
+	const auto is = [&](size_t i, TokenKind kind, std::string_view text = {}) {
+		return i < tokens.size() && tokens[i].kind == kind && (text.empty() || tokens[i].text == text);
+	};
+	bool anyUniform = false;
+	bool userMake = false;
+	for (size_t i = 0; i < tokens.size(); ++i) {
+		anyUniform = anyUniform || is(i, TokenKind::Identifier, "uniform");
+		if (is(i, TokenKind::Identifier, "make_uniform") && is(i + 1, TokenKind::LParen)) {
+			size_t depth = 0;
+			size_t j = i + 1;
+			for (; j < tokens.size(); ++j) {
+				depth += tokens[j].kind == TokenKind::LParen;
+				depth -= tokens[j].kind == TokenKind::RParen;
+				if (depth == 0) {
+					break;
+				}
+			}
+			userMake = userMake || is(j + 1, TokenKind::LBrace);
+		}
+	}
+	if (!anyUniform && !userMake && std::none_of(tokens.begin(), tokens.end(),
+			[](const Token& token) { return token.text == "make_uniform"; })) {
+		return;
+	}
+
+	std::vector<Token> out;
+	out.reserve(tokens.size());
+	for (size_t i = 0; i < tokens.size(); ++i) {
+		const bool isType = is(i, TokenKind::Identifier, "uniform");
+		const bool isMake = is(i, TokenKind::Identifier, "make_uniform");
+		if (!isType && !isMake) {
+			out.push_back(tokens[i]);
+			continue;
+		}
+		const size_t n = out.size();
+		const bool qualified = n >= 2 && out[n - 1].kind == TokenKind::ColonColon && out[n - 2].text == "metal";
+		const size_t before = qualified ? n - 2 : n;
+		const bool member = n >= 1 && (out[n - 1].kind == TokenKind::Dot || out[n - 1].kind == TokenKind::Arrow
+			|| (!qualified && out[n - 1].kind == TokenKind::ColonColon)
+			|| (before >= 1 && out[before - 1].kind == TokenKind::Identifier
+				&& (out[before - 1].text == "struct" || out[before - 1].text == "class")));
+		if (member) {
+			out.push_back(tokens[i]);
+			continue;
+		}
+		if (isMake) {
+			if (userMake || !is(i + 1, TokenKind::LParen)) {
+				out.push_back(tokens[i]);
+				continue;
+			}
+			out.resize(before);
+			continue;
+		}
+		// uniform < name > or uniform < metal :: name >
+		size_t at = i + 2;
+		if (is(at, TokenKind::Identifier, "metal") && is(at + 1, TokenKind::ColonColon)) {
+			at += 2;
+		}
+		const bool matrix = is(at, TokenKind::Identifier) && tokens[at].text.size() >= 3
+			&& tokens[at].text[tokens[at].text.size() - 2] == 'x'
+			&& isdigit(static_cast<unsigned char>(tokens[at].text.back()))
+			&& isdigit(static_cast<unsigned char>(tokens[at].text[tokens[at].text.size() - 3]));
+		// A ">>" closes uniform and an enclosing template, so uniform is then an argument; a variable
+		// named uniform in "uniform < n >> 1" is not.
+		const bool nested = before >= 1 && (out[before - 1].kind == TokenKind::Less || out[before - 1].kind == TokenKind::Comma);
+		if (!is(i + 1, TokenKind::Less) || !is(at, TokenKind::Identifier) || matrix
+			|| !(is(at + 1, TokenKind::Greater) || (is(at + 1, TokenKind::ShiftRight) && nested))) {
+			out.push_back(tokens[i]);
+			continue;
+		}
+		out.resize(before);
+		out.insert(out.end(), tokens.begin() + i + 2, tokens.begin() + at + 1);
+		if (tokens[at + 1].kind == TokenKind::ShiftRight) {
+			Token rest = tokens[at + 1];
+			rest.kind = TokenKind::Greater;
+			rest.text = rest.text.substr(1);
+			out.push_back(rest);
+		}
+		i = at + 1;
+	}
+	tokens = std::move(out);
+}
+
 bool Parser::isDiscardFragment(QualifiedName& name) const {
 	if (!peekQualifiedName(name) || name.parts.back() != "discard_fragment"
 		|| lookahead(name.tokens).kind != TokenKind::LParen

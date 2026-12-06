@@ -1524,3 +1524,18 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## uniform<T> is read as T, and some headers are still refused
+
+`uniform<T>` and `make_uniform(x)` are read as `T` and `(x)` before parsing, since uniformity is only a
+hint and mslc treats every value as non-uniform. Only a scalar or vector name is rewritten (`uniform<int>`,
+`uniform<float4>`, `metal::uniform<half>`); `uniform<array<...>>`, `uniform<device int*>` and a matrix
+name stop the parse, as Apple rejects them. A typedef of a matrix inside `uniform<...>` is read as a matrix
+type and is not diagnosed the way Apple does. mslc also accepts what Apple rejects around it:
+`int y = x; y += x;` with `x` a `uniform<int>` is ambiguous in Apple and fine here. `is_uniform` and
+`is_uniform_v` are not lowered.
+
+`<metal_array>`, `<metal_numeric>`, `<metal_config>`, `<metal_compute>`, `<metal_simdgroup>` and `<metal_uniform>`
+read as `<metal_stdlib>`. `<metal_interpolate>`, `<metal_vertex_value>`, `<metal_pixel>`,
+`<metal_extended_vector>`, `<metal_quadgroup>` and `<metal_simdgroup_matrix>` are still refused with
+`cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
