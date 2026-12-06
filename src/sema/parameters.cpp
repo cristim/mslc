@@ -315,6 +315,7 @@ void Emitter::declareParameters() {
 	std::optional<uint32_t> positionWidth;
 	std::optional<ScalarKind> localPositionScalar;
 	std::optional<ScalarKind> localIndexScalar;
+	std::optional<ScalarKind> threadsPerThreadgroupScalar;
 	const auto checkPositionAttributes = [&](const Parameter& parameter) {
 		using Builtin = ParameterAttributes::Builtin;
 		const Builtin builtin = *parameter.attributes.builtin;
@@ -323,6 +324,13 @@ void Emitter::declareParameters() {
 			localIndexScalar = parameter.type.scalar;
 		} else if (builtin == Builtin::ThreadPositionInThreadgroup) {
 			localPositionScalar = parameter.type.scalar;
+		}
+		if (builtin == Builtin::ThreadsPerThreadgroup) {
+			threadsPerThreadgroupScalar = parameter.type.scalar;
+		}
+		if (localPositionScalar && threadsPerThreadgroupScalar && localPositionScalar != threadsPerThreadgroupScalar) {
+			throw CompileError(name + ", which has to have the same element type as the "
+				"function's thread_position_in_threadgroup and threads_per_threadgroup");
 		}
 		if (localIndexScalar == ScalarKind::UShort && localPositionScalar == ScalarKind::UInt) {
 			throw CompileError(name + ", which has to be a uint when thread_position_in_threadgroup is a "
