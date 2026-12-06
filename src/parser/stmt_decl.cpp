@@ -704,10 +704,10 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 					throw CompileError("lod_clamp takes a lower bound of at least 0");
 				}
 				if (assigned.insert("lod").second) {
-					// Apple accepts an inverted range; a Vulkan sampler needs maxLod >= minLod, so the
-					// range collapses to the lower bound.
-					state.lodMin = static_cast<float>(low);
-					state.lodMax = static_cast<float>(high < low ? low : high);
+					// Apple accepts an inverted range and computes min(max(lod, lo), hi), measured on the
+					// GPU: every lod gives the upper bound. A Vulkan sampler needs maxLod >= minLod.
+					state.lodMin = static_cast<float>(high < low ? high : low);
+					state.lodMax = static_cast<float>(high);
 				}
 			}
 			expect(TokenKind::RParen, ("to close \"" + family + "\"").c_str());

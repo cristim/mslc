@@ -1,9 +1,9 @@
 // EXPECT: valid
 // Apple accepts max_anisotropy(0), an inverted lod_clamp, lod_clamp(0, MAXFLOAT) and reduction::weighted_average.
-// Anisotropy 0 records as 1 (off); an inverted range collapses to its lower bound (a Vulkan sampler needs maxLod >= minLod);
+// Anisotropy 0 records as 1 (off); an inverted range collapses to its upper bound (Apple computes min(max(lod, lo), hi)) (a Vulkan sampler needs maxLod >= minLod);
 // weighted_average is the default reduction and records nothing.
 // REFLECT: "anisotropy": 1, "border_color": "TransparentBlack", "lod_min": 0, "lod_max": 65504
-// REFLECT: "lod_min": 2, "lod_max": 2
+// REFLECT: "lod_min": 1, "lod_max": 1
 // REFLECT: "lod_min": 0, "lod_max": 3.40282347e+38
 #include <metal_stdlib>
 using namespace metal;
