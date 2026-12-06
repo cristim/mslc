@@ -39,11 +39,8 @@ void Emitter::emitTextureWrite(const Expression& call, const Binding& texture) {
 		throw CompileError("write on a texture_buffer takes a value and one coordinate: a texture_buffer has no mip levels");
 	}
 	if (call.arguments.size() == 3 + layers) {
-		throw CompileError("mip arguments are unsupported on access::" + std::string(textureAccessName(access))
-			+ " textures: Apple accepts the level, but a Vulkan storage image view is one level, so the host binds it; "
-			"write takes only a value, a coordinate and a layer where the texture has one");
-	}
-	if (call.arguments.size() != 2 + layers) {
+		requireStorageLevelZero(*call.arguments[2 + layers], "write", access);
+	} else if (call.arguments.size() != 2 + layers) {
 		throw CompileError(takes);
 	}
 	const Id value = emitNonComponent(*call.arguments[0], "texture write");
@@ -152,18 +149,12 @@ Id Emitter::emitTextureCall(const Expression& call) {
 	const bool sized = method == "get_width" || method == "get_height"
 		|| (method == "get_depth" && kind == ResourceKind::Texture3D)
 		|| (method == "get_array_size" && isArrayKind(kind));
-	if (access == TextureAccess::Write && !sized) {
+	if (access == TextureAccess::Write && !sized && method != "get_num_mip_levels") {
 		throw CompileError("write-only textures lower only the size queries and statement "
 			"write(value, coordinate); \"" + method + "\" is not lowered yet");
 	}
 	if (access != TextureAccess::Sample && access != TextureAccess::Write && method != "read" && !sized
-		&& !(access == TextureAccess::Read && method == "get_num_mip_levels")) {
-		if (method == "get_num_mip_levels") {
-			throw CompileError(std::string("access::") + textureAccessName(access) + " textures lower only read(), "
-				"the size queries and statement write(); \"get_num_mip_levels\" is refused because a Vulkan "
-				"storage image view is a single level, so OpImageQueryLevels would answer 1 where Metal's texture "
-				"answers its full level count");
-		}
+		&& method != "get_num_mip_levels") {
 		throw CompileError(std::string("access::") + textureAccessName(access) + " textures lower only read(), "
 			+ (access == TextureAccess::Read ? "get_num_mip_levels() and " : "statement write() and ")
 			+ "the size queries; \"" + method + "\" is not lowered yet");
@@ -187,9 +178,13 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		}
 		return emitTextureLod(call, texture, method == "calculate_clamped_lod");
 	}
-	if (method == "get_num_mip_levels" && !texture.pointeeMsl.isStorageTexture()) {
+	if (method == "get_num_mip_levels") {
 		if (!call.arguments.empty()) {
 			throw CompileError("get_num_mip_levels takes no arguments");
+		}
+		if (texture.pointeeMsl.isStorageTexture()) {
+			// OpImageQueryLevels needs a sampled image; the storage view is one level.
+			return constantU32(1);
 		}
 		if (!_imageQueryDeclared) {
 			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
@@ -250,6 +245,14 @@ uint32_t textureCoordinateWidth(ResourceKind kind) {
 
 // A texture1d has one level, and Apple's headers take its lod only as the
 // constant zero (read(uint, 0) is accepted, read(uint, 1) and a variable are not).
+void requireStorageLevelZero(const Expression& lod, const std::string& callName, TextureAccess access) {
+	if (lod.kind != ExpressionKind::IntLiteral || lod.intValue != 0) {
+		throw CompileError("the mip argument of " + callName + " on an access::" + textureAccessName(access)
+			+ " texture has to be the literal 0: Apple accepts any level, but a Vulkan storage image view is one level, "
+			"so the host binds it");
+	}
+}
+
 void requireTexture1DLevelZero(const Expression& lod, const std::string& callName) {
 	if (lod.kind != ExpressionKind::IntLiteral || lod.intValue != 0) {
 		throw CompileError("the lod of " + callName + " on a texture1d has to be the literal 0: "
@@ -281,7 +284,8 @@ uint32_t textureSizeWidth(ResourceKind kind) {
 Id Emitter::layerIndex(const Expression& layer, const std::string& callName, const char* what) {
 	const Id value = emitNonComponent(layer, callName);
 	const Id valueType = _builder.typeOf(value);
-	if (_types.vectorWidth(valueType) != 1 || _types.isFloat(valueType) || _types.bitWidth(valueType) < 8) {
+	// A float converts to uint implicitly in C++ and Apple accepts it, truncating toward zero.
+	if (_types.vectorWidth(valueType) != 1 || _types.bitWidth(valueType) < 8) {
 		throw CompileError(std::string("the ") + what + " of " + callName + " has to be an integer");
 	}
 

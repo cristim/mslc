@@ -235,9 +235,7 @@ Id Emitter::emitTextureRead(const Expression& call, const Binding& texture) {
 	const bool arrayed = layers > 0;
 	const size_t fixed = 1 + layers;
 	if (storage && arguments.size() == fixed + 1) {
-		throw CompileError(std::string("mip arguments are unsupported on access::")
-			+ textureAccessName(texture.pointeeMsl.textureAccess) + " textures: Apple accepts the level, but a Vulkan "
-			"storage image view is one level, so the host binds it; read takes only a coordinate");
+		requireStorageLevelZero(*arguments[fixed], "read", texture.pointeeMsl.textureAccess);
 	}
 	if (arguments.size() < fixed || arguments.size() > fixed + 1) {
 		throw CompileError(std::string("read takes a coordinate")
@@ -341,12 +339,13 @@ Id Emitter::emitTextureSize(const Expression& call, const Binding& texture, Size
 	const bool buffer = texture.pointeeMsl.resource == ResourceKind::TextureBuffer;
 	const bool storage = texture.pointeeMsl.isStorageTexture() || texture.pointeeMsl.isMultisampled || buffer;
 	if (storage && !call.arguments.empty()) {
-		throw CompileError(buffer ? name + " takes no arguments: a texture_buffer has no mip levels"
-			: texture.pointeeMsl.isMultisampled
-			? name + " takes no arguments: a multisampled texture has no mip levels"
-			: std::string("mip arguments are unsupported on access::")
-				+ textureAccessName(texture.pointeeMsl.textureAccess) + " textures: Apple accepts the level, but a Vulkan "
-				"storage image view is one level, so the host binds it; " + name + " takes no arguments");
+		if (buffer || texture.pointeeMsl.isMultisampled) {
+			throw CompileError(buffer ? name + " takes no arguments: a texture_buffer has no mip levels"
+				: name + " takes no arguments: a multisampled texture has no mip levels");
+		}
+		if (call.arguments.size() == 1 && texture.pointeeMsl.isStorageTexture()) {
+			requireStorageLevelZero(*call.arguments[0], name, texture.pointeeMsl.textureAccess);
+		}
 	}
 	if (call.arguments.size() > 1) {
 		throw CompileError(name + " takes an optional lod; this call passes "
