@@ -1528,7 +1528,10 @@ check compares the spelled name, and looks up only file-scope constants.
 ## Literal forms and alignof
 
 Binary literals, digit separators, hex floats and single-character literals (`'a'`, `'\n'`, `'\x41'`, `'\101'`)
-are read. A character literal is an `int` here, as in C; Apple types it `char`, so `sizeof('a')` is 4 in mslc and 1 in
-Apple. mslc rejects what Apple accepts with a warning: a multi-character constant (`'ab'`) and a character code above
-127 (`'\xff'`, which is negative in Apple). `alignof` takes a type or the name of a declared object; `alignof` of any
-other expression, which Apple takes as a GNU extension, is refused.
+are read. A character literal is a `char`, as in Apple.
+
+mslc refuses, loudly, what Apple accepts (some with a warning): a multi-character constant (`'ab'`), a character
+code above 127 (`'\xff'`, negative in Apple), the escapes `'\e'` and `'\8'`, a long suffix on a hex float
+(`0x1p1l`), and `alignof` of an expression other than a declared object (a GNU extension). A character literal
+shifted far enough to overflow an int, such as `'a' << 28`, meets the existing "left shift of a constant
+overflows" check, which Apple does not apply (`constant int x = 97 << 28;` compiles there).

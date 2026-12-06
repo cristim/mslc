@@ -417,6 +417,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 				token.line = line;
 				token.text = source.substr(start, i - start);
 				token.integerValue = value;
+				token.integerIsCharacter = true;
 				place(token);
 				tokens.push_back(token);
 				continue;
@@ -446,6 +447,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 			bool isHexFloat = false;
 			if (c == '0' && i + 1 < size && (source[i + 1] == 'x' || source[i + 1] == 'X')) {
 				i += 2;
+				const size_t significandStart = i;
 				scanDigits(isHexDigit);
 
 				// 0x1.8p1 and 0x1p3: a hex float needs its binary exponent, and a
@@ -457,6 +459,10 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 						++i;
 						scanDigits(isHexDigit);
 					}
+					bool hasSignificand = false;
+					for (size_t k = significandStart; k < i; ++k) {
+						hasSignificand = hasSignificand || isHexDigit(source[k]);
+					}
 					const bool hasExponent = i < size && (source[i] == 'p' || source[i] == 'P');
 					if (hasExponent) {
 						++i;
@@ -466,7 +472,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 					}
 					const size_t exponentDigits = i;
 					scanDigits(isDecimalDigit);
-					if (!hasExponent || i == exponentDigits) {
+					if (!hasSignificand || !hasExponent || i == exponentDigits) {
 						invalid(InvalidReason::MalformedNumber, start, start);
 						continue;
 					}
