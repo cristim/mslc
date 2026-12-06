@@ -1533,3 +1533,12 @@ zero-fill the rest. The refusals match Apple's rejections: more elements than co
 vector list (`float4{float2(1),2,3}`), a non-constant narrowing (`float4{1,2,3,i}` with an `int i`). Still refused where
 Apple accepts: a matrix list of scalars with more than one per column (`float2x2{1,2,3,4}`; Apple ignores the excess, mslc
 asks for one per column), and assigning a braced list to an existing vector (`a = {1,2,3,4};`).
+
+Also refused loudly where Apple accepts, each a separate lowering and none a silent miscompile:
+`float4{float4{1,2,3,4}}` (a braced list whose only element is a braced list of its own type: "nested scalar
+initialization with excess elements is not lowered yet"), file-scope `constant float4 c = float4{...};` and
+`= float4();`, `float4{1,2,3,4};` as a statement of its own, `sizeof(float4{})`, the C-style compound literal
+`(float4){...}`, a struct default member initialiser (`float4 a = float4{1};`), `array<int,3>()` ("array<T, N> in an
+expression is lowered as a braced list"), `S()` for a struct, `texture2d<float>()`, and a returned struct whose field is
+itself a struct (refused as a stage-output type, not by the brace). `int{}`, `int{5}`, `short{3}` and `unsigned{5}`
+work, as does the `vec<T, N>{...}` spelling.
