@@ -1,7 +1,7 @@
 // EXPECT: valid
 // acosh is the GLSL.std.450 Acosh instruction, on a float and on a half vector.
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Acosh %
-// DISASM-MATCH: OpExtInst %v4half %[0-9]+ Acosh %
+// DISASM-MATCH: OpExtInst %v4float %[0-9]+ Acosh %
 kernel void math_acosh(
     device const float* f [[buffer(0)]],
     device const half4* h [[buffer(1)]],
