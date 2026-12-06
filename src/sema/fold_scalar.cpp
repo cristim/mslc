@@ -75,6 +75,12 @@ void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& de
 		const InitializerElement& element = initializer.elements[i];
 
 		if (!element.fieldName.empty() && element.fieldName != decl.fields[i].name) {
+			for (size_t at = 0; at < decl.fields.size(); ++at) {
+				if (decl.fields[at].name == element.fieldName) {
+					throw CompileError("struct \"" + decl.name + "\" field \"" + element.fieldName
+						+ "\" is not at position " + std::to_string(i) + ", it is at " + std::to_string(at));
+				}
+			}
 			throw CompileError("struct \"" + decl.name + "\" has no field \""
 				+ element.fieldName + "\" where \"" + decl.fields[i].name + "\" goes");
 		}

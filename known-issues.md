@@ -860,6 +860,10 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   gives "a constant of \"\" is not a struct this source declares"), and reading a nested struct field of a non-array struct
   constant (`g.n.x` gives "\"g\" is not a parameter or local"; `g[i].n.x` on an array works). Designators out of
   declaration order (`{.b = 2, .a = 1}`) are refused.
+  Also refused where Apple accepts: brace elision (`struct S{In n; int b;}; S g = {1.0f, 2, 3};` reports a misleading
+  "3 values, and it has 2 fields"), a designator that re-targets an earlier field (`{1.0f, .a = 2}`, now "field a is not at
+  position 1"), and a struct whose member is an array of structs (`{{{1.0f,2},{3.0f,4}}}`, "a float constant takes one value
+  in a brace list, found 2"; the array-member path is the same one as above and predates #485).
 - A file-scope `constant` of a scalar, vector or array takes its brace list with or without "=" (#390); a vector's
   brace list still requires all of its components (an empty or partial list such as `constant int4 z{};` or
   `constant int4 v{1, 2};` is refused, where a scalar or array zero-fills). A bool
