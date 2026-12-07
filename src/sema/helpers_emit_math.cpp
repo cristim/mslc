@@ -654,7 +654,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		return emitRoundHalfAway(values[0], type, bits);
 	}
 	if (isComposedMathShape(builtin.shape)) {
-		return emitComposedMath(builtin.shape, values, type);
+		return emitComposedMath(builtin.shape, values, type,
+			floatVariant && floatVariant->find("precise::") != std::string::npos);
 	}
 	if (builtin.shape == MathShape::SignExact) {
 		return emitSignExact(values[0], type, bits);
@@ -1044,7 +1045,7 @@ Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values,
 // infinity where sinh(89) is 2.2e38) and cancels near zero, so they are composed too. A half is widened to
 // float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
 // half range from overflowing in the intermediate.
-Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
+Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant) {
 	constexpr uint32_t kRoundEven = 2;
 	constexpr uint32_t kTrunc = 3;
 	constexpr uint32_t kFAbs = 4;
@@ -1098,8 +1099,8 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 			// A float atan2 is, in Apple's, atan(y / x) plus or minus pi when x < 0 (minus only for
 			// y < 0, so a -0 gets +pi). That makes a -0 in x flip the sign of the quarter turn, and 0/0
 			// and inf/inf NaN, where GLSL Atan2 follows C99 and is undefined for x = y = 0. Apple's half
-			// atan2 is C99's, so it keeps the instruction.
-			if (isHalf) {
+			// and metal::precise::atan2 are C99's, so they keep the instruction.
+			if (isHalf || preciseVariant) {
 				// ... except at x = y = 0, which GLSL leaves undefined: y when x is +0, else +-pi by y's sign.
 				const Id bothZero = _builder.emitTyped(spirv::OpLogicalAnd, boolType, { _builder.emitTyped(spirv::OpFOrdEqual,
 					boolType, { v[0], constant(0.0f) }), _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[1], constant(0.0f) }) });

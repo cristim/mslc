@@ -272,6 +272,10 @@ What differs and was left alone:
   units. Not a lowering matter.
 - Apple's float `atan2(y, x)` divides as `y * (1 / x)` with the reciprocal flushed, so for |x| above about 8.5e37 it answers
   0 or +-pi (`atan2(1e38, 1e38)` is 0) and `atan2(inf, 3e38)` is NaN. mslc gives the true value (0.785, pi/2). Not emulated.
+  `fast::atan2(+-inf, 1e38)` is NaN on Apple and +-pi/2 in mslc, the same reciprocal flush. `metal::precise::atan2` is C99's
+  in Apple and keeps `Atan2` (probe `math_precise_atan2_c99`).
+- A `pow` with a constant argument (`pow(2.0f, 3.0f)`, `pow(x, 2.0f)`) is neither folded nor special-cased, and costs about
+  30 instructions per call. A subnormal base reads as zero in lavapipe's `Pow` (driver).
 - `pow(x < 0, y)` on Apple is itself a few ULP off (`pow(-3, 2)` is 8.999998); the probes use the tool's default bound.
 - The other items of the same sweep (half `asinh` and kin computed in half, `pow(half, int)` typed in half, `step(edge, NaN)`,
   signed zeros of `round`, `sign`, `max`) are separate gaps.
