@@ -700,6 +700,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	// Apple forms these in float and narrows: tanh, asinh, acosh and atanh overflow or cancel in half
 	// (asinh(3000h) is 8.7, not inf), and atan2 and pow of a half beside an integer convert both to float
 	// (pow(7.5h, 2) is 56.25, not 56.1875).
+	// Still differing from Apple: acosh below 1 (mslc -inf, Apple NaN), pow with a zero or negative base and an
+	// integer exponent, and asinh/atanh of -0h and of subnormals.
 	constexpr uint32_t kTanh = 21;
 	constexpr uint32_t kAtanh = 24;
 	constexpr uint32_t kAtan2 = 25;

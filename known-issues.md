@@ -223,6 +223,8 @@ computed in float and narrowed, as Apple does (probe `math_half_widened`, diffch
 `asinh(3000h)` overflowed to infinity (Apple 8.70) and `atanh(1e-4h)` came back 0. Other mixed half and float
 calls (`mix(half3, half3, float)`) still compute in half, up to a half ULP off Apple. `ldexp(floatN, uintN)` is
 refused, as Apple has no overload for it: a vector exponent has to be an `intN`.
+Still differing from Apple on half: `acosh` below 1 (mslc -inf, Apple NaN), `pow` with a zero or negative base and an
+integer exponent (addressed separately on `feat/493-math-special-cases`), and `asinh`/`atanh` of `-0h` and of subnormals.
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit

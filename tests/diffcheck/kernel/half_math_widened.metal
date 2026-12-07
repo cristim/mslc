@@ -1,15 +1,15 @@
 // asinh, acosh, atanh and tanh of a half, and pow and atan2 of a half beside an int, which Apple forms in
 // float and narrows (asinh(3000h) is 8.70, not inf; atanh(1e-4h) is 1e-4, not 0; pow(7.5h, 2) is 56.25).
 // RUN: grid=64 local=8 seed=1 cases=3
-// DIFFCHECK-ULP: asinh_h 16
-// DIFFCHECK-ULP: acosh_h 16
-// DIFFCHECK-ULP: atanh_h 16
-// DIFFCHECK-ULP: atanh_small 16
-// DIFFCHECK-ULP: tanh_h 16
-// DIFFCHECK-ULP: tanh_small 16
-// DIFFCHECK-ULP: atan2_hi 16
-// DIFFCHECK-ULP: pow_hi 16
-// DIFFCHECK-ULP: pow_h3 16
+// DIFFCHECK-ULP: asinh_h 1
+// DIFFCHECK-ULP: acosh_h 1
+// DIFFCHECK-ULP: atanh_h 1
+// DIFFCHECK-ULP: atanh_small 1
+// DIFFCHECK-ULP: tanh_h 1
+// DIFFCHECK-ULP: tanh_small 1
+// DIFFCHECK-ULP: atan2_hi 1
+// DIFFCHECK-ULP: pow_hi 1
+// DIFFCHECK-ULP: pow_h3 1
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device const half* a [[buffer(0)]], device const int* n [[buffer(1)]],
