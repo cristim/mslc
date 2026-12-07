@@ -207,6 +207,11 @@ nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst`
 than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
+The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
+version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
+memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
+three.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the

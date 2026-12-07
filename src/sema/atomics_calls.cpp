@@ -353,7 +353,8 @@ void collectMemFlags(const Expression& flags, const std::string& function,
 		? "metal::mem_flags::" : "mem_flags::";
 	if (flags.kind != ExpressionKind::Identifier || flags.name.rfind(prefix, 0) != 0) {
 		throw CompileError(function + " takes mem_flags::mem_none, mem_device, mem_threadgroup or "
-			"mem_texture, joined with |");
+			"mem_texture, joined with |, written inline at the call: a mem_flags(...) cast or a variable "
+			"holding the flags is not lowered");
 	}
 	const std::string flag = flags.name.substr(prefix.size());
 	if (flag == "mem_none") {
