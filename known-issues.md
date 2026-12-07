@@ -245,6 +245,13 @@ ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple reje
 `fast::ilogb`, `precise::ilogb` and `sizeof(pack_*(..))` are refused, though Apple accepts them. A helper named `divide`,
 `ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
 
+That call-time check is not Apple's overload ranking, which it does not model. It accepts silently where Apple reports an
+ambiguous call: `uint divide(uint, uint)` called as `divide(1, 2)` and `uint ilogb(uint)` called as `ilogb(1)` call the helper,
+because the check ranks int to uint above int to float. It refuses loudly where Apple resolves to one overload: a helper
+`float divide(float, float)` called with half arguments, a template helper `T divide(T, T)`, `int ilogb(float)` called with
+half, `int ilogb(int)` called with a float, a template `ilogb`, a helper `uint unpack_unorm*(uint2)` called with a scalar
+`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`, and a helper named `ilogb` beside a `fast::ilogb` call.
+
 ## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
 
 GLSL.std.450 has none of them, so they are built from `Log2`, `Exp2`, `Tan`, sign-bit operations and
