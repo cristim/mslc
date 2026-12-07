@@ -180,6 +180,9 @@ struct FieldPackBuiltin {
 
 const PackBuiltin* findPackBuiltin(const std::string& name);
 const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name);
+// The builtins a helper of the same name may coexist with: Apple reports ambiguity only for a call both
+// match, which isStdlibSignature decides at the call, so the name alone is no reason to refuse the helper.
+bool isSignatureCheckedBuiltin(const std::string& name);
 bool isVoidCast(const Expression& expression);
 bool isVoidValued(const Expression& expression);
 const MathBuiltin* findMathBuiltin(const std::string& name);

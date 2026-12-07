@@ -238,6 +238,13 @@ kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` fun
 does, one ULP away from the correctly rounded quotient the other unpack functions give. `pack_*_to_snorm10a2` and
 `unpack_snorm10a2_*` are Metal 4 and stay refused.
 
+Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
+exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
+such values differ by one; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
+ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
+`fast::ilogb`, `precise::ilogb` and `sizeof(pack_*(..))` are refused, though Apple accepts them. A helper named `divide`,
+`ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
+
 ## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
 
 GLSL.std.450 has none of them, so they are built from `Log2`, `Exp2`, `Tan`, sign-bit operations and

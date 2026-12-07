@@ -946,7 +946,7 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 }
 
 // The unorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
-// roundeven(clamp(f * max, 0, max)) per component with a NaN as 0, unpack the correctly rounded c / max
+// roundeven(clamp(f * max, 0, max)) per component, a NaN being 0, unpack the correctly rounded c / max
 // (normalizedQuotient, one scalar per field; unorm565 as Apple has it, c * (1 / max)). The result of a 565 pack is a ushort.
 Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments) {
 	const std::string name = builtin.name;
@@ -1004,11 +1004,9 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 		}
 		const float limit = float((1u << builtin.bits[i]) - 1);
 		const Id zero = packFloatConstant(floatType, 0.0f);
-		// A NaN is 0, by a select rather than by NClamp's handling of it.
-		const Id cleaned = _builder.emitTyped(spirv::OpSelect, floatType,
-			{ _builder.emitTyped(spirv::OpIsNan, _boolType, { lane }), zero, lane });
+		// NClamp turns a NaN into the lower bound, 0.
 		const Id clamped = glslInstruction(kNClamp, floatType, { _builder.emitTyped(spirv::OpFMul, floatType,
-			{ cleaned, packFloatConstant(floatType, limit) }), zero, packFloatConstant(floatType, limit) });
+			{ lane, packFloatConstant(floatType, limit) }), zero, packFloatConstant(floatType, limit) });
 		const Id field = _builder.emitTyped(spirv::OpConvertFToU, uintType,
 			{ glslInstruction(kRoundEven, floatType, { clamped }) });
 		const Id placed = _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { field, uintConstant(shifts[i]) });

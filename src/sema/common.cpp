@@ -402,6 +402,10 @@ const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name) {
 	return nullptr;
 }
 
+bool isSignatureCheckedBuiltin(const std::string& name) {
+	return name == "divide" || name == "ilogb" || findFieldPackBuiltin(name) != nullptr;
+}
+
 const PackBuiltin* findPackBuiltin(const std::string& name) {
 	for (const PackBuiltin& builtin: kPackBuiltins) {
 		if (name == builtin.name) {
@@ -488,6 +492,14 @@ bool isStdlibSignature(const std::string& name, const std::vector<std::optional<
 			: (a.scalar == ScalarKind::Float || a.scalar == ScalarKind::Half);
 		return valueOk && a == b && a.width <= 4 && c.scalar == ScalarKind::Bool
 			&& (c.width == 1 || c.width == a.width);
+	}
+	if (const FieldPackBuiltin* field = findFieldPackBuiltin(name)) {
+		if (operands.size() != 1 || !operands[0]) { return false; }
+		const StdlibOperand a = *operands[0];
+		if (!field->pack) {
+			return a.width == 1 && (a.scalar == ScalarKind::UInt || a.scalar == ScalarKind::UShort);
+		}
+		return a == StdlibOperand{ field->floatKind, field->count };
 	}
 	const std::optional<MathBuiltin> builtin = findScopedMathBuiltin("metal::" + name);
 	if (!builtin || operands.size() != builtin->arity
