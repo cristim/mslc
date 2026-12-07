@@ -2,12 +2,14 @@
 // atan2 is GLSL.std.450 Atan2. A scalar beside a vector is broadcast, as
 // Metal's own overloads do, since GLSL.std.450 wants every operand of the
 // result type.
-// DISASM-MATCH: OpExtInst %float %[0-9]+ Atan2 %
-// DISASM-MATCH: OpExtInst %v4half %[0-9]+ Atan2 %
-// DISASM-MATCH: OpExtInst %v3float %[0-9]+ Atan2 %
+// A float atan2 is Apple's atan(y / x) plus or minus pi (math_atan2_apple_quadrants); a half one is
+// GLSL.std.450 Atan2 in float.
+// DISASM-MATCH: OpExtInst %float %[0-9]+ Atan %
+// DISASM-MATCH: OpExtInst %v3float %[0-9]+ Atan %
+// DISASM-MATCH: OpExtInst %v4float %[0-9]+ Atan2 %
 // DISASM-MATCH: OpCompositeConstruct %v3float
-// y comes first, as in GLSL.std.450.
-// DISASM-MATCH: Atan2 %float_0_5[_0-9]* %[0-9]+
+// y is the dividend, as in GLSL.std.450.
+// DISASM-MATCH: OpFDiv %float %float_0_5 %
 kernel void math_atan2(
     device const float* f [[buffer(0)]],
     device const half4* h [[buffer(1)]],

@@ -245,6 +245,37 @@ half is computed in float and narrowed). Measured against the Apple GPU through 
 - `copysign` is bit-exact, including a NaN's and a zero's sign. `fdim(x, y)` is `x - y` for `x > y`, +0
   otherwise, and NaN when either is NaN; both are bit-exact against Apple.
 
+## pow, powr, atan2 and fract at zeros, infinities and NaN (#493)
+
+GLSL.std.450 `Pow` is undefined for x < 0 and for x = 0 with y <= 0, `Atan2` for x = y = 0, and a driver's
+answer for the rest of C99's table varies, so these four are composed (`emitComposedMath`; a half is computed
+in float and narrowed) and measured against the Apple GPU over every pair of 16 special values
+(probes `math_pow_c99_special_cases`, `math_powr_zero_base`, `math_atan2_apple_quadrants`,
+`math_fract_half_below_one`). Apple, safe math, and mslc now agree on:
+
+- `pow` is C99's: `pow(-2, 3)` is -8, `pow(-2, 2.5)` NaN, `pow(0, 0)`, `pow(NaN, 0)`, `pow(1, NaN)`, `pow(-1, +-inf)` are 1,
+  `pow(+-0, y < 0)` is +inf (-inf for an odd integer y on -0), `pow(-inf, 3)` is -inf, `pow(-inf, 0.5)` is +inf.
+  It costs about 30 instructions where GLSL's is one. A `Pow` with a constant exponent is not special-cased.
+- `powr`: NaN for x < 0, for `powr(+-0, 0)` and for `powr(+-0, NaN)`; +inf for `powr(+-0, y < 0)`.
+- float `atan2(y, x)` is Apple's `atan(y / x)` plus or minus pi for x < 0: `atan2(3, -0.0)` is -pi/2 (C99: +pi/2),
+  `atan2(-0.0, -3)` is +pi (C99: -pi), and `atan2(0, 0)` and `atan2(inf, inf)` are NaN. Half `atan2` is C99's in Apple
+  (`atan2(0, 0)` is 0, `atan2(-0.0, -3)` is -pi) and mslc matches that, with the undefined (0, 0) selected.
+- half `fract(-1e-5h)` is 0.99951171875, not the 1.0 that `x - floor(x)` rounds to. A float fract stays `x - floor(x)`:
+  Apple's `fract(-1e-10f)` is 1.0.
+
+What differs and was left alone:
+
+- `fract(+-inf)` is 0 in Apple's safe math, NaN in its fast math for float and 0.99951171875 in fast math for half. mslc
+  gives NaN (float) and the clamped half; the default of Apple's compiler is fast math, so the plain `Fract` is kept.
+- `atan2` and `atan` of a tiny ratio (3e-10) are 2e-5 relative off Apple's, and `atan2(-3, -3)` about 14 ULP: lavapipe's `Atan`.
+  `math_atan2_apple_quadrants` allows 1024 ULP for float for that reason; the special values it pins are off by whole
+  units. Not a lowering matter.
+- Apple's float `atan2(y, x)` divides as `y * (1 / x)` with the reciprocal flushed, so for |x| above about 8.5e37 it answers
+  0 or +-pi (`atan2(1e38, 1e38)` is 0) and `atan2(inf, 3e38)` is NaN. mslc gives the true value (0.785, pi/2). Not emulated.
+- `pow(x < 0, y)` on Apple is itself a few ULP off (`pow(-3, 2)` is 8.999998); the probes use the tool's default bound.
+- The other items of the same sweep (half `asinh` and kin computed in half, `pow(half, int)` typed in half, `step(edge, NaN)`,
+  signed zeros of `round`, `sign`, `max`) are separate gaps.
+
 ## [[threadgroups_per_grid]] is the dispatchThreadgroups count, not grid size / threads per threadgroup (#405)
 
 mslc lowers `[[threadgroups_per_grid]]` to Vulkan's `NumWorkGroups`, the group count of the
