@@ -53,27 +53,34 @@ std::vector<uint32_t> Emitter::constantWords(const FoldedConstant& folded) {
 	return words;
 }
 
-// A struct's fields are initialised by name in Metal, and every one of them
-// has to be given, so the list is checked against the declaration field by
-// field rather than taken positionally.
+// A struct's constant is a list of its fields in order ("{1.0f, 2}"), each optionally
+// written with its designator ("{.a = 1.0f, .b = 2}"). A designator has to name the
+// field that sits at that place. A list that stops early leaves the rest zero, as
+// Apple has it.
 void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& decl,
 	const Expression& initializer) {
 
-	if (initializer.elements.size() != decl.fields.size()) {
+	if (initializer.elements.size() > decl.fields.size()) {
 		throw CompileError("struct \"" + decl.name + "\" is initialised with "
 			+ std::to_string(initializer.elements.size()) + " values, and it has "
 			+ std::to_string(decl.fields.size()) + " fields");
 	}
 
 	for (size_t i = 0; i < decl.fields.size(); ++i) {
-		const InitializerElement& element = initializer.elements[i];
-
-		if (element.fieldName.empty()) {
-			throw CompileError("struct \"" + decl.name + "\" is initialised by field name, so \""
-				+ decl.fields[i].name + "\" has to be named rather than given in place");
+		if (i >= initializer.elements.size()) {
+			folded.parts.push_back(_types.zero(declaredTypeOf(decl.fields[i].type)));
+			continue;
 		}
 
-		if (element.fieldName != decl.fields[i].name) {
+		const InitializerElement& element = initializer.elements[i];
+
+		if (!element.fieldName.empty() && element.fieldName != decl.fields[i].name) {
+			for (size_t at = 0; at < decl.fields.size(); ++at) {
+				if (decl.fields[at].name == element.fieldName) {
+					throw CompileError("struct \"" + decl.name + "\" field \"" + element.fieldName
+						+ "\" is not at position " + std::to_string(i) + ", it is at " + std::to_string(at));
+				}
+			}
 			throw CompileError("struct \"" + decl.name + "\" has no field \""
 				+ element.fieldName + "\" where \"" + decl.fields[i].name + "\" goes");
 		}
