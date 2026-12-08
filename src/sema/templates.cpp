@@ -40,9 +40,49 @@ bool fitsTemplateConstant(ScalarKind kind, int64_t value) {
 }
 
 bool sameValueType(const Type& a, const Type& b) {
-	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.matrixColumns == b.matrixColumns
-		&& a.isPacked == b.isPacked && a.namedType == b.namedType && a.enumName == b.enumName
+	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.vectorWidthParam == b.vectorWidthParam
+		&& a.matrixColumns == b.matrixColumns && a.isPacked == b.isPacked
+		&& a.namedType == b.namedType && a.enumName == b.enumName
 		&& a.isAtomic == b.isAtomic;
+}
+
+// Checks that value is an unpacked numeric vector matching patternType's width, binding
+// patternType.vectorWidthParam when it names an unbound non-type template parameter.
+bool matchVectorPattern(const FunctionTemplate& declaration, size_t given, const Type& patternType,
+	Type& value, std::vector<TemplateArgument>& deduced, std::vector<bool>& known) {
+	if (value.vectorWidth < 2 || value.vectorWidth > 4 || value.isMatrix() || value.isPacked
+		|| !value.namedType.empty() || !value.enumName.empty()) {
+		return false;
+	}
+	if (!patternType.vectorWidthParam.empty()) {
+		size_t widthIndex = declaration.parameters.size();
+		for (size_t j = given; j < declaration.parameters.size(); ++j) {
+			if (!declaration.parameters[j].isType && !declaration.parameters[j].name.empty()
+				&& patternType.vectorWidthParam == "<template " + declaration.parameters[j].name + ">") {
+				widthIndex = j;
+				break;
+			}
+		}
+		if (widthIndex == declaration.parameters.size()) {
+			return false;
+		}
+		const int64_t width = static_cast<int64_t>(value.vectorWidth);
+		if (!fitsTemplateConstant(declaration.parameters[widthIndex].kind, width)) {
+			return false;
+		}
+		if (known[widthIndex] || !deduced[widthIndex].unbound) {
+			if (deduced[widthIndex].value != width) {
+				return false;
+			}
+		} else {
+			known[widthIndex] = true;
+			deduced[widthIndex].unbound = false;
+			deduced[widthIndex].value = width;
+		}
+	} else if (value.vectorWidth != patternType.vectorWidth) {
+		return false;
+	}
+	return true;
 }
 
 // A template's signature read with the explicit arguments, the type parameters to deduce standing
@@ -145,6 +185,29 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				if (want.value != got.value) {
 					return false;
 				}
+			} else if (want.type.isVector() && !pattern.dependentInstances.count(want.type.namedType)) {
+				if (want.type.isConst != got.type.isConst) {
+					return false;
+				}
+				Type bound = got.type;
+				if (bound.isPointer || bound.arrayLength
+					|| !matchVectorPattern(declaration, given, want.type, bound, deduced, known)) {
+					return false;
+				}
+				bound.vectorWidth = 0;
+				bound.isConst = false;
+				if (isTemplateMarker(want.type)) {
+					const size_t slot = parameterIndex(want.type);
+					if (slot == declaration.parameters.size()) {
+						throw CompileError("the signature of \"" + declaration.name + "\" names a type parameter "
+							"that is neither deduced nor given; that is not lowered yet");
+					}
+					if (!bind(slot, bound)) {
+						return false;
+					}
+				} else if (bound.scalar != want.type.scalar) {
+					return false;
+				}
 			} else if (isTemplateMarker(want.type)) {
 				if (!pattern.dependentInstances.count(want.type.namedType)) {
 					const size_t slot = parameterIndex(want.type);
@@ -206,7 +269,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			continue;
 		}
 		const size_t index = parameterIndex(parameter.type);
-		if (index == declaration.parameters.size()) {
+		if (index == declaration.parameters.size() && parameter.type.vectorWidthParam.empty()) {
 			continue;
 		}
 		const OverloadArgument& argument = arguments[i];
@@ -234,10 +297,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			if (value.isAtomic || !value.enumName.empty()) {
 				throw refuse(i, "which points at an atomic or an enum");
 			}
-			// thread vec<T, N>* takes T from an array of vectors of N components.
+			// thread vec<T, N>* takes T (and N if unbound) from an array of vectors of N components.
 			if (parameter.type.isVector()) {
-				if (value.vectorWidth != parameter.type.vectorWidth || value.isMatrix() || value.isPacked
-					|| !value.namedType.empty() || !value.enumName.empty()) {
+				if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
 					return false;
 				}
 				value.vectorWidth = 0;
@@ -245,6 +307,15 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			value.addressSpace = AddressSpace::None;
 			value.isConst = (argument.binding->readOnly && parameter.type.addressSpace != AddressSpace::Constant)
 				&& !parameter.type.isConst;
+			if (parameter.type.isVector() && value.isConst) {
+				return false;
+			}
+			if (index == declaration.parameters.size()) {
+				if (value.scalar != parameter.type.scalar) {
+					return false;
+				}
+				continue;
+			}
 		} else if (parameter.type.isTexture() && !parameter.type.arrayLength) {
 			// texture2d<T> takes T from a texture of the same kind, depth, multisampling and access.
 			if (argument.kind != OverloadArgument::Kind::Resource) {
@@ -312,10 +383,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 						"deduces an address-space-qualified type");
 				}
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
-				// vec<T, N> takes T from a vector of N components and fails to deduce from anything else.
+				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
-					if (value.vectorWidth != parameter.type.vectorWidth || value.isMatrix() || value.isPacked
-						|| !value.namedType.empty() || !value.enumName.empty()) {
+					if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
 						return false;
 					}
 					value.vectorWidth = 0;
@@ -323,6 +393,15 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				// A mutable reference to a const object has T = "const float".
 				value.isConst = parameter.isMutableReference() && argument.kind == OverloadArgument::Kind::Variable
 					&& argument.inThread && !argument.changeable;
+				if (parameter.type.isVector() && value.isConst) {
+					return false;
+				}
+				if (index == declaration.parameters.size()) {
+					if (value.scalar != parameter.type.scalar) {
+						return false;
+					}
+					continue;
+				}
 			}
 		}
 		if (known[index]) {
@@ -407,7 +486,18 @@ void Emitter::resolveSpecializations() {
 			bool fits = true;
 			for (size_t i = 0; i < pattern->parameters.size() && fits; ++i) {
 				const Type& wanted = pattern->parameters[i].type;
-				if (!isTemplateMarker(wanted) || wanted.isPointer || wanted.arrayLength) {
+				if ((!isTemplateMarker(wanted) && wanted.vectorWidthParam.empty())
+					|| wanted.isPointer || wanted.arrayLength) {
+					continue;
+				}
+				if (!isTemplateMarker(wanted)) {
+					Type value = signature.parameters[i].type;
+					if (value.isPointer || value.arrayLength
+						|| !matchVectorPattern(*primary, specialization.given.size(), wanted, value, arguments, known)
+						|| value.scalar != wanted.scalar) {
+						fits = false;
+						break;
+					}
 					continue;
 				}
 				for (size_t j = 0; j < primary->parameters.size(); ++j) {
@@ -417,10 +507,9 @@ void Emitter::resolveSpecializations() {
 					Type value = signature.parameters[i].type;
 					value.isConst = false;
 					value.addressSpace = AddressSpace::None;
-					// vec<T, N> takes T from a vector of N components, as a call deduces it (deduceTemplateArguments).
+					// vec<T, N> takes T (and N if unbound) from a vector of N components, as a call deduces it.
 					if (wanted.isVector()) {
-						if (value.vectorWidth != wanted.vectorWidth || value.isMatrix() || value.isPacked
-							|| !value.namedType.empty() || !value.enumName.empty()) {
+						if (!matchVectorPattern(*primary, specialization.given.size(), wanted, value, arguments, known)) {
 							fits = false;
 							break;
 						}

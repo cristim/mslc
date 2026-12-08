@@ -673,7 +673,8 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
 				"function template is not lowered yet");
 		}
-		dependent = dependent || (argument.isType && isDeductionMarker(argument.type));
+		dependent = dependent || (argument.isType
+			&& (isDeductionMarker(argument.type) || !argument.type.vectorWidthParam.empty()));
 	}
 	if (dependent && arguments.size() < parameters.size()) {
 		throw ClassTemplateError("an instance of " + quoted + " that depends on the parameters of a function "

@@ -97,6 +97,12 @@ std::string typeName(const Type& type) {
 		&& type.namedType.back() == '>') {
 		// vec<T, N> of a template parameter still to deduce, whose marker is "<T>".
 		name = "vec<" + type.namedType.substr(1, type.namedType.size() - 2) + ", " + std::to_string(type.vectorWidth) + ">";
+	} else if (!type.vectorWidthParam.empty()) {
+		const std::string elem = type.namedType.size() > 2 && type.namedType.front() == '<'
+			? type.namedType.substr(1, type.namedType.size() - 2) : name;
+		const std::string count = type.vectorWidthParam.rfind("<template ", 0) == 0 && type.vectorWidthParam.size() > 11
+			? type.vectorWidthParam.substr(10, type.vectorWidthParam.size() - 11) : type.vectorWidthParam;
+		name = "vec<" + elem + ", " + count + ">";
 	}
 	if (type.isAtomic) {
 		name = "atomic_" + name;
@@ -305,9 +311,9 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		if ((pointerX || referenceX) && (x.isConst != y.isConst || x.addressSpace != y.addressSpace)) {
 			return false;
 		}
-		if (x.scalar != y.scalar || x.vectorWidth != y.vectorWidth || x.matrixColumns != y.matrixColumns
-			|| x.isPacked != y.isPacked || x.namedType != y.namedType || x.enumName != y.enumName
-			|| x.isAtomic != y.isAtomic
+		if (x.scalar != y.scalar || x.vectorWidth != y.vectorWidth || x.vectorWidthParam != y.vectorWidthParam
+			|| x.matrixColumns != y.matrixColumns || x.isPacked != y.isPacked
+			|| x.namedType != y.namedType || x.enumName != y.enumName || x.isAtomic != y.isAtomic
 			|| x.resource != y.resource || x.textureAccess != y.textureAccess
 			|| x.isDepth != y.isDepth || x.isMultisampled != y.isMultisampled) {
 			return false;

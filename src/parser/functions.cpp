@@ -654,6 +654,9 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 			}
 			return true;
 		}
+		if (!patType.vectorWidthParam.empty()) {
+			return false;
+		}
 		size_t idx = tmpl.parameters.size();
 		for (size_t j = given; j < tmpl.parameters.size(); ++j) {
 			if (tmpl.parameters[j].isType && !tmpl.parameters[j].name.empty() && patType.namedType == "<" + tmpl.parameters[j].name + ">") { idx = j; break; }
