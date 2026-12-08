@@ -353,7 +353,8 @@ void collectMemFlags(const Expression& flags, const std::string& function,
 		? "metal::mem_flags::" : "mem_flags::";
 	if (flags.kind != ExpressionKind::Identifier || flags.name.rfind(prefix, 0) != 0) {
 		throw CompileError(function + " takes mem_flags::mem_none, mem_device, mem_threadgroup or "
-			"mem_texture, joined with |");
+			"mem_texture, joined with |, written inline at the call: a mem_flags(...) cast or a variable "
+			"holding the flags is not lowered");
 	}
 	const std::string flag = flags.name.substr(prefix.size());
 	if (flag == "mem_none") {
@@ -364,12 +365,19 @@ void collectMemFlags(const Expression& flags, const std::string& function,
 		crossesWorkgroup = true;
 	} else if (flag == "mem_threadgroup") {
 		semantics |= 256;  // WorkgroupMemory
+	} else if (flag == "mem_device_and_threadgroup") {
+		semantics |= 64 | 256;
+		crossesWorkgroup = true;
 	} else if (flag == "mem_texture") {
 		semantics |= 2048;  // ImageMemory
 		crossesWorkgroup = true;
+	} else if (flag == "mem_threadgroup_imageblock" || flag == "mem_object_data") {
+		// Apple accepts both in any function; the memory they name (tile and object payload)
+		// exists only in tile and mesh-pipeline stages, so a kernel has nothing to order.
 	} else {
 		throw CompileError(function + " does not lower mem_flags::" + flag + "; mem_none, mem_device, "
-			"mem_threadgroup and mem_texture are the flags mslc supports");
+			"mem_threadgroup, mem_device_and_threadgroup, mem_texture, mem_threadgroup_imageblock and "
+			"mem_object_data are the flags mslc supports");
 	}
 }
 
@@ -395,6 +403,56 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	const uint32_t memoryScope = isSimd ? 3 : (crossesWorkgroup ? 1 : 2);  // Device : Workgroup
 	_builder.emit(spirv::OpControlBarrier, { constantU32(executionScope), constantU32(memoryScope),
 		constantU32(semantics) });
+}
+
+// The bare enumerator an argument names, under any of the spellings Apple takes: bare, qualified
+// by metal::, and by its enum (memory_order::memory_order_seq_cst). Empty for anything else.
+static std::string enumeratorOf(const Expression& argument, const std::string& enumName) {
+	if (argument.kind != ExpressionKind::Identifier) {
+		return std::string();
+	}
+	std::string name = argument.name;
+	for (const std::string& prefix: { std::string("metal::"), enumName + "::" }) {
+		if (name.rfind(prefix, 0) == 0) {
+			name = name.substr(prefix.size());
+		}
+	}
+	return name;
+}
+
+// atomic_thread_fence(flags, order, scope = thread_scope_device), Metal 3.2. Apple declares only
+// memory_order_relaxed and memory_order_seq_cst. A relaxed fence orders nothing, so it emits
+// nothing, as does thread_scope_thread; a seq_cst one is OpMemoryBarrier with AcquireRelease, since Vulkan disallows
+// SequentiallyConsistent, over the memory the flags name.
+void Emitter::emitFenceCall(const Expression& expression) {
+	const size_t count = expression.arguments.size();
+	if (count < 2 || count > 3) {
+		throw CompileError("atomic_thread_fence takes the mem_flags, a memory_order and optionally a "
+			"thread_scope");
+	}
+	const std::string order = enumeratorOf(*expression.arguments[1], "memory_order");
+	if (order != "memory_order_relaxed" && order != "memory_order_seq_cst") {
+		throw CompileError("atomic_thread_fence takes memory_order_relaxed or memory_order_seq_cst, the "
+			"two memory orders Metal declares");
+	}
+	uint32_t scope = 1;  // Device
+	bool singleThread = false;
+	if (count == 3) {
+		const std::string name = enumeratorOf(*expression.arguments[2], "thread_scope");
+		if (name == "thread_scope_thread") singleThread = true;
+		else if (name == "thread_scope_simdgroup") scope = 3;  // Subgroup
+		else if (name == "thread_scope_threadgroup") scope = 2;  // Workgroup
+		else if (name != "thread_scope_device") {
+			throw CompileError("atomic_thread_fence takes a thread_scope enumerator as its scope");
+		}
+	}
+	uint32_t semantics = 0;
+	bool crossesWorkgroup = false;
+	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
+	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
+	if (semantics != 0 && order == "memory_order_seq_cst" && !singleThread) {
+		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | 8) });
+	}
 }
 
 // as_type<T>(x), which the parser reads as a call of kAsTypeCallee.
@@ -436,7 +494,7 @@ Id Emitter::emitCall(const Expression& expression) {
 	}
 
 	const std::string name = builtinCalleeName(expression.left->name);
-	if (name == "threadgroup_barrier" || name == "simdgroup_barrier") {
+	if (name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == "atomic_thread_fence") {
 		throw CompileError(name + " returns void and has no value");
 	}
 

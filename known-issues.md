@@ -197,6 +197,20 @@ the bits match, and success is reported by an unordered float equality of the ol
 against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
 compares every pair of special values with an Apple GPU).
 
+## atomic_thread_fence (#494)
+
+`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` with AcquireRelease over the memory the flags
+name (Vulkan disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order
+nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst` exist in Metal 3.2; the Metal 4.1
+`memory_order_acquire`, `release` and `acq_rel` are refused, and so are flags and scopes held in a variable rather
+than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+barriers and add no memory semantics, because a kernel has no such memory.
+
+The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
+version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
+memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
+three.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
