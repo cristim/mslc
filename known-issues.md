@@ -1564,3 +1564,24 @@ both only at `-std=metal4.0`, and mslc has no language-version switch), a namesp
 point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
 4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and
 `--local-size 256` compiles, where Apple fails at pipeline creation. A prototype of an entry point (`kernel void k(...);`) does not parse either, with or without an attribute.
+
+## uniform<T> is read as T, and some headers are still refused
+
+`uniform<T>` and `make_uniform(x)` are read as `T` and `(x)` before parsing, since uniformity is only a
+hint and mslc treats every value as non-uniform. Only a scalar or vector type name is rewritten: `bool`,
+`char`, `short`, `int`, `long`, their `u` forms and `unsigned` spellings, `half`, `float`, and vectors of
+them, alone or after `metal::`. Any other argument (`uniform<S>`, `uniform<float3x3>`, `uniform<device int*>`,
+`uniform<array<..>>`, a typedef name) stops the parse, as Apple rejects those too. A variable named
+`uniform` is never read as the template, and a user-defined `make_uniform` is kept.
+
+mslc accepts what Apple rejects around it: `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
+access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma expression becomes `(n, 1)`),
+and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
+and `is_uniform_v` are not lowered.
+
+`<metal_array>`, `<metal_numeric>`, `<metal_config>`, `<metal_compute>`, `<metal_simdgroup>` and `<metal_uniform>`
+read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`, `<metal_vertex_value>`, `<metal_pixel>`,
+`<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_simdgroup_matrix>`, `<metal_logging>`,
+`<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
+`cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
+
