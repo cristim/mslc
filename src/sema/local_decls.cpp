@@ -707,7 +707,8 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 			"atomic_float in device memory only");
 	}
 	if (type.isAtomic && !type.isPointer
-		&& (type.addressSpace != AddressSpace::Threadgroup || type.arrayLength || declaration.isReference)) {
+		&& (type.addressSpace != AddressSpace::Threadgroup || !type.innerArrayLengths.empty()
+			|| declaration.isReference)) {
 		throw CompileError("a local atomic \"" + declaration.name + "\" is not allowed: an atomic lives in a "
 			"device buffer, and a function takes a pointer to it");
 	}

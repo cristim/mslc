@@ -528,6 +528,11 @@ private:
 	bool atStdArray(size_t& nameTokens) const;
 	// array<T, N> after its qualifiers, folded into type as the array T[N] with isStdArray set.
 	void parseStdArray(Type& type, size_t nameTokens);
+	// Whether the cursor is at metal::atomic<, spelled with or without the namespace unless the file
+	// declares its own atomic; nameTokens is how many tokens the name takes.
+	bool atLibraryAtomic(size_t& nameTokens) const;
+	// atomic<T> after its qualifiers, folded into type as the atomic_int, atomic_uint or atomic_float it spells.
+	void parseLibraryAtomic(Type& type, size_t nameTokens);
 	// Whether the cursor is at metal::as_type<, spelled with or without the namespace unless the file
 	// declares its own as_type or a local hides it; nameTokens is how many tokens the name takes.
 	bool atAsType(size_t& nameTokens) const;

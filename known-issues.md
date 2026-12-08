@@ -189,8 +189,7 @@ An assignment without such a side effect keeps its operand order, which nothing 
 memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
 `SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
 needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
-extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
-(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
 device memory only), and min, max, and, or and xor, which Apple does not declare for it.
 
 `atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
@@ -1610,4 +1609,20 @@ A reference without an address space is still accepted: `void f(float& x)`, `con
 struct member function's `S&` and a local `float& b = a`. Apple rejects every one with "reference type must have explicit
 address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
 fixing it is a probe rewrite of its own and is left to a separate change.
+
+## atomic<T> spellings, atomic_bool and 64-bit atomics
+
+`atomic<int>`, `atomic<uint>`, `atomic<int32_t>`, `atomic<uint32_t>` and `atomic<float>` (with or without `metal::`) are read as
+`atomic_int`, `atomic_uint` and `atomic_float`, and `threadgroup atomic_int c[4]` is lowered as a Workgroup array whose
+elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
+refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
+bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
+type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+`atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
+a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
+threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+`foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
+
 
