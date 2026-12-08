@@ -1,4 +1,4 @@
-// EXPECT: error max_anisotropy takes an integer from 1 to 16
+// EXPECT: error max_anisotropy takes an integer from 0 to 16
 // Apple accepts any value; mslc cannot know what it records for one outside the range.
 #include <metal_stdlib>
 using namespace metal;

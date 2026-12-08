@@ -1210,6 +1210,33 @@ do itself: it reads buffer layouts from the SPIR-V and sees bytes where the unio
   (`typedef union { half f16; uint16_t u16; }`, used as a local that is written through one member and read
   through the other) is the one that stops the ggml kernels now.
 
+## Texture bounds, storage-texture mips and sampler values Apple accepts (#488)
+
+**Out-of-bounds texel access is unguarded.** `t.read(uint2(...))` on an access::read texture is a bare
+`OpImageFetch` and every `write` is a bare `OpImageWrite`. MSL says an out-of-bounds read returns 0 and an
+out-of-bounds write is ignored; Vulkan guarantees that only with `robustImageAccess` (or
+`robustness2`) enabled on the device, and otherwise the access is undefined. Lavapipe is robust: a
+read-back of a 4x4 `r32f` read at `tid + 1000` returned 0 and a write at `tid + 3000` left the image
+untouched. A driver without the feature may read garbage or fault. The host (indium) has to enable the
+feature; mslc adds no bounds check.
+
+**Storage-texture mips.** The literal `0` is accepted as the mip argument of `write`, `read`, `get_width`,
+`get_height` and `get_depth` on access::write and access::read_write textures (a Vulkan storage image view
+is one level, so level 0 is the bound level). Any other level, or a non-literal, stays an error: Apple
+accepts it and the view has no other level to give. `get_num_mip_levels()` on those textures is the
+constant 1. This diverges from Apple, which answers the full level count of the bound texture; a shader
+that loops over it on a mipped storage texture sees one level.
+
+**Samplers.** `max_anisotropy(0)` records anisotropy 1. `lod_clamp(a, b)` with `a > b` records
+`lod_min = lod_max = b`: Apple computes `min(max(lod, a), b)` (measured on the Apple GPU: `lod_clamp(2, 1)`
+returns level 1 for every lod) and a Vulkan sampler needs `maxLod >= minLod`. `reduction::weighted_average` is the default and records nothing. Still
+refused, although Apple accepts them: `reduction::minimum` and `maximum` (no reflection field),
+`filter::bicubic`, `max_anisotropy` above 16 or negative, a negative `lod_clamp` lower bound.
+
+A float array index (`t.sample(s, uv, 1.7f)`, also read, gather, write and a multisampled sample index)
+converts to uint by truncation, as in C++. `OpConvertFToU` is undefined in SPIR-V for a negative or NaN
+float; lavapipe was only checked to match Apple on in-range values.
+
 ## texture_buffer is compile-checked only, not run against Apple (#359)
 
 `texture_buffer<float|half|int|uint|short|ushort, access::read|write|read_write>` lowers to a Dim

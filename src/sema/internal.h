@@ -472,6 +472,7 @@ bool isArrayKind(ResourceKind kind);
 bool isCubeKind(ResourceKind kind);
 bool isOneDimensional(ResourceKind kind);
 uint32_t textureCoordinateWidth(ResourceKind kind);
+void requireStorageLevelZero(const Expression& lod, const std::string& callName, TextureAccess access);
 void requireTexture1DLevelZero(const Expression& lod, const std::string& callName);
 size_t layerArguments(ResourceKind kind);
 uint32_t storageCoordinateWidth(ResourceKind kind);
