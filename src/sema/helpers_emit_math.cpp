@@ -581,7 +581,6 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			+ std::to_string(width));
 	}
 
-	bool mixedWithInteger = false;
 	// A scalar beside a vector is broadcast, as Metal converts a scalar to any
 	// vector. Beside a float scalar only an integer is converted, and only
 	// for a builtin with no integer form: Apple reports min(int, float) and
@@ -596,9 +595,6 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		if (_types.vectorWidth(argumentType) != 1 || (width == 1 && !converts)) {
 			throw CompileError("the arguments of " + name + " have to be one type, or a "
 				"scalar beside a vector");
-		}
-		if (!_types.isFloat(argumentType)) {
-			mixedWithInteger = true;
 		}
 
 		values[i] = width > 1 ? broadcast(values[i], type) : convert(values[i], argumentType, type);
@@ -716,16 +712,13 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	}
 
 	// Apple forms these in float and narrows: tanh, asinh, acosh and atanh overflow or cancel in half
-	// (asinh(3000h) is 8.7, not inf), and atan2 and pow of a half beside an integer convert both to float
-	// (pow(7.5h, 2) is 56.25, not 56.1875).
-	// Still differing from Apple: acosh below 1 (mslc -inf, Apple NaN), pow with a zero or negative base and an
-	// integer exponent, and asinh/atanh of -0h and of subnormals.
+	// (asinh(3000h) is 8.7, not inf). pow and atan2 of a half, also beside an integer, are composed in float by
+	// emitComposedMath.
+	// Still differing from Apple: acosh below 1 (mslc -inf, Apple NaN), and asinh/atanh of -0h and of subnormals.
 	constexpr uint32_t kTanh = 21;
 	constexpr uint32_t kAtanh = 24;
-	constexpr uint32_t kAtan2 = 25;
-	constexpr uint32_t kPow = 26;
 	if (isFloat && bits == 16 && builtin.shape == MathShape::Componentwise
-		&& ((instruction >= kTanh && instruction <= kAtanh) || (mixedWithInteger && (instruction == kAtan2 || instruction == kPow)))) {
+		&& instruction >= kTanh && instruction <= kAtanh) {
 		const Id wide = width > 1 ? _types.vector(ScalarKind::Float, width) : _types.scalar(ScalarKind::Float);
 		std::vector<uint32_t> wideOperands { _glslSet, instruction };
 		for (const Id value: values) {
