@@ -247,6 +247,10 @@ std::vector<ExpressionPtr> Parser::parseArgumentList(const char* closing) {
 // without a `u`, and one too large for a long wraps, which is what Apple
 // compiles it to.
 static ScalarKind integerLiteralKind(const Token& literal) {
+	if (literal.integerIsCharacter) {
+		return ScalarKind::Char;
+	}
+
 	if (literal.integerDigitsInvalid) {
 		throw CompileError("invalid digit in integer constant \"" + std::string(literal.text) + "\"");
 	}

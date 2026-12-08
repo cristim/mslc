@@ -89,8 +89,8 @@ PPTok Preprocessor::synthesize(const std::string& text, const PPTok& like) {
 PPTok Preprocessor::stringify(const std::vector<PPTok>& argument, const PPTok& like, const Loc& at) {
 	std::string text = "\"";
 
-	// The lexer has no character literals, so a quote is tracked here: inside
-	// one, as inside a string, a backslash or a double quote is escaped.
+	// A well-formed character literal is one token; a stray quote is tracked here:
+	// inside either, as inside a string, a backslash or a double quote is escaped.
 	bool inCharacter = false;
 	for (size_t i = 0; i < argument.size(); ++i) {
 		const Token& token = argument[i].tok;
@@ -103,7 +103,7 @@ PPTok Preprocessor::stringify(const std::vector<PPTok>& argument, const PPTok& l
 			inCharacter = !inCharacter;
 		}
 
-		const bool quoted = isStringLiteral(token) || inCharacter || opensOrCloses
+		const bool quoted = isStringLiteral(token) || (!token.text.empty() && token.text[0] == '\'') || inCharacter || opensOrCloses
 			|| (token.kind == TokenKind::Invalid && token.text[0] == '"');
 		for (const char c: token.text) {
 			if (quoted && (c == '"' || c == '\\')) {

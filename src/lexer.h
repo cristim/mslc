@@ -75,6 +75,8 @@ struct Token {
 	bool integerOverflows = false;
 	// A digit the base does not have (the 9 in 09), or none at all (0x).
 	bool integerDigitsInvalid = false;
+	// A character literal such as 'a', which is a char rather than an int.
+	bool integerIsCharacter = false;
 	// A float literal written with an `h` suffix, which is a half rather than a float.
 	bool floatIsHalf = false;
 

@@ -71,4 +71,7 @@ VectorLayout structElementLayout(const std::string& name, const TranslationUnit&
 // undeclared struct, void), so a refusal stands in for a guess.
 uint64_t sizeofType(const Type& type, const TranslationUnit& unit);
 
+// What alignof gives a type: the alignment sizeofType pads to, so a float3 is 16 and a struct its widest member's.
+uint64_t alignofType(const Type& type, const TranslationUnit& unit);
+
 }

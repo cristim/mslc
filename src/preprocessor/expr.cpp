@@ -289,6 +289,13 @@ Value Preprocessor::parseIntegerLiteral(Expression& expr) {
 	std::string text(first.tok.text);
 	++expr.position;
 
+	// A character literal is an int whose value the lexer already read.
+	if (first.tok.text.front() == '\'') {
+		Value character;
+		character.bits = first.tok.integerValue;
+		return character;
+	}
+
 	// "1ull" and "0b101" arrive as a number followed by a name with no gap.
 	while (expr.position < expr.tokens.size()) {
 		const Token& next = expr.tokens[expr.position].tok;
@@ -316,6 +323,9 @@ Value Preprocessor::parseIntegerLiteral(Expression& expr) {
 	bool any = base == 8;
 	for (; i < text.size(); ++i) {
 		const char c = text[i];
+		if (c == '\'') {
+			continue;
+		}
 		unsigned digit = 0;
 		if (c >= '0' && c <= '9') {
 			digit = static_cast<unsigned>(c - '0');

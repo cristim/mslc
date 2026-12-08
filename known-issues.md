@@ -1585,3 +1585,14 @@ read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`, `<metal_vert
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
 
+## Literal forms and alignof
+
+Binary literals, digit separators, hex floats and single-character literals (`'a'`, `'\n'`, `'\x41'`, `'\101'`)
+are read. A character literal is a `char`, as in Apple.
+
+mslc refuses, loudly, what Apple accepts (some with a warning): a multi-character constant (`'ab'`), a character
+code above 127 (`'\xff'`, negative in Apple), the escapes `'\e'` and `'\8'`, a long suffix on a hex float
+(`0x1p1l`), and `alignof` of an expression other than a declared object (a GNU extension). A character literal
+shifted far enough to overflow an int, such as `'a' << 28`, meets the existing "left shift of a constant
+overflows" check, which Apple does not apply (`constant int x = 97 << 28;` compiles there).
+
