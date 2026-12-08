@@ -1596,3 +1596,10 @@ code above 127 (`'\xff'`, negative in Apple), the escapes `'\e'` and `'\8'`, a l
 shifted far enough to overflow an int, such as `'a' << 28`, meets the existing "left shift of a constant
 overflows" check, which Apple does not apply (`constant int x = 97 << 28;` compiles there).
 
+## Over-accepts of Apple-invalid source that stay
+
+A reference without an address space is still accepted: `void f(float& x)`, `const float&`, `T&` in a template, `auto& b = a`, a
+struct member function's `S&` and a local `float& b = a`. Apple rejects every one with "reference type must have explicit
+address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
+fixing it is a probe rewrite of its own and is left to a separate change.
+
