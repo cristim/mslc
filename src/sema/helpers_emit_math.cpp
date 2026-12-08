@@ -562,6 +562,7 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		|| builtin.shape == MathShape::Saturate || builtin.shape == MathShape::RoundHalfAway
 		|| builtin.shape == MathShape::SignExact || builtin.shape == MathShape::FloatRemainder
 		|| builtin.shape == MathShape::Classify || builtin.shape == MathShape::NextAfter
+		|| builtin.shape == MathShape::Ilogb || builtin.shape == MathShape::Divide
 		|| isComposedMathShape(builtin.shape)
 		|| isIntegerBuiltinShape(builtin.shape);
 	// Metal has no double, and GLSL.std.450's transcendentals take only 16 and
@@ -639,6 +640,18 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	if (builtin.shape == MathShape::DistanceSquared) {
 		const Id difference = _builder.emitTyped(spirv::OpFSub, type, { values[0], values[1] });
 		return _builder.emitTyped(spirv::OpDot, component, { difference, difference });
+	}
+	if (builtin.shape == MathShape::Divide) {
+		if (!isFloat) {
+			throw CompileError("divide takes float or half scalars or vectors");
+		}
+		return _builder.emitTyped(spirv::OpFDiv, type, { values[0], values[1] });
+	}
+	if (builtin.shape == MathShape::Ilogb) {
+		if (!isFloat) {
+			throw CompileError("ilogb takes float or half scalars or vectors");
+		}
+		return emitIlogb(values[0], type);
 	}
 	if (builtin.shape == MathShape::NextAfter) {
 		if (!isFloat) {
@@ -743,6 +756,9 @@ Id Emitter::packFloatConstant(Id type, float value) {
 // A constant vector of 32-bit integers, one word per component.
 Id Emitter::packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words) {
 	const Id component = _types.scalar(kind);
+	if (words.size() == 1) {
+		return _builder.emitDeclTyped(spirv::OpConstant, component, { words[0] });
+	}
 	std::vector<uint32_t> parts;
 	for (const uint32_t word: words) {
 		parts.push_back(_builder.emitDeclTyped(spirv::OpConstant, component, { word }));
@@ -961,6 +977,76 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 	return word;
 }
 
+// The unorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
+// roundeven(clamp(f * max, 0, max)) per component, a NaN being 0, unpack the correctly rounded c / max
+// (normalizedQuotient, one scalar per field; unorm565 as Apple has it, c * (1 / max)). The result of a 565 pack is a ushort.
+Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments) {
+	const std::string name = builtin.name;
+	if (arguments.size() != 1) {
+		throw CompileError(name + " takes 1 argument, and this call passes " + std::to_string(arguments.size()));
+	}
+	constexpr uint32_t kRoundEven = 2;
+	constexpr uint32_t kNClamp = 81;
+	const uint32_t n = builtin.count;
+	const bool isShort = n == 3;
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	const Id uintType = _types.scalar(ScalarKind::UInt);
+	const Id wordType = _types.scalar(isShort ? ScalarKind::UShort : ScalarKind::UInt);
+	const Id vectorOut = _types.vector(builtin.floatKind, n);
+	const auto uintConstant = [&](uint32_t word) { return packConstantVector(ScalarKind::UInt, { word }); };
+	uint32_t shifts[4] = {};
+	for (uint32_t i = 1; i < n; ++i) {
+		shifts[i] = shifts[i - 1] + builtin.bits[i - 1];
+	}
+
+	Id value = emitNonComponent(*arguments[0], name);
+	Id valueType = _builder.typeOf(value);
+	if (!builtin.pack) {
+		if (!_types.scalarKindOf(valueType) || _types.bitWidth(valueType) == 0) {
+			throw CompileError(name + " takes " + (isShort ? "a ushort" : "a uint"));
+		}
+		const Id word = convert(value, valueType, uintType);
+		std::vector<Id> fields;
+		for (uint32_t i = 0; i < n; ++i) {
+			const Id field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+				{ _builder.emitTyped(spirv::OpShiftRightLogical, uintType, { word, uintConstant(shifts[i]) }),
+					uintConstant((1u << builtin.bits[i]) - 1) });
+			// Measured on the Apple GPU: unorm10a2 is the correctly rounded c / max, but unorm565 is c * (1 / max),
+			// which is a unit in the last place off for 4 of the 5-bit and 30 of the 6-bit values.
+			fields.push_back(!isShort ? normalizedQuotient(field, builtin.bits[i], 1)
+				: _builder.emitTyped(spirv::OpFMul, floatType, { _builder.emitTyped(spirv::OpConvertUToF, floatType,
+					{ field }), packFloatConstant(floatType, 1.0f / float((1u << builtin.bits[i]) - 1)) }));
+		}
+		const Id floats = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::Float, n), fields);
+		return builtin.floatKind == ScalarKind::Float ? floats : convert(floats, _types.vector(ScalarKind::Float, n), vectorOut);
+	}
+
+	if (_types.scalarKindOf(valueType) && _types.bitWidth(valueType) != 0) {
+		value = broadcast(convert(value, valueType, _types.scalar(builtin.floatKind)), vectorOut);
+		valueType = vectorOut;
+	}
+	if (valueType != vectorOut) {
+		throw CompileError(name + " takes a " + scalarKindName(builtin.floatKind) + std::to_string(n));
+	}
+	Id word = InvalidId;
+	for (uint32_t i = 0; i < n; ++i) {
+		Id lane = _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(builtin.floatKind), { value, i });
+		if (builtin.floatKind != ScalarKind::Float) {
+			lane = convert(lane, _types.scalar(builtin.floatKind), floatType);
+		}
+		const float limit = float((1u << builtin.bits[i]) - 1);
+		const Id zero = packFloatConstant(floatType, 0.0f);
+		// NClamp turns a NaN into the lower bound, 0.
+		const Id clamped = glslInstruction(kNClamp, floatType, { _builder.emitTyped(spirv::OpFMul, floatType,
+			{ lane, packFloatConstant(floatType, limit) }), zero, packFloatConstant(floatType, limit) });
+		const Id field = _builder.emitTyped(spirv::OpConvertFToU, uintType,
+			{ glslInstruction(kRoundEven, floatType, { clamped }) });
+		const Id placed = _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { field, uintConstant(shifts[i]) });
+		word = word == InvalidId ? placed : _builder.emitTyped(spirv::OpBitwiseOr, uintType, { word, placed });
+	}
+	return isShort ? convert(word, uintType, wordType) : word;
+}
+
 // round(x): the whole number nearest x, a half going away from zero. Trunc
 // gives the whole part; when the fraction is at least a half the result is one
 // further along the sign of x. Infinity and NaN come out as themselves, since
@@ -1020,6 +1106,35 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	const Id isNaN = _builder.emitTyped(spirv::OpIsNan, boolType, { value });
 	const Id keptZero = _builder.emitTyped(spirv::OpSelect, type, { isZero, value, sign });
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
+}
+
+// ilogb(x): the unbiased exponent of x as an int, read from the float's bits (a half widens exactly, its
+// denormals becoming normal floats). Apple's results at the edges are INT_MIN for a zero, a float denormal,
+// which the GPU flushes, and a NaN, and INT_MAX for an infinity (measured with tools/diffcheck).
+Id Emitter::emitIlogb(Id value, Id type) {
+	const uint32_t width = _types.vectorWidth(type);
+	const auto vectorOf = [&](ScalarKind kind) { return width > 1 ? _types.vector(kind, width) : _types.scalar(kind); };
+	const Id floatType = vectorOf(ScalarKind::Float);
+	const Id uintType = vectorOf(ScalarKind::UInt);
+	const Id intType = vectorOf(ScalarKind::Int);
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	const Id wide = _types.bitWidth(type) == 16 ? convert(value, type, floatType) : value;
+	const auto constant = [&](ScalarKind kind, uint32_t word) {
+		return packConstantVector(kind, std::vector<uint32_t>(width, word));
+	};
+	const Id bits = _builder.emitTyped(spirv::OpBitcast, uintType, { wide });
+	const Id field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { _builder.emitTyped(spirv::OpShiftRightLogical,
+		uintType, { bits, constant(ScalarKind::UInt, 23) }), constant(ScalarKind::UInt, 0xFF) });
+	const Id exponent = _builder.emitTyped(spirv::OpISub, intType,
+		{ _builder.emitTyped(spirv::OpBitcast, intType, { field }), constant(ScalarKind::Int, 127) });
+	const Id minimum = constant(ScalarKind::Int, 0x80000000u);
+	const Id isZero = _builder.emitTyped(spirv::OpIEqual, boolType, { field, constant(ScalarKind::UInt, 0) });
+	const Id isSpecial = _builder.emitTyped(spirv::OpIEqual, boolType, { field, constant(ScalarKind::UInt, 0xFF) });
+	const Id isInfinity = _builder.emitTyped(spirv::OpIEqual, boolType, { _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+		{ bits, constant(ScalarKind::UInt, 0x7FFFFF) }), constant(ScalarKind::UInt, 0) });
+	const Id special = _builder.emitTyped(spirv::OpSelect, intType, { isInfinity, constant(ScalarKind::Int, 0x7FFFFFFF), minimum });
+	return _builder.emitTyped(spirv::OpSelect, intType, { isZero, minimum,
+		_builder.emitTyped(spirv::OpSelect, intType, { isSpecial, special, exponent }) });
 }
 
 // isnan and kin: bool or boolN. isfinite, isnormal and signbit are taken in float, where a half widens

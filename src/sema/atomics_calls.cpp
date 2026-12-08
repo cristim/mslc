@@ -536,6 +536,9 @@ Id Emitter::emitCall(const Expression& expression) {
 		return emitMatrixCall(expression, name);
 	}
 
+	if (const FieldPackBuiltin* pack = findFieldPackBuiltin(name)) {
+		return emitFieldPackBuiltin(*pack, expression.arguments);
+	}
 	if (const PackBuiltin* pack = findPackBuiltin(name)) {
 		return emitPackBuiltin(*pack, expression.arguments);
 	}

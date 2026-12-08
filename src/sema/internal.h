@@ -71,6 +71,9 @@ enum class MathShape {
 	Modf,
 	Sincos,
 	Classify,
+	// ilogb returns an int vector; divide is a plain OpFDiv.
+	Ilogb,
+	Divide,
 	// No GLSL.std.450 instruction: lowered by emitNextAfter.
 	NextAfter,
 	// dot(x, x) and dot(x - y, x - y), on vectors only.
@@ -170,7 +173,21 @@ struct PackBuiltin {
 	ScalarKind floatKind;
 };
 
+// The packed formats whose fields differ in width: unorm10a2 (10, 10, 10, 2 bits in a uint) and unorm565
+// (5, 6, 5 bits in a ushort). The first component is in the lowest bits.
+struct FieldPackBuiltin {
+	const char* name;
+	bool pack;
+	uint32_t count;
+	uint32_t bits[4];
+	ScalarKind floatKind;
+};
+
 const PackBuiltin* findPackBuiltin(const std::string& name);
+const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name);
+// The builtins a helper of the same name may coexist with: Apple reports ambiguity only for a call both
+// match, which isStdlibSignature decides at the call, so the name alone is no reason to refuse the helper.
+bool isSignatureCheckedBuiltin(const std::string& name);
 bool isVoidCast(const Expression& expression);
 bool isVoidValued(const Expression& expression);
 const MathBuiltin* findMathBuiltin(const std::string& name);

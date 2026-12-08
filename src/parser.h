@@ -168,7 +168,7 @@ public:
 	// nesting is capped by kMaxNestingDepth.
 	static constexpr uint32_t kMaxExpressionHeight = 4000;
 
-	explicit Parser(std::vector<Token> tokens): _tokens(std::move(tokens)) { stripUniform(_tokens); reserveSplits(_tokens); seedStdlibEnums(); }
+	explicit Parser(std::vector<Token> tokens): _tokens(std::move(tokens)) { spellAlternativeTokens(_tokens); stripUniform(_tokens); reserveSplits(_tokens); seedStdlibEnums(); }
 
 	TranslationUnit parse();
 
@@ -396,6 +396,7 @@ private:
 	// the tokens a caller holds a reference to.
 	static void reserveSplits(std::vector<Token>& tokens);
 	static void stripUniform(std::vector<Token>& tokens);
+	static void spellAlternativeTokens(std::vector<Token>& tokens);
 	// The using directives and declarations in the scopes a name in a template of this namespace path is read from.
 	size_t usingCount(const std::vector<std::string>& path, const std::set<std::string>& mentioned,
 		const std::vector<std::string>& aliasTargets) const;

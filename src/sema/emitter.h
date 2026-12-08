@@ -860,6 +860,7 @@ uint32_t descriptorSet() const {
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
 	Id emitNextAfter(Id x, Id y, Id type);
+	Id emitIlogb(Id value, Id type);
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
@@ -884,6 +885,7 @@ uint32_t descriptorSet() const {
 		const std::string* floatVariant = nullptr);
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
+	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
