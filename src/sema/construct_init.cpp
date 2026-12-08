@@ -151,11 +151,6 @@ Id Emitter::emitConstruct(const Expression& expression) {
 		return _builder.emitTyped(spirv::OpCompositeConstruct, toType, columns);
 	}
 
-	// float3() and float3(0) are different values and mslc has no value to put
-	// in the components, so it says so rather than fabricating a zero. xcrun
-	// metal accepts the empty form and zero-fills it; a caller cannot tell
-	// that apart from float3(0) in the emitted module, which is the reason for
-	// the diagnostic.
 	if (target.enumName == "metal::quad_vote" && expression.arguments.size() == 1) {
 		// Apple keeps only the four lane bits: quad_vote(0x56) holds 6.
 		const Id value = emitExpression(*expression.arguments.front());
@@ -167,9 +162,9 @@ Id Emitter::emitConstruct(const Expression& expression) {
 		return _builder.emitDeclTyped(spirv::OpConstant, toType,
 			target.scalar == ScalarKind::ULong ? std::vector<uint32_t>{ 0u, 0u } : std::vector<uint32_t>{ 0u });
 	}
+	// T() value-initialises: zero in every component, as Apple's compiler does.
 	if (expression.arguments.empty()) {
-		throw CompileError(spelled + "() has no arguments and mslc has no default "
-			"value to put in it; write the value you want, as " + spelled + "(0)");
+		return _types.zero(toType);
 	}
 
 	if (expression.arguments.size() > 1) {

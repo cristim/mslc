@@ -852,7 +852,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   `typedef S T; T{1,2}` works, at statement start too.
 - A struct with an array member is brace-initialised with the array in its own braces (`A x{{1,2},3}`, designators
   included). Still refused where Apple accepts: brace elision into the array member (`A x{1,2,3}`),
-  indexing a temporary (`S{{1,2},3}.a[1]`), a braced return from an entry point (a helper's `return {1,2};` works, #362), and the
+  indexing a temporary (`S{{1,2},3}.a[1]`), and the
   parenthesised copy `A z(A{{1},2})` ("constructing a A is not lowered yet", as for any struct).
 - File-scope `constant` structs now take an ordered list (`constant P g = {1, 4};`, `P{...}`, nested and arrays of structs,
   a list that stops early zero-fills). Still refused where Apple accepts: an array member (`constant Q g = {{1,2,3},4};`
@@ -1625,4 +1625,22 @@ a template parameter as T (and `atomic<T>` inside any template); helper function
 threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
 
+
+## Brace construction of vectors and matrices, `T()`, braced entry-point returns (#484)
+
+`float4{1,2,3,4}`, `float2x2{float2, float2}`, `half4{...}`, `float{}`, `T()` (zero in every component) and `return {...}`
+from a vertex, fragment or kernel entry point are lowered as the braced list of that type, as Apple does. Fewer elements
+zero-fill the rest. The refusals match Apple's rejections: more elements than components, a vector element inside a
+vector list (`float4{float2(1),2,3}`), a non-constant narrowing (`float4{1,2,3,i}` with an `int i`). Still refused where
+Apple accepts: a matrix list of scalars with more than one per column (`float2x2{1,2,3,4}`; Apple ignores the excess, mslc
+asks for one per column), and assigning a braced list to an existing vector (`a = {1,2,3,4};`).
+
+Also refused loudly where Apple accepts, each a separate lowering and none a silent miscompile:
+`float4{float4{1,2,3,4}}` (a braced list whose only element is a braced list of its own type: "nested scalar
+initialization with excess elements is not lowered yet"), file-scope `constant float4 c = float4{...};` and
+`= float4();`, `float4{1,2,3,4};` as a statement of its own, `sizeof(float4{})`, the C-style compound literal
+`(float4){...}`, a struct default member initialiser (`float4 a = float4{1};`), `array<int,3>()` ("array<T, N> in an
+expression is lowered as a braced list"), `S()` for a struct, `texture2d<float>()`, and a returned struct whose field is
+itself a struct (refused as a stage-output type, not by the brace). `int{}`, `int{5}`, `short{3}` and `unsigned{5}`
+work, as does the `vec<T, N>{...}` spelling.
 

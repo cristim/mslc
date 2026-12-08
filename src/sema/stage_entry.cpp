@@ -287,7 +287,13 @@ void Emitter::emitReturn(const Statement& statement) {
 
 	requireEnumValue(_entryPoint->returnType.enumName, *statement.expression,
 		"the return value of \"" + _entryPoint->name + "\"");
-	const Id value = emitExpression(*statement.expression);
+	// A braced list names no type of its own: it is the entry point's return type, as in a helper.
+	const bool braced = statement.expression->kind == ExpressionKind::InitList && !statement.expression->constructType;
+	if (braced && !_entryPoint->returnType.enumName.empty()) {
+		throw CompileError("a braced list is returned as " + typeName(_entryPoint->returnType) + ", an enum, which is not lowered");
+	}
+	const Id value = braced ? emitInitListValue(_entryPoint->returnType, *statement.expression)
+		: emitExpression(*statement.expression);
 	const Id declared = declaredTypeOf(_entryPoint->returnType);
 
 	if (!_entryPoint->returnType.namedType.empty()) {
