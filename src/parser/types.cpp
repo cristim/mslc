@@ -306,6 +306,51 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	type = element;
 }
 
+bool Parser::atLibraryAtomic(size_t& nameTokens) const {
+	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+		return false;
+	}
+	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
+	if (first.kind != TokenKind::Identifier || (first.text != "atomic" && first.text != "metal")) {
+		return false;
+	}
+	const std::string name = peekResolved(nameTokens);
+	if (name != "metal::atomic" && (name != "atomic" || _declared.count("atomic"))) {
+		return false;
+	}
+	return lookahead(nameTokens).kind == TokenKind::Less;
+}
+
+void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	expect(TokenKind::Less, "to open the template argument of atomic");
+	const Type element = parseType(false, false);
+	const bool plainScalar = !element.isPointer && !element.isConst && !element.isConstexpr && !element.isStatic
+		&& element.addressSpace == AddressSpace::None && !element.isAtomic && !element.isPacked
+		&& !element.isVector() && !element.isMatrix() && !element.arrayLength
+		&& element.resource == ResourceKind::None && element.namedType.empty() && element.enumName.empty();
+	if (element.namedType.size() > 2 && element.namedType.front() == '<' && element.namedType.back() == '>') {
+		throw CompileError("atomic<T> with a template parameter as T is not supported yet; write the element type");
+	}
+	if (!plainScalar || (element.scalar != ScalarKind::Int && element.scalar != ScalarKind::UInt
+		&& element.scalar != ScalarKind::Float)) {
+		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "
+			"atomic_bool, atomic_ulong and the other element types are not");
+	}
+	if (!at(TokenKind::Greater)) {
+		throw CompileError("expected '>' to close the template argument of atomic");
+	}
+	advance();
+	type.scalar = element.scalar;
+	type.vectorWidth = 0;
+	type.matrixColumns = 0;
+	type.isPacked = false;
+	type.namedType.clear();
+	type.isAtomic = true;
+}
+
 bool Parser::atAsType(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
@@ -535,6 +580,8 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		parseStdArray(type, arrayTokens);
 	} else if (size_t vecTokens = 0; atLibraryVec(vecTokens)) {
 		parseLibraryVec(type, vecTokens);
+	} else if (size_t atomicTokens = 0; atLibraryAtomic(atomicTokens)) {
+		parseLibraryAtomic(type, atomicTokens);
 	} else if (!name.empty() && resolveTypeName(name, type)) {
 		if (type.isPointer && prefixQualified) {
 			throw CompileError("a const or an address space written before a pointer alias is not supported; "

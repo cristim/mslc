@@ -1,10 +1,10 @@
 // EXPECT: valid
 // RUN: grid=16 local=8 cases=3 elems=256
-// powr(x, y) is x to the power y where x >= 0 (MSL 6.6), so GLSL.std.450 Pow, which is undefined for x < 0
-// as powr is. A scalar beside a vector is broadcast, as for pow.
+// powr(x, y) is x to the power y where x >= 0 (MSL 6.6): GLSL.std.450 Pow, which is undefined for
+// x < 0 and for x = 0 with y <= 0, with those cases selected to Apple's NaN and +inf (math_powr_zero_base).
+// A scalar beside a vector is broadcast, as for pow.
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Pow %
 // DISASM-MATCH: OpExtInst %v3float %[0-9]+ Pow %
-// DISASM-MATCH: OpExtInst %half %[0-9]+ Pow %
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device float* out [[buffer(0)]], uint i [[thread_position_in_grid]]) {

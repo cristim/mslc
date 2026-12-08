@@ -527,6 +527,25 @@ void Parser::closeAngle(const char* what) {
 	expect(TokenKind::Greater, what);
 }
 
+// C++'s alternative tokens (and, not, bitand, ...) are the operators they spell, in any expression
+// position, so not(x) is !x: it takes a bool or a bool vector, and a number converts as in an if.
+void Parser::spellAlternativeTokens(std::vector<Token>& tokens) {
+	static const std::map<std::string, TokenKind> alternatives = {
+		{ "and", TokenKind::AndAnd }, { "or", TokenKind::OrOr }, { "not", TokenKind::Bang },
+		{ "bitand", TokenKind::Ampersand }, { "bitor", TokenKind::Pipe }, { "xor", TokenKind::Caret },
+		{ "compl", TokenKind::Tilde }, { "not_eq", TokenKind::NotEqual },
+		{ "and_eq", TokenKind::AmpersandAssign }, { "or_eq", TokenKind::PipeAssign },
+		{ "xor_eq", TokenKind::CaretAssign } };
+	for (Token& token: tokens) {
+		if (token.kind == TokenKind::Identifier) {
+			const auto found = alternatives.find(std::string(token.text));
+			if (found != alternatives.end()) {
+				token.kind = found->second;
+			}
+		}
+	}
+}
+
 void Parser::reserveSplits(std::vector<Token>& tokens) {
 	tokens.reserve(tokens.size() + std::count_if(tokens.begin(), tokens.end(),
 		[](const Token& token) { return token.kind == TokenKind::ShiftRight; }));

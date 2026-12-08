@@ -60,6 +60,9 @@ const std::unordered_map<std::string_view, ScalarKind>& scalarTypeNames() {
 		{ "int64_t", ScalarKind::Long },
 		{ "uint64_t", ScalarKind::ULong },
 		{ "size_t", ScalarKind::ULong },
+		{ "ptrdiff_t", ScalarKind::Long },
+		{ "intptr_t", ScalarKind::Long },
+		{ "uintptr_t", ScalarKind::ULong },
 	};
 
 	return table;

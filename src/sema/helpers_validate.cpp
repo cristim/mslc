@@ -235,7 +235,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			declared(parameter.type);
 		}
 
-		if (findMathBuiltin(helper.name) || findPackBuiltin(helper.name)) {
+		if ((findMathBuiltin(helper.name) && !isSignatureCheckedBuiltin(helper.name)) || findPackBuiltin(helper.name)) {
 			throw CompileError("helper function \"" + helper.name + "\" has the name of a builtin "
 				"function; Apple's compiler reports a call that matches both as ambiguous, "
 				"which mslc does not model");

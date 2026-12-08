@@ -189,8 +189,7 @@ An assignment without such a side effect keeps its operand order, which nothing 
 memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
 `SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
 needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
-extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: `atomic<float>`
-(templated atomics are not parsed), an `atomic_float` struct member or threadgroup variable (Metal 3 allows
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
 device memory only), and min, max, and, or and xor, which Apple does not declare for it.
 
 `atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
@@ -198,14 +197,31 @@ the bits match, and success is reported by an unordered float equality of the ol
 against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
 compares every pair of special values with an Apple GPU).
 
+## atomic_thread_fence (#494)
+
+`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` with AcquireRelease over the memory the flags
+name (Vulkan disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order
+nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst` exist in Metal 3.2; the Metal 4.1
+`memory_order_acquire`, `release` and `acq_rel` are refused, and so are flags and scopes held in a variable rather
+than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+barriers and add no memory semantics, because a kernel has no such memory.
+
+The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
+version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
+memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
+three.
+
 ## Missing math builtins found by the 2026-11-30 sweep
 
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh` and `atanh` now lower to the GLSL.std.450 instructions of the
 same name (probes `math_<name>`). `radians`, `degrees`, `cbrt`, `hypot`, `isgreater`/`isless` and kin,
 `log1p`, `expm1`, `erf`, `tgamma`, `remainder` and `remquo` are not MSL: Apple's compiler reports them
 undeclared, and `sign` of an integer is ambiguous there, so mslc rightly refuses them. Still refused by
-name, though Apple accepts them: `ldexp`, `frexp`, `modf`, `nextafter`, `ilogb`, `length_squared`,
-`distance_squared`; `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
+name, though Apple accepts them: `ilogb` (`ldexp`, `frexp`, `modf`, `nextafter`, `length_squared` and
+`distance_squared` lower now); `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
+
+name, though Apple accepts them: `simd_shuffle_rotate_*`, `simd_shuffle_and_fill_*`, `simd_active_threads_mask`, and the `quad_*` functions other than `quad_broadcast` and `quad_shuffle_xor`. Each is refused loudly, not miscompiled.
+
 
 `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `isordered` and `isunordered` lower to a bool or boolN
 (probes `math_classify_*`; `isordered` and `isunordered` are built from `OpIsNan`, as `OpOrdered` needs the
@@ -218,6 +234,12 @@ the GLSL.std.450 instructions: a driver forms the two exponentials separately, s
 infinity for an argument of 89 (the float result is finite, about 2.2e38, up to 89.4) and are not accurate near zero
 (sinh(1e-7) came back 19% off on lavapipe). `tanh`, `asinh`, `acosh` and `atanh` still use the instructions, and
 differ from Apple by a few ULP on NVIDIA and, on lavapipe, near zero and for arguments near the float maximum.
+A half `tanh`, `asinh`, `acosh` or `atanh`, and `pow` or `atan2` of a half beside an integer (`pow(7.5h, 2)`), is
+computed in float and narrowed, as Apple does (probe `math_half_widened`, diffcheck `half_math_widened`): in half
+`asinh(3000h)` overflowed to infinity (Apple 8.70) and `atanh(1e-4h)` came back 0. Other mixed half and float
+calls (`mix(half3, half3, float)`) still compute in half, up to a half ULP off Apple. `ldexp(floatN, uintN)` is
+refused, as Apple has no overload for it: a vector exponent has to be an `intN`.
+Still differing from Apple on half: `acosh` below 1 (mslc -inf, Apple NaN), and `asinh`/`atanh` of `-0h` and of subnormals.
 
 `absdiff`, `addsat`, `subsat`, `mul24`, `mad24`, `ctz`, `min3`/`max3`/`median3` and `fmin3`/`fmax3`/`fmedian3` now lower
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
@@ -228,6 +250,30 @@ types. Not verified: float NaN and signed-zero operands of the 3-operand forms, 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
 -3e-8, tens of ULP off at 0.03), so the ULP bound the table lists (4) cannot be met by that oracle.
+
+`ilogb`, `divide` (also `fast::` and `precise::`), the alternative operator tokens (`not`, `and`, `or`, `xor`,
+`bitand`, `bitor`, `compl`, `not_eq`, `and_eq`, `or_eq`, `xor_eq`: `not(x)` is `!x`, not a function) and the unorm10a2
+and unorm565 pack and unpack functions now lower, each agreeing with an Apple GPU in `tests/diffcheck/kernel`
+(`ilogb`, `divide`, `pack_unorm10a2_565`). `ilogb` of a zero, a float denormal and a NaN is INT_MIN and of an
+infinity INT_MAX, as Apple has it. `divide` is an exact `OpFDiv` where Apple's is the fast quotient, which differs by
+a unit in the last place and is undefined for an infinity or a huge operand, so diffcheck holds it to 3 ULP and the
+kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` functions multiply by 1 / max as Apple
+does, one ULP away from the correctly rounded quotient the other unpack functions give. `pack_*_to_snorm10a2` and
+`unpack_snorm10a2_*` are Metal 4 and stay refused.
+
+Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
+exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
+such values differ by one; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
+ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
+`fast::ilogb`, `precise::ilogb` and `sizeof(pack_*(..))` are refused, though Apple accepts them. A helper named `divide`,
+`ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
+
+That call-time check is not Apple's overload ranking, which it does not model. It accepts silently where Apple reports an
+ambiguous call: `uint divide(uint, uint)` called as `divide(1, 2)` and `uint ilogb(uint)` called as `ilogb(1)` call the helper,
+because the check ranks int to uint above int to float. It refuses loudly where Apple resolves to one overload: a helper
+`float divide(float, float)` called with half arguments, a template helper `T divide(T, T)`, `int ilogb(float)` called with
+half, `int ilogb(int)` called with a float, a template `ilogb`, a helper `uint unpack_unorm*(uint2)` called with a scalar
+`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`, and a helper named `ilogb` beside a `fast::ilogb` call.
 
 ## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
 
@@ -244,6 +290,41 @@ half is computed in float and narrowed). Measured against the Apple GPU through 
   of the true value, so the two differ by that much and the probe's bound is 128 ULP. `tanpi(+-0)` keeps its sign.
 - `copysign` is bit-exact, including a NaN's and a zero's sign. `fdim(x, y)` is `x - y` for `x > y`, +0
   otherwise, and NaN when either is NaN; both are bit-exact against Apple.
+
+## pow, powr, atan2 and fract at zeros, infinities and NaN (#493)
+
+GLSL.std.450 `Pow` is undefined for x < 0 and for x = 0 with y <= 0, `Atan2` for x = y = 0, and a driver's
+answer for the rest of C99's table varies, so these four are composed (`emitComposedMath`; a half is computed
+in float and narrowed) and measured against the Apple GPU over every pair of 16 special values
+(probes `math_pow_c99_special_cases`, `math_powr_zero_base`, `math_atan2_apple_quadrants`,
+`math_fract_half_below_one`). Apple, safe math, and mslc now agree on:
+
+- `pow` is C99's: `pow(-2, 3)` is -8, `pow(-2, 2.5)` NaN, `pow(0, 0)`, `pow(NaN, 0)`, `pow(1, NaN)`, `pow(-1, +-inf)` are 1,
+  `pow(+-0, y < 0)` is +inf (-inf for an odd integer y on -0), `pow(-inf, 3)` is -inf, `pow(-inf, 0.5)` is +inf.
+  It costs about 30 instructions where GLSL's is one. A `Pow` with a constant exponent is not special-cased.
+- `powr`: NaN for x < 0, for `powr(+-0, 0)` and for `powr(+-0, NaN)`; +inf for `powr(+-0, y < 0)`.
+- float `atan2(y, x)` is Apple's `atan(y / x)` plus or minus pi for x < 0: `atan2(3, -0.0)` is -pi/2 (C99: +pi/2),
+  `atan2(-0.0, -3)` is +pi (C99: -pi), and `atan2(0, 0)` and `atan2(inf, inf)` are NaN. Half `atan2` is C99's in Apple
+  (`atan2(0, 0)` is 0, `atan2(-0.0, -3)` is -pi) and mslc matches that, with the undefined (0, 0) selected.
+- half `fract(-1e-5h)` is 0.99951171875, not the 1.0 that `x - floor(x)` rounds to. A float fract stays `x - floor(x)`:
+  Apple's `fract(-1e-10f)` is 1.0.
+
+What differs and was left alone:
+
+- `fract(+-inf)` is 0 in Apple's safe math, NaN in its fast math for float and 0.99951171875 in fast math for half. mslc
+  gives NaN (float) and the clamped half; the default of Apple's compiler is fast math, so the plain `Fract` is kept.
+- `atan2` and `atan` of a tiny ratio (3e-10) are 2e-5 relative off Apple's, and `atan2(-3, -3)` about 14 ULP: lavapipe's `Atan`.
+  `math_atan2_apple_quadrants` allows 1024 ULP for float for that reason; the special values it pins are off by whole
+  units. Not a lowering matter.
+- Apple's float `atan2(y, x)` divides as `y * (1 / x)` with the reciprocal flushed, so for |x| above about 8.5e37 it answers
+  0 or +-pi (`atan2(1e38, 1e38)` is 0) and `atan2(inf, 3e38)` is NaN. mslc gives the true value (0.785, pi/2). Not emulated.
+  `fast::atan2(+-inf, 1e38)` is NaN on Apple and +-pi/2 in mslc, the same reciprocal flush. `metal::precise::atan2` is C99's
+  in Apple and keeps `Atan2` (probe `math_precise_atan2_c99`).
+- A `pow` with a constant argument (`pow(2.0f, 3.0f)`, `pow(x, 2.0f)`) is neither folded nor special-cased, and costs about
+  30 instructions per call. A subnormal base reads as zero in lavapipe's `Pow` (driver).
+- `pow(x < 0, y)` on Apple is itself a few ULP off (`pow(-3, 2)` is 8.999998); the probes use the tool's default bound.
+- The other items of the same sweep (half `asinh` and kin computed in half, `pow(half, int)` typed in half, `step(edge, NaN)`,
+  signed zeros of `round`, `sign`, `max`) are separate gaps.
 
 ## [[threadgroups_per_grid]] is the dispatchThreadgroups count, not grid size / threads per threadgroup (#405)
 
@@ -853,12 +934,17 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   `typedef S T; T{1,2}` works, at statement start too.
 - A struct with an array member is brace-initialised with the array in its own braces (`A x{{1,2},3}`, designators
   included). Still refused where Apple accepts: brace elision into the array member (`A x{1,2,3}`),
-  indexing a temporary (`S{{1,2},3}.a[1]`), a braced return from an entry point (a helper's `return {1,2};` works, #362), and the
+  indexing a temporary (`S{{1,2},3}.a[1]`), and the
   parenthesised copy `A z(A{{1},2})` ("constructing a A is not lowered yet", as for any struct).
-- File-scope `constant` structs with a positional or array-member initialiser (a plain `constant P g = {1, 4};` gets the same "initialised by field name" error; designators on a plain struct work), which Apple accepts: `constant Q g =
-  {{1,2,3},4};` ("initialised by field name, so a has to be named"), `constant Q g{{1,2,3},4};` (the same
-  field-name error, now that a brace list is accepted in place of "=") and `constant Q g = {.a = {1,2,3}, .s = 4};`
-  ("a constant of \"\" is not a struct this source declares").
+- File-scope `constant` structs now take an ordered list (`constant P g = {1, 4};`, `P{...}`, nested and arrays of structs,
+  a list that stops early zero-fills). Still refused where Apple accepts: an array member (`constant Q g = {{1,2,3},4};`
+  gives "a constant of \"\" is not a struct this source declares"), and reading a nested struct field of a non-array struct
+  constant (`g.n.x` gives "\"g\" is not a parameter or local"; `g[i].n.x` on an array works). Designators out of
+  declaration order (`{.b = 2, .a = 1}`) are refused.
+  Also refused where Apple accepts: brace elision (`struct S{In n; int b;}; S g = {1.0f, 2, 3};` reports a misleading
+  "3 values, and it has 2 fields"), a designator that re-targets an earlier field (`{1.0f, .a = 2}`, now "field a is not at
+  position 1"), and a struct whose member is an array of structs (`{{{1.0f,2},{3.0f,4}}}`, "a float constant takes one value
+  in a brace list, found 2"; the array-member path is the same one as above and predates #485).
 - A file-scope `constant` of a scalar, vector or array takes its brace list with or without "=" (#390); a vector's
   brace list still requires all of its components (an empty or partial list such as `constant int4 z{};` or
   `constant int4 v{1, 2};` is refused, where a scalar or array zero-fills). A bool
@@ -1210,6 +1296,33 @@ do itself: it reads buffer layouts from the SPIR-V and sees bytes where the unio
   (`typedef union { half f16; uint16_t u16; }`, used as a local that is written through one member and read
   through the other) is the one that stops the ggml kernels now.
 
+## Texture bounds, storage-texture mips and sampler values Apple accepts (#488)
+
+**Out-of-bounds texel access is unguarded.** `t.read(uint2(...))` on an access::read texture is a bare
+`OpImageFetch` and every `write` is a bare `OpImageWrite`. MSL says an out-of-bounds read returns 0 and an
+out-of-bounds write is ignored; Vulkan guarantees that only with `robustImageAccess` (or
+`robustness2`) enabled on the device, and otherwise the access is undefined. Lavapipe is robust: a
+read-back of a 4x4 `r32f` read at `tid + 1000` returned 0 and a write at `tid + 3000` left the image
+untouched. A driver without the feature may read garbage or fault. The host (indium) has to enable the
+feature; mslc adds no bounds check.
+
+**Storage-texture mips.** The literal `0` is accepted as the mip argument of `write`, `read`, `get_width`,
+`get_height` and `get_depth` on access::write and access::read_write textures (a Vulkan storage image view
+is one level, so level 0 is the bound level). Any other level, or a non-literal, stays an error: Apple
+accepts it and the view has no other level to give. `get_num_mip_levels()` on those textures is the
+constant 1. This diverges from Apple, which answers the full level count of the bound texture; a shader
+that loops over it on a mipped storage texture sees one level.
+
+**Samplers.** `max_anisotropy(0)` records anisotropy 1. `lod_clamp(a, b)` with `a > b` records
+`lod_min = lod_max = b`: Apple computes `min(max(lod, a), b)` (measured on the Apple GPU: `lod_clamp(2, 1)`
+returns level 1 for every lod) and a Vulkan sampler needs `maxLod >= minLod`. `reduction::weighted_average` is the default and records nothing. Still
+refused, although Apple accepts them: `reduction::minimum` and `maximum` (no reflection field),
+`filter::bicubic`, `max_anisotropy` above 16 or negative, a negative `lod_clamp` lower bound.
+
+A float array index (`t.sample(s, uv, 1.7f)`, also read, gather, write and a multisampled sample index)
+converts to uint by truncation, as in C++. `OpConvertFToU` is undefined in SPIR-V for a negative or NaN
+float; lavapipe was only checked to match Apple on in-range values.
+
 ## texture_buffer is compile-checked only, not run against Apple (#359)
 
 `texture_buffer<float|half|int|uint|short|ushort, access::read|write|read_write>` lowers to a Dim
@@ -1317,6 +1430,9 @@ Apple accepts, and mslc refuses (each is a loud error):
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
+- A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
+  "& of something that is not a whole buffer or one of its elements". Stores to an element or a column
+  of a buffer, struct-member or threadgroup matrix (`o[i][1][2] = x`, `o[i][3] = v`, `.xy`, compound, `++`) are lowered.
 - `alignof(array<...>)`; `f().size()`, `f().back()` and the other member calls on anything but a declared
   object (the parser folds only a declared name, element or member); `array<A,2> n = {a, b}` (arrays as
   elements of a braced list); `typedef array<float,3> v3; v3 m[2];`; `array<float,3> a{...}` and `b(a)`
@@ -1524,3 +1640,89 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## C++-spelled function attributes: what stays refused
+
+`[[kernel]]`, `[[vertex]]`, `[[fragment]]` (alone, in a list, repeated, in a namespace), `[[early_fragment_tests]]`
+(EarlyFragmentTests execution mode; with a `[[depth]]` output it is refused, as Apple does),
+`[[max_total_threads_per_threadgroup(n)]]` (validated, dropped: it has no SPIR-V effect) and `[[visible]]` /
+`[[stitchable]]` on helpers are lowered. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
+non-template function, `[[user_annotation("s")]]` and `[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes
+both only at `-std=metal4.0`, and mslc has no language-version switch), a namespaced spelling such as
+`[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
+point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
+4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and
+`--local-size 256` compiles, where Apple fails at pipeline creation. A prototype of an entry point (`kernel void k(...);`) does not parse either, with or without an attribute.
+
+## uniform<T> is read as T, and some headers are still refused
+
+`uniform<T>` and `make_uniform(x)` are read as `T` and `(x)` before parsing, since uniformity is only a
+hint and mslc treats every value as non-uniform. Only a scalar or vector type name is rewritten: `bool`,
+`char`, `short`, `int`, `long`, their `u` forms and `unsigned` spellings, `half`, `float`, and vectors of
+them, alone or after `metal::`. Any other argument (`uniform<S>`, `uniform<float3x3>`, `uniform<device int*>`,
+`uniform<array<..>>`, a typedef name) stops the parse, as Apple rejects those too. A variable named
+`uniform` is never read as the template, and a user-defined `make_uniform` is kept.
+
+mslc accepts what Apple rejects around it: `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
+access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma expression becomes `(n, 1)`),
+and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
+and `is_uniform_v` are not lowered.
+
+`<metal_array>`, `<metal_numeric>`, `<metal_config>`, `<metal_compute>`, `<metal_simdgroup>` and `<metal_uniform>`
+read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`, `<metal_vertex_value>`, `<metal_pixel>`,
+`<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_simdgroup_matrix>`, `<metal_logging>`,
+`<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
+`cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
+
+## Literal forms and alignof
+
+Binary literals, digit separators, hex floats and single-character literals (`'a'`, `'\n'`, `'\x41'`, `'\101'`)
+are read. A character literal is a `char`, as in Apple.
+
+mslc refuses, loudly, what Apple accepts (some with a warning): a multi-character constant (`'ab'`), a character
+code above 127 (`'\xff'`, negative in Apple), the escapes `'\e'` and `'\8'`, a long suffix on a hex float
+(`0x1p1l`), and `alignof` of an expression other than a declared object (a GNU extension). A character literal
+shifted far enough to overflow an int, such as `'a' << 28`, meets the existing "left shift of a constant
+overflows" check, which Apple does not apply (`constant int x = 97 << 28;` compiles there).
+
+## Over-accepts of Apple-invalid source that stay
+
+A reference without an address space is still accepted: `void f(float& x)`, `const float&`, `T&` in a template, `auto& b = a`, a
+struct member function's `S&` and a local `float& b = a`. Apple rejects every one with "reference type must have explicit
+address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
+fixing it is a probe rewrite of its own and is left to a separate change.
+
+## atomic<T> spellings, atomic_bool and 64-bit atomics
+
+`atomic<int>`, `atomic<uint>`, `atomic<int32_t>`, `atomic<uint32_t>` and `atomic<float>` (with or without `metal::`) are read as
+`atomic_int`, `atomic_uint` and `atomic_float`, and `threadgroup atomic_int c[4]` is lowered as a Workgroup array whose
+elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
+refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
+bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
+type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+`atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
+a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
+threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+`foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
+
+
+## Brace construction of vectors and matrices, `T()`, braced entry-point returns (#484)
+
+`float4{1,2,3,4}`, `float2x2{float2, float2}`, `half4{...}`, `float{}`, `T()` (zero in every component) and `return {...}`
+from a vertex, fragment or kernel entry point are lowered as the braced list of that type, as Apple does. Fewer elements
+zero-fill the rest. The refusals match Apple's rejections: more elements than components, a vector element inside a
+vector list (`float4{float2(1),2,3}`), a non-constant narrowing (`float4{1,2,3,i}` with an `int i`). Still refused where
+Apple accepts: a matrix list of scalars with more than one per column (`float2x2{1,2,3,4}`; Apple ignores the excess, mslc
+asks for one per column), and assigning a braced list to an existing vector (`a = {1,2,3,4};`).
+
+Also refused loudly where Apple accepts, each a separate lowering and none a silent miscompile:
+`float4{float4{1,2,3,4}}` (a braced list whose only element is a braced list of its own type: "nested scalar
+initialization with excess elements is not lowered yet"), file-scope `constant float4 c = float4{...};` and
+`= float4();`, `float4{1,2,3,4};` as a statement of its own, `sizeof(float4{})`, the C-style compound literal
+`(float4){...}`, a struct default member initialiser (`float4 a = float4{1};`), `array<int,3>()` ("array<T, N> in an
+expression is lowered as a braced list"), `S()` for a struct, `texture2d<float>()`, and a returned struct whose field is
+itself a struct (refused as a stage-output type, not by the brace). `int{}`, `int{5}`, `short{3}` and `unsigned{5}`
+work, as does the `vec<T, N>{...}` spelling.
+

@@ -247,6 +247,10 @@ std::vector<ExpressionPtr> Parser::parseArgumentList(const char* closing) {
 // without a `u`, and one too large for a long wraps, which is what Apple
 // compiles it to.
 static ScalarKind integerLiteralKind(const Token& literal) {
+	if (literal.integerIsCharacter) {
+		return ScalarKind::Char;
+	}
+
 	if (literal.integerDigitsInvalid) {
 		throw CompileError("invalid digit in integer constant \"" + std::string(literal.text) + "\"");
 	}
@@ -381,6 +385,13 @@ ExpressionPtr Parser::parsePrimary() {
 			throw CompileError("a functional cast takes a single-word type name; write (" + typeName(type)
 				+ ")x instead");
 		}
+		if (at(TokenKind::LBrace)) {
+			const size_t atLine = line();
+			ExpressionPtr list = parseInitializerList();
+			list->constructType = type;
+			list->line = atLine;
+			return list;
+		}
 		auto expression = std::make_unique<Expression>();
 		expression->kind = ExpressionKind::Construct;
 		expression->line = line();
@@ -421,6 +432,12 @@ ExpressionPtr Parser::parsePrimary() {
 		&& !isLocal(std::string(current().text)) && (atLibraryVec(vecTokens) || atTraitType(vecTokens))) {
 		const size_t atLine = line();
 		const Type type = parseType(false, false);
+		if (at(TokenKind::LBrace) && !type.isPointer && !type.arrayLength) {
+			ExpressionPtr list = parseInitializerList();
+			list->constructType = type;
+			list->line = atLine;
+			return list;
+		}
 		if (!at(TokenKind::LParen)) {
 			throw CompileError("expected '(' after type \"" + typeName(type) + "\"");
 		}
@@ -504,6 +521,15 @@ ExpressionPtr Parser::parsePrimary() {
 				}
 				ExpressionPtr list = parseInitializerList();
 				list->constructType = type;
+				return list;
+			}
+			if (at(TokenKind::LBrace) && type.addressSpace == AddressSpace::None && !type.isPointer
+				&& !type.arrayLength) {
+				// float4{1, 2, 3, 4} and float2x2{...} are the braced list of that type.
+				const size_t atLine = line();
+				ExpressionPtr list = parseInitializerList();
+				list->constructType = type;
+				list->line = atLine;
 				return list;
 			}
 			if (!at(TokenKind::LParen)) {

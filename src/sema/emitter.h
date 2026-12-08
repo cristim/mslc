@@ -860,9 +860,10 @@ uint32_t descriptorSet() const {
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
 	Id emitNextAfter(Id x, Id y, Id type);
+	Id emitIlogb(Id value, Id type);
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
-	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type);
+	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
@@ -877,12 +878,14 @@ uint32_t descriptorSet() const {
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
 	Id emitMatrixCall(const Expression& expression, const std::string& name);
 	void emitBarrierCall(const Expression& expression);
+	void emitFenceCall(const Expression& expression);
 	// floatVariant: the qualified name of a metal::fast or metal::precise call, whose arguments are
 	// converted to float (see floatVariantResult).
 	Id emitMathBuiltin(const MathBuiltin& builtin, const std::vector<ExpressionPtr>& arguments,
 		const std::string* floatVariant = nullptr);
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
+	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);

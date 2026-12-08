@@ -4,7 +4,7 @@
 // 5 + 100 * (i + 1) + 10000 to out[i].
 #include <metal_stdlib>
 using namespace metal;
-kernel void k(device float* out [[buffer(0)]], uint2 g [[thread_position_in_grid]], ushort l [[thread_index_in_threadgroup]], uint i [[threadgroup_position_in_grid]]) {
-  g.y += 5; l++; thread uint& r = i; r *= 2; ++i;
-  out[g.x] = float(g.y) + float(l) * 100.0f + float(i) * 10000.0f;
+kernel void k(device float* out [[buffer(0)]], uint2 g [[thread_position_in_grid]], ushort l [[thread_index_in_threadgroup]], uint2 i [[threadgroup_position_in_grid]]) {
+  uint v = i.x; g.y += 5; l++; thread uint& r = v; r *= 2; ++v;
+  out[g.x] = float(g.y) + float(l) * 100.0f + float(v) * 10000.0f;
 }

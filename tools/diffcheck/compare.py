@@ -47,7 +47,7 @@ ULP_BOUNDS = {
     "sinh": 4, "cosh": 4, "tanh": 5, "asinh": 4, "acosh": 4, "atanh": 5,
     "sinpi": 4, "cospi": 4, "tanpi": 6, "sincos": 4,
     "exp": 4, "exp2": 4, "exp10": 4, "log": 4, "log2": 4, "log10": 4, "rsqrt": 2, "sqrt": 2,
-    "pow": 16, "powr": 16, "fmod": 0, "mix": 4, "smoothstep": 4,
+    "pow": 16, "powr": 16, "divide": 3, "fmod": 0, "mix": 4, "smoothstep": 4,
     "step": 0, "length": 4, "distance": 4, "normalize": 4, "dot": 4, "cross": 4,
 }
 

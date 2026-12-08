@@ -234,6 +234,10 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 
 }
 
+uint64_t alignofType(const Type& type, const TranslationUnit& unit) {
+	return layoutOf(type, unit, 0).alignment;
+}
+
 uint64_t sizeofType(const Type& type, const TranslationUnit& unit) {
 	return layoutOf(type, unit, 0).size;
 }
