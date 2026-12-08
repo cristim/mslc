@@ -84,6 +84,11 @@ enum class MathShape {
 	CosPi,
 	Copysign,
 	Fdim,
+	// Where Apple's answer differs from GLSL.std.450's at zeros, infinities, NaNs and negative bases.
+	Fract,
+	Atan2,
+	Pow,
+	Powr,
 	Sinh,
 	Cosh,
 	Min3,

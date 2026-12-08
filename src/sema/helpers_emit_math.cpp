@@ -658,7 +658,8 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		return emitRoundHalfAway(values[0], type, bits);
 	}
 	if (isComposedMathShape(builtin.shape)) {
-		return emitComposedMath(builtin.shape, values, type);
+		return emitComposedMath(builtin.shape, values, type,
+			floatVariant && floatVariant->find("precise::") != std::string::npos);
 	}
 	if (builtin.shape == MathShape::SignExact) {
 		return emitSignExact(values[0], type, bits);
@@ -1048,10 +1049,15 @@ Id Emitter::emitClassify(const std::string& name, const std::vector<Id>& values,
 // infinity where sinh(89) is 2.2e38) and cancels near zero, so they are composed too. A half is widened to
 // float first, which needs no 16-bit integer capability for copysign's bit ops and keeps the
 // half range from overflowing in the intermediate.
-Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type) {
+Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant) {
 	constexpr uint32_t kRoundEven = 2;
+	constexpr uint32_t kTrunc = 3;
 	constexpr uint32_t kFAbs = 4;
 	constexpr uint32_t kFSign = 6;
+	constexpr uint32_t kFract = 10;
+	constexpr uint32_t kAtan = 18;
+	constexpr uint32_t kAtan2 = 25;
+	constexpr uint32_t kPow = 26;
 	constexpr uint32_t kSin = 13;
 	constexpr uint32_t kCos = 14;
 	constexpr uint32_t kTan = 15;
@@ -1072,9 +1078,92 @@ Id Emitter::emitComposedMath(MathShape shape, const std::vector<Id>& values, Id 
 	};
 	const auto narrow = [&](Id result) { return isHalf ? convert(result, wide, type) : result; };
 	const auto constant = [&](float value) { return packFloatConstant(wide, value); };
+	const auto signBit = [&](Id value) {
+		const Id uintType = width > 1 ? _types.vector(ScalarKind::UInt, width) : _types.scalar(ScalarKind::UInt);
+		const Id word = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::UInt), { 0x80000000u });
+		const Id mask = width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, uintType,
+			std::vector<uint32_t>(width, word)) : word;
+		return _builder.emitTyped(spirv::OpINotEqual, boolType, { _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+			{ _builder.emitTyped(spirv::OpBitcast, uintType, { value }), mask }), _builder.emitDeclTyped(spirv::OpConstantNull, uintType, {}) });
+	};
 
 	Id result = InvalidId;
 	switch (shape) {
+		case MathShape::Fract:
+			// Apple's half fract never reaches 1: x - floor(x) of a tiny negative half rounds to 1, and
+			// Apple answers the half below it. A float fract is x - floor(x), 1.0 included (measured).
+			result = glslInstruction(kFract, wide, { v[0] });
+			if (isHalf) {
+				const Id below = constant(0.99951171875f);
+				result = _builder.emitTyped(spirv::OpSelect, wide,
+					{ _builder.emitTyped(spirv::OpFOrdGreaterThanEqual, boolType, { result, below }), below, result });
+			}
+			break;
+		case MathShape::Atan2: {
+			// A float atan2 is, in Apple's, atan(y / x) plus or minus pi when x < 0 (minus only for
+			// y < 0, so a -0 gets +pi). That makes a -0 in x flip the sign of the quarter turn, and 0/0
+			// and inf/inf NaN, where GLSL Atan2 follows C99 and is undefined for x = y = 0. Apple's half
+			// and metal::precise::atan2 are C99's, so they keep the instruction.
+			if (isHalf || preciseVariant) {
+				// ... except at x = y = 0, which GLSL leaves undefined: y when x is +0, else +-pi by y's sign.
+				const Id bothZero = _builder.emitTyped(spirv::OpLogicalAnd, boolType, { _builder.emitTyped(spirv::OpFOrdEqual,
+					boolType, { v[0], constant(0.0f) }), _builder.emitTyped(spirv::OpFOrdEqual, boolType, { v[1], constant(0.0f) }) });
+				const Id atZero = _builder.emitTyped(spirv::OpSelect, wide, { signBit(v[1]),
+					_builder.emitTyped(spirv::OpSelect, wide, { signBit(v[0]), constant(-3.14159265359f), constant(3.14159265359f) }), v[0] });
+				result = _builder.emitTyped(spirv::OpSelect, wide, { bothZero, atZero, glslInstruction(kAtan2, wide, { v[0], v[1] }) });
+				break;
+			}
+			const Id xNegative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[1], constant(0.0f) });
+			const Id yNegative = _builder.emitTyped(spirv::OpFOrdLessThan, boolType, { v[0], constant(0.0f) });
+			const Id arc = glslInstruction(kAtan, wide, { binary(spirv::OpFDiv, v[0], v[1]) });
+			const Id turn = _builder.emitTyped(spirv::OpSelect, wide, { yNegative, constant(-3.14159265359f), constant(3.14159265359f) });
+			result = _builder.emitTyped(spirv::OpSelect, wide, { xNegative, binary(spirv::OpFAdd, arc, turn), arc });
+			break;
+		}
+		case MathShape::Pow:
+		case MathShape::Powr: {
+			// GLSL Pow is undefined for x < 0 and for x = 0 with y <= 0, and the driver's answer for the
+			// rest of C99's table varies. Apple's pow is C99's (finite x < 0 with a non-integer y is NaN);
+			// powr is NaN for x < 0 and for 0^0, and +inf for 0^negative. Pow itself takes |x|.
+			const auto compare = [&](spirv::Opcode op, Id a, Id b) { return _builder.emitTyped(op, boolType, { a, b }); };
+			const auto logical = [&](spirv::Opcode op, Id a, Id b) { return _builder.emitTyped(op, boolType, { a, b }); };
+			const auto choose = [&](Id condition, Id yes, Id no) { return _builder.emitTyped(spirv::OpSelect, wide, { condition, yes, no }); };
+			const auto negate = [&](Id condition) { return _builder.emitTyped(spirv::OpLogicalNot, boolType, { condition }); };
+			const Id zero = constant(0.0f);
+			const Id infinity = constant(INFINITY);
+			const Id notANumber = constant(NAN);
+			const Id xIsZero = compare(spirv::OpFOrdEqual, v[0], zero);
+			const Id yNegative = compare(spirv::OpFOrdLessThan, v[1], zero);
+			const Id raw = glslInstruction(kPow, wide, { glslInstruction(kFAbs, wide, { v[0] }), v[1] });
+			if (shape == MathShape::Powr) {
+				const Id yPositive = compare(spirv::OpFOrdGreaterThan, v[1], zero);
+				const Id atZero = choose(yNegative, infinity, notANumber);
+				result = choose(logical(spirv::OpLogicalAnd, xIsZero, negate(yPositive)), atZero, raw);
+				result = choose(compare(spirv::OpFOrdLessThan, v[0], zero), notANumber, result);
+				break;
+			}
+			const Id one = constant(1.0f);
+			const Id xIsInfinite = _builder.emitTyped(spirv::OpIsInf, boolType, { v[0] });
+			const Id yIsInfinite = _builder.emitTyped(spirv::OpIsInf, boolType, { v[1] });
+			const Id yIsInteger = compare(spirv::OpFOrdEqual, glslInstruction(kTrunc, wide, { v[1] }), v[1]);
+			const Id yHalved = binary(spirv::OpFMul, v[1], constant(0.5f));
+			const Id yIsOdd = logical(spirv::OpLogicalAnd, yIsInteger,
+				compare(spirv::OpFOrdNotEqual, glslInstruction(kTrunc, wide, { yHalved }), yHalved));
+			const Id xSignBit = signBit(v[0]);
+			const Id eitherNaN = logical(spirv::OpLogicalOr, _builder.emitTyped(spirv::OpIsNan, boolType, { v[0] }),
+				_builder.emitTyped(spirv::OpIsNan, boolType, { v[1] }));
+			result = choose(logical(spirv::OpLogicalAnd, xIsZero, yNegative), infinity, raw);
+			result = choose(eitherNaN, notANumber, result);
+			result = choose(logical(spirv::OpLogicalAnd, xSignBit, yIsOdd), _builder.emitTyped(spirv::OpFNegate, wide, { result }), result);
+			const Id finiteNegative = logical(spirv::OpLogicalAnd, compare(spirv::OpFOrdLessThan, v[0], zero), negate(xIsInfinite));
+			result = choose(logical(spirv::OpLogicalAnd, finiteNegative, negate(yIsInteger)), notANumber, result);
+			const Id unitBase = logical(spirv::OpLogicalAnd,
+				compare(spirv::OpFOrdEqual, glslInstruction(kFAbs, wide, { v[0] }), one), yIsInfinite);
+			const Id isOne = logical(spirv::OpLogicalOr, compare(spirv::OpFOrdEqual, v[0], one),
+				logical(spirv::OpLogicalOr, compare(spirv::OpFOrdEqual, v[1], zero), unitBase));
+			result = choose(isOne, one, result);
+			break;
+		}
 		case MathShape::Log10:
 			result = binary(spirv::OpFMul, glslInstruction(kLog2, wide, { v[0] }), constant(0.30102999566f));
 			break;

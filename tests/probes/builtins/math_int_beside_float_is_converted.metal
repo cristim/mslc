@@ -8,7 +8,7 @@
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Step %
 // DISASM-MATCH: OpConvertSToF %half %int_1
 // DISASM-MATCH: OpExtInst %half %[0-9]+ FMix %
-// DISASM-MATCH: OpExtInst %float %[0-9]+ Atan2 %
+// DISASM-MATCH: OpExtInst %float %[0-9]+ Atan %
 kernel void math_int_beside_float_is_converted(
     device const float* f [[buffer(0)]],
     device const half* h [[buffer(1)]],

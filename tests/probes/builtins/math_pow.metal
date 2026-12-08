@@ -1,9 +1,9 @@
 // EXPECT: valid
-// pow is GLSL.std.450 Pow. A scalar beside a vector is broadcast, as
-// Metal's own overloads do, since GLSL.std.450 wants every operand of the
-// result type.
+// pow is GLSL.std.450 Pow of |x| with the rest of C99's table selected around it (math_pow_c99_*), in
+// float even for a half, as Apple does. A scalar beside a vector is broadcast, as Metal's own
+// overloads do, since GLSL.std.450 wants every operand of the result type.
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Pow %
-// DISASM-MATCH: OpExtInst %v4half %[0-9]+ Pow %
+// DISASM-MATCH: OpExtInst %v4float %[0-9]+ Pow %
 // DISASM-MATCH: OpExtInst %v3float %[0-9]+ Pow %
 // DISASM-MATCH: OpCompositeConstruct %v3float
 kernel void math_pow(
