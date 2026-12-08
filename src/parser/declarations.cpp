@@ -84,16 +84,16 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
 					"noinline, unused, used and [[maybe_unused]] are accepted and dropped");
 			}
-			if (name != "maybe_unused") {
+			if (name != "maybe_unused" && name != "visible" && name != "stitchable") {
 				if (forTemplateInstance) {
 					_position = start;
 					return false;
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used and [[maybe_unused]] are accepted and dropped");
+					"noinline, unused, used, [[maybe_unused]], [[visible]] and [[stitchable]] are accepted and dropped");
 			}
 			if (at(TokenKind::LParen)) {
-				throw CompileError("[[maybe_unused]] takes no argument");
+				throw CompileError("[[" + name + "]] takes no argument");
 			}
 			if (!match(TokenKind::Comma)) {
 				break;
@@ -103,6 +103,106 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 
 	expect(TokenKind::RBracket, "to close an attribute");
 	expect(TokenKind::RBracket, "to close an attribute list");
+	return true;
+}
+
+bool Parser::tryParseAttributedEntryPoint() {
+	const size_t start = _position;
+	std::vector<Stage> stages;
+	std::string unknown;
+	std::string problem;
+	bool early = false;
+	std::optional<uint32_t> maxThreads;
+	const auto stageName = [](Stage stage) {
+		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
+	};
+	bool mine = false;
+	int maxThreadsLists = 0;
+	try {
+		while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			// A list that names one of these is read here, so a bad argument keeps its own diagnostic instead
+			// of falling back to the helper path's.
+			for (size_t i = _position + 2; i + 1 < _tokens.size() && !(_tokens[i].kind == TokenKind::RBracket
+				&& _tokens[i + 1].kind == TokenKind::RBracket); ++i) {
+				const std::string_view text = _tokens[i].text;
+				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
+					|| text == "fragment" || text == "early_fragment_tests"
+					|| text == "max_total_threads_per_threadgroup"));
+			}
+			std::set<std::string> seen;
+			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string&) {
+				const bool isStage = name == "kernel" || name == "vertex" || name == "fragment";
+				if ((isStage || name == "early_fragment_tests") && argument) {
+					problem = "'" + name + "' attribute takes no arguments";
+				}
+				if (isStage) {
+					stages.push_back(name == "kernel" ? Stage::Kernel : name == "vertex" ? Stage::Vertex : Stage::Fragment);
+				} else if (name == "early_fragment_tests") {
+					early = true;
+				} else if (name == "max_total_threads_per_threadgroup") {
+					if (++maxThreadsLists > 1) {
+						problem = "attribute 'max_total_threads_per_threadgroup' cannot appear more than once on a declaration";
+					} else if (!argument) {
+						problem = "'max_total_threads_per_threadgroup' attribute requires an argument";
+					} else if (*argument == 0) {
+						problem = "invalid value for 'max_total_threads_per_threadgroup' attribute";
+					}
+					maxThreads = argument.value_or(1);
+				} else if (name == "maybe_unused") {
+					if (argument) {
+						problem = "[[maybe_unused]] takes no argument";
+					}
+				} else if (unknown.empty()) {
+					unknown = name;
+				}
+			});
+		}
+	} catch (const CompileError&) {
+		if (mine) {
+			throw;
+		}
+		_position = start;
+		return false;
+	}
+
+	for (const Stage keyword: { Stage::Kernel, Stage::Vertex, Stage::Fragment }) {
+		if (atKeyword(stageName(keyword))) {
+			stages.push_back(keyword);
+		}
+	}
+	if (stages.empty()) {
+		if (early || maxThreads) {
+			throw CompileError(std::string("the attribute \"") + (early ? "early_fragment_tests" : "max_total_threads_per_threadgroup")
+				+ "\" only applies to " + (early ? "fragment" : "kernel") + " functions");
+		}
+		_position = start;
+		return false;
+	}
+	for (const Stage stage: stages) {
+		if (stage != stages.front()) {
+			throw CompileError(std::string("'") + stageName(stage) + "' and '" + stageName(stages.front())
+				+ "' attributes are not compatible");
+		}
+	}
+	const Stage stage = stages.front();
+	if (!problem.empty()) {
+		throw CompileError(problem);
+	}
+	if (!unknown.empty()) {
+		throw CompileError("the function attribute \"" + unknown + "\" is not lowered on an entry point; only [[kernel]], "
+			"[[vertex]], [[fragment]], [[early_fragment_tests]] and [[max_total_threads_per_threadgroup]] are accepted");
+	}
+	if (early && stage != Stage::Fragment) {
+		throw CompileError("the attribute \"early_fragment_tests\" only applies to fragment functions");
+	}
+	if (maxThreads && stage != Stage::Kernel) {
+		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions");
+	}
+	if (atKeyword(stageName(stage))) {
+		advance();
+	}
+	_unit.functions.push_back(parseFunctionDeclaration(stage));
+	_unit.functions.back().earlyFragmentTests = early;
 	return true;
 }
 

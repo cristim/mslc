@@ -1551,3 +1551,16 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## C++-spelled function attributes: what stays refused
+
+`[[kernel]]`, `[[vertex]]`, `[[fragment]]` (alone, in a list, repeated, in a namespace), `[[early_fragment_tests]]`
+(EarlyFragmentTests execution mode; with a `[[depth]]` output it is refused, as Apple does),
+`[[max_total_threads_per_threadgroup(n)]]` (validated, dropped: it has no SPIR-V effect) and `[[visible]]` /
+`[[stitchable]]` on helpers are lowered. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
+non-template function, `[[user_annotation("s")]]` and `[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes
+both only at `-std=metal4.0`, and mslc has no language-version switch), a namespaced spelling such as
+`[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
+point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
+4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and
+`--local-size 256` compiles, where Apple fails at pipeline creation. A prototype of an entry point (`kernel void k(...);`) does not parse either, with or without an attribute.

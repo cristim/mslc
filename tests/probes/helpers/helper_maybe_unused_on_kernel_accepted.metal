@@ -1,4 +1,5 @@
-// EXPECT: error [[maybe_unused]] at file or namespace scope is only lowered ahead of a helper function
+// EXPECT: valid
+// DISASM: OpEntryPoint GLCompute
 #include <metal_stdlib>
 using namespace metal;
 

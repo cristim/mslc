@@ -227,6 +227,10 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket && tryParseAttributedEntryPoint()) {
+		return;
+	}
+
 	if (atKeyword("kernel")) {
 		advance();
 		_unit.functions.push_back(parseFunctionDeclaration(Stage::Kernel));
