@@ -87,7 +87,7 @@ StageVariable Emitter::declareFramebufferFetch(const Type& type, uint32_t index,
 	const Type* output = nullptr;
 	if (const StructDecl* decl = structValue(returned)) {
 		for (const StructField& field: decl->fields) {
-			if (field.attributes.colorIndex == index) {
+			if (field.attributes.colorIndex == index && field.attributes.blendIndex.value_or(0) == 0) {
 				output = &field.type;
 			}
 		}
