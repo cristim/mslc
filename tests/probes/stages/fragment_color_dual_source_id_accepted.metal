@@ -1,4 +1,6 @@
-// EXPECT: error only valid in an argument buffer
+// EXPECT: valid
+// Apple's compiler accepts [[id(n)]] on a colour output and ignores it.
+// DISASM-MATCH: OpDecorate %[0-9]+ Index 1
 struct Out {
 	float4 primary [[color(0)]];
 	float4 secondary [[color(0), index(1), id(0)]];

@@ -1,4 +1,6 @@
-// EXPECT: error not valid on a fragment output
+// EXPECT: valid
+// Apple's compiler accepts [[user(name)]] on a colour output and ignores it.
+// DISASM-MATCH: OpDecorate %[0-9]+ Index 1
 struct Out {
 	float4 primary [[color(0)]];
 	float4 secondary [[color(0), index(1), user(foo)]];

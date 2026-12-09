@@ -532,9 +532,6 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		if (field.attributes.invariant) {
 			throw CompileError(what + " has [[invariant]], which is only valid on a vertex output's [[position]] field");
 		}
-		if (field.attributes.id) {
-			throw CompileError(what + " has [[id(n)]], which is only valid in an argument buffer");
-		}
 		if (field.attributes.stencil) {
 			// The stencil reference value, which Vulkan exports with SPV_EXT_shader_stencil_export.
 			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
@@ -632,9 +629,6 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		if (field.attributes.position || field.attributes.attributeIndex) {
 			throw CompileError(what + " has [[position]] or [[attribute(n)]], which is not valid on "
 				"a fragment output");
-		}
-		if (field.attributes.userName) {
-			throw CompileError(what + " has [[user(name)]], which is not valid on a fragment output");
 		}
 		if (field.attributes.pointSize) {
 			throw CompileError(what + " has [[point_size]], which is only valid on a vertex output");
