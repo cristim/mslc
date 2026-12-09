@@ -1726,3 +1726,11 @@ expression is lowered as a braced list"), `S()` for a struct, `texture2d<float>(
 itself a struct (refused as a stage-output type, not by the brace). `int{}`, `int{5}`, `short{3}` and `unsigned{5}`
 work, as does the `vec<T, N>{...}` spelling.
 
+
+
+## Partial ordering of `vec<T, N>` against `vec<T, 3>` (#499)
+
+For two function templates that differ only in whether the length of a `vec` parameter is deduced (`vec<T, N>`) or fixed
+(`vec<T, 3>`), mslc selects the one with the fixed length when both match, as C++ partial ordering does. Apple's compiler
+reports such a call ambiguous, so mslc accepts a program Apple rejects. The scalar-against-vector case (`T` against
+`vec<T, N>`) is ordered the same way by both.

@@ -81,6 +81,8 @@ struct Type {
 	// 0 for a scalar, 2/3/4/8/16 for a vector. For a matrix, the row count, which
 	// is the width of each column vector.
 	uint32_t vectorWidth = 0;
+	// "<template N>" when parsing vec<T, N> in a function template signature for deduction.
+	std::string vectorWidthParam;
 
 	// 0 unless this is a matrix, which MSL spells floatCxR: C columns of R rows.
 	uint32_t matrixColumns = 0;
@@ -152,8 +154,8 @@ struct Type {
 	// index with no sampler and no mip levels.
 	bool isMultisampled = false;
 
-	bool isScalar() const { return vectorWidth == 0; }
-	bool isVector() const { return vectorWidth > 1; }
+	bool isScalar() const { return vectorWidth == 0 && vectorWidthParam.empty(); }
+	bool isVector() const { return vectorWidth > 1 || !vectorWidthParam.empty(); }
 	bool isMatrix() const { return matrixColumns > 0; }
 	bool isTexture() const {
 		return resource == ResourceKind::Texture1D || resource == ResourceKind::Texture2D

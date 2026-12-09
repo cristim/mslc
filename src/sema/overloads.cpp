@@ -441,20 +441,55 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			return false;
 		}
 		const auto isParameter = [](const FunctionTemplate& declaration, const Type& type) {
-			return isTemplateMarker(type) && std::any_of(declaration.parameters.begin(), declaration.parameters.end(),
+			return !type.isVector() && isTemplateMarker(type) && std::any_of(declaration.parameters.begin(), declaration.parameters.end(),
 				[&](const TemplateParameter& p) { return p.isType && templateMarker(p) == type.namedType; });
+		};
+		const auto isVectorPattern = [](const FunctionTemplate& declaration, const Type& type) {
+			if (!type.isVector() || type.isMatrix() || type.isPacked) {
+				return false;
+			}
+			const bool elemParam = isTemplateMarker(type) && std::any_of(declaration.parameters.begin(),
+				declaration.parameters.end(), [&](const TemplateParameter& p) {
+					return p.isType && templateMarker(p) == type.namedType;
+				});
+			return elemParam || !type.vectorWidthParam.empty();
 		};
 		const auto isInstance = [](const FunctionDecl& decl, const Type& type) {
 			return decl.dependentInstances.count(type.namedType) > 0;
 		};
 		// A parameter of the second template takes the first's type for it; asked again, it must agree.
 		std::map<std::string, Type> bound;
+		std::map<std::string, std::string> boundWidths;
 		const auto bind = [&](const std::string& marker, const Type& type) {
 			const auto [slot, fresh] = bound.emplace(marker, type);
 			return fresh || (slot->second.namedType == type.namedType
 				&& sameValueType(slot->second, type) && slot->second.isConst == type.isConst
 				&& slot->second.isPointer == type.isPointer
 				&& slot->second.addressSpace == type.addressSpace);
+		};
+		const auto matchVector = [&](const Type& have, const Type& want) {
+			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
+				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst) {
+				return false;
+			}
+			if (!want.vectorWidthParam.empty()) {
+				const std::string key = !have.vectorWidthParam.empty()
+					? have.vectorWidthParam : std::to_string(have.vectorWidth);
+				const auto [slot, fresh] = boundWidths.emplace(want.vectorWidthParam, key);
+				if (!fresh && slot->second != key) {
+					return false;
+				}
+			} else if (!have.vectorWidthParam.empty() || have.vectorWidth != want.vectorWidth) {
+				return false;
+			}
+			Type elem = have;
+			elem.vectorWidth = 0;
+			elem.vectorWidthParam.clear();
+			elem.isConst = false;
+			if (isTemplateMarker(want)) {
+				return bind(want.namedType, elem);
+			}
+			return !isTemplateMarker(have) && elem.scalar == want.scalar;
 		};
 		const auto matchInstance = [&](const auto& self, const Type& a, const Type& b) -> bool {
 			const DependentInstance& have = from.pattern->dependentInstances.at(a.namedType);
@@ -477,6 +512,15 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						|| !self(self, x.type, y.type)) {
 						return false;
 					}
+				} else if (isVectorPattern(*to.declaration, y.type)) {
+					if (x.type.isConst != y.type.isConst) {
+						return false;
+					}
+					Type clean = x.type;
+					clean.isConst = false;
+					if (!matchVector(clean, y.type)) {
+						return false;
+					}
 				} else if (isParameter(*to.declaration, y.type)) {
 					if ((y.type.isConst && !x.type.isConst) || !bind(y.type.namedType, [&] {
 							Type t = x.type;
@@ -485,7 +529,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						}())) {
 						return false;
 					}
-				} else if (isParameter(*from.declaration, x.type) || isInstance(*from.pattern, x.type)
+				} else if (isParameter(*from.declaration, x.type) || isVectorPattern(*from.declaration, x.type)
+					|| isInstance(*from.pattern, x.type)
 					|| !sameValueType(x.type, y.type) || x.type.isConst != y.type.isConst) {
 					return false;
 				}
@@ -511,12 +556,16 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				pointee.isPointer = false;
 				pointee.addressSpace = AddressSpace::None;
 				pointee.isConst = a.type.isConst && !b.type.isConst;
-				if (isParameter(*to.declaration, b.type)) {
+				if (isVectorPattern(*to.declaration, b.type)) {
+					if (!matchVector(pointee, b.type)) {
+						return false;
+					}
+				} else if (isParameter(*to.declaration, b.type)) {
 					if (!bind(b.type.namedType, pointee)) {
 						return false;
 					}
-				} else if (isParameter(*from.declaration, a.type) || a.type.isConst != b.type.isConst
-					|| !sameValueType(a.type, b.type)) {
+				} else if (isParameter(*from.declaration, a.type) || isVectorPattern(*from.declaration, a.type)
+					|| a.type.isConst != b.type.isConst || !sameValueType(a.type, b.type)) {
 					return false;
 				}
 				continue;
@@ -535,12 +584,18 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				if (!isInstance(*from.pattern, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
 					return false;
 				}
+			} else if (isVectorPattern(*to.declaration, b.type)) {
+				Type clean = a.type;
+				clean.isConst = false;
+				if (!matchVector(clean, b.type)) {
+					return false;
+				}
 			} else if (isParameter(*to.declaration, b.type)) {
 				if (!bind(b.type.namedType, a.type)) {
 					return false;
 				}
 			} else if (isInstance(*from.pattern, a.type) || isParameter(*from.declaration, a.type)
-				|| !sameValueType(a.type, b.type)) {
+				|| isVectorPattern(*from.declaration, a.type) || !sameValueType(a.type, b.type)) {
 				return false;
 			}
 		}

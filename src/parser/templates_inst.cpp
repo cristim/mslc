@@ -78,6 +78,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	const bool deducing = !withBody && std::any_of(arguments.begin(), arguments.end(), [](const TemplateArgument& argument) {
 		return argument.unbound || (argument.isType && isDeductionMarker(argument.type));
 	});
+	_deducingSignature = deducing;
 	const size_t returnTypeStart = _position;
 	bool dependentReturn = false;
 	if (declaration.constructorMember) {
@@ -162,6 +163,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		parseHelperParameters(decl, quoted);
 		_skipDefaults = false;
 	}
+	_deducingSignature = false;
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{
 		size_t index = 0;

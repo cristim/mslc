@@ -466,15 +466,39 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	}
 	expect(TokenKind::Comma, "between the element type and the length of vec");
 	const ExpressionPtr length = parseAdditive();
-	if (!at(TokenKind::Greater)) {
+	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this vec length is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
-	advance();
+	closeAngle("to close the template arguments of vec");
 	if (length->kind == ExpressionKind::Identifier && length->name.rfind("<template ", 0) == 0
 		&& !_enumConstants.count(length->name)) {
+		if (_deducingSignature) {
+			type.scalar = element.scalar;
+			type.namedType = element.namedType;
+			type.vectorWidth = 0;
+			type.vectorWidthParam = length->name;
+			return;
+		}
 		throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
 			"argument explicitly");
+	}
+	if (_deducingSignature) {
+		const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
+			if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
+				&& !_enumConstants.count(expr.name)) {
+				return true;
+			}
+			if (expr.left && self(self, *expr.left)) { return true; }
+			if (expr.right && self(self, *expr.right)) { return true; }
+			for (const ExpressionPtr& arg: expr.arguments) {
+				if (arg && self(self, *arg)) { return true; }
+			}
+			return false;
+		};
+		if (usesTemplateConstant(usesTemplateConstant, *length)) {
+			throw SubstitutionFailure("non-deducible expression in vec length");
+		}
 	}
 	const int64_t count = evaluateConstant(*length, false);
 	if (count < 2 || count > 4) {

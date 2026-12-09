@@ -324,8 +324,10 @@ private:
 	size_t _classDepth = 0;
 	// This parser reads a function template's instance (parseInstance); each instance has its own parser.
 	bool _inInstance = false;
-	// A function template's signature is being read to deduce its parameters: a default argument is skipped.
+	// A function template's signature is being read to deduce its parameters: a default argument is skipped,
+	// and vec<T, N> with an unbound length N keeps its parameter marker for deduction.
 	bool _skipDefaults = false;
+	bool _deducingSignature = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one
