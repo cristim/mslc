@@ -404,6 +404,11 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "index") {
+			if (!argument) {
+				throw CompileError("[[index]] needs an index");
+			}
+			attributes.blendIndex = argument;
 		} else if (name == "function_constant") {
 			if (identifier.empty()) {
 				throw CompileError("[[function_constant]] on a struct field needs the name of a program-scope constant");

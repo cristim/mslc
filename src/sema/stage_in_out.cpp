@@ -238,6 +238,9 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				? what + " has [[sample_mask]] on a fragment input, which mslc does not lower yet"
 				: what + " has [[sample_mask]], which is not valid on a vertex output");
 		}
+		if (field.attributes.blendIndex) {
+			throw CompileError(what + " has [[index(n)]], which is only valid on a fragment output");
+		}
 		if (field.attributes.colorIndex) {
 			if (!isInput) {
 				throw CompileError(what + " is [[color(n)]], which is not valid on a vertex output; it names a "
@@ -472,8 +475,9 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which a "
 				"vertex function's [[stage_in]] struct cannot carry");
 		}
-		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex) {
-			throw CompileError(what + " has an interpolation or colour attribute, which is not "
+		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex
+			|| field.attributes.blendIndex) {
+			throw CompileError(what + " has an interpolation, colour or blend-index attribute, which is not "
 				"valid on a vertex attribute; an interpolation attribute belongs on a field "
 				"that crosses to the fragment stage");
 		}
@@ -517,7 +521,7 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& decl) {
 	constexpr uint32_t maxColorAttachments = 8;
 	std::vector<StageVariable> variables;
-	std::set<uint32_t> used;
+	std::set<std::pair<uint32_t, uint32_t>> used;
 	bool hasDepth = false;
 	bool hasSampleMask = false;
 	bool hasStencil = false;
@@ -530,8 +534,8 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		}
 		if (field.attributes.stencil) {
 			// The stencil reference value, which Vulkan exports with SPV_EXT_shader_stencil_export.
-			if (field.attributes.colorIndex || field.attributes.position || field.attributes.pointSize
-				|| field.attributes.sampleMask || field.attributes.depthMode) {
+			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+				|| field.attributes.pointSize || field.attributes.sampleMask || field.attributes.depthMode) {
 				throw CompileError(what + " has an incompatible stencil attribute combination");
 			}
 			if (field.attributes.attributeIndex || field.attributes.userName
@@ -562,8 +566,8 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			continue;
 		}
 		if (field.attributes.depthMode) {
-			if (field.attributes.colorIndex || field.attributes.position || field.attributes.pointSize
-				|| field.attributes.sampleMask) {
+			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+				|| field.attributes.pointSize || field.attributes.sampleMask) {
 				throw CompileError(what + " has an incompatible depth attribute combination");
 			}
 			if (field.attributes.attributeIndex) {
@@ -588,7 +592,8 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			continue;
 		}
 		if (field.attributes.sampleMask) {
-			if (field.attributes.colorIndex || field.attributes.position || field.attributes.pointSize) {
+			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+				|| field.attributes.pointSize) {
 				throw CompileError(what + " has an incompatible sample_mask attribute combination");
 			}
 			if (field.attributes.attributeIndex) {
@@ -635,6 +640,10 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which is "
 				"only valid on a vertex output");
 		}
+		if (field.attributes.blendIndex && !field.attributes.colorIndex) {
+			throw CompileError(what + " has [[index(n)]] without [[color(m)]]; [[index(n)]] is only valid "
+				"on a [[color(m)]] fragment output");
+		}
 		if (!field.attributes.colorIndex) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "
 				"fragment function's returned struct needs one");
@@ -645,7 +654,16 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			throw CompileError(what + " is [[color(" + std::to_string(index) + ")]], and Apple's "
 				"compiler allows indices 0 to 7");
 		}
-		if (!used.insert(index).second) {
+		const uint32_t blendIndex = field.attributes.blendIndex.value_or(0);
+		if (blendIndex > 1) {
+			throw CompileError(what + " is [[index(" + std::to_string(blendIndex)
+				+ ")]], and dual-source blending allows indices 0 and 1");
+		}
+		if (!used.insert({ index, blendIndex }).second) {
+			if (field.attributes.blendIndex) {
+				throw CompileError(what + " reuses [[color(" + std::to_string(index)
+					+ "), index(" + std::to_string(blendIndex) + ")]]");
+			}
 			throw CompileError(what + " reuses [[color(" + std::to_string(index) + ")]]");
 		}
 
@@ -659,6 +677,10 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		variables.push_back(variable);
 		_builder.emit(spirv::OpDecorate, { variables.back().variable,
 			static_cast<uint32_t>(spirv::Decoration::Location), index });
+		if (field.attributes.blendIndex) {
+			_builder.emit(spirv::OpDecorate, { variables.back().variable,
+				static_cast<uint32_t>(spirv::Decoration::Index), *field.attributes.blendIndex });
+		}
 	}
 
 	return variables;

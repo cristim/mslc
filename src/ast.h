@@ -594,6 +594,8 @@ struct FieldAttributes {
 
 	// [[color(n)]]: the field is colour attachment n of a fragment output.
 	std::optional<uint32_t> colorIndex;
+	// [[index(n)]]: dual-source blending output index (0 or 1) paired with [[color(m)]].
+	std::optional<uint32_t> blendIndex;
 	// [[function_constant(c)]] on a colour output: the program-scope constant c says whether the output is
 	// there. It is declared either way, and a pipeline with no attachment at its location drops what it writes.
 	std::string functionConstant;
