@@ -791,6 +791,17 @@ private:
 	ExpressionPtr parseMultiplicative();
 	ExpressionPtr parseUnary();
 	ExpressionPtr parseSizeof();
+	// "(type-id)" at the current "(", consumed through its ")"; nullopt, nothing consumed, when it is not one.
+	std::optional<Type> tryParseParenthesizedTypeId();
+	// The "alignas(...)" specifiers at the current token, read; their greatest alignment, or nullopt when there is none.
+	// An operand of 0 counts as given and has no effect.
+	std::optional<uint32_t> parseAlignasList();
+	// The number of tokens of the "alignas(...)" specifiers that start "offset" tokens ahead, zero when none does.
+	size_t alignasTokensAhead(size_t offset) const;
+	// Rejects an alignas that asks for less than the natural alignment of what it is on.
+	void checkMinimumAlignment(uint32_t requested, uint64_t natural, const std::string& what) const;
+	// The alignment after "struct" in a definition: its "alignas(...)" if any, and no attribute in its place.
+	std::optional<uint32_t> parseStructHeadAlignment();
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 

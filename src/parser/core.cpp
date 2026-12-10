@@ -280,6 +280,11 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
+		throw CompileError("alignas at the start of a declaration is not lowered; on a struct write it after "
+			"\"struct\"");
+	}
+
 	if (matchIdentifier("using")) {
 		parseUsing();
 		return;

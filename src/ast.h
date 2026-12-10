@@ -765,6 +765,8 @@ struct AliasTemplate: TemplateText {};
 struct ClassTemplate: TemplateText {
 	// False for a primary template that is only declared; an instance of it needs a specialization.
 	bool defined = true;
+	// Where the name is among the tokens: after "struct", and after an "alignas(...)" that follows it.
+	size_t nameOffset = 1;
 	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
 	// per parameter of the primary, each a concrete argument or a parameter of the specialization (patternParameter).
 	// The primary lists its specializations as declared.
