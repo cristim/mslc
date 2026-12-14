@@ -1749,7 +1749,8 @@ Several specifiers combine by taking the largest. An `alignas` below the natural
 `unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
 anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
 `tests/diffcheck/kernel/alignas_layout.metal`; array typedefs, named unions, block structs and compound literals in
-`typedef_array_layout.metal`, `union_named_layout.metal`, `local_struct.metal` and `compound_literal.metal` there.
+`typedef_array_layout.metal`, `union_named_layout.metal`, `union_field_layout.metal`, `local_struct.metal` and
+`compound_literal.metal` there.
 
 mslc is stricter than Apple, each with a loud error:
 
@@ -1770,16 +1771,23 @@ mslc is stricter than Apple, each with a loud error:
   `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
 - A struct defined in the body of a function template (an instance of one declares no struct), a struct defined
   inside a struct body (`struct S { struct I { float a; } in; };`), `const struct L {...} l;`, a variable and a struct
-  of one name in one block, a block's struct as a template argument (`sz<L>()`), a local `enum` and a local
-  `typedef struct {...} L;`. A struct or union defined in a block
-  is otherwise lowered (#504), with its alignas, member functions, declarators after the brace and the block's scope;
-  a block's `struct F;` is a new incomplete type, as in Apple.
-- Array typedefs (#504 lowers `typedef float V[2];`, an array of one, a field and a parameter of one): a pointer to
-  an array typedef (`device V *p`), one without a length (`typedef float V[];`), one of an enum or of an unnamed
-  struct, a typedef that declares several names, an array typedef as a template argument, and a reference to one
-  (`thread V &p`). `sizeof((V)1.0f)`, a cast to an array typedef inside sizeof, is accepted; Apple refuses the cast.
-- Compound literals (#504 lowers `(T){...}` of a struct, scalar, vector, enum and array): `(float[]){...}` without a
-  length, one of a pointer, one of a struct with constructors, and an array one passed to a pointer parameter.
+  of one name in one block, a block's struct as an explicit argument of a function template (`sz<L>()`; as a class
+  template's argument it works), `alignas` on a block's `struct F;`, a local `enum` and a local
+  `typedef struct {...} L;`. A struct or union defined in a block is otherwise lowered (#504), with its alignas,
+  member functions, declarators after the brace and the block's scope; a block's `struct F;` is a new incomplete
+  type, as in Apple.
+- Array typedefs (#504 lowers `typedef float V[2];`, an array of one, a field and a parameter of one): a pointer or a
+  reference to one (`device V *p`, `threadgroup V *p`, `constant V &c`, `thread V &r`), one without a length
+  (`typedef float V[];`), one of an enum or of an unnamed struct, a typedef that declares several names, an array
+  typedef as a template argument, a row of a two-dimensional array passed to a `V` parameter (`f(u[1])`), and a
+  member of one initialised in a constructor's list (`S() : v{1, 2} {}`).
+- Compound literals (#504 lowers `(T){...}` of a struct, scalar, vector, enum and array, also as a sizeof or alignof
+  operand): `(float[]){...}` without a length, one of a pointer, one of a struct with constructors, an array one
+  passed to a pointer parameter, and brace elision into an array member (`(S){3, 4}` for `struct S { int a[2]; }`).
+- A file-scope struct constant with an array member is folded (#504) and read as a whole; an element of that member
+  (`g.a[1]`) is not lowered.
+- An unnamed array parameter (`float f(float[2]);`) is refused with "brackets are not allowed here", though it is
+  valid; a helper takes no unnamed array either way.
 - An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
   `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
 - `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
@@ -1791,12 +1799,16 @@ mslc is stricter than Apple, each with a loud error:
   accepted (Apple refuses it with "'alignas' must be specified on definition").
 - `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
-- A union value: a named union (#504) is lowered where an anonymous one is, through a buffer pointer, so a local
-  `union U u;`, a union field of another struct, an argument and a return value are refused. A value form needs the
-  members read with bit casts from one stored representation, which the emitter's value and storage struct forms do
-  not have. A union member that is a struct or an array, a union inside a union, and a field declared with a union
-  definition (`union U {...} u;`) are refused as well. `struct U;` followed by `union U {...};` (or the reverse) is
-  accepted; Apple refuses the mismatched tag.
+- A union value: a named union (#504) is lowered where an anonymous one is, through a buffer pointer, member by
+  member, also as a field (or an array field) of a struct in a buffer. A local `union U u;`, a local of a struct
+  that has a union field, a copy of just the union field, an argument and a return value are refused. Two things
+  stand in the way of a value form. A union is stored as bytes and a member is reached by casting the buffer
+  pointer; a `Function` variable has no pointer cast, so every read and write of a member would be bit casts of
+  bytes, and the emitter's stores, compound assignments, swizzle writes and reference arguments all work through a
+  typed address. And a value struct's SPIR-V member index is the field's index in the declaration, where a union's
+  members share one slot, so each place that indexes a value struct by field would need the storage layout's map.
+  A union member that is a struct or an array, a union inside a union, and a field declared with a union definition
+  (`union U {...} u;`) are refused as well.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
   (`for (alignas(16) float a : arr)`), with or without `alignas`.
 - A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
