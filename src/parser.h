@@ -235,7 +235,7 @@ private:
 	void parseDeclaration();
 	StructDecl parseStructDeclaration();
 	class LocalScope;
-	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
+	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0, bool headPacked = false);
 	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
@@ -839,11 +839,12 @@ private:
 	struct StructHead {
 		std::optional<uint32_t> requested;
 		uint32_t aligned = 0;
+		bool packed = false;
 	};
 	StructHead parseStructHeadAlignment();
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
-	// Any other attribute is refused, not dropped.
-	uint32_t parseGnuAlignedList();
+	// "packed" sets *packed, and is refused where the caller has nowhere to keep it. Any other attribute is refused, not dropped.
+	uint32_t parseGnuAlignedList(bool* packed = nullptr);
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,

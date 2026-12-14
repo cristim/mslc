@@ -324,6 +324,9 @@ void Parser::parseDeclaration() {
 		advance();
 		const StructHead head = parseStructHeadAlignment();
 		const std::string tag = qualify(std::string(advance().text));
+		if (head.packed) {
+			throw CompileError("packed on the declaration of \"" + tag + "\" without a body is not lowered; write it on the definition");
+		}
 		noteTagDeclaration(tag, head.requested, head.aligned, false);
 		_forwardStructs.insert(tag);
 		advance();

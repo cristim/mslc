@@ -4,17 +4,17 @@ namespace mslc {
 
 // The alignment the fields from "from" on need as they are written: each type's, raised by the alignas on a field,
 // on an alternative or on the union.
-static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t from, const TranslationUnit& unit) {
+static uint64_t naturalAlignment(const StructDecl& decl, size_t from, const TranslationUnit& unit) {
 	uint64_t natural = 1;
-	for (size_t i = from; i < fields.size(); ++i) {
-		const StructField& field = fields[i];
-		natural = std::max({ natural, alignofType(field.type, unit), uint64_t(field.alignment),
+	for (size_t i = from; i < decl.fields.size(); ++i) {
+		const StructField& field = decl.fields[i];
+		natural = std::max({ natural, uint64_t(fieldAlignment(decl, field, static_cast<uint32_t>(alignofType(field.type, unit)))),
 			uint64_t(field.alternativeAlignment), uint64_t(field.unionAlignment) });
 	}
 	return natural;
 }
 
-uint32_t Parser::parseGnuAlignedList() {
+uint32_t Parser::parseGnuAlignedList(bool* packed) {
 	uint32_t result = 0;
 	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
 		advance();
@@ -40,8 +40,14 @@ uint32_t Parser::parseGnuAlignedList() {
 					skipBalanced(TokenKind::LParen, TokenKind::RParen);
 				}
 			} else if (name == "packed" || name == "__packed__") {
-				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
-					"buffer layout cannot express (spirv-val refuses it)");
+				if (!packed) {
+					throw CompileError("packed is lowered on the definition of a struct and on a field, after its name; "
+						"here it is not");
+				}
+				if (at(TokenKind::LParen)) {
+					throw CompileError("'packed' attribute takes no arguments");
+				}
+				*packed = true;
 			} else {
 				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; aligned is, and unused, used, deprecated "
 					"and visibility are dropped");
@@ -61,7 +67,7 @@ Parser::StructHead Parser::parseStructHeadAlignment() {
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-			head.aligned = std::max(head.aligned, parseGnuAlignedList());
+			head.aligned = std::max(head.aligned, parseGnuAlignedList(&head.packed));
 		} else {
 			break;
 		}
@@ -122,7 +128,7 @@ StructDecl Parser::parseStructDeclaration() {
 	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}
-	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true));
+	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true), head.packed);
 	match(TokenKind::Semicolon);
 
 	return decl;
@@ -130,7 +136,7 @@ StructDecl Parser::parseStructDeclaration() {
 
 // From the base list to the closing brace. A typedef reads the declarator after
 // that brace, so the semicolon is the caller's.
-void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
+void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned, bool headPacked) {
 	const StructDecl* const enclosing = _structBody;
 	_structBody = &decl;
 	struct Restore {
@@ -138,6 +144,7 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 		const StructDecl* value;
 		~Restore() { slot = value; }
 	} restore { _structBody, enclosing };
+	decl.isPacked = headPacked;
 	if (at(TokenKind::Colon)) {
 		// Inheritance is not part of the subset; consume the base list so the
 		// error names something useful rather than a stray colon.
@@ -161,9 +168,9 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas after the closing brace of \"" + decl.name + "\"; write it after \"struct\"");
 	}
-	const uint32_t suffixAligned = parseGnuAlignedList();
+	const uint32_t suffixAligned = parseGnuAlignedList(&decl.isPacked);
 	if (decl.alignment) {
-		checkMinimumAlignment(decl.alignment, naturalAlignment(decl.fields, 0, _unit), "the struct \"" + decl.name + "\"");
+		checkMinimumAlignment(decl.alignment, naturalAlignment(decl, 0, _unit), "the struct \"" + decl.name + "\"");
 	}
 	decl.alignment = std::max({ decl.alignment, headAligned, suffixAligned });
 }
@@ -233,7 +240,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		const std::optional<uint32_t> trailing = at(TokenKind::LParen) ? std::nullopt : parseAlignasList();
 		field.alignment = std::max(leading.value_or(0), trailing.value_or(0));
-		uint32_t gnuAligned = parseGnuAlignedList();
+		uint32_t gnuAligned = parseGnuAlignedList(&field.isPacked);
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
@@ -272,7 +279,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 					+ "\" needs a length: a member cannot be an array of unknown size");
 			}
 		}
-		gnuAligned = std::max(gnuAligned, parseGnuAlignedList());
+		gnuAligned = std::max(gnuAligned, parseGnuAlignedList(&field.isPacked));
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
@@ -344,7 +351,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 			throw CompileError("alignas on an empty anonymous " + std::string(isUnion ? "union" : "struct") + " in \""
 				+ decl.name + "\"");
 		}
-		checkMinimumAlignment(*alignment, naturalAlignment(decl.fields, first, _unit),
+		checkMinimumAlignment(*alignment, naturalAlignment(decl, first, _unit),
 			isUnion ? "the anonymous union" : "the anonymous struct");
 		for (size_t i = first; i < decl.fields.size(); ++i) {
 			(isUnion ? decl.fields[i].unionAlignment : decl.fields[i].alternativeAlignment) = *alignment;

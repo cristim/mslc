@@ -583,13 +583,13 @@ void Parser::parseTypedef() {
 			decl.name = tag;
 			decl.alignment = head.requested.value_or(0);
 			const uint32_t inherited = tag.empty() ? head.aligned : noteTagDeclaration(tag, head.requested, head.aligned, true);
-			parseStructBody(decl, inherited);
+			parseStructBody(decl, inherited, head.packed);
 			anonymousStruct = tag.empty();
 			if (!anonymousStruct) {
 				declareName(tag, "struct");
 			}
 			definedStruct = std::move(decl);
-		} else if (head.requested || head.aligned) {
+		} else if (head.requested || head.aligned || head.packed) {
 			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; an attribute list "
 				"cannot appear there, so write it on the definition");
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
