@@ -11,7 +11,8 @@ happens to spell one is not caught.
 
 A second line per namespace, led by its name and "!", holds what the namespace itself
 declares to be called or instantiated: the identifier before a "(" outside any body,
-and the name after struct, class or union there. Those are the names a user's function
+the name after struct, class, union or using there, and the name a typedef ends in.
+Those are the names a user's function
 of the same spelling competes with once "using namespace metal" is in reach.
 
 Usage:
@@ -66,11 +67,15 @@ def scan(text, sections):
                 scopes.append(("block", None, False))
             statement = []
         elif token in "};":
+            names = [t for t in statement if t != "("]
+            if token == ";" and "typedef" in names and names[-1] != "typedef":
+                declares(names[-1])
             if token == "}" and scopes:
                 scopes.pop()
             statement = []
         else:
-            if statement and statement[-1] in ("struct", "class", "union"):
+            if statement and (statement[-1] in ("struct", "class", "union")
+                              or (statement[-1] == "using" and token != "namespace")):
                 declares(token)
             statement.append(token)
             sections.setdefault(section(len(scopes)), set()).add(token)

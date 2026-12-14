@@ -59,6 +59,12 @@ add_test(NAME tools/check-ids-multiword-entry-name
 		${CMAKE_CURRENT_SOURCE_DIR}/third_party/spirv.core.grammar.json
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ids_entry_name.metal)
 
+# src/stdlib_names.inc is generated from Apple's headers; where they are installed, check it is current.
+add_test(NAME stdlib/names
+	COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib_names_test.py
+		${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_stdlib_names.py ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib_names.inc)
+set_tests_properties(stdlib/names PROPERTIES SKIP_RETURN_CODE 77)
+
 # A module with several kernels has one set of SpecId decorations for the whole
 # module. Two constants claiming one SpecId is accepted by spirv-val and
 # resolved arbitrarily by a driver, so tools/check_ids.py reports it and this
