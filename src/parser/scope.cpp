@@ -103,6 +103,20 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	return true;
 }
 
+// "struct F;", "typedef struct F B;" or "using B = struct F;" before F is defined: F becomes a struct tag, which a
+// name already declared as another kind cannot be. A function, a variable or an enumerator may share it, and a
+// typedef named after the struct it names is that struct.
+void Parser::declareForwardStruct(const std::string& tag) {
+	const auto declared = _declared.find(tag);
+	const std::string kind = _namespaces.count(tag) ? "namespace" : declared == _declared.end() ? "struct" : declared->second;
+	const bool ownTypedef = kind == "typedef" && (_unit.findStruct(tag) || _forwardStructs.count(tag));
+	if (kind != "struct" && kind != "enum constant" && !tagBesideObject(kind, "struct") && !ownTypedef) {
+		throw CompileError("redefinition of \"" + tag + "\" as different kind of symbol: declared as " + kind
+			+ " and again as struct");
+	}
+	_forwardStructs.insert(tag);
+}
+
 void Parser::declareName(const std::string& name, const char* what) {
 	if ((_unit.functionTemplates.count(name) || _entryTemplateNames.count(name))
 		&& std::string_view(what) != "function") {

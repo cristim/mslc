@@ -325,7 +325,7 @@ void Parser::parseDeclaration() {
 		const StructHead head = parseStructHeadAlignment();
 		const std::string tag = qualify(std::string(advance().text));
 		noteTagDeclaration(tag, head.requested, head.aligned, false);
-		_forwardStructs.insert(tag);
+		declareForwardStruct(tag);
 		advance();
 		return;
 	}
@@ -666,7 +666,7 @@ void Parser::parseUsing() {
 			if (const std::string resolved = resolveName(tag);
 				!_unit.findStruct(resolved) && (!_declared.count(resolved) || _forwardStructs.count(resolved))) {
 				const std::string declaredTag = _forwardStructs.count(resolved) ? resolved : qualify(tag.parts.front());
-				_forwardStructs.insert(declaredTag);
+				declareForwardStruct(declaredTag);
 				_pendingTypedefs[qualify(spelled)] = declaredTag;
 				advance();
 				advance();

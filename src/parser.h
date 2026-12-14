@@ -495,6 +495,7 @@ private:
 
 	// Records a file-scope name, or throws when it is already taken by something
 	// the typedef and enum support has to keep distinct from it.
+	void declareForwardStruct(const std::string& tag);
 	void declareName(const std::string& name, const char* what);
 
 	// [namespace.udecl]: a declaration and a using declaration of one name in one

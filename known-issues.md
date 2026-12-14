@@ -1761,9 +1761,11 @@ mslc is stricter than Apple, each with a loud error:
   long), so `alignas(1 << 31)`, `alignas(1u << 31)` and `alignas(1L << 32)` are accepted and ignored as in Apple.
   Refused where Apple accepts, in an `alignas` and in any other constant expression:
   - an unsigned result that wraps (`alignas(65536u * 65536u)`, which Apple reads as 0; `1u << 31 << 1`,
-    `4294967295u + 1u`, `0u - 1u`, `-1u`, `~0u`), an unsigned operand beside a negative one (`-1 < 1u`,
-    `(1 << 31) + 0u`, `0 ? 1u : -1`), and a ulong above INT64_MAX (`1uL << 63`): unsigned
-    wrapping is not modelled, so the folder refuses rather than hold a value Apple would not;
+    `4294967295u + 1`, `0u - 1u`, `sizeof(int) - 5`, `-3u`, `~0u`), an unsigned operand beside a negative one
+    (`-1 < 1u`, `-1 == 4294967295u`, `(1 << 31) + 0u`, `0 ? 1u : -1`), a ulong above INT64_MAX (`1UL << 63`) and a
+    decimal literal from 2^63 up (`9223372036854775808`, which Apple wraps to the smallest long): unsigned wrapping
+    is not modelled, so the folder refuses rather than hold a value Apple would not. What does not wrap folds with
+    Apple's value: `1u < 2`, `-1 == 4294967295` (a long, so false), `-1L < 1u`;
   - a cast other than of a `sizeof` (`alignas(int(1u << 31))`, `alignas(short(-32768))`, `int(X)` of an enumerator);
   - `sizeof` of an expression (`sizeof(1u << 31)`), an enumerator that needs 64 bits (`enum E { X = 1L << 40 }`,
     or INT_MIN beside one past INT_MAX), and a shift as a template argument without parentheses (`T<1 << 31>`).
@@ -1800,7 +1802,10 @@ mslc is stricter than Apple, each with a loud error:
   After any other name a `*` cannot be told from a product without reading the body, which needs the parameters
   bound. An over-accept.
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
-- A named `union U u;` local: mslc has no named unions at all.
+- A named `union U u;` local: mslc has no named unions at all. Nor a `class` at file scope
+  (`class C { public: float a; };`), an `enum` declared inside a function, or a class template as a member of a
+  struct (`struct F; struct S { template <typename T> struct F {...}; };`): each is refused by name, and Apple
+  accepts all three.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
   (`for (alignas(16) float a : arr)`), with or without `alignas`.
 - A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
