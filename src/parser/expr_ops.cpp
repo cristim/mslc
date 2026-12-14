@@ -367,8 +367,7 @@ ExpressionPtr Parser::parseCompoundLiteral() {
 	if (!type) {
 		throw CompileError("expected a type in the parentheses before a braced list (a compound literal)");
 	}
-	if (type->isPointer || type->addressSpace != AddressSpace::None || type->resource != ResourceKind::None
-		|| type->isAtomic) {
+	if (type->addressSpace != AddressSpace::None || type->resource != ResourceKind::None || type->isAtomic) {
 		throw CompileError("a compound literal of a pointer, a resource, an atomic or a type in an address space is not "
 			"lowered");
 	}
@@ -376,7 +375,8 @@ ExpressionPtr Parser::parseCompoundLiteral() {
 	ExpressionPtr list = parseInitializerList();
 	list->constructType = *type;
 	list->line = atLine;
-	list->namesConcreteStruct = !type->namedType.empty() && type->namedType.rfind("<template ", 0) != 0;
+	// Typed where it is written, unless the type is a template parameter's: sizeof and deduction read it.
+	list->namesConcreteStruct = type->namedType.rfind("<template ", 0) != 0;
 	return list;
 }
 
