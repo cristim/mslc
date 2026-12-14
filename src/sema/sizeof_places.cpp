@@ -233,6 +233,17 @@ std::optional<Type> Emitter::sizeofPlaceType(const Expression& place) {
 	return placeType(place);
 }
 
+// An address, or one moved by an integer: &x, &x + 1, 1 + &x.
+static bool isAddressExpression(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Unary) {
+		return expression.unaryOperator == UnaryOperator::AddressOf;
+	}
+	return expression.kind == ExpressionKind::Binary
+		&& (expression.binaryOperator == BinaryOperator::Add || expression.binaryOperator == BinaryOperator::Subtract)
+		&& (isAddressExpression(*expression.left)
+			|| (expression.binaryOperator == BinaryOperator::Add && isAddressExpression(*expression.right)));
+}
+
 // The type of a sizeof operand worked out from the source alone, by C's rules, without building a
 // value: nothing in the operand runs or is emitted. A packed vector keeps its packed type through
 // the unary and binary operators (Apple: sizeof is 12). Nothing for an operand whose type is not
@@ -283,15 +294,27 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 
 	// What a binary operator gives for operands of these types, or nothing where the operator does not
 	// take them (a shift or a remainder of a float) or the result is not modelled.
+	const auto integer = [&](const Type& type) { return plain(type) && type.isScalar() && !isFloatKind(type.scalar); };
+	// Two pointers to one type in one address space, whatever const says.
+	const auto samePointee = [](const Type& left, const Type& right) {
+		return left.isPointer && right.isPointer && !left.arrayLength && !right.arrayLength
+			&& left.scalar == right.scalar && left.namedType == right.namedType && left.vectorWidth == right.vectorWidth
+			&& left.matrixColumns == right.matrixColumns && left.isPacked == right.isPacked
+			&& left.addressSpace == right.addressSpace;
+	};
 	const auto binaryType = [&](BinaryOperator op, const Type& left, const Type& right) -> std::optional<Type> {
 		// A pointer moved by an integer is that pointer.
 		const bool offset = op == BinaryOperator::Add || op == BinaryOperator::Subtract;
-		const auto integer = [&](const Type& type) { return plain(type) && type.isScalar() && !isFloatKind(type.scalar); };
 		if (offset && left.isPointer && !left.arrayLength && integer(right)) {
 			return left;
 		}
 		if (op == BinaryOperator::Add && right.isPointer && !right.arrayLength && integer(left)) {
 			return right;
+		}
+		// The distance between two pointers to one type is a ptrdiff_t; there is none between void pointers.
+		if (op == BinaryOperator::Subtract && samePointee(left, right)
+			&& (left.scalar != ScalarKind::Void || !left.namedType.empty())) {
+			return scalarOf(ScalarKind::Long);
 		}
 		if (!plain(left) || !plain(right)) {
 			return std::nullopt;
@@ -371,6 +394,21 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Index: {
 			if (const StructField* member = qualifiedMember(expression)) {
 				return member->type;
+			}
+			// *&x, (&x)[i], *(&x + 1) and (&t)->b: the pointee of the address, or a field of it.
+			if (expression.kind != ExpressionKind::Identifier && isAddressExpression(*expression.left)) {
+				if (expression.kind == ExpressionKind::Member) {
+					const StructField* field = typedMember(expression);
+					return field ? std::optional<Type>(field->type) : std::nullopt;
+				}
+				std::optional<Type> base = sizeofExpressionType(*expression.left);
+				const std::optional<Type> index = expression.arguments.size() == 1
+					? sizeofExpressionType(*expression.arguments[0]) : std::nullopt;
+				if (!base || !base->isPointer || base->arrayLength || !index || !integer(*index)) {
+					return std::nullopt;
+				}
+				base->isPointer = false;
+				return base;
 			}
 			if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 				const auto binding = _bindings.find(expression.name);
@@ -496,10 +534,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			}
 			const std::optional<Type> yes = sizeofExpressionType(*expression.arguments[0]);
 			const std::optional<Type> no = sizeofExpressionType(*expression.arguments[1]);
-			if (yes && no && yes->isPointer && no->isPointer && !yes->arrayLength && !no->arrayLength
-				&& yes->scalar == no->scalar && yes->namedType == no->namedType && yes->vectorWidth == no->vectorWidth
-				&& yes->matrixColumns == no->matrixColumns && yes->isPacked == no->isPacked
-				&& yes->addressSpace == no->addressSpace) {
+			if (yes && no && samePointee(*yes, *no)) {
 				return yes;
 			}
 			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength
@@ -678,13 +713,22 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			return place;
 		}
 		case ExpressionKind::Unary: {
+			if (expression.unaryOperator == UnaryOperator::AddressOf) {
+				// A pointer to an array or to a pointer has no Type; measuredOperand sizes "&a" itself.
+				std::optional<Type> pointee = isAddressable(*expression.left)
+					? sizeofExpressionType(*expression.left) : std::nullopt;
+				if (!pointee || pointee->isPointer || pointee->arrayLength) {
+					return std::nullopt;
+				}
+				pointee->isPointer = true;
+				return pointee;
+			}
 			const std::optional<Type> operand = sizeofExpressionType(*expression.left);
 			const bool incdec = expression.unaryOperator == UnaryOperator::PreIncrement
 				|| expression.unaryOperator == UnaryOperator::PreDecrement
 				|| expression.unaryOperator == UnaryOperator::PostIncrement
 				|| expression.unaryOperator == UnaryOperator::PostDecrement;
-			if (!operand || expression.unaryOperator == UnaryOperator::AddressOf
-				|| !(plain(*operand) || (incdec && operand->isPointer && !operand->arrayLength))) {
+			if (!operand || !(plain(*operand) || (incdec && operand->isPointer && !operand->arrayLength))) {
 				return std::nullopt;
 			}
 			switch (expression.unaryOperator) {
@@ -740,7 +784,51 @@ uint64_t Emitter::sizeofOperand(const Expression& operand) {
 }
 
 uint64_t Emitter::measuredOperand(const Expression& node) {
-	return node.isAlignof ? alignofOperand(*node.left) : sizeofOperand(*node.left);
+	// The address of a place is a pointer whatever the place is: an array and a pointer too.
+	const Expression& operand = *node.left;
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf) {
+		const ExpressionKind target = operand.left->kind;
+		if (target != ExpressionKind::Identifier && target != ExpressionKind::Member && target != ExpressionKind::Index) {
+			throw CompileError(std::string("cannot take the address of an rvalue in ") + (node.isAlignof ? "alignof" : "sizeof"));
+		}
+		if (isAddressable(*operand.left)) {
+			Type pointer;
+			pointer.isPointer = true;
+			return node.isAlignof ? alignofType(pointer, _unit) : sizeofType(pointer, _unit);
+		}
+	}
+	return node.isAlignof ? alignofOperand(operand) : sizeofOperand(operand);
+}
+
+// Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector
+// element requested"). A texture or a sampler is left out.
+bool Emitter::isAddressable(const Expression& operand) {
+	if ((operand.kind != ExpressionKind::Identifier && operand.kind != ExpressionKind::Member
+			&& operand.kind != ExpressionKind::Index) || isComputedValue(operand)) {
+		return false;
+	}
+	if (operand.kind == ExpressionKind::Member && !structOf(*operand.left) && !typedMember(operand)) {
+		return false;
+	}
+	if (operand.kind == ExpressionKind::Index) {
+		const std::optional<Type> base = sizeofExpressionType(*operand.left);
+		if (!base || (!base->isPointer && !base->arrayLength && base->vectorWidth > 1 && !base->isMatrix())) {
+			return false;
+		}
+	}
+	const std::optional<Type> type = sizeofExpressionType(operand);
+	return type && type->resource == ResourceKind::None;
+}
+
+// The field a member expression names when its object is not a bound place but has a type here: the pointee of an
+// address, (&t)->b.
+const StructField* Emitter::typedMember(const Expression& member) {
+	const std::optional<Type> object = sizeofExpressionType(*member.left);
+	const StructDecl* owner = object && !object->arrayLength && object->isPointer == member.isArrow
+		&& !object->namedType.empty() ? _unit.findStruct(object->namedType) : nullptr;
+	std::string name;
+	const size_t field = owner ? fieldIndexOf(*owner, member.memberName, name) : 0;
+	return owner && field != owner->fields.size() ? &owner->fields[field] : nullptr;
 }
 
 // The alignment of an operand's type, raised by the alignas of the local or the member it names: that is the
@@ -758,17 +846,6 @@ const StructField* Emitter::qualifiedMember(const Expression& expression) {
 }
 
 uint64_t Emitter::alignofOperand(const Expression& operand) {
-	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
-		&& operand.left->kind != ExpressionKind::Identifier && operand.left->kind != ExpressionKind::Member
-		&& operand.left->kind != ExpressionKind::Index) {
-		throw CompileError("cannot take the address of an rvalue in alignof");
-	}
-	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
-		&& sizeofExpressionType(*operand.left)) {
-		Type pointer;
-		pointer.isPointer = true;
-		return alignofType(pointer, _unit);
-	}
 	if (const StructField* member = qualifiedMember(operand)) {
 		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
 	}
@@ -789,6 +866,8 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 		const size_t field = owner ? fieldIndexOf(*owner, operand.memberName, name) : 0;
 		if (owner && field != owner->fields.size()) {
 			alignment = std::max<uint64_t>(alignment, owner->fields[field].alignment);
+		} else if (const StructField* typed = owner ? nullptr : typedMember(operand)) {
+			alignment = std::max<uint64_t>(alignment, typed->alignment);
 		}
 	}
 	return alignment;
