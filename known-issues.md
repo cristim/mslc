@@ -1769,6 +1769,11 @@ mslc is stricter than Apple, each with a loud error:
   `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
   `(struct F){...}`.
+- `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
+- An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
+  `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
+- `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
+- `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A named `union U u;` local: mslc has no named unions at all.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for

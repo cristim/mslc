@@ -209,22 +209,37 @@ ExpressionPtr Parser::parseSizeof() {
 	expression->line = startLine;
 	const NestingScope scope(*this);
 	expression->left = parseUnary();
-	// "T::b", a member named without an object, is sized and aligned by its declaration.
-	if (expression->left->kind == ExpressionKind::Identifier) {
-		const std::string& spelled = expression->left->name;
-		const size_t scope = spelled.rfind("::");
+	// "T::b" and "T::b[i]", a member named without an object, is sized and aligned by its declaration.
+	{
+		const Expression* base = expression->left.get();
+		size_t elements = 0;
+		for (; base->kind == ExpressionKind::Index && !base->isDereference; base = base->left.get()) {
+			++elements;
+		}
+		const size_t scope = base->kind == ExpressionKind::Identifier ? base->name.rfind("::") : std::string::npos;
 		const StructDecl* owner = scope == std::string::npos || scope == 0 ? nullptr
-			: _unit.findStruct(spelled.substr(0, scope));
+			: _unit.findStruct(base->name.substr(0, scope));
 		const StructField* field = nullptr;
 		for (size_t i = 0; owner && i < owner->fields.size(); ++i) {
-			field = owner->fields[i].name == spelled.substr(scope + 2) ? &owner->fields[i] : field;
+			field = owner->fields[i].name == base->name.substr(scope + 2) ? &owner->fields[i] : field;
 		}
+		Type type;
+		bool typed = field != nullptr;
 		if (field) {
+			type = field->type;
+			for (size_t i = 0; i < elements && typed; ++i) {
+				typed = type.arrayLength.has_value();
+				if (typed) {
+					type.dropOuterDimension();
+				}
+			}
+		}
+		if (typed) {
 			expression->kind = ExpressionKind::IntLiteral;
 			expression->intKind = ScalarKind::ULong;
 			expression->isSizeof = true;
-			expression->intValue = measureType(field->type);
-			if (wantsAlignment) {
+			expression->intValue = measureType(type);
+			if (wantsAlignment && elements == 0) {
 				expression->intValue = std::max<uint64_t>(expression->intValue, field->alignment);
 			}
 			expression->left.reset();

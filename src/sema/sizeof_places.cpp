@@ -502,6 +502,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				&& yes->addressSpace == no->addressSpace) {
 				return yes;
 			}
+			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength
+				&& !yes->namedType.empty() && yes->namedType == no->namedType) {
+				return yes;
+			}
 			if (!yes || !no || !plain(*yes) || !plain(*no)) {
 				return std::nullopt;
 			}
@@ -754,6 +758,11 @@ const StructField* Emitter::qualifiedMember(const Expression& expression) {
 }
 
 uint64_t Emitter::alignofOperand(const Expression& operand) {
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
+		&& operand.left->kind != ExpressionKind::Identifier && operand.left->kind != ExpressionKind::Member
+		&& operand.left->kind != ExpressionKind::Index) {
+		throw CompileError("cannot take the address of an rvalue in alignof");
+	}
 	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
 		&& sizeofExpressionType(*operand.left)) {
 		Type pointer;

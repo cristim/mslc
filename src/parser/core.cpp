@@ -643,6 +643,19 @@ void Parser::parseUsing() {
 		}
 		const std::string spelled(advance().text);
 		advance();
+		// "using B = A;" where A is a struct that is declared and not yet defined, or a typedef that waits for one:
+		// B waits for the same struct.
+		if (_blocks.empty() && at(TokenKind::Identifier) && lookahead().kind == TokenKind::Semicolon) {
+			const std::string waitingOn = qualify(std::string(current().text));
+			const auto pending = _pendingTypedefs.find(waitingOn);
+			const bool declaredOnly = _forwardStructs.count(waitingOn) && !_unit.findStruct(waitingOn);
+			if (pending != _pendingTypedefs.end() || declaredOnly) {
+				_pendingTypedefs[qualify(spelled)] = pending != _pendingTypedefs.end() ? pending->second : waitingOn;
+				advance();
+				advance();
+				return;
+			}
+		}
 		const Type target = parseAliasTarget();
 		expect(TokenKind::Semicolon, "after a type alias");
 		declareAlias(spelled, target);
