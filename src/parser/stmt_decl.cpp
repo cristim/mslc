@@ -435,13 +435,14 @@ StatementPtr Parser::parseStatement() {
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
-			declaration.type = base = definedType ? *definedType : parseType(true, true, &base);
+			if (definedType) {
+				declaration.type = base = *definedType;
+			} else {
+				declaration.type = parseType(true, true, &base);
+			}
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
-			// An array alias ends in its name; written brackets end in "]".
-			if (declaration.type.arrayLength && !declaration.type.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
-				throw CompileError("brackets are not allowed here; write the array length after the name, as float v[N]");
-			}
+			rejectBracketsBeforeName(declaration.type);
 			if (declaration.type.isAuto && declaration.type.isPointer) {
 				throw CompileError("a local pointer declared with auto is not lowered yet");
 			}

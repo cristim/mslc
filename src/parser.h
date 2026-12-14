@@ -487,6 +487,7 @@ private:
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
 	std::string parseTypedefDeclarator(Type& target);
+	void rejectBracketsBeforeName(const Type& type) const;
 	// Gives the typedefs that waited for this struct tag their type, now that the struct is defined.
 	void resolvePendingTypedefs(const std::string& tag);
 	void declareAlias(const std::string& spelled, const Type& target);
