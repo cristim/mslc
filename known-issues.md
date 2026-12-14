@@ -1742,8 +1742,11 @@ on a struct (prefix, suffix and typedef spellings), a union (including an anonym
 `struct alignas(16)` inside a union), a field, a class template head and its specializations, a local, a for-init
 declaration (also `float(a)`), a file-scope constant (also after `[[function_constant]]`) and a file-scope sampler.
 A forward declaration may carry `alignas` or `aligned`, with Apple's rules (it must be repeated on the definition,
-and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), `&x`, arithmetic
-and a call of a plain function, `__alignof` and `__alignof__`.
+and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), an address and
+what it points at (`&x`, `&x + 1`, `*&x`, `(&t)->b`), arithmetic, a conditional, a call of a plain function or of a
+function template (`tid(x)`, `tid<float>(1)`), `__alignof` and `__alignof__`; `sizeof` takes the same. A local array
+length may be `sizeof` or `alignof` of any such expression (`float a[alignof(t.b)]`, `float a[sizeof(x)]` with `x`
+auto): it is folded when the local is lowered.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
 `aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
 `unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
@@ -1765,16 +1768,24 @@ mslc is stricter than Apple, each with a loud error:
   `} __attribute__((aligned(16)));`; Apple accepts all of them.
 - A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
   (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
-- `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
-  `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
+- `sizeof`/`alignof` of a call to a function template is typed for one template with no function beside it, whose
+  parameters are concrete or exactly a type parameter by value. Refused with "not lowered" where Apple accepts:
+  several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
+  parameter, a default argument, an `auto` result, an array or pointer argument (it decays), a scalar to a vector
+  parameter (`tid<float4>(x)`), a member template (`m.f(x)`), a template named as a standard library function
+  (`length`, `normalize`; Apple chooses between the two by overload).
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
   `(struct F){...}`.
 - `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
-- An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
-  `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
-- `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
-- `sizeof`/`alignof` of a function-template call with explicit arguments (`sizeof(tid<float>(1))`) and of pointer
-  arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
+- An array length written with `sizeof` or `alignof` of an expression waits for lowering only on a local: refused on
+  a `constexpr` or `threadgroup` array, on an array whose first length is deduced (`float a[][sizeof(c)] = {...}`), in
+  `array<T, sizeof(e)>` and in a template argument; Apple accepts them. (An array declared in a for-initialiser is
+  not parsed at all.)
+- Addresses in `sizeof`/`alignof`, refused where Apple accepts: `*&arr` and `*&p` (the pointee is an array or a
+  pointer), `&(c ? x : y)`, `!&x`, `+&x`, `&x == &y`. A conditional with a vector condition (`iv ? a : b`), of two
+  matrices or of two null pointer constants is refused too.
+- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8): refused, since
+  mslc binds the parameter as its element.
 - `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
