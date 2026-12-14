@@ -595,7 +595,7 @@ void Parser::parseTypedef() {
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
 			_forwardStructs.insert(tag);
-			advance();
+			_pendingTypedefs[qualify(std::string(advance().text))] = tag;
 			advance();
 			return;
 		} else if (tag.empty() || !_unit.findStruct(tag)) {
@@ -684,12 +684,26 @@ void Parser::parseTypedef() {
 		}
 		_unit.structs.push_back(std::move(*definedStruct));
 		finishStructFunctions(_unit.structs.back());
+		resolvePendingTypedefs(_unit.structs.back().name);
 		if (anonymousStruct) {
 			return;
 		}
 	}
 
 	registerTypedef(name, target);
+}
+
+void Parser::resolvePendingTypedefs(const std::string& tag) {
+	for (auto waiting = _pendingTypedefs.begin(); waiting != _pendingTypedefs.end();) {
+		if (waiting->second != tag) {
+			++waiting;
+			continue;
+		}
+		Type target;
+		target.namedType = tag;
+		registerTypedef(waiting->first, target);
+		waiting = _pendingTypedefs.erase(waiting);
+	}
 }
 
 // The name is a typedef of target. A typedef under the name of the struct it names is the same

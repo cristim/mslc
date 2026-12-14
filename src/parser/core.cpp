@@ -335,6 +335,7 @@ void Parser::parseDeclaration() {
 		declareName(decl.name, "struct");
 		_unit.structs.push_back(std::move(decl));
 		finishStructFunctions(_unit.structs.back());
+		resolvePendingTypedefs(_unit.structs.back().name);
 		return;
 	}
 

@@ -613,6 +613,10 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 			}
 			value = alignofType(*type, _unit);
 		} else {
+			if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RParen
+				&& _pendingTypedefs.count(qualify(std::string(lookahead().text)))) {
+				throw CompileError("alignas of the incomplete type \"" + std::string(lookahead().text) + "\"");
+			}
 			value = parseAlignmentOperand("alignas");
 		}
 		result = std::max(result.value_or(0), static_cast<uint32_t>(value));

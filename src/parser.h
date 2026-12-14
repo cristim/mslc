@@ -78,6 +78,8 @@ class Parser {
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
 	std::map<std::string, TagAlignment> _tagAlignments;
+	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
+	std::map<std::string, std::string> _pendingTypedefs;
 	struct EnumConstant {
 		int64_t value;
 		ScalarKind kind; // the underlying type of the enum it belongs to
@@ -473,6 +475,8 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	// Gives the typedefs that waited for this struct tag their type, now that the struct is defined.
+	void resolvePendingTypedefs(const std::string& tag);
 	void declareAlias(const std::string& spelled, const Type& target);
 
 	// "enum Tag { A, B = 2 }" up to and including the closing brace, or just
