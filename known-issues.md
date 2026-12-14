@@ -1017,7 +1017,9 @@ measured with `xcrun metal` and `mslc` on the same source.
   signature is read for deduction and decided when it is read again with the type.
 - Refused: `enable_if` as a non-type parameter's type (`typename enable_if<C, int>::type = 0`), as a
   statement-level local's type (`enable_if_t<C, int> y = 1;`), and a non-type default that reads a type
-  parameter (`bool B = is_same<T, float>::value`), which is evaluated before the type is deduced.
+  parameter (`bool B = is_same<T, float>::value`) where the signature itself needs that constant
+  (`enable_if_t<B, int> f(T)`), as it is then evaluated before the type is deduced. Elsewhere such a default is
+  evaluated after deduction (#499).
 - Not diagnosed (mslc is more lenient than Apple, no wrong value): two templates of one name and signature
   that differ only in their defaults, or a default repeated on a redeclaration (Apple: "template parameter
   redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
@@ -1734,6 +1736,30 @@ For two function templates that differ only in whether the length of a `vec` par
 (`vec<T, 3>`), mslc selects the one with the fixed length when both match, as C++ partial ordering does. Apple's compiler
 reports such a call ambiguous, so mslc accepts a program Apple rejects. The scalar-against-vector case (`T` against
 `vec<T, N>`) is ordered the same way by both.
+
+## Deducing the length of `vec<T, N>`: defaults, length expressions and what is left (#499)
+
+Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for values, on the Apple GPU
+(`tests/diffcheck/kernel/vec_length_deduction.metal`).
+
+- A length with a default (`int N = 2`) is deduced first and takes its default only where nothing deduces it; a later
+  default may read a deduced parameter (`int M = N + 1`, `bool B = is_same<T, float>::value`). A signature that needs the
+  constant's value to be read at all (N as an array bound, `float a[N]`) is read with the default, as before.
+- `vec<T, N + 1>` (any length that computes with a constant still to deduce, `(N)` included) deduces no length, as in
+  C++: N comes from another parameter or an explicit argument, T is still deduced from it, and the instance's own
+  parameter type decides whether the argument fits. It works in a return type, a parameter, a pointer and a class
+  template argument (`Box<vec<T, N + 1>>`). Beside a template with a fixed length the call is ambiguous, as on Apple.
+- Refused loudly where Apple accepts: a length expression that leaves 2..4 (`vec<T, N + 1>` for a `float4`, `N - 1` for a
+  `float2`; Apple has vectors of 1 and of 5 and more as types, mslc does not). The template is not dropped: the call is
+  an error even where a non-template overload would have been chosen, which the template being dropped used to allow.
+- Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
+  (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
+  class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
+  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
+  parameter (a helper takes no device reference).
+- Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
+  `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
+  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
 
 ## alignas (#497, #500)
 
