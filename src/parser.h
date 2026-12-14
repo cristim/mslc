@@ -643,6 +643,7 @@ private:
 	// current block's, otherwise the file's.
 	void recordConstant(const VariableDeclaration& declaration, bool local);
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
+	void recordLocalDeclaration(const VariableDeclaration& declaration);
 	std::optional<Type> declaredObjectType(const Expression& operand) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
@@ -653,7 +654,8 @@ private:
 	// receiver is not a declared array<T, N> or the call is another one; consumes the "()" if it
 	// is one.
 	ExpressionPtr foldStdArrayCall(ExpressionPtr& receiver);
-	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false);
+	// waiting: where an array length that only lacks the size of an expression is kept for lowering (then 1 is returned).
+	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false, ExpressionPtr* waiting = nullptr);
 	void parseFunctionConstantArgument(std::optional<uint32_t>& index, std::string& gate);
 	FunctionDecl parseFunctionDeclaration(Stage stage);
 	void checkUniqueResourceSlots(const FunctionDecl& decl) const;
@@ -753,7 +755,7 @@ private:
 	bool parseAddressSpace(AddressSpace& space);
 	std::optional<uint32_t> tryParseArrayLength();
 	// "[N]", "[N][M]" or "[]" after a declarator's name, set on the type; true for "[]".
-	bool parseArrayDimensions(Type& type);
+	bool parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting = nullptr);
 	// The omitted outermost length of "T a[] = {...}", taken from the list.
 	void deduceArrayLength(VariableDeclaration& declaration);
 

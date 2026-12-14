@@ -527,6 +527,10 @@ struct VariableDeclaration {
 
 	// alignas on the variable; 0 when none.
 	uint32_t alignment = 0;
+
+	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
+	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
+	std::vector<ExpressionPtr> deferredLengths;
 };
 
 struct Statement {
