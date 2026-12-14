@@ -1746,7 +1746,7 @@ and the values must agree). `alignof` takes a type, a declared name, a member (`
 and a call of a plain function, `__alignof` and `__alignof__`.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
 `aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
-`unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
+`unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. `class` at file scope is not read at all. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
 anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
 `tests/diffcheck/kernel/alignas_layout.metal`; array typedefs, named unions, block structs and compound literals in
 `typedef_array_layout.metal`, `union_named_layout.metal`, `union_field_layout.metal`, `local_struct.metal` and
@@ -1788,7 +1788,8 @@ mslc is stricter than Apple, each with a loud error:
   passed to a pointer parameter, and brace elision into an array member (`(S){3, 4}` for `struct S { int a[2]; }`).
 - A file-scope struct constant with an array member is folded (#504) and read as a whole; an element of that member
   (`g.a[1]`, `g.a[i]`, `g.m[1].y`) is not lowered ("g is not a parameter or local"). Copy the constant to a local
-  first.
+  first. An empty `{}` for a vector or matrix member of a struct constant is refused ("a float4 constant takes 4
+  values, found 0"), as before #504; Apple zeroes it.
 - An unnamed array parameter (`float f(float[2]);`) is refused with "brackets are not allowed here", though it is
   valid; a helper takes no unnamed array either way.
 - An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
@@ -1804,7 +1805,8 @@ mslc is stricter than Apple, each with a loud error:
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A union value: a named union (#504) is lowered where an anonymous one is, through a buffer pointer, member by
   member, also as a field (or an array field) of a struct in a buffer, at any depth. A local `union U u;`, a local of a struct
-  that has a union field, a copy of just the union field, an argument and a return value are refused. Two things
+  that has a union field, a copy of just the union field or of a sub-struct that contains one
+  (`out[i].many[0] = in[i].many[1];`; the whole top-level element copies), an argument and a return value are refused. Two things
   stand in the way of a value form. A union is stored as bytes and a member is reached by casting the buffer
   pointer; a `Function` variable has no pointer cast, so every read and write of a member would be bit casts of
   bytes, and the emitter's stores, compound assignments, swizzle writes and reference arguments all work through a
@@ -1820,6 +1822,10 @@ mslc is stricter than Apple, each with a loud error:
 
 `alignas` on a logical SPIR-V `Function` or `Workgroup` variable emits no alignment decoration, since logical
 addressing has none. It changes `alignof` and `sizeof` and the diagnostics only.
+
+Apple's pipeline compile is interrupted (`XPC_ERROR_CONNECTION_INTERRUPTED` from `newComputePipelineState`) for a
+struct that has a `uchar3` member in an anonymous union beside an `alignas` union and an `alignas(32)` union field, so
+that layout could not be compared.
 
 Apple's own compiler crashes (exit 139) when a kernel uses a struct whose forward declaration had an ignored
 `alignas` (`struct alignas(1 << 30) Fwd; struct alignas(8) Fwd {...};`); the probe for that case has no kernel use.

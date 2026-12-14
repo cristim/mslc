@@ -316,8 +316,7 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 
 bool TypeTable::hasUnion(const StructDecl& decl) const {
 	return decl.unionCount != 0 || std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
-		const StructDecl* inner = field.type.isPointer || field.type.namedType.empty() || field.type.namedType == decl.name
-			? nullptr : _unit.findStruct(field.type.namedType);
+		const StructDecl* inner = field.type.namedType.empty() ? nullptr : _unit.findStruct(field.type.namedType);
 		return inner && hasUnion(*inner);
 	});
 }

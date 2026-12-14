@@ -598,9 +598,12 @@ void Parser::parseTypedef() {
 		} else if (head.requested || head.aligned) {
 			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; an attribute list "
 				"cannot appear there, so write it on the definition");
+		} else if (_enumTypes.count(tag) || (_unit.findStruct(tag) && _unit.findStruct(tag)->isUnion != isUnion)) {
+			throw CompileError("use of \"" + tag + "\" with tag type that does not match previous declaration");
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
+			noteTagKind(declaredTag, isUnion);
 			_forwardStructs.insert(declaredTag);
 			_pendingTypedefs[qualify(std::string(advance().text))] = declaredTag;
 			advance();
