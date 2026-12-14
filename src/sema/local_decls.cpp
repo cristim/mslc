@@ -657,6 +657,17 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 		"a pointer, a texture or another type that is not lowered as a local value yet");
 }
 
+// The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
+// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
+bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
+	if (!deduced.isVector() || deduced.isMatrix()) {
+		return false;
+	}
+	const std::optional<Type> written = sizeofExpressionType(initializer);
+	deduced.isPacked = written && written->isPacked;
+	return !written && mayBePacked(initializer);
+}
+
 // An auto local: the initialiser is evaluated first, and the variable takes the
 // type of the value it produced. The name may not appear in the initialiser.
 void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
@@ -714,13 +725,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (vote) {
 		type.enumName = *given;
 	}
-	// The value of a packed vector is the unpacked one; the auto has the type the initialiser was written with.
-	bool packedUnknown = false;
-	if (type.isVector() && !type.isMatrix()) {
-		const std::optional<Type> written = sizeofExpressionType(initializer);
-		type.isPacked = written && written->isPacked;
-		packedUnknown = !written && mayBePacked(initializer);
-	}
+	const bool packedUnknown = readWrittenPacking(type, initializer);
 	emitValueDeclaration(declaration, type, value, false);
 	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
 		binding->second.packedUnknown = true;

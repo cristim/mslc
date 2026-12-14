@@ -967,19 +967,17 @@ bool Emitter::mayBePacked(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Identifier) {
 		return true;
 	}
-	if (expression.kind == ExpressionKind::Construct) {
-		return expression.constructType && expression.constructType->isPacked;
-	}
 	if (expression.kind == ExpressionKind::Call) {
 		if (expression.left->kind != ExpressionKind::Identifier) {
 			return true;
 		}
-		// A candidate that takes this many arguments and returns a packed vector or an auto; one that returns its
-		// own type parameter is packed only if an argument is, which the scan below finds.
+		// A candidate that takes this many arguments and returns a packed vector (a function's auto result is
+		// deduced by now, a template's pattern is not); one that returns its own type parameter is packed only if
+		// an argument is, which the scan below finds.
 		const size_t count = expression.arguments.size();
 		for (const HelperFunction* helper: helpersCalled(expression)) {
 			const Type& result = returnTypeOf(*helper->definition);
-			if (acceptsArgumentCount(helper->definition->parameters, count) && (result.isPacked || result.isAuto)) {
+			if (acceptsArgumentCount(helper->definition->parameters, count) && result.isPacked) {
 				return true;
 			}
 		}
@@ -994,9 +992,7 @@ bool Emitter::mayBePacked(const Expression& expression) {
 	}
 	const auto any = [&](const ExpressionPtr& child) { return child && mayBePacked(*child); };
 	return (expression.kind != ExpressionKind::Call && any(expression.left)) || any(expression.right)
-		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any)
-		|| std::any_of(expression.elements.begin(), expression.elements.end(),
-			[&](const InitializerElement& element) { return mayBePacked(*element.value); });
+		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
 }
 
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector

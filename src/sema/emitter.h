@@ -685,6 +685,7 @@ uint32_t descriptorSet() const {
 	bool isAddressable(const Expression& operand);
 	bool namesUnsizedObject(const Expression& place);
 	bool mayBePacked(const Expression& expression);
+	bool readWrittenPacking(Type& deduced, const Expression& initializer);
 	const StructField* typedMember(const Expression& member);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
 	uint64_t measuredOperand(const Expression& node);
