@@ -748,6 +748,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			argument.isType = parameter.isType;
 			if (parameter.isType) {
 				argument.type = parseType();
+				argument.type.aligned = 0;
 				if (argument.type.isPointer || argument.type.arrayLength || argument.type.resource != ResourceKind::None
 					|| !argument.type.enumName.empty() || argument.type.addressSpace != AddressSpace::None
 					|| argument.type.isVolatile) {

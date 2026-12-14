@@ -1023,6 +1023,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->enumTypes = _enumTypes;
 	names->enumConstants = _enumConstants;
 	names->enumUnderlying = _enumUnderlying;
+	names->enumAligned = _enumAligned;
 	names->declared = _declared;
 	names->declaredBesideTag = _declaredBesideTag;
 	names->namespacePath = _namespacePath;
@@ -1050,6 +1051,7 @@ void Parser::restoreNames(const Names& names) {
 	_enumTypes = names.enumTypes;
 	_enumConstants = names.enumConstants;
 	_enumUnderlying = names.enumUnderlying;
+	_enumAligned = names.enumAligned;
 	_declared = names.declared;
 	_declaredBesideTag = names.declaredBesideTag;
 	_namespacePath = names.namespacePath;

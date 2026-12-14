@@ -569,6 +569,8 @@ void Parser::parseTypedef() {
 	bool isEnum = false;
 	bool anonymousStruct = false;
 	std::optional<StructDecl> definedStruct;
+	// "typedef float __attribute__((aligned(16))) f16;": before the type, after it, or after the name.
+	uint32_t aligned = parseGnuAlignedList();
 
 	if (matchIdentifier("struct")) {
 		const StructHead head = parseStructHeadAlignment();
@@ -619,6 +621,8 @@ void Parser::parseTypedef() {
 			throw CompileError("typedef of the enum \"" + enumTag + "\", which is not declared");
 		}
 		isEnum = true;
+		resolveTypeName(hadBody && enumTag.empty() ? "int" : enumTag, target);
+		target.aligned = hadBody ? _lastEnumAligned : target.aligned;
 	} else if (const auto waiting = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::Identifier
 			&& lookahead(2).kind == TokenKind::Semicolon ? _pendingTypedefs.find(qualify(std::string(current().text)))
 			: _pendingTypedefs.end(); waiting != _pendingTypedefs.end()) {
@@ -643,6 +647,7 @@ void Parser::parseTypedef() {
 		}
 	}
 
+	aligned = std::max(aligned, parseGnuAlignedList());
 	if (kind() != TokenKind::Identifier) {
 		if (at(TokenKind::LParen)) {
 			throw CompileError("a typedef of a function pointer is not supported");
@@ -654,6 +659,15 @@ void Parser::parseTypedef() {
 	}
 
 	const std::string name = qualify(std::string(advance().text));
+	aligned = std::max(aligned, parseGnuAlignedList());
+	if (aligned) {
+		if (definedStruct) {
+			throw CompileError("aligned on the typedef \"" + name + "\" of a struct it defines is not lowered; write it "
+				"after the closing brace of the struct");
+		}
+		checkTypeAligned(aligned, target, "the typedef \"" + name + "\"");
+		target.aligned = aligned;
+	}
 
 	if (at(TokenKind::LBracket)) {
 		throw CompileError("a typedef of an array type is not supported (\"" + name + "\")");
@@ -668,6 +682,7 @@ void Parser::parseTypedef() {
 		declareName(name, "typedef");
 		_enumTypes[name] = name;
 		_enumUnderlying[name] = _lastEnumUnderlying;
+		_enumAligned[name] = target.aligned;
 		return;
 	}
 
@@ -688,6 +703,7 @@ void Parser::parseTypedef() {
 			_declared[name] = "typedef";
 		}
 		_enumTypes[name] = tag;
+		_enumAligned[name] = target.aligned;
 		return;
 	}
 
