@@ -165,6 +165,28 @@ bool Parser::containsUnsigned(const Expression& expression) const {
 		|| (expression.right && containsUnsigned(*expression.right));
 }
 
+// Whether a constant expression is known to have the type int: int literals and named int constants under the
+// operators that keep an int. Anything else (a uint, a long, a narrower type, a cast) answers false.
+bool Parser::isPlainInt(const Expression& expression) const {
+	switch (expression.kind) {
+		case ExpressionKind::IntLiteral:
+			return !expression.isSizeof && expression.intKind == ScalarKind::Int;
+		case ExpressionKind::Identifier: {
+			const ConstantInt* found = findConstantInt(expression);
+			return found && found->kind == ScalarKind::Int;
+		}
+		case ExpressionKind::Unary:
+			return expression.left && isPlainInt(*expression.left);
+		case ExpressionKind::Binary: {
+			const bool isShift = expression.binaryOperator == BinaryOperator::ShiftLeft
+				|| expression.binaryOperator == BinaryOperator::ShiftRight;
+			return isPlainInt(*expression.left) && (isShift || isPlainInt(*expression.right));
+		}
+		default:
+			return false;
+	}
+}
+
 // The integer constant a name denotes, looked up as namedConstantValue looks it up, or nothing.
 const Parser::ConstantInt* Parser::findConstantInt(const Expression& identifier) const {
 	if (!identifier.fileScope) {
@@ -218,7 +240,7 @@ bool integerRange(ScalarKind kind, int64_t& low, int64_t& high) {
 // model.
 int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool attribute) const {
 	const auto fit = [](int64_t value) {
-		if (value > INT_MAX || value < -INT_MAX) {
+		if (value > INT_MAX || value < INT_MIN) {
 			throw CompileError("an integer constant expression overflows an int");
 		}
 		return value;
@@ -298,14 +320,24 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 					if (right == 0) {
 						throw CompileError("division by zero in a constant expression");
 					}
-					return expression.binaryOperator == BinaryOperator::Divide ? fit(left / right) : left % right;
+					// INT_MIN % -1 is as undefined as INT_MIN / -1, so it is no constant either.
+					fit(left / right);
+					return expression.binaryOperator == BinaryOperator::Divide ? left / right : left % right;
 				case BinaryOperator::ShiftLeft:
 				case BinaryOperator::ShiftRight:
 					if (right < 0 || right > 31 || left < 0) {
 						throw CompileError("a shift in a constant expression has a negative operand or a "
 							"count outside 0 to 31");
 					}
-					return expression.binaryOperator == BinaryOperator::ShiftLeft ? fit(left << right) : left >> right;
+					if (expression.binaryOperator == BinaryOperator::ShiftRight) {
+						return left >> right;
+					}
+					// C++14 [expr.shift]: an int result the unsigned type holds is converted to the signed one, so
+					// 1 << 31 is INT_MIN, as Apple folds it. A uint or a long left operand keeps its own value.
+					if ((left << right) <= static_cast<int64_t>(UINT32_MAX) && isPlainInt(*expression.left)) {
+						return static_cast<int32_t>(static_cast<uint32_t>(left << right));
+					}
+					return fit(left << right);
 				case BinaryOperator::BitAnd: return left & right;
 				case BinaryOperator::BitOr: return left | right;
 				case BinaryOperator::BitXor: return left ^ right;
@@ -411,7 +443,7 @@ int64_t Parser::namedConstantValue(const Expression& identifier, bool nested, bo
 	if (attribute && (found->kind == ScalarKind::Long || found->kind == ScalarKind::ULong)) {
 		throw CompileError("a long is not an index; use an int or a uint");
 	}
-	if (nested && (found->value > INT_MAX || found->value < -INT_MAX)) {
+	if (nested && (found->value > INT_MAX || found->value < INT_MIN)) {
 		throw CompileError("an integer constant outside what an int holds inside a constant expression is not "
 			"supported");
 	}
