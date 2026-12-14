@@ -66,7 +66,9 @@ StatementPtr Parser::parseForStatement() {
 	std::vector<StatementPtr> extraDeclarators;
 	{
 		// Read ahead of the type test, as in parseStatement, so "alignas(16) return;" is refused, not misread.
-		const std::optional<uint32_t> leadingAlignment = parseAlignasList();
+		const StructHead leading = parseAlignmentSpecifiers();
+		const std::optional<uint32_t> leadingAlignment = leading.requested;
+		uint32_t leadingAligned = leading.aligned;
 		Type probe;
 		size_t nameTokens = 0;
 		const std::string name = kind() == TokenKind::Identifier || at(TokenKind::ColonColon)
@@ -85,7 +87,7 @@ StatementPtr Parser::parseForStatement() {
 			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens)
 			|| atElaboratedStructLocal();
 
-		if (leadingAlignment && !looksLikeType) {
+		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
@@ -94,6 +96,7 @@ StatementPtr Parser::parseForStatement() {
 			Type base;
 			const size_t typeFrom = _position;
 			declaration.type = parseType(false, true, &base);
+			leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
 			rejectLocalQualifiers(declaration.type, at(TokenKind::Ampersand));
@@ -106,7 +109,7 @@ StatementPtr Parser::parseForStatement() {
 			declaration.name = parseDeclaratorName();
 			declareLocal(declaration.name);
 			noteLocal(declaration.name);
-			parseVariableAlignment(declaration, leadingAlignment);
+			parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 			if (declaration.type.isAuto) {
 				rejectParameterListInitializer(declaration);
 				parseAutoInitializer(declaration);
@@ -116,7 +119,7 @@ StatementPtr Parser::parseForStatement() {
 				declaration.initializer = parseInitializerList();
 			}
 			checkVariableAlignment(declaration);
-			recordObjectType(declaration.name, declaration.type, declaration.alignment);
+			recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
 			statement->forInitializer = std::move(declaration);
 
 			// "for (int i = 0, j = 1; ...)" : the further declarators are declared
@@ -130,7 +133,7 @@ StatementPtr Parser::parseForStatement() {
 				auto next = std::make_unique<Statement>();
 				next->kind = StatementKind::DeclarationStatement;
 				next->line = line();
-				next->declaration = parseNextLocalDeclarator(base, leadingAlignment);
+				next->declaration = parseNextLocalDeclarator(base, leadingAlignment, leadingAligned);
 				extraDeclarators.push_back(std::move(next));
 			}
 		} else if (!at(TokenKind::Semicolon)) {

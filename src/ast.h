@@ -524,6 +524,10 @@ struct VariableDeclaration {
 
 	// alignas on the variable; 0 when none.
 	uint32_t alignment = 0;
+	// __attribute__((aligned)) on the variable; 0 when none. Unlike alignas it may be below the type's alignment,
+	// and alignof of the variable is then that.
+	uint32_t gnuAligned = 0;
+	uint32_t declaredAlignment() const { return std::max(alignment, gnuAligned); }
 };
 
 struct Statement {
