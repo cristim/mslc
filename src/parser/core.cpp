@@ -473,6 +473,10 @@ void Parser::parseNamespace(bool isInline) {
 					+ namespacePrefix(_namespacePath.size()) + "::" + std::string(current().text) + "\"");
 			}
 			const std::string path = qualify(std::string(current().text));
+			if (_forwardStructs.count(path)) {
+				throw CompileError("redefinition of \"" + path + "\" as different kind of symbol: declared as struct "
+					"and again as namespace");
+			}
 			if (isInline) {
 				if (lookahead().kind == TokenKind::ColonColon) {
 					throw CompileError("a nested namespace definition cannot be inline");

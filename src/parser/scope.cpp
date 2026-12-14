@@ -127,6 +127,14 @@ void Parser::declareName(const std::string& name, const char* what) {
 		throw CompileError("redefinition of \"" + name + "\": declared as namespace alias and again as " + what);
 	}
 
+	// "struct F;" and "using B = struct F;" make F a struct tag before it is defined: until then only what may
+	// share a name with a tag may be declared under it.
+	if (_forwardStructs.count(name) && std::string_view(what) != "struct"
+		&& !tagBesideObject(what, "struct")) {
+		throw CompileError("redefinition of \"" + name + "\" as different kind of symbol: declared as struct and "
+			"again as " + what);
+	}
+
 	// Functions overload, and a struct or enum tag may share a name with a function
 	// or a variable; every other pair of declarations of one name is a redefinition.
 	const auto [existing, inserted] = _declared.emplace(name, what);
