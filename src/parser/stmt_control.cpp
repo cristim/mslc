@@ -49,6 +49,22 @@ ExpressionPtr nameOf(const std::string& name, size_t line) {
 	return expression;
 }
 
+ExpressionPtr boolLiteral(bool value, size_t line) {
+	auto expression = std::make_unique<Expression>();
+	expression->kind = ExpressionKind::BoolLiteral;
+	expression->line = line;
+	expression->boolValue = value;
+	return expression;
+}
+
+bool mentions(const Expression& expression, const std::string& name) {
+	const auto in = [&](const ExpressionPtr& child) { return child && mentions(*child, name); };
+	return (expression.kind == ExpressionKind::Identifier && expression.name == name) || in(expression.left)
+		|| in(expression.right) || std::any_of(expression.arguments.begin(), expression.arguments.end(), in)
+		|| std::any_of(expression.elements.begin(), expression.elements.end(),
+			[&](const InitializerElement& element) { return in(element.value); });
+}
+
 ExpressionPtr uintLiteral(uint64_t value, size_t line) {
 	auto expression = std::make_unique<Expression>();
 	expression->kind = ExpressionKind::IntLiteral;
@@ -200,6 +216,69 @@ ExpressionPtr Parser::parseCondition(TokenKind closer, const char* where, std::v
 	return name;
 }
 
+// "for (init; T x = e; step)" whose step names x: x is declared in the body (declaredConditionBody), so the step moves
+// there too, after the statements of the body. A continue has to reach it and a break has to skip it, so the body
+// runs as a loop of one iteration whose own step clears "stop": a continue and the end of the body get there, a
+// break does not, and the outer loop is then left. The result is
+// "{ bool stop = true; for (bool once = true; once; once = false, stop = false) body; if (stop) break; step; }".
+StatementPtr Parser::bodyThenIncrement(StatementPtr body, ExpressionPtr increment) {
+	const size_t line = body->line;
+	const std::string stop = "<stop " + std::to_string(_rangeForCount++) + ">";
+	const std::string once = "<once " + std::to_string(_rangeForCount++) + ">";
+	const auto flag = [&](const std::string& name) {
+		VariableDeclaration declaration;
+		declaration.type.scalar = ScalarKind::Bool;
+		declaration.name = name;
+		declaration.initializer = boolLiteral(true, line);
+		return declaration;
+	};
+	const auto clear = [&](const std::string& name) {
+		auto assign = std::make_unique<Expression>();
+		assign->kind = ExpressionKind::Assign;
+		assign->line = line;
+		assign->left = nameOf(name, line);
+		assign->right = boolLiteral(false, line);
+		measure(*assign);
+		return assign;
+	};
+	StatementPtr block = compoundOf(line);
+	auto declared = std::make_unique<Statement>();
+	declared->kind = StatementKind::DeclarationStatement;
+	declared->line = line;
+	declared->declaration = flag(stop);
+	block->children.push_back(std::move(declared));
+
+	auto inner = std::make_unique<Statement>();
+	inner->kind = StatementKind::For;
+	inner->line = line;
+	inner->forInitializer = flag(once);
+	inner->forCondition = nameOf(once, line);
+	inner->forIncrement = std::make_unique<Expression>();
+	inner->forIncrement->kind = ExpressionKind::Comma;
+	inner->forIncrement->line = line;
+	inner->forIncrement->left = clear(once);
+	inner->forIncrement->right = clear(stop);
+	measure(*inner->forIncrement);
+	inner->forBody = std::move(body);
+	block->children.push_back(std::move(inner));
+
+	auto leave = std::make_unique<Statement>();
+	leave->kind = StatementKind::If;
+	leave->line = line;
+	leave->expression = nameOf(stop, line);
+	leave->thenBranch = std::make_unique<Statement>();
+	leave->thenBranch->kind = StatementKind::Break;
+	leave->thenBranch->line = line;
+	block->children.push_back(std::move(leave));
+
+	auto step = std::make_unique<Statement>();
+	step->kind = StatementKind::ExpressionStatement;
+	step->line = line;
+	step->expression = std::move(increment);
+	block->children.push_back(std::move(step));
+	return block;
+}
+
 // The offset of the ":" of "for (T a : range)", or SIZE_MAX for any other for header.
 size_t Parser::rangeForColon() const {
 	const size_t end = headerEnd(TokenKind::RParen);
@@ -252,6 +331,28 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 			"local, a constant, or a member of one; no other range is lowered (Apple also takes a braced list)");
 	}
 
+	// The range is evaluated once, before the loop and outside the scope of its variable, as "auto &&r = range" is
+	// in C++: each index in it is read into a local ahead of the loop, so "m[c++]" counts once and "m[i]" keeps its
+	// row when the body changes i or the variable is itself named i.
+	std::vector<StatementPtr> hoisted;
+	for (Expression* part = range.get(); part->kind == ExpressionKind::Member || part->kind == ExpressionKind::Index;
+		part = part->left.get()) {
+		if (part->kind != ExpressionKind::Index || part->arguments.empty()
+			|| part->arguments.front()->kind == ExpressionKind::IntLiteral) {
+			continue;
+		}
+		auto held = std::make_unique<Statement>();
+		held->kind = StatementKind::DeclarationStatement;
+		held->line = statement->line;
+		held->declaration.emplace();
+		held->declaration->type.isAuto = true;
+		held->declaration->name = "<range " + std::to_string(_rangeForCount++) + ">";
+		held->declaration->initializer = std::move(part->arguments.front());
+		part->arguments.front() = nameOf(held->declaration->name, statement->line);
+		// The walk goes from the last index to the first, and they are evaluated first to last.
+		hoisted.insert(hoisted.begin(), std::move(held));
+	}
+
 	const std::string index = "<range " + std::to_string(_rangeForCount++) + ">";
 	auto read = std::make_unique<Expression>();
 	read->kind = ExpressionKind::Index;
@@ -283,7 +384,7 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 	std::vector<StatementPtr> prefix;
 	prefix.push_back(std::move(element));
 	statement->forBody = withPrefix(std::move(prefix), parseBody(true));
-	return statement;
+	return withPrefix(std::move(hoisted), std::move(statement));
 }
 
 StatementPtr Parser::parseIfStatement() {
@@ -452,6 +553,10 @@ StatementPtr Parser::parseForStatement() {
 	expect(TokenKind::RParen, "after a for header");
 
 	statement->forBody = parseBody(true);
+	if (!declared.empty() && statement->forIncrement
+		&& mentions(*statement->forIncrement, declared.front()->declaration->name)) {
+		statement->forBody = bodyThenIncrement(std::move(statement->forBody), std::move(statement->forIncrement));
+	}
 	if (!declared.empty()) {
 		statement->forBody = declaredConditionBody(std::move(declared), std::move(statement->forCondition),
 			std::move(statement->forBody));

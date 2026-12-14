@@ -799,6 +799,7 @@ private:
 	ExpressionPtr parseCondition(TokenKind closer, const char* where, std::vector<StatementPtr>& declared);
 	size_t rangeForColon() const;
 	StatementPtr parseRangeFor(StatementPtr statement, size_t colon);
+	StatementPtr bodyThenIncrement(StatementPtr body, ExpressionPtr increment);
 	size_t _rangeForCount = 0;
 	StatementPtr parseWhileStatement();
 	StatementPtr parseDoWhileStatement();
