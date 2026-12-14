@@ -1068,6 +1068,12 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			// A call that returns a struct by value is a prvalue, which a non-const member function may be called
 			// on: it works on a temporary that nothing reads again. One that returns a reference names the object
 			// it refers to, which is not lowered (the call returns a copy of it).
+			// o[0] = x through a user operator=, which did not evaluate its receiver to find the struct: the
+			// object is what the overloaded operator[] refers to.
+			if (const Expression* referred = _pendingObject == InvalidId && _pendingAddress == InvalidId
+					? bindIndexOperatorPlace(*receiver, IndexPlace::Lowerable) : nullptr) {
+				receiver = referred;
+			}
 			if (receiverIsStructCall(*receiver)) {
 				std::optional<bool> constReceiver;
 				classifyReceiver(*receiver, constReceiver);
@@ -1687,6 +1693,12 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 			return;
 		}
 		const Expression& root = storeRoot(argument);
+		// What an overloaded operator[] refers to is copied in and out like an element, and may be any part
+		// of the object the call is made on.
+		if (root.kind == ExpressionKind::Identifier && throughIndexOperator(argument)) {
+			passed.push_back({ &root, root.name, true, {} });
+			return;
+		}
 		if (root.kind != ExpressionKind::Identifier || isComputedValue(argument)) {
 			return;
 		}
@@ -1727,6 +1739,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 					? std::any_of(overloads->second.begin(), overloads->second.end(),
 						[&](const HelperFunction* h) { return takesAddress(*h); })
 					: single != _helpers.end() && takesAddress(single->second)) {
+					return true;
+				}
+			}
+			// So does an overloaded operator[] with a non-const overload, through "this".
+			if (const StructDecl* owner = e.kind == ExpressionKind::Index ? indexOperatorOwner(e) : nullptr) {
+				const std::vector<HelperFunction*> ops = helpersNamed(owner->name + "::operator[]");
+				if (std::any_of(ops.begin(), ops.end(), [](const HelperFunction* op) {
+						return op->definition->parameters[0].isMutableReference(); })) {
 					return true;
 				}
 			}

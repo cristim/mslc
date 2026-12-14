@@ -484,7 +484,11 @@ void Emitter::checkStageInterfacesAgree() const {
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
 void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
-	const Expression& place = *declaration.initializer;
+	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
+	// also take a copy, so it keeps the call when the operator cannot be inlined.
+	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,
+		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
+	const Expression& place = referred ? *referred : *declaration.initializer;
 	if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
