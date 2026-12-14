@@ -639,7 +639,7 @@ size_t Parser::alignasTokensAhead(size_t offset) const {
 			}
 		}
 		if (lookahead(offset + i).kind == TokenKind::EndOfFile) {
-			return 0;
+			throw CompileError("expected ) to close " + std::string(lookahead(offset + length).text) + ", found end of file");
 		}
 		length = i + 1;
 	}

@@ -10,6 +10,9 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	if (scoped) {
 		advance();
 	}
+	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
+		throw CompileError("alignas cannot be applied to an enumeration");
+	}
 
 	std::string tag;
 	if (kind() == TokenKind::Identifier) {
