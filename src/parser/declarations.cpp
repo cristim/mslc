@@ -581,15 +581,16 @@ void Parser::parseTypedef() {
 			StructDecl decl;
 			decl.name = tag;
 			decl.alignment = head.requested.value_or(0);
-			parseStructBody(decl, head.aligned);
+			const uint32_t inherited = tag.empty() ? head.aligned : noteTagDeclaration(tag, head.requested, head.aligned, true);
+			parseStructBody(decl, inherited);
 			anonymousStruct = tag.empty();
 			if (!anonymousStruct) {
 				declareName(tag, "struct");
 			}
 			definedStruct = std::move(decl);
 		} else if (head.requested || head.aligned) {
-			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; it goes on the "
-				"definition");
+			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; an attribute list "
+				"cannot appear there, so write it on the definition");
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.

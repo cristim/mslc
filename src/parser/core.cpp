@@ -316,10 +316,16 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (atKeyword("struct") && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::Semicolon) {
+	const size_t headLength = atKeyword("struct") ? alignasTokensAhead(1) : 0;
+	if (atKeyword("struct") && lookahead(1 + headLength).kind == TokenKind::Identifier
+		&& lookahead(2 + headLength).kind == TokenKind::Semicolon) {
 		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
+		// An alignas or aligned on it has to be repeated on the definition (noteTagDeclaration).
 		advance();
-		_forwardStructs.insert(qualify(std::string(advance().text)));
+		const StructHead head = parseStructHeadAlignment();
+		const std::string tag = qualify(std::string(advance().text));
+		noteTagDeclaration(tag, head.requested, head.aligned, false);
+		_forwardStructs.insert(tag);
 		advance();
 		return;
 	}

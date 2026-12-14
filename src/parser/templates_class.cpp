@@ -70,10 +70,14 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	}
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
+	// The value of an alignas on a template can depend on its parameters, so only whether one was given is tracked.
+	bool alignasGiven = false;
+	for (size_t i = 0; i < alignasLength; ++i) {
+		alignasGiven = alignasGiven || (_tokens[first + 1 + i].kind == TokenKind::Identifier && _tokens[first + 1 + i].text == "alignas");
+	}
+	const std::optional<uint32_t> given = alignasGiven ? std::optional<uint32_t>(0) : std::nullopt;
 	if (at(TokenKind::Semicolon)) {
-		if (alignasLength) {
-			throw CompileError("alignas on the declaration of " + quoted + " without a body; it goes on the definition");
-		}
+		noteTagDeclaration(declaration.name, given, 0, false);
 		advance();
 		if (earlier != _classTemplates.end()) {
 			// A declaration of what exists adds nothing, and it cannot add a default.
@@ -90,6 +94,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (!at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
 	}
+	noteTagDeclaration(declaration.name, given, 0, true);
 	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 	if (!at(TokenKind::Semicolon)) {
 		throw CompileError("a declarator after the body of " + quoted + " is not lowered");

@@ -60,6 +60,37 @@ Parser::StructHead Parser::parseStructHeadAlignment() {
 	return head;
 }
 
+uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
+	bool isDefinition) {
+	TagAlignment& state = _tagAlignments[tag];
+	// A second definition is the redefinition error's to report.
+	if (!(isDefinition && state.defined)) {
+		const std::string onDefinition = "'alignas' must be specified on definition if it is specified on any "
+			"declaration of \"" + tag + "\"";
+		if (isDefinition && !requested && state.given) {
+			throw CompileError(onDefinition);
+		}
+		if (!isDefinition && requested && state.defined && !state.given) {
+			throw CompileError(onDefinition);
+		}
+		if (requested) {
+			const uint32_t effective = *requested;
+			// An ignored or zero alignas on a definition after a real one counts as 1, as in Apple.
+			const bool differs = (isDefinition && effective == 0 && state.effective != 0)
+				|| (effective != 0 && state.effective != 0 && effective != state.effective);
+			if (differs) {
+				throw CompileError("redeclaration of \"" + tag + "\" has different alignment requirement ("
+					+ std::to_string(effective ? effective : 1) + " vs " + std::to_string(state.effective) + ")");
+			}
+			state.given = true;
+			state.effective = std::max(state.effective, effective);
+		}
+	}
+	state.attribute = std::max(state.attribute, aligned);
+	state.defined = state.defined || isDefinition;
+	return state.attribute;
+}
+
 StructDecl Parser::parseStructDeclaration() {
 	StructDecl decl;
 
@@ -73,7 +104,7 @@ StructDecl Parser::parseStructDeclaration() {
 	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}
-	parseStructBody(decl, head.aligned);
+	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true));
 	match(TokenKind::Semicolon);
 
 	return decl;
