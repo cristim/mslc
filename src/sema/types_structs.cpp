@@ -252,7 +252,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
 		// A union has no value form: a field of one is its laid-out form from the start.
 		const StructDecl* inner = nested ? _unit.findStruct(field.type.namedType) : nullptr;
-		Id valueType = inner && inner->unionCount != 0 ? arrayElementStruct(field.type.namedType)
+		Id valueType = inner && hasUnion(*inner) ? arrayElementStruct(field.type.namedType)
 			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
@@ -312,6 +312,14 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 	_elementStructs.emplace(name, id);
 	_structSizes.emplace(id, size);
 	return id;
+}
+
+bool TypeTable::hasUnion(const StructDecl& decl) const {
+	return decl.unionCount != 0 || std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const StructDecl* inner = field.type.isPointer || field.type.namedType.empty() || field.type.namedType == decl.name
+			? nullptr : _unit.findStruct(field.type.namedType);
+		return inner && hasUnion(*inner);
+	});
 }
 
 Id TypeTable::valueStruct(const std::string& name) {
