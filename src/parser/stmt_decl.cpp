@@ -384,6 +384,15 @@ StatementPtr Parser::parseStatement() {
 	// declared earlier in the unit counts, since "Vertex vtx;" is a declaration
 	// and nothing else could start with those two words.
 	{
+		// "struct L {...};" declares a type of the block; "struct L {...} a, b;" declares locals of it as well.
+		std::optional<Type> definedType;
+		if (atLocalTagDeclaration()) {
+			definedType = parseLocalTag();
+			if (!definedType) {
+				statement->kind = StatementKind::ExpressionStatement;
+				return statement;
+			}
+		}
 		// An alignas ahead of a declaration is read first, so that what follows it is told to be a type before
 		// anything is parsed as one: "alignas(16) return;" is not a declaration.
 		const std::optional<uint32_t> leadingAlignment = parseAlignasList();
@@ -391,6 +400,10 @@ StatementPtr Parser::parseStatement() {
 		size_t nameTokens = 0;
 		const std::string name = kind() == TokenKind::Identifier || at(TokenKind::ColonColon)
 			? peekResolved(nameTokens) : std::string();
+		// "F f;" after a block's "struct F;" names the type that declaration made, which has no definition.
+		if (name.rfind("<local ", 0) == 0 && !_unit.findStruct(name) && lookahead().kind == TokenKind::Identifier) {
+			throw CompileError("variable has incomplete type \"" + std::string(current().text) + "\"");
+		}
 		// A local hides a struct tag of its own spelling only where it is not
 		// qualified with "::": a bare name that could be the local or the tag is the
 		// local, but "A::S" or "::S" still names the struct (j1).
@@ -404,7 +417,7 @@ StatementPtr Parser::parseStatement() {
 		size_t arrayTokens = 0;
 		const bool stdArrayType = (kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
 			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atTraitType(arrayTokens));
-		const bool looksLikeType = !bracedTemporary &&
+		const bool looksLikeType = definedType || !bracedTemporary &&
 			((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name) && (resolveTypeName(name, probe)
 				|| isTypeQualifier(name) || isResourceTypeName(name)
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
@@ -422,7 +435,7 @@ StatementPtr Parser::parseStatement() {
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
-			declaration.type = parseType(true, true, &base);
+			declaration.type = base = definedType ? *definedType : parseType(true, true, &base);
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
 			// An array alias ends in its name; written brackets end in "]".

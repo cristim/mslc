@@ -165,6 +165,8 @@ class Parser {
 		std::set<std::string> injected;
 	};
 	std::vector<BlockScope> _blocks;
+	// How many structs and unions blocks have declared: each gets a key no other has.
+	uint32_t _localTags = 0;
 
 	// Levels of brackets, blocks and unbraced bodies the parser is inside, one
 	// per recursive call. Each structured construct the emitter writes (an if, a
@@ -243,13 +245,17 @@ private:
 	void parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
-	void finishStructFunctions(const StructDecl& decl);
+	// The member functions are declared at "order" when given, and where the struct ends otherwise.
+	void finishStructFunctions(const StructDecl& decl, std::optional<size_t> order = std::nullopt);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).
 	bool atStructMemberType() const;
 	// "struct S s", "struct S *p" or "struct S &r" ahead: an elaborated struct type that starts a declaration.
 	bool atElaboratedStructLocal();
+	// "struct L {", "struct {" or "struct L;" ahead in a block, which declares a struct or union of the block.
+	bool atLocalTagDeclaration() const;
+	std::optional<Type> parseLocalTag();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
 	void bindMemberTypes(const std::string& structName);

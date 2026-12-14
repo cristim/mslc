@@ -406,6 +406,66 @@ bool Parser::atElaboratedStructLocal() {
 		&& (after == TokenKind::Identifier || after == TokenKind::Star || after == TokenKind::Ampersand);
 }
 
+bool Parser::atLocalTagDeclaration() const {
+	if (!atTagKeyword()) {
+		return false;
+	}
+	const size_t name = 1 + alignasTokensAhead(1);
+	return lookahead(name).kind == TokenKind::LBrace || (lookahead(name).kind == TokenKind::Identifier
+		&& (lookahead(name + 1).kind == TokenKind::LBrace || lookahead(name + 1).kind == TokenKind::Semicolon));
+}
+
+// A struct or union declared in a block. It is one of the unit's, under a key no source spells, and the block binds
+// its name to the key as it does for an alias, so the name leaves scope with the block and hides an outer one.
+// "struct F;" binds the name to a key no struct has: a new incomplete type. Returns the type when declarators
+// follow the body, "struct L {...} a, b;".
+std::optional<Type> Parser::parseLocalTag() {
+	const bool isUnion = advance().text == "union";
+	const StructHead head = parseStructHeadAlignment();
+	const std::string spelled = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
+	const std::string key = "<local " + std::to_string(++_localTags) + ">::" + spelled;
+	std::map<std::string, std::string>& names = _blocks.back().names;
+	const auto bound = names.find(spelled);
+	if (match(TokenKind::Semicolon)) {
+		if (head.requested || head.aligned) {
+			throw CompileError("alignas on the declaration of \"" + spelled + "\" without a body; it goes on the definition");
+		}
+		names.emplace(spelled, key);
+		return std::nullopt;
+	}
+	if (_inInstance || _frozenClasses) {
+		throw CompileError("a struct defined in the body of a function template is not lowered; define \"" + spelled
+			+ "\" at file scope");
+	}
+	if (bound != names.end() && (bound->second.empty() || _unit.findStruct(bound->second))) {
+		throw CompileError("redefinition of \"" + spelled + "\" in the same scope");
+	}
+
+	StructDecl decl;
+	decl.name = key;
+	decl.isUnion = isUnion;
+	decl.alignment = head.requested.value_or(0);
+	if (!spelled.empty()) {
+		names[spelled] = key;
+	}
+	// The block may be the body of a member function, whose own struct these describe.
+	const std::set<std::string>* const memberFields = _memberFields;
+	std::map<std::string, bool> memberFunctions = _memberFunctions;
+	parseStructBody(decl, head.aligned);
+	_unit.structs.push_back(std::move(decl));
+	// Its member functions are declared where the enclosing function is (the last to take an order): each calls
+	// what the other can.
+	finishStructFunctions(_unit.structs.back(), _functionOrder ? _functionOrder - 1 : 0);
+	_memberFields = memberFields;
+	_memberFunctions = std::move(memberFunctions);
+	if (match(TokenKind::Semicolon)) {
+		return std::nullopt;
+	}
+	Type type;
+	type.namedType = key;
+	return type;
+}
+
 bool Parser::atStructMemberType() const {
 	if (atKeyword("typedef") || atKeyword("using")) {
 		return true;
@@ -693,7 +753,7 @@ std::string Parser::unqualifiedName(const std::string& name) {
 	return tail == std::string::npos ? name : name.substr(tail + 2);
 }
 
-void Parser::finishStructFunctions(const StructDecl& decl) {
+void Parser::finishStructFunctions(const StructDecl& decl, std::optional<size_t> order) {
 	const std::vector<size_t> starts = std::move(_pendingMembers);
 	_pendingMembers.clear();
 	std::vector<FunctionTemplate> templates = std::move(_pendingMemberTemplates);
@@ -722,7 +782,7 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 		parseStructMember(decl, start);
 	}
 	_memberFields = nullptr;
-	const size_t structOrder = _functionOrder++;
+	const size_t structOrder = order ? *order : _functionOrder++;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		if (!_instanceHelpers.count(i)) {
 			FunctionDecl& member = _unit.helpers[i];
