@@ -1815,12 +1815,16 @@ mslc differs from Apple's GPU where Apple's own result is not the source's meani
 own bytes in each:
 
 - A reference bound to an unaligned member (`device uint &r = b[i].a;`, `device I &s = n[i].i;`). Apple accepts it with
-  `-Waddress-of-packed-member`, and its GPU then stores through `r` at the address rounded down to a multiple of 4
-  (for `struct packed { uchar c; uint a; }`, `r = v` on element 0 overwrote bytes 0 to 3, so `c` too; elements whose
-  member happens to sit at a multiple of 4 are right).
-- Seen in review, each checked against a twin kernel without the construct: a `ulong3` or `long2` member at an unaligned
-  offset (`b[i].l3 = a[i].l3.zyx` also overwrites the neighbouring byte on Apple), elements of an `array<T, N>` member
-  of a packed struct, and a dynamic index into a program-scope `constant P table[2]` of an odd-sized packed struct.
+  `-Waddress-of-packed-member`, and its GPU then reads and stores through `r` at the address rounded down to a multiple
+  of 4 (for `struct packed { uchar c; uint a; }`, `r = v` on element 0 overwrote bytes 0 to 3, so `c` too;
+  `const device uint &r = in[i].a; o[i] = r + 1u;` reads there as well; elements whose member happens to sit at a
+  multiple of 4 are right, and the same access by value is right). mslc lowers the reference because it keeps the
+  address of the bytes inside the function; `&b[i].a` stays refused, as the address of any member is.
+- Seen in two independent reviews, each against a twin kernel without the construct, not re-run for this note: a
+  32-byte vector (`long3`, `ulong3`, `ulong4`) at an unaligned offset, where Apple also overwrites or zeroes the
+  neighbouring padding byte (`ulong2` matches); elements of an `array<uint, 3>` member of a packed struct, where Apple
+  differs from its own `uint a[3]` twin (0x01000020 against 0x20); and a dynamic index into a program-scope
+  `constant P table[3]` of an odd-sized packed struct, where Apple returns unrelated values.
 
 mslc is stricter than Apple, each with a loud error:
 
@@ -1837,8 +1841,10 @@ mslc is stricter than Apple, each with a loud error:
 - `packed` on a forward declaration (`struct __attribute__((packed)) Fwd;`, which Apple's plain definition inherits),
   on an anonymous union (`union __attribute__((packed)) {...}`; `packed` on the struct around it is lowered), on a
   struct declared inside another struct, after the closing brace of a class template, before a field's type
-  (`__attribute__((packed)) float a;`), spelled `[[gnu::packed]]`, and on an enum (Apple: `sizeof` 1).
+  (`__attribute__((packed)) float a;`), spelled `[[gnu::packed]]`, and on an enum (Apple: `sizeof` 1; "an
+  __attribute__ on an enum is not lowered").
 - `typedef P __attribute__((packed)) PT;` (Apple ignores the attribute with a warning).
-
-Silently different: `#pragma pack(push, 1)` is dropped, like every pragma mslc does not act on, so the struct keeps its
-unpacked layout (Apple: `sizeof` 5 for `{ char c; float a; }`, mslc 8). Write `__attribute__((packed))`.
+- `#pragma pack(N)`, `#pragma pack(push, N)` and `_Pragma("pack(N)")`: Apple packs the structs that follow
+  (`sizeof` 5 for `{ char c; float a; }` under `pack(push, 1)`); mslc keeps no pack state and refuses the pragma
+  instead of dropping it. `pack()`, `pack(push)` and `pack(pop)` set no alignment and are accepted. Write
+  `__attribute__((packed))`.
