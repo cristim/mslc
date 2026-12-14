@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 using namespace metal;
 struct S {
-	typedef float* P;
+	typedef device float* P;
 	float v;
 };
 kernel void k(device float* out [[buffer(0)]]) { S s; s.v = 1.0f; out[0] = s.v; }
