@@ -1772,8 +1772,9 @@ mslc is stricter than Apple, each with a loud error:
   parameters are concrete or exactly a type parameter by value. Refused with "not lowered" where Apple accepts:
   several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
   parameter, a default argument, an `auto` result, an array or pointer argument (it decays), a scalar to a vector
-  parameter (`tid<float4>(x)`), a member template (`m.f(x)`), a template named as a standard library function
-  (`length`, `normalize`; Apple chooses between the two by overload).
+  parameter (`tid<float4>(x)`), a member template (`m.f(x)`), an enumerator argument (`tid(e1)`), and a template
+  named as anything the library's headers declare in `metal` (`length`, `normalize`, `move`; Apple chooses by overload
+  or calls it ambiguous; the names are generated from the headers, `scripts/gen_stdlib_names.py`).
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
   `(struct F){...}`.
 - `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
@@ -1781,11 +1782,21 @@ mslc is stricter than Apple, each with a loud error:
   a `constexpr` or `threadgroup` array, on an array whose first length is deduced (`float a[][sizeof(c)] = {...}`), in
   `array<T, sizeof(e)>` and in a template argument; Apple accepts them. (An array declared in a for-initialiser is
   not parsed at all.)
-- Addresses in `sizeof`/`alignof`, refused where Apple accepts: `*&arr` and `*&p` (the pointee is an array or a
-  pointer), `&(c ? x : y)`, `!&x`, `+&x`, `&x == &y`. A conditional with a vector condition (`iv ? a : b`), of two
-  matrices or of two null pointer constants is refused too.
-- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8): refused, since
-  mslc binds the parameter as its element.
+- Addresses in `sizeof`/`alignof`, refused where Apple accepts: `*&arr`, `(&arr)[0]`, `c ? &arr : &arr` and `*&p` (the
+  pointee is an array or a pointer), `&(c ? x : y)`, `!&x`, `+&x`, `&x == &y`, `c ? &x : nullptr_t()`, an enum variable
+  as the index (`(&x)[e]`), and anything past the first member through an address (`(&u)->t.b`, `(&t)->arr[1]`,
+  `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
+  or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
+  arithmetic on a bool vector.
+- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
+  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
+- `sizeof`/`alignof` of an `auto` local whose initialiser may be a packed vector that is not typed without evaluating
+  it (`auto s = pi << 1;` with `pi` a `packed_int3`, an `auto` function returning one, a template named as a library
+  function): refused, since the local's value does not say whether it is packed.
+- Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
+  value, `float3x3 * packed_float3`, a packed `auto` local bound to a `thread float3&`, `const int n[4] = {...};
+  float b[n[3]];` (an element of a const array as a length), a scoped enumerator passed to a `float` parameter of a
+  plain function (`plain(K::ka)`).
 - `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
