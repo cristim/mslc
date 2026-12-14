@@ -496,6 +496,11 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				if (_helper && namesPointerParameter(expression.name)) {
 					return std::nullopt;
 				}
+				// An entry point's "float out[]" is bound as its element, where Apple sizes the pointer it decays to.
+				if (!_helper && _entryPoint && std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+						[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == expression.name; })) {
+					return std::nullopt;
+				}
 			} else if (expression.kind == ExpressionKind::Index) {
 				if (const StructDecl* owner = indexOperatorOwner(expression)) {
 					if (expression.arguments.size() != 1 || !sizeofExpressionType(*expression.left)) {
