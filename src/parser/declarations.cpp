@@ -564,7 +564,8 @@ void Parser::parseTypedef() {
 	bool anonymousStruct = false;
 	std::optional<StructDecl> definedStruct;
 
-	if (matchIdentifier("struct")) {
+	if (atTagKeyword()) {
+		const bool isUnion = advance().text == "union";
 		const StructHead head = parseStructHeadAlignment();
 		std::string tag;
 		if (kind() == TokenKind::Identifier) {
@@ -581,6 +582,7 @@ void Parser::parseTypedef() {
 		if (at(TokenKind::LBrace)) {
 			StructDecl decl;
 			decl.name = tag;
+			decl.isUnion = isUnion;
 			decl.alignment = head.requested.value_or(0);
 			const uint32_t inherited = tag.empty() ? head.aligned : noteTagDeclaration(tag, head.requested, head.aligned, true);
 			parseStructBody(decl, inherited);

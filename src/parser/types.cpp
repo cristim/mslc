@@ -536,12 +536,16 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	}
 
 	// C's elaborated specifier: "struct Point origin;" names the struct Point declared earlier.
-	if (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
-		advance();
+	if (atTagKeyword() && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
+		const bool asUnion = advance().text == "union";
 		size_t tagTokens = 0;
 		const std::string tag = peekResolved(tagTokens);
-		if (!_unit.findStruct(tag)) {
+		const StructDecl* named = _unit.findStruct(tag);
+		if (!named) {
 			throw CompileError("an elaborated struct type must name a struct declared earlier in the unit (\"" + tag + "\")");
+		}
+		if (named->isUnion != asUnion) {
+			throw CompileError("use of \"" + tag + "\" with tag type that does not match previous declaration");
 		}
 		if (_declared[tag] == kAnonymousStructTypedef) {
 			throw CompileError("the typedef \"" + tag + "\" cannot be referenced with a struct specifier");

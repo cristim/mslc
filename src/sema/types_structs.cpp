@@ -325,7 +325,8 @@ Id TypeTable::valueStruct(const std::string& name) {
 	}
 	requireNoResourceMembers(*decl);
 	if (decl->unionCount != 0) {
-		throw CompileError("struct \"" + name + "\" has an anonymous union, so it has no value form: it is lowered only where it is read and "
+		throw CompileError((decl->isUnion ? "union \"" + name + "\"" : "struct \"" + name + "\" has an anonymous union, so it")
+			+ " has no value form: it is lowered only where it is read and "
 			"written in a buffer, member by member, and a copy, a local, an argument, a return or a member of another "
 			"struct (or an array of it) is not");
 	}
