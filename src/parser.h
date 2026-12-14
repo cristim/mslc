@@ -72,8 +72,10 @@ class Parser {
 	// What the declarations of one tag, struct or class template, asked for: Apple requires an alignas on one
 	// declaration to be on the definition too, and every alignas of a tag to agree.
 	struct TagAlignment {
+		// given, effective and attribute are of the declarations since the last dependent one (noteTagDeclaration).
 		bool given = false; // some declaration had an alignas
 		bool defined = false;
+		bool definitionAligned = false; // the definition has an alignas or an aligned, its own or inherited
 		uint32_t effective = 0; // the alignas value, 0 when ignored or none
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
@@ -848,7 +850,7 @@ private:
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-		bool isDefinition, bool valueKnown = true);
+		bool isDefinition, bool dependent = false);
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 
