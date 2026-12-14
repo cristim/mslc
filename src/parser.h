@@ -461,6 +461,9 @@ private:
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();
 	void parseTemplateHeader(FunctionTemplate& declaration);
+	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
+	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
+	void refuseBarePointers(size_t first, const std::set<std::string>& typeParameters);
 	std::string readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
 		std::pair<size_t, size_t>* explicitArguments = nullptr);
 	void parseExplicitSpecialization(size_t headerStart);
