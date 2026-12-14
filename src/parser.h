@@ -224,7 +224,7 @@ private:
 	void parseDeclaration();
 	StructDecl parseStructDeclaration();
 	class LocalScope;
-	void parseStructBody(StructDecl& decl);
+	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
 	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
@@ -806,7 +806,10 @@ private:
 	// The "alignas(...)" specifiers at the current token, read; their greatest alignment, or nullopt when there is none.
 	// An operand of 0 counts as given and has no effect.
 	std::optional<uint32_t> parseAlignasList();
-	// The number of tokens of the "alignas(...)" specifiers that start "offset" tokens ahead, zero when none does.
+	// "(constant-expression)" after alignas or aligned, read and checked: the alignment to apply, 0 if Apple ignores it.
+	uint32_t parseAlignmentOperand(const std::string& attribute);
+	// The number of tokens of the "alignas(...)" and "__attribute__((...))" specifiers that start "offset" tokens
+	// ahead, zero when none does.
 	size_t alignasTokensAhead(size_t offset) const;
 	// Rejects an alignas that asks for less than the natural alignment of what it is on.
 	void checkMinimumAlignment(uint32_t requested, uint64_t natural, const std::string& what) const;
@@ -814,8 +817,16 @@ private:
 	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading);
 	// A variable's alignas against the natural alignment of its type, which a reference has as a pointer.
 	void checkVariableAlignment(const VariableDeclaration& declaration);
-	// The alignment after "struct" in a definition: its "alignas(...)" if any, and no attribute in its place.
-	std::optional<uint32_t> parseStructHeadAlignment();
+	// What follows "struct" ahead of its name: alignas and __attribute__((aligned)) in any order. The alignas part
+	// is checked against the natural alignment; GNU aligned only raises, so it is not.
+	struct StructHead {
+		std::optional<uint32_t> requested;
+		uint32_t aligned = 0;
+	};
+	StructHead parseStructHeadAlignment();
+	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
+	// Any other attribute is refused, not dropped.
+	uint32_t parseGnuAlignedList();
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 

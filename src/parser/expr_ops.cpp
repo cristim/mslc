@@ -575,6 +575,28 @@ static uint32_t alignasValue(uint64_t requested) {
 	return requested > (uint64_t(1) << 28) ? 0 : static_cast<uint32_t>(requested);
 }
 
+// "(constant-expression)" after alignas or aligned: the alignment to apply, 0 for a value Apple ignores.
+uint32_t Parser::parseAlignmentOperand(const std::string& attribute) {
+	expect(TokenKind::LParen, ("after " + attribute).c_str());
+	const ExpressionPtr operand = parseAssignment();
+	int64_t folded = 0;
+	if (operand->kind == ExpressionKind::IntLiteral) {
+		folded = static_cast<int64_t>(operand->intValue);
+	} else {
+		try {
+			folded = evaluateConstant(*operand, false);
+		} catch (const CompileError& error) {
+			throw CompileError(attribute + " needs a constant integer argument (" + error.what() + ")");
+		}
+	}
+	if (folded < 0) {
+		throw CompileError("requested alignment is not a power of 2");
+	}
+	const uint32_t value = alignasValue(static_cast<uint64_t>(folded));
+	expect(TokenKind::RParen, ("to close " + attribute).c_str());
+	return value;
+}
+
 // "alignas(constant-expression)" or "alignas(type-id)", one or several: the greatest alignment asked for. An
 // operand of 0, or one Apple ignores for being above 2^28, has no effect but still counts as given, so a place
 // that takes no alignas refuses it too.
@@ -591,23 +613,7 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 			}
 			value = alignofType(*type, _unit);
 		} else {
-			expect(TokenKind::LParen, "after alignas");
-			const ExpressionPtr operand = parseAssignment();
-			int64_t folded = 0;
-			if (operand->kind == ExpressionKind::IntLiteral) {
-				folded = static_cast<int64_t>(operand->intValue);
-			} else {
-				try {
-					folded = evaluateConstant(*operand, false);
-				} catch (const CompileError& error) {
-					throw CompileError(std::string("alignas needs a constant integer argument (") + error.what() + ")");
-				}
-			}
-			if (folded < 0) {
-				throw CompileError("requested alignment is not a power of 2");
-			}
-			value = alignasValue(static_cast<uint64_t>(folded));
-			expect(TokenKind::RParen, "to close alignas");
+			value = parseAlignmentOperand("alignas");
 		}
 		result = std::max(result.value_or(0), static_cast<uint32_t>(value));
 	}
@@ -616,7 +622,8 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 
 size_t Parser::alignasTokensAhead(size_t offset) const {
 	size_t length = 0;
-	while (lookahead(offset + length).kind == TokenKind::Identifier && lookahead(offset + length).text == "alignas"
+	while (lookahead(offset + length).kind == TokenKind::Identifier
+		&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
 		&& lookahead(offset + length + 1).kind == TokenKind::LParen) {
 		int depth = 0;
 		size_t i = length + 1;

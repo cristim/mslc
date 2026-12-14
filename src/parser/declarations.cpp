@@ -565,7 +565,7 @@ void Parser::parseTypedef() {
 	std::optional<StructDecl> definedStruct;
 
 	if (matchIdentifier("struct")) {
-		const std::optional<uint32_t> alignment = parseStructHeadAlignment();
+		const StructHead head = parseStructHeadAlignment();
 		std::string tag;
 		if (kind() == TokenKind::Identifier) {
 			tag = std::string(advance().text);
@@ -580,14 +580,14 @@ void Parser::parseTypedef() {
 		if (at(TokenKind::LBrace)) {
 			StructDecl decl;
 			decl.name = tag;
-			decl.alignment = alignment.value_or(0);
-			parseStructBody(decl);
+			decl.alignment = head.requested.value_or(0);
+			parseStructBody(decl, head.aligned);
 			anonymousStruct = tag.empty();
 			if (!anonymousStruct) {
 				declareName(tag, "struct");
 			}
 			definedStruct = std::move(decl);
-		} else if (alignment) {
+		} else if (head.requested || head.aligned) {
 			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; it goes on the "
 				"definition");
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon

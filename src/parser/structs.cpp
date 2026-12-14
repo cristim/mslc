@@ -14,31 +14,65 @@ static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t 
 	return natural;
 }
 
-// What follows "struct" in a definition, ahead of its name: an alignas, or nothing. An attribute in its place
-// (__attribute__((aligned(16))) among them) is not lowered, and is refused rather than dropped.
-std::optional<uint32_t> Parser::parseStructHeadAlignment() {
-	const std::optional<uint32_t> alignment = parseAlignasList();
-	if (atKeyword("__attribute__") || (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
+uint32_t Parser::parseGnuAlignedList() {
+	uint32_t result = 0;
+	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+		advance();
+		expect(TokenKind::LParen, "to open the attribute list");
+		expect(TokenKind::LParen, "to open the attribute list");
+		do {
+			if (kind() != TokenKind::Identifier) {
+				throw CompileError("expected an attribute name, found " + std::string(tokenKindName(kind())));
+			}
+			const std::string name(advance().text);
+			if (name == "aligned" || name == "__aligned__") {
+				result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
+			} else if (name == "packed" || name == "__packed__") {
+				throw CompileError("packed is not lowered");
+			} else {
+				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; only aligned is");
+			}
+		} while (match(TokenKind::Comma));
+		expect(TokenKind::RParen, "to close the attribute");
+		expect(TokenKind::RParen, "to close the attribute list");
+	}
+	return result;
+}
+
+// What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
+// or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
+Parser::StructHead Parser::parseStructHeadAlignment() {
+	StructHead head;
+	for (;;) {
+		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
+			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
+		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+			head.aligned = std::max(head.aligned, parseGnuAlignedList());
+		} else {
+			break;
+		}
+	}
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
 			"write alignas(N) there");
 	}
-	return alignment;
+	return head;
 }
 
 StructDecl Parser::parseStructDeclaration() {
 	StructDecl decl;
 
-	const std::optional<uint32_t> alignment = parseStructHeadAlignment();
-	decl.alignment = alignment.value_or(0);
+	const StructHead head = parseStructHeadAlignment();
+	decl.alignment = head.requested.value_or(0);
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a struct name, found " + std::string(tokenKindName(kind())));
 	}
 
 	decl.name = qualify(std::string(advance().text));
-	if (alignment && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
+	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}
-	parseStructBody(decl);
+	parseStructBody(decl, head.aligned);
 	match(TokenKind::Semicolon);
 
 	return decl;
@@ -46,7 +80,7 @@ StructDecl Parser::parseStructDeclaration() {
 
 // From the base list to the closing brace. A typedef reads the declarator after
 // that brace, so the semicolon is the caller's.
-void Parser::parseStructBody(StructDecl& decl) {
+void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 	const StructDecl* const enclosing = _structBody;
 	_structBody = &decl;
 	struct Restore {
@@ -77,13 +111,11 @@ void Parser::parseStructBody(StructDecl& decl) {
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas after the closing brace of \"" + decl.name + "\"; write it after \"struct\"");
 	}
-	if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-		throw CompileError("an attribute after the body of \"" + decl.name + "\" (__attribute__((aligned)) or "
-			"__attribute__((packed))) is not lowered; write alignas(N) after \"struct\" for alignment");
-	}
+	const uint32_t suffixAligned = parseGnuAlignedList();
 	if (decl.alignment) {
 		checkMinimumAlignment(decl.alignment, naturalAlignment(decl.fields, 0, _unit), "the struct \"" + decl.name + "\"");
 	}
+	decl.alignment = std::max({ decl.alignment, headAligned, suffixAligned });
 }
 
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
@@ -151,6 +183,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		const std::optional<uint32_t> trailing = at(TokenKind::LParen) ? std::nullopt : parseAlignasList();
 		field.alignment = std::max(leading.value_or(0), trailing.value_or(0));
+		const uint32_t gnuAligned = parseGnuAlignedList();
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
@@ -196,6 +229,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		if (field.alignment) {
 			checkMinimumAlignment(field.alignment, alignofType(field.type, _unit), "the member \"" + field.name + "\"");
 		}
+		field.alignment = std::max(field.alignment, gnuAligned);
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -221,6 +255,10 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	const bool isUnion = current().text == "union";
 	advance();
 	const std::optional<uint32_t> alignment = parseAlignasList();
+	if (atKeyword("__attribute__")) {
+		throw CompileError("an attribute on an anonymous " + std::string(isUnion ? "union" : "struct") + " in \""
+			+ decl.name + "\" is not lowered; write alignas(N) after the keyword");
+	}
 	const size_t first = decl.fields.size();
 	advance();
 	if (!isUnion && !inUnion) {
