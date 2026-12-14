@@ -426,6 +426,7 @@ std::optional<Type> Parser::parseLocalTag() {
 	const std::string key = "<local " + std::to_string(++_localTags) + ">::" + spelled;
 	std::map<std::string, std::string>& names = _blocks.back().names;
 	const auto bound = names.find(spelled);
+	const size_t orderBefore = _functionOrder;
 	if (match(TokenKind::Semicolon)) {
 		if (head.requested || head.aligned) {
 			throw CompileError("alignas on the declaration of \"" + spelled + "\" without a body; it goes on the definition");
@@ -452,10 +453,17 @@ std::optional<Type> Parser::parseLocalTag() {
 	const std::set<std::string>* const memberFields = _memberFields;
 	std::map<std::string, bool> memberFunctions = _memberFunctions;
 	parseStructBody(decl, head.aligned);
+	if (!_pendingMemberTemplates.empty()) {
+		throw CompileError("templates cannot be declared inside of a local class (\"" + spelled + "\")");
+	}
+	if (spelled.empty() && at(TokenKind::Semicolon)) {
+		throw CompileError("an unnamed struct in a block declares nothing; give it a name or a variable");
+	}
 	_unit.structs.push_back(std::move(decl));
-	// Its member functions are declared where the enclosing function is (the last to take an order): each calls
-	// what the other can.
-	finishStructFunctions(_unit.structs.back(), _functionOrder ? _functionOrder - 1 : 0);
+	// Its member functions are declared where the enclosing function is (the last to take an order before this
+	// struct): each calls what the other can. The orders its members took are given back.
+	finishStructFunctions(_unit.structs.back(), orderBefore ? orderBefore - 1 : 0);
+	_functionOrder = orderBefore;
 	_memberFields = memberFields;
 	_memberFunctions = std::move(memberFunctions);
 	if (match(TokenKind::Semicolon)) {

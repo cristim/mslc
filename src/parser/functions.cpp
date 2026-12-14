@@ -78,6 +78,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	const bool helper = !helperName.empty();
 
 	param.type = parseType(true);
+	rejectBracketsBeforeName(param.type);
 
 	if (param.type.isStatic || param.type.isConstexpr) {
 		throw CompileError(std::string("a parameter cannot be ") + (param.type.isStatic ? "static" : "constexpr"));

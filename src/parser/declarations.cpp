@@ -375,6 +375,7 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
 
 	Type base;
 	declaration.type = parseType(true, false, &base);
+	rejectBracketsBeforeName(declaration.type);
 
 	// A sampler is the one resource lowered at file scope, as an embedded sampler.
 	// Apple takes it with or without constexpr, in the constant address space or
@@ -715,12 +716,17 @@ void Parser::resolvePendingTypedefs(const std::string& tag) {
 	}
 }
 
-// The name a typedef declares, and the array lengths after it, which join the target: "typedef float V[2];". The
-// lengths written before the name, "typedef float[2] V;", are not C++.
-std::string Parser::parseTypedefDeclarator(Type& target) {
-	if (target.arrayLength && !target.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
-		throw CompileError("brackets are not allowed here; write the array length after the name, as typedef float V[N]");
+// "float[2] a": the type just read ends in written brackets, which C++ puts after the declared name. An array alias
+// ends in its name.
+void Parser::rejectBracketsBeforeName(const Type& type) const {
+	if (type.arrayLength && !type.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
+		throw CompileError("brackets are not allowed here; write the array length after the name, as float v[N]");
 	}
+}
+
+// The name a typedef declares, and the array lengths after it, which join the target: "typedef float V[2];".
+std::string Parser::parseTypedefDeclarator(Type& target) {
+	rejectBracketsBeforeName(target);
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 	}
