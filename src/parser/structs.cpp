@@ -28,7 +28,8 @@ uint32_t Parser::parseGnuAlignedList() {
 			if (name == "aligned" || name == "__aligned__") {
 				result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
 			} else if (name == "packed" || name == "__packed__") {
-				throw CompileError("packed is not lowered");
+				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
+					"buffer layout cannot express (spirv-val refuses it)");
 			} else {
 				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; only aligned is");
 			}
