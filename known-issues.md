@@ -1742,9 +1742,11 @@ on a struct (prefix, suffix and typedef spellings), a union (including an anonym
 `struct alignas(16)` inside a union), a field, a class template head and its specializations, a local, a for-init
 declaration (also `float(a)`), a file-scope constant (also after `[[function_constant]]`) and a file-scope sampler.
 A forward declaration may carry `alignas` or `aligned`, with Apple's rules (it must be repeated on the definition,
-and the values must agree). `alignof` takes a type, a declared name, any expression, `__alignof` and `__alignof__`.
+and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), `&x`, arithmetic
+and a call of a plain function, `__alignof` and `__alignof__`.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
-`aligned` below it has no effect. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
+`aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
+`unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
 anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
 `tests/diffcheck/kernel/alignas_layout.metal`.
 
@@ -1761,9 +1763,13 @@ mslc is stricter than Apple, each with a loud error:
 - `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
   `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
   `} __attribute__((aligned(16)));`; Apple accepts all of them.
-- A class template declared with `alignas` and defined with another value: only whether an `alignas` was given is
-  compared, since its value can depend on the parameters. Explicit and partial specializations of a forward-declared
-  template are not tracked either.
+- A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
+  (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
+- `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
+  `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
+- A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
+  `(struct F){...}`.
+- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A named `union U u;` local: mslc has no named unions at all.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
   (`for (alignas(16) float a : arr)`), with or without `alignas`.
