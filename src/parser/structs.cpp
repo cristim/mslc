@@ -244,7 +244,12 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			field.type = base;
 			parseDeclaratorStars(field.type);
 		}
-		expectFieldName(field.name);
+		// "float(a);" declares a, as it does in a function.
+		if (atParenthesizedDeclarator()) {
+			field.name = parseDeclaratorName();
+		} else {
+			expectFieldName(field.name);
+		}
 		if (field.name == "alignas" && at(TokenKind::LParen)) {
 			throw CompileError("alignas between the type and the name of a member of \"" + decl.name
 				+ "\"; write it before the type, or after the name and before any array length");

@@ -391,10 +391,10 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 			throw CompileError("only a constant can be declared at file scope, and a "
 				+ std::string(addressSpaceName(declaration.type.addressSpace)) + " sampler is not one");
 		}
-		if (kind() != TokenKind::Identifier) {
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 			throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 		}
-		declaration.name = qualify(std::string(advance().text));
+		declaration.name = qualify(parseDeclaratorName());
 		declareName(declaration.name, "variable");
 		parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 		parseSamplerLocal(declaration);
@@ -413,11 +413,11 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 			+ (declaration.type.isPointer ? " pointer" : " value") + " is not one");
 	}
 
-	if (kind() != TokenKind::Identifier) {
+	if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 	}
 
-	declaration.name = qualify(std::string(advance().text));
+	declaration.name = qualify(parseDeclaratorName());
 	declareName(declaration.name, "variable");
 	parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 
@@ -432,10 +432,10 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 		another.type = base;
 		const uint32_t ownAligned = std::max(leadingAligned, parseGnuAlignedList());
 		parseDeclaratorStars(another.type);
-		if (kind() != TokenKind::Identifier) {
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 			throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 		}
-		another.name = qualify(std::string(advance().text));
+		another.name = qualify(parseDeclaratorName());
 		declareName(another.name, "variable");
 		parseVariableAlignment(another, leadingAlignment, ownAligned);
 		_unit.globals.push_back(parseGlobalDeclarator(std::move(another)));

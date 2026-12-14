@@ -387,7 +387,9 @@ StatementPtr Parser::parseForStatement() {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (looksLikeType) {
+		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
+			statement->expression = parseExpression();
+		} else if (looksLikeType) {
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
