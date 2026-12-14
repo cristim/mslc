@@ -149,11 +149,8 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, bool allByte
 		const Type& field = layout.members[i].type;
 		if (unaligned[i]) {
 			// The array of an unaligned array member keeps its strides; each element is the bytes.
-			Type element = field;
-			element.arrayLength.reset();
-			element.innerArrayLengths.clear();
-			Id slot = !element.namedType.empty() && !element.isPointer ? arrayElementStruct(element.namedType, true)
-				: byteSlotFor(element, "the member \"" + layout.members[i].name + "\" of \"" + name + "\"");
+			Id slot = !field.namedType.empty() && !field.isPointer ? arrayElementStruct(field.namedType, true)
+				: byteSlotFor(field, "the member \"" + layout.members[i].name + "\" of \"" + name + "\"");
 			if (field.arrayLength) {
 				const std::vector<uint32_t> strides = arrayStrides(field, &_unit);
 				std::vector<uint32_t> lengths { *field.arrayLength };

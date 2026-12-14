@@ -4,7 +4,7 @@ namespace mslc {
 
 uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
 	const uint32_t bits = bitWidth(type);
-	if (byteSlotBytes(type) != 0 || isAllBytesStruct(type)) {
+	if (isAllBytesStruct(type)) {
 		return 1;
 	}
 	if (bits == 0 && storageClassOf(type)) {
@@ -241,7 +241,7 @@ uint32_t TypeTable::storageAlignmentOf(const Type& type) const {
 	const StorageLayout layout = storageLayoutFor(*decl);
 	uint32_t alignment = 1;
 	for (size_t i = 0; i < decl->fields.size(); ++i) {
-		if (!layout.unaligned[i] && decl->fields[i].unionId == 0) {
+		if (!layout.unaligned[i]) {
 			alignment = std::max(alignment, storageAlignmentOf(decl->fields[i].type));
 		}
 	}

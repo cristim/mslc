@@ -370,6 +370,9 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (atKeyword("enum") && lookahead().kind == TokenKind::Identifier && lookahead().text == "__attribute__") {
+		throw CompileError("an __attribute__ on an enum is not lowered (Apple accepts packed and aligned there)");
+	}
 	if (atKeyword("enum")) {
 		bool hadBody = false;
 		parseEnumDeclaration(hadBody);
