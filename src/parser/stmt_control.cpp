@@ -4,8 +4,9 @@ namespace mslc {
 
 namespace {
 
-// The text of the token that stands in for another while a header is read as a statement: no source token has it.
+// The texts of the tokens that stand in for another while a header is read as a statement: no source token has them.
 const char kStandInSemicolon[] = ";";
+const char kStandInAssign[] = "=";
 
 StatementPtr compoundOf(size_t line) {
 	auto block = std::make_unique<Statement>();
@@ -45,6 +46,15 @@ ExpressionPtr nameOf(const std::string& name, size_t line) {
 	expression->kind = ExpressionKind::Identifier;
 	expression->line = line;
 	expression->name = name;
+	return expression;
+}
+
+ExpressionPtr uintLiteral(uint64_t value, size_t line) {
+	auto expression = std::make_unique<Expression>();
+	expression->kind = ExpressionKind::IntLiteral;
+	expression->line = line;
+	expression->intKind = ScalarKind::UInt;
+	expression->intValue = value;
 	return expression;
 }
 
@@ -190,6 +200,92 @@ ExpressionPtr Parser::parseCondition(TokenKind closer, const char* where, std::v
 	return name;
 }
 
+// The offset of the ":" of "for (T a : range)", or SIZE_MAX for any other for header.
+size_t Parser::rangeForColon() const {
+	const size_t end = headerEnd(TokenKind::RParen);
+	if (end == SIZE_MAX || headerEnd(TokenKind::Semicolon) != SIZE_MAX) {
+		return SIZE_MAX;
+	}
+	int depth = 0;
+	for (size_t i = 0; i < end; ++i) {
+		const TokenKind token = lookahead(i).kind;
+		depth += token == TokenKind::LParen || token == TokenKind::LBracket || token == TokenKind::LBrace ? 1
+			: token == TokenKind::RParen || token == TokenKind::RBracket || token == TokenKind::RBrace ? -1 : 0;
+		if (depth == 0 && token == TokenKind::Question) {
+			return SIZE_MAX;
+		}
+		if (depth == 0 && token == TokenKind::Colon) {
+			return i;
+		}
+	}
+	return SIZE_MAX;
+}
+
+// "for (T a : range) body", after its "(": the loop "for (uint i = 0; i < N; ++i) { T a = range[i]; body }" over an
+// array whose length N the declarations give. Apple takes no other range but a braced list (no array<T, N>, vector
+// or pointer has a begin()).
+StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
+	StatementPtr element;
+	{
+		// Read as the statement "T a = range;", which gives the variable its type, its alignment and its name.
+		const StandIn assign(*this, _position + colon, TokenKind::Assign, kStandInAssign);
+		const StandIn semicolon(*this, _position + headerEnd(TokenKind::RParen), TokenKind::Semicolon, kStandInSemicolon);
+		element = parseStatement();
+		if (_tokens[_position - 1].text.data() != kStandInSemicolon || !_declaratorTail.empty()
+			|| element->kind != StatementKind::DeclarationStatement || !element->declaration->initializer) {
+			throw CompileError("expected the declaration of one variable, a colon and a range in a range-based for");
+		}
+	}
+	VariableDeclaration& variable = *element->declaration;
+	ExpressionPtr range = std::move(variable.initializer);
+	const Expression* root = range.get();
+	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
+		root = root->left.get();
+	}
+	if (root->kind == ExpressionKind::Identifier && root->name == variable.name) {
+		throw CompileError("a range-based for whose variable has the name of its range (\"" + variable.name
+			+ "\") is not lowered; rename the variable");
+	}
+	const std::optional<Type> type = declaredPartType(*range);
+	if (!type || !type->arrayLength || type->isStdArray || type->isPointer) {
+		throw CompileError("the range of a range-based for has to be an array whose length its declaration gives: a "
+			"local, a constant, or a member of one; no other range is lowered (Apple also takes a braced list)");
+	}
+
+	const std::string index = "<range " + std::to_string(_rangeForCount++) + ">";
+	auto read = std::make_unique<Expression>();
+	read->kind = ExpressionKind::Index;
+	read->line = statement->line;
+	read->left = std::move(range);
+	read->arguments.push_back(nameOf(index, statement->line));
+	measure(*read);
+	variable.initializer = std::move(read);
+
+	VariableDeclaration counter;
+	counter.type.scalar = ScalarKind::UInt;
+	counter.name = index;
+	counter.initializer = uintLiteral(0, statement->line);
+	statement->forInitializer = std::move(counter);
+	statement->forCondition = std::make_unique<Expression>();
+	statement->forCondition->kind = ExpressionKind::Binary;
+	statement->forCondition->line = statement->line;
+	statement->forCondition->binaryOperator = BinaryOperator::Less;
+	statement->forCondition->left = nameOf(index, statement->line);
+	statement->forCondition->right = uintLiteral(*type->arrayLength, statement->line);
+	measure(*statement->forCondition);
+	statement->forIncrement = std::make_unique<Expression>();
+	statement->forIncrement->kind = ExpressionKind::Unary;
+	statement->forIncrement->line = statement->line;
+	statement->forIncrement->unaryOperator = UnaryOperator::PreIncrement;
+	statement->forIncrement->left = nameOf(index, statement->line);
+	measure(*statement->forIncrement);
+
+	std::vector<StatementPtr> prefix;
+	prefix.push_back(std::move(element));
+	statement->forBody = withPrefix(std::move(prefix), parseBody(true));
+	return statement;
+}
+
 StatementPtr Parser::parseIfStatement() {
 	auto statement = std::make_unique<Statement>();
 	statement->kind = StatementKind::If;
@@ -259,6 +355,9 @@ StatementPtr Parser::parseForStatement() {
 
 	expectKeyword("for", "at the start of a for");
 	expect(TokenKind::LParen, "after 'for'");
+	if (const size_t colon = rangeForColon(); colon != SIZE_MAX) {
+		return parseRangeFor(std::move(statement), colon);
+	}
 
 	std::vector<StatementPtr> extraDeclarators;
 	{
