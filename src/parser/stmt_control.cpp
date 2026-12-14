@@ -100,10 +100,10 @@ StatementPtr Parser::parseForStatement() {
 			if (declaration.type.isAuto && (declaration.type.isPointer || declaration.type.arrayLength)) {
 				throw CompileError("a pointer or an array declared with auto is not lowered yet");
 			}
-			if (kind() != TokenKind::Identifier) {
+			if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 				throw CompileError("expected a loop variable name in a for initialiser");
 			}
-			declaration.name = std::string(advance().text);
+			declaration.name = parseDeclaratorName();
 			declareLocal(declaration.name);
 			noteLocal(declaration.name);
 			parseVariableAlignment(declaration, leadingAlignment);

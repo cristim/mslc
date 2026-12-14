@@ -445,10 +445,10 @@ StatementPtr Parser::parseStatement() {
 				}
 			}
 
-			if (kind() != TokenKind::Identifier) {
+			if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 				throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 			}
-			declaration.name = std::string(advance().text);
+			declaration.name = parseDeclaratorName();
 			declareLocal(declaration.name);
 			noteLocal(declaration.name);
 			parseVariableAlignment(declaration, leadingAlignment);
@@ -524,6 +524,39 @@ StatementPtr Parser::parseStatement() {
 	return statement;
 }
 
+// "(a)", "((a))": a name in parentheses where a declarator starts, as in "float(a);". It is a declaration, as in C++,
+// only when what follows closes the declarator; "float(a) + 1;" is not one.
+bool Parser::atParenthesizedDeclarator() const {
+	size_t open = 0;
+	while (lookahead(open).kind == TokenKind::LParen) {
+		++open;
+	}
+	if (open == 0 || lookahead(open).kind != TokenKind::Identifier) {
+		return false;
+	}
+	for (size_t i = 0; i < open; ++i) {
+		if (lookahead(open + 1 + i).kind != TokenKind::RParen) {
+			return false;
+		}
+	}
+	const TokenKind after = lookahead(2 * open + 1).kind;
+	return after == TokenKind::Semicolon || after == TokenKind::Assign || after == TokenKind::Comma
+		|| after == TokenKind::LBracket || after == TokenKind::LBrace;
+}
+
+// The name of a declarator, with any parentheses around it consumed.
+std::string Parser::parseDeclaratorName() {
+	size_t open = 0;
+	while (match(TokenKind::LParen)) {
+		++open;
+	}
+	const std::string name(advance().text);
+	for (; open > 0; --open) {
+		expect(TokenKind::RParen, "to close the parenthesised declarator");
+	}
+	return name;
+}
+
 // A declarator after the first in "T a, *b, c[2] = {...};", after its comma.
 VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment) {
 	VariableDeclaration another;
@@ -533,10 +566,10 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 	}
 	another.type = base;
 	parseDeclaratorStars(another.type);
-	if (kind() != TokenKind::Identifier) {
+	if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 	}
-	another.name = std::string(advance().text);
+	another.name = parseDeclaratorName();
 	declareLocal(another.name);
 	noteLocal(another.name);
 	parseVariableAlignment(another, leadingAlignment);

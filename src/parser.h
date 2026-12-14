@@ -740,6 +740,8 @@ private:
 	size_t parseSpecifierRun(Type& type);
 	void parseResourceType(Type& type);
 	bool parseQualifier(Type& type, bool afterPointer);
+	bool atParenthesizedDeclarator() const;
+	std::string parseDeclaratorName();
 	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment);
 	void parseSamplerLocal(VariableDeclaration& declaration);
 	bool parensDeclareFunction();
