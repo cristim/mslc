@@ -337,11 +337,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	matchIdentifier("__extension__");
 	const bool isUnion = current().text == "union";
 	advance();
-	const std::optional<uint32_t> alignment = parseAlignasList();
-	if (atKeyword("__attribute__")) {
-		throw CompileError("an attribute on an anonymous " + std::string(isUnion ? "union" : "struct") + " in \""
-			+ decl.name + "\" is not lowered; write alignas(N) after the keyword");
-	}
+	const StructHead head = parseStructHeadAlignment();
 	const size_t first = decl.fields.size();
 	advance();
 	if (!isUnion && !inUnion) {
@@ -371,15 +367,20 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
 	}
 	expect(TokenKind::RBrace, "to close a union body");
-	if (alignment) {
+	// An aligned before or after the body raises as an alignas does, and is not held to the natural alignment.
+	const uint32_t aligned = std::max(head.aligned, parseGnuAlignedList());
+	if (head.requested || aligned) {
 		if (decl.fields.size() == first) {
 			throw CompileError("alignas on an empty anonymous " + std::string(isUnion ? "union" : "struct") + " in \""
 				+ decl.name + "\"");
 		}
-		checkMinimumAlignment(*alignment, naturalAlignment(decl.fields, first, _unit),
-			isUnion ? "the anonymous union" : "the anonymous struct");
+		if (head.requested) {
+			checkMinimumAlignment(*head.requested, naturalAlignment(decl.fields, first, _unit),
+				isUnion ? "the anonymous union" : "the anonymous struct");
+		}
 		for (size_t i = first; i < decl.fields.size(); ++i) {
-			(isUnion ? decl.fields[i].unionAlignment : decl.fields[i].alternativeAlignment) = *alignment;
+			(isUnion ? decl.fields[i].unionAlignment : decl.fields[i].alternativeAlignment)
+				= std::max(head.requested.value_or(0), aligned);
 		}
 	}
 	if (kind() == TokenKind::Identifier) {
