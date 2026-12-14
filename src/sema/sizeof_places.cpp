@@ -209,7 +209,12 @@ std::optional<Type> Emitter::sizeofPlaceType(const Expression& place) {
 			? sizeofExpressionType(*place.left) : sizeofPlaceType(*place.left);
 		if (base && !base->namedType.empty() && !base->isPointer) {
 			// structOf found the struct of a local that hides "::name"; placeType reads the file-scope one.
-			return placeType(place);
+			if (const std::optional<Type> type = placeType(place)) {
+				return type;
+			}
+			// A member of a value only typed here, as the result of a function template.
+			const StructField* field = isComputedValue(*place.left) ? typedMember(place) : nullptr;
+			return field ? std::optional<Type>(field->type) : std::nullopt;
 		}
 		const size_t lanes = place.memberName.size();
 		if (!base || !base->isVector() || base->isMatrix() || base->arrayLength || base->isPointer
@@ -376,6 +381,72 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			return binding->second.readOnly || binding->second.pointeeMsl.isConst;
 		}
 		return true;
+	};
+
+	// What a call of the one function template a name finds returns. A parameter either has a type of its own, which
+	// the argument converts to, or is exactly a type parameter by value, which takes the argument's type (twice, the
+	// same type). A reference, a pointer, vec<T, N>, a class template instance, a default and an auto result need
+	// the argument itself (resolveOverload), so they have no type here.
+	const auto templateCallType = [&](const FunctionTemplate& declaration, const Expression& call) -> std::optional<Type> {
+		std::vector<TemplateArgument> arguments;
+		const FunctionDecl* pattern = templatePattern(declaration, call.left->templateArguments, arguments);
+		if (!pattern || !declaration.memberOf.empty() || pattern->parameters.size() != call.arguments.size()) {
+			return std::nullopt;
+		}
+		const size_t given = call.left->templateArguments.size();
+		std::vector<bool> known(arguments.size(), false);
+		for (size_t i = 0; i < call.arguments.size(); ++i) {
+			const Parameter& parameter = pattern->parameters[i];
+			const Type& type = parameter.type;
+			const std::optional<Type> argument = sizeofExpressionType(*call.arguments[i]);
+			if (!argument || parameter.isReference || type.isPointer || type.arrayLength
+				|| type.addressSpace != AddressSpace::None || type.resource != ResourceKind::None
+				|| !type.vectorWidthParam.empty() || pattern->dependentInstances.count(type.namedType)) {
+				return std::nullopt;
+			}
+			if (!isTemplateMarker(type)) {
+				if (!converts(type, *argument)) {
+					return std::nullopt;
+				}
+				continue;
+			}
+			size_t slot = given;
+			while (slot < declaration.parameters.size() && !(declaration.parameters[slot].isType
+					&& templateMarker(declaration.parameters[slot]) == type.namedType)) {
+				++slot;
+			}
+			if (slot == declaration.parameters.size() || type.isVector() || type.isMatrix() || argument->isPointer
+				|| argument->arrayLength || argument->resource != ResourceKind::None || argument->isAuto
+				|| argument->isAtomic || (argument->scalar == ScalarKind::Void && argument->namedType.empty())) {
+				return std::nullopt;
+			}
+			Type value;
+			value.scalar = argument->scalar;
+			value.vectorWidth = argument->vectorWidth;
+			value.matrixColumns = argument->matrixColumns;
+			value.isPacked = argument->isPacked;
+			value.namedType = argument->namedType;
+			value.enumName = argument->enumName;
+			const Type& bound = arguments[slot].type;
+			if (known[slot] && (!sameValueType(bound, value) || bound.isPacked != value.isPacked
+					|| bound.enumName != value.enumName)) {
+				return std::nullopt;
+			}
+			known[slot] = true;
+			arguments[slot].type = value;
+		}
+		for (size_t slot = given; slot < arguments.size(); ++slot) {
+			if (declaration.parameters[slot].isType ? !known[slot] : arguments[slot].unbound) {
+				return std::nullopt;
+			}
+		}
+		try {
+			const Type& result = returnTypeOf(templateInstance(declaration, std::move(arguments)).decl);
+			return result.isAuto || (result.scalar == ScalarKind::Void && result.namedType.empty() && !result.isPointer)
+				? std::nullopt : std::optional<Type>(result);
+		} catch (const SubstitutionFailure&) {
+			return std::nullopt;
+		}
 	};
 
 	switch (expression.kind) {
@@ -574,16 +645,34 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Call: {
 			// The return type of the one function the name can find: any overload, template, library
 			// function beside it or argument-dependent lookup would need the arguments' types.
-			if (expression.left->kind != ExpressionKind::Identifier || expression.left->hasTemplateArguments
+			if (expression.left->kind != ExpressionKind::Identifier
 				|| (!expression.left->fileScope && _bindings.count(expression.left->name) > 0)) {
 				return std::nullopt;
 			}
 			std::set<std::string> adl;
 			const std::vector<std::string> names = namesOfCall(expression, &adl);
-			if (names.size() != 1 || !adl.empty() || !visibleTemplates(names, adl).empty()) {
+			if (names.size() != 1 || !adl.empty()) {
 				return std::nullopt;
 			}
 			const std::vector<HelperFunction*> set = helpersNamed(names.front());
+			const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
+			std::set<std::string> beside = expression.left->stdlibBeside;
+			if (names.front().compare(0, stdlibPrefix.size(), stdlibPrefix) == 0 && !isMemberName(names.front())) {
+				beside.insert(names.front().substr(stdlibPrefix.size()));
+			}
+			const bool competesWithStdlib = std::any_of(beside.begin(), beside.end(), [](const std::string& sub) {
+				return sub == "select" || sub == "precise::select" || sub == "fast::select"
+					|| sub == "all" || sub == "any" || findPackBuiltin(sub) != nullptr || findFieldPackBuiltin(sub) != nullptr
+					|| findScopedMathBuiltin("metal::" + sub).has_value();
+			});
+			if (!templates.empty()) {
+				// One template and no function beside it: choosing among several needs the arguments evaluated.
+				return templates.size() == 1 && set.empty() && !competesWithStdlib
+					? templateCallType(*templates.front(), expression) : std::nullopt;
+			}
+			if (expression.left->hasTemplateArguments) {
+				return std::nullopt;
+			}
 			if (set.empty()) {
 				const std::string& callee = names.front();
 				const bool fpSelect = callee == "metal::precise::select" || callee == "metal::fast::select";
@@ -673,15 +762,6 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				type.addressSpace = AddressSpace::None;
 				return type;
 			}
-			std::set<std::string> beside = expression.left->stdlibBeside;
-			if (names.front().compare(0, stdlibPrefix.size(), stdlibPrefix) == 0 && !isMemberName(names.front())) {
-				beside.insert(names.front().substr(stdlibPrefix.size()));
-			}
-			const bool competesWithStdlib = std::any_of(beside.begin(), beside.end(), [](const std::string& sub) {
-				return sub == "select" || sub == "precise::select" || sub == "fast::select"
-					|| sub == "all" || sub == "any" || findPackBuiltin(sub) != nullptr || findFieldPackBuiltin(sub) != nullptr
-					|| findScopedMathBuiltin("metal::" + sub).has_value();
-			});
 			if (set.size() != 1 || competesWithStdlib
 				|| set.front()->definition->parameters.size() != expression.arguments.size()) {
 				return std::nullopt;
