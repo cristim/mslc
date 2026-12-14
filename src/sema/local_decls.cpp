@@ -684,6 +684,11 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (vote) {
 		type.enumName = *given;
 	}
+	// The value of a packed vector is the unpacked one; the auto has the type the initialiser was written with.
+	if (type.isVector() && !type.isMatrix()) {
+		const std::optional<Type> written = sizeofExpressionType(initializer);
+		type.isPacked = written && written->isPacked;
+	}
 	emitValueDeclaration(declaration, type, value, false);
 }
 
