@@ -1735,34 +1735,60 @@ For two function templates that differ only in whether the length of a `vec` par
 reports such a call ambiguous, so mslc accepts a program Apple rejects. The scalar-against-vector case (`T` against
 `vec<T, N>`) is ordered the same way by both.
 
-## alignas (#497)
+## alignas (#497, #500)
 
-`alignas(N)` raises alignment, and through it offsets, sizes and array strides, on a struct, a union (including
-an anonymous `union alignas(16)` and a `struct alignas(16)` inside a union), a field, a class template and its
-specializations, a local, a for-init declaration, a file-scope constant and a file-scope sampler, with a
-constant up to 1 GiB. Several specifiers combine by taking the largest. An `alignas` below the natural alignment
-is an error, as in Apple. Layouts were compared against Apple's GPU in `tests/diffcheck/kernel/alignas_layout.metal`.
+`alignas(N)` and GNU `__attribute__((aligned(N)))` raise alignment, and through it offsets, sizes and array strides,
+on a struct (prefix, suffix and typedef spellings), a union (including an anonymous `union alignas(16)` and a
+`struct alignas(16)` inside a union), a field, a class template head and its specializations, a local, a for-init
+declaration (also `float(a)`), a file-scope constant (also after `[[function_constant]]`) and a file-scope sampler.
+A forward declaration may carry `alignas` or `aligned`, with Apple's rules (it must be repeated on the definition,
+and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), `&x`, arithmetic
+and a call of a plain function, `__alignof` and `__alignof__`.
+Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
+`aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
+`unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
+anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
+`tests/diffcheck/kernel/alignas_layout.metal`.
 
 mslc is stricter than Apple, each with a loud error:
 
-- `struct alignas(16) Fwd;`, a forward declaration carrying `alignas`.
-- `__attribute__((aligned(N)))` and `__attribute__((packed))` on a struct are refused, not lowered.
-- `alignas(N)` above 1 GiB: offsets are 32-bit here, Apple accepts it. A literal such as `2147483648` reports
-  "exceeds 1073741824 bytes"; `alignas(1 << 31)` reports the constant folder's "overflows an int" instead.
-- `alignas` after a `[[function_constant]]` attribute (before it works).
-- The redeclaration form `for (alignas(16) float(a);;)`.
-
-Not supported, each diagnosed:
-
-- `alignof(v)` of an `auto` variable, and `alignof(t.a)` member expressions.
-- An elaborated `struct S s;` local after `alignas`.
-- A typedef of a forward-declared struct as the type-id in `alignas(T)` ("is not an integer constant"); Apple accepts it.
+- `__attribute__((packed))` on a struct or field. Apple's layout (`struct { char c; float a; }` packed is size 5,
+  alignment 1) cannot be a SPIR-V buffer layout: `spirv-val` (vulkan1.3, also with `--scalar-block-layout`) refuses
+  "Structure member 1 at offset 1 is not aligned to 4" and "Array stride 5 must satisfy alignment 4", and every
+  buffer access mslc emits carries the natural `Aligned` operand.
+- Sizes and offsets of 4 GiB or more (`struct T { S s[16]; }` of an `alignas(1 << 28)` struct): a SPIR-V offset and
+  stride are 32 bits. Apple compiles it.
+- `alignas(1 << 31)` and `alignas(-2147483647 - 1)`: the constant folder reports "overflows an int" or "not a power
+  of 2" where Apple reads the value as an unsigned 32-bit constant and ignores it. Write `2147483648u`.
+- `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
+  `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
+  `} __attribute__((aligned(16)));`; Apple accepts all of them.
+- A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
+  (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
+- `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
+  `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
+- A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
+  `(struct F){...}`.
+- `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
+- An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
+  `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
+- `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
+- `sizeof`/`alignof` of a function-template call with explicit arguments (`sizeof(tid<float>(1))`) and of pointer
+  arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
+- `using B = struct Fwd;` (a `struct` keyword in an alias).
+- Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
+  then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
+  accepted (Apple refuses it with "'alignas' must be specified on definition").
+- `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
+- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
+- A named `union U u;` local: mslc has no named unions at all.
+- Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
+  (`for (alignas(16) float a : arr)`), with or without `alignas`.
+- A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
+  `float(a) + 1;` as an expression statement (Apple accepts it with an unused-value warning).
 
 `alignas` on a logical SPIR-V `Function` or `Workgroup` variable emits no alignment decoration, since logical
 addressing has none. It changes `alignof` and `sizeof` and the diagnostics only.
 
-Test gaps: no probe fails when `memberAlignment` is dropped from `alternativeAlignment` in `src/layout.cpp`
-(`unionAlignment` hides it), nor when the `alignasTokensAhead` seed-match call in `src/templates_class.cpp` is
-removed. Two cosmetic ones: `alignasTokensAhead` at end of input gives a misleading diagnostic, and
-`enum alignas(16) E { A };` (rejected, as in Apple) reports "a bare enum declaration without enumerators is not
-supported" although the enum has enumerators.
+Apple's own compiler crashes (exit 139) when a kernel uses a struct whose forward declaration had an ignored
+`alignas` (`struct alignas(1 << 30) Fwd; struct alignas(8) Fwd {...};`); the probe for that case has no kernel use.

@@ -262,6 +262,8 @@ struct Binding {
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;
 	uint32_t memberIndex = 0;
+	// The alignas the local was declared with, 0 when none: what alignof of its name reads.
+	uint32_t alignment = 0;
 	spirv::StorageClassValue storageClass = spirv::StorageClass::Function;
 	const StructDecl* structType = nullptr;
 	Type pointeeMsl;

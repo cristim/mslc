@@ -273,7 +273,7 @@ bool Emitter::canFoldExpression(const Expression& expression, const std::string&
 		}
 		case ExpressionKind::Sizeof:
 			try {
-				sizeofOperand(*expression.left);
+				measuredOperand(expression);
 				return true;
 			} catch (const CompileError&) {
 				return false;

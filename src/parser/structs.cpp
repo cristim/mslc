@@ -14,31 +14,115 @@ static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t 
 	return natural;
 }
 
-// What follows "struct" in a definition, ahead of its name: an alignas, or nothing. An attribute in its place
-// (__attribute__((aligned(16))) among them) is not lowered, and is refused rather than dropped.
-std::optional<uint32_t> Parser::parseStructHeadAlignment() {
-	const std::optional<uint32_t> alignment = parseAlignasList();
-	if (atKeyword("__attribute__") || (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
+uint32_t Parser::parseGnuAlignedList() {
+	uint32_t result = 0;
+	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+		advance();
+		expect(TokenKind::LParen, "to open the attribute list");
+		expect(TokenKind::LParen, "to open the attribute list");
+		do {
+			if (kind() != TokenKind::Identifier) {
+				throw CompileError("expected an attribute name, found " + std::string(tokenKindName(kind())));
+			}
+			const std::string name(advance().text);
+			if (name == "aligned" || name == "__aligned__") {
+				if (at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen) {
+					advance();
+					advance();
+					result = std::max(result, 16u);
+				} else {
+					result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
+				}
+			} else if (name == "unused" || name == "__unused__" || name == "used" || name == "__used__"
+				|| name == "deprecated" || name == "__deprecated__" || name == "visibility") {
+				// No effect on layout: dropped, as Apple does.
+				if (at(TokenKind::LParen)) {
+					skipBalanced(TokenKind::LParen, TokenKind::RParen);
+				}
+			} else if (name == "packed" || name == "__packed__") {
+				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
+					"buffer layout cannot express (spirv-val refuses it)");
+			} else {
+				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; aligned is, and unused, used, deprecated "
+					"and visibility are dropped");
+			}
+		} while (match(TokenKind::Comma));
+		expect(TokenKind::RParen, "to close the attribute");
+		expect(TokenKind::RParen, "to close the attribute list");
+	}
+	return result;
+}
+
+// What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
+// or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
+Parser::StructHead Parser::parseStructHeadAlignment() {
+	StructHead head;
+	for (;;) {
+		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
+			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
+		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+			head.aligned = std::max(head.aligned, parseGnuAlignedList());
+		} else {
+			break;
+		}
+	}
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
 			"write alignas(N) there");
 	}
-	return alignment;
+	return head;
+}
+
+// Apple compares the alignment a declaration asks for (its alignas, raised by its aligned attribute) with what the
+// earlier ones asked for (every alignas and aligned of the tag), but only once some declaration had an alignas.
+// valueKnown is false for a class template whose alignas depends on its parameters: only that one was given.
+uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
+	bool isDefinition, bool valueKnown) {
+	TagAlignment& state = _tagAlignments[tag];
+	// A second definition is the redefinition error's to report.
+	if (!(isDefinition && state.defined)) {
+		const std::string onDefinition = "'alignas' must be specified on definition if it is specified on any "
+			"declaration of \"" + tag + "\"";
+		if (isDefinition && !requested && state.given) {
+			throw CompileError(onDefinition);
+		}
+		if (!isDefinition && requested && state.defined && !state.given) {
+			throw CompileError(onDefinition);
+		}
+		if (requested && valueKnown && state.given) {
+			const uint32_t effective = std::max(*requested, aligned);
+			// An ignored or zero alignas on a definition after a real one counts as 1, as in Apple.
+			const bool differs = (isDefinition && effective == 0 && state.effective != 0)
+				|| (effective != 0 && state.effective != 0 && effective != state.effective);
+			if (differs) {
+				throw CompileError("redeclaration of \"" + tag + "\" has different alignment requirement ("
+					+ std::to_string(effective ? effective : 1) + " vs " + std::to_string(state.effective) + ")");
+			}
+		}
+		if (valueKnown) {
+			state.effective = std::max({ state.effective, requested.value_or(0), aligned });
+		}
+		state.given = state.given || requested.has_value();
+	}
+	state.attribute = std::max(state.attribute, aligned);
+	state.defined = state.defined || isDefinition;
+	return state.attribute;
 }
 
 StructDecl Parser::parseStructDeclaration() {
 	StructDecl decl;
 
-	const std::optional<uint32_t> alignment = parseStructHeadAlignment();
-	decl.alignment = alignment.value_or(0);
+	const StructHead head = parseStructHeadAlignment();
+	decl.alignment = head.requested.value_or(0);
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a struct name, found " + std::string(tokenKindName(kind())));
 	}
 
 	decl.name = qualify(std::string(advance().text));
-	if (alignment && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
+	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}
-	parseStructBody(decl);
+	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true));
 	match(TokenKind::Semicolon);
 
 	return decl;
@@ -46,7 +130,7 @@ StructDecl Parser::parseStructDeclaration() {
 
 // From the base list to the closing brace. A typedef reads the declarator after
 // that brace, so the semicolon is the caller's.
-void Parser::parseStructBody(StructDecl& decl) {
+void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 	const StructDecl* const enclosing = _structBody;
 	_structBody = &decl;
 	struct Restore {
@@ -77,13 +161,11 @@ void Parser::parseStructBody(StructDecl& decl) {
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas after the closing brace of \"" + decl.name + "\"; write it after \"struct\"");
 	}
-	if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-		throw CompileError("an attribute after the body of \"" + decl.name + "\" (__attribute__((aligned)) or "
-			"__attribute__((packed))) is not lowered; write alignas(N) after \"struct\" for alignment");
-	}
+	const uint32_t suffixAligned = parseGnuAlignedList();
 	if (decl.alignment) {
 		checkMinimumAlignment(decl.alignment, naturalAlignment(decl.fields, 0, _unit), "the struct \"" + decl.name + "\"");
 	}
+	decl.alignment = std::max({ decl.alignment, headAligned, suffixAligned });
 }
 
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
@@ -151,6 +233,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		const std::optional<uint32_t> trailing = at(TokenKind::LParen) ? std::nullopt : parseAlignasList();
 		field.alignment = std::max(leading.value_or(0), trailing.value_or(0));
+		uint32_t gnuAligned = parseGnuAlignedList();
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
@@ -189,6 +272,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 					+ "\" needs a length: a member cannot be an array of unknown size");
 			}
 		}
+		gnuAligned = std::max(gnuAligned, parseGnuAlignedList());
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
@@ -196,6 +280,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		if (field.alignment) {
 			checkMinimumAlignment(field.alignment, alignofType(field.type, _unit), "the member \"" + field.name + "\"");
 		}
+		field.alignment = std::max(field.alignment, gnuAligned);
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -221,6 +306,10 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	const bool isUnion = current().text == "union";
 	advance();
 	const std::optional<uint32_t> alignment = parseAlignasList();
+	if (atKeyword("__attribute__")) {
+		throw CompileError("an attribute on an anonymous " + std::string(isUnion ? "union" : "struct") + " in \""
+			+ decl.name + "\" is not lowered; write alignas(N) after the keyword");
+	}
 	const size_t first = decl.fields.size();
 	advance();
 	if (!isUnion && !inUnion) {
@@ -287,6 +376,22 @@ size_t Parser::attributeTokensAhead(size_t offset) const {
 		}
 	}
 	return 0;
+}
+
+// "struct S s;" in a body: the keyword, the tag of a struct defined earlier, and a declarator. "struct S {" and
+// "struct S;" define or declare a tag, and are not locals.
+bool Parser::atElaboratedStructLocal() {
+	if (!atKeyword("struct") || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
+		return false;
+	}
+	const size_t saved = _position;
+	advance();
+	size_t tokens = 0;
+	const std::string tag = peekResolved(tokens);
+	const TokenKind after = lookahead(tokens).kind;
+	_position = saved;
+	return _unit.findStruct(tag) != nullptr
+		&& (after == TokenKind::Identifier || after == TokenKind::Star || after == TokenKind::Ampersand);
 }
 
 bool Parser::atStructMemberType() const {

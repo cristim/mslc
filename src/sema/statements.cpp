@@ -731,7 +731,14 @@ void Emitter::emitStatement(const Statement& statement) {
 	_pointerTempOf.clear();
 	_arrowIndexed.clear();
 	if (!statement.refusal.empty()) {
-		throw CompileError(statement.refusal);
+		if (!statement.assertCondition) {
+			throw CompileError(statement.refusal);
+		}
+		const FoldedConstant folded = foldExpression(*statement.assertCondition);
+		if (!(folded.scalar == ScalarKind::Bool ? folded.boolean : folded.integer != 0 || folded.number != 0.0)) {
+			throw CompileError(statement.assertFailure);
+		}
+		return;
 	}
 	switch (statement.kind) {
 		case StatementKind::Compound: {

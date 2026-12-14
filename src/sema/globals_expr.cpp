@@ -215,7 +215,7 @@ Id Emitter::emitExpression(const Expression& expression) {
 			emitExpressionStatement(*expression.left);
 			return emitExpression(*expression.right);
 		case ExpressionKind::Sizeof: {
-			const uint64_t size = sizeofOperand(*expression.left);
+			const uint64_t size = measuredOperand(expression);
 			return _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::ULong),
 				{ static_cast<uint32_t>(size), static_cast<uint32_t>(size >> 32) });
 		}

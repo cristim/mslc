@@ -691,6 +691,17 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 // auto, or InvalidId when the declaration's own initialiser is evaluated here.
 void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const Type& type, Id deduced,
 	bool storageOnly) {
+	// Whatever way the local is bound below, its alignas is kept on the binding for alignof of its name.
+	struct KeepAlignment {
+		Emitter& emitter;
+		const VariableDeclaration& declaration;
+		~KeepAlignment() {
+			const auto binding = emitter._bindings.find(declaration.name);
+			if (declaration.alignment != 0 && binding != emitter._bindings.end() && std::uncaught_exceptions() == 0) {
+				binding->second.alignment = declaration.alignment;
+			}
+		}
+	} keepAlignment { *this, declaration };
 	if (declaration.alignment != 0) {
 		checkDeclarationAlignment(declaration, alignofType(type, _unit));
 	}

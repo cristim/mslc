@@ -316,19 +316,27 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (atKeyword("struct") && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::Semicolon) {
+	const size_t headLength = atKeyword("struct") ? alignasTokensAhead(1) : 0;
+	if (atKeyword("struct") && lookahead(1 + headLength).kind == TokenKind::Identifier
+		&& lookahead(2 + headLength).kind == TokenKind::Semicolon) {
 		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
+		// An alignas or aligned on it has to be repeated on the definition (noteTagDeclaration).
 		advance();
-		_forwardStructs.insert(qualify(std::string(advance().text)));
+		const StructHead head = parseStructHeadAlignment();
+		const std::string tag = qualify(std::string(advance().text));
+		noteTagDeclaration(tag, head.requested, head.aligned, false);
+		_forwardStructs.insert(tag);
 		advance();
 		return;
 	}
 
-	if (matchIdentifier("struct")) {
+	// "struct F f() {...}" and "struct F *p" name a struct that exists as the type of a declaration.
+	if (!atElaboratedStructLocal() && matchIdentifier("struct")) {
 		StructDecl decl = parseStructDeclaration();
 		declareName(decl.name, "struct");
 		_unit.structs.push_back(std::move(decl));
 		finishStructFunctions(_unit.structs.back());
+		resolvePendingTypedefs(_unit.structs.back().name);
 		return;
 	}
 
@@ -635,6 +643,19 @@ void Parser::parseUsing() {
 		}
 		const std::string spelled(advance().text);
 		advance();
+		// "using B = A;" where A is a struct that is declared and not yet defined, or a typedef that waits for one:
+		// B waits for the same struct.
+		if (_blocks.empty() && at(TokenKind::Identifier) && lookahead().kind == TokenKind::Semicolon) {
+			const std::string waitingOn = qualify(std::string(current().text));
+			const auto pending = _pendingTypedefs.find(waitingOn);
+			const bool declaredOnly = _forwardStructs.count(waitingOn) && !_unit.findStruct(waitingOn);
+			if (pending != _pendingTypedefs.end() || declaredOnly) {
+				_pendingTypedefs[qualify(spelled)] = pending != _pendingTypedefs.end() ? pending->second : waitingOn;
+				advance();
+				advance();
+				return;
+			}
+		}
 		const Type target = parseAliasTarget();
 		expect(TokenKind::Semicolon, "after a type alias");
 		declareAlias(spelled, target);

@@ -369,6 +369,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Identifier:
 		case ExpressionKind::Member:
 		case ExpressionKind::Index: {
+			if (const StructField* member = qualifiedMember(expression)) {
+				return member->type;
+			}
 			if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 				const auto binding = _bindings.find(expression.name);
 				if (binding != _bindings.end() && binding->second.isBuffer) {
@@ -497,6 +500,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				&& yes->scalar == no->scalar && yes->namedType == no->namedType && yes->vectorWidth == no->vectorWidth
 				&& yes->matrixColumns == no->matrixColumns && yes->isPacked == no->isPacked
 				&& yes->addressSpace == no->addressSpace) {
+				return yes;
+			}
+			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength
+				&& !yes->namedType.empty() && yes->namedType == no->namedType) {
 				return yes;
 			}
 			if (!yes || !no || !plain(*yes) || !plain(*no)) {
@@ -730,6 +737,61 @@ uint64_t Emitter::sizeofOperand(const Expression& operand) {
 	}
 	throw CompileError("sizeof of this expression is not lowered: its type is not one mslc reads "
 		"from the declarations; write sizeof(<type>)");
+}
+
+uint64_t Emitter::measuredOperand(const Expression& node) {
+	return node.isAlignof ? alignofOperand(*node.left) : sizeofOperand(*node.left);
+}
+
+// The alignment of an operand's type, raised by the alignas of the local or the member it names: that is the
+// alignment of the object, which the type alone does not say. An element, a swizzle, arithmetic and a literal are
+// values of their type.
+const StructField* Emitter::qualifiedMember(const Expression& expression) {
+	const size_t scope = expression.kind == ExpressionKind::Identifier ? expression.name.rfind("::") : std::string::npos;
+	if (scope == std::string::npos || scope == 0) {
+		return nullptr;
+	}
+	const StructDecl* owner = _unit.findStruct(expression.name.substr(0, scope));
+	std::string name;
+	const size_t field = owner ? fieldIndexOf(*owner, expression.name.substr(scope + 2), name) : 0;
+	return owner && field != owner->fields.size() ? &owner->fields[field] : nullptr;
+}
+
+uint64_t Emitter::alignofOperand(const Expression& operand) {
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
+		&& operand.left->kind != ExpressionKind::Identifier && operand.left->kind != ExpressionKind::Member
+		&& operand.left->kind != ExpressionKind::Index) {
+		throw CompileError("cannot take the address of an rvalue in alignof");
+	}
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
+		&& sizeofExpressionType(*operand.left)) {
+		Type pointer;
+		pointer.isPointer = true;
+		return alignofType(pointer, _unit);
+	}
+	if (const StructField* member = qualifiedMember(operand)) {
+		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
+	}
+	const std::optional<Type> type = sizeofExpressionType(operand);
+	if (!type) {
+		throw CompileError("alignof of this expression is not lowered: its type is not one mslc reads from the "
+			"declarations; write alignof(<type>)");
+	}
+	uint64_t alignment = alignofType(*type, _unit);
+	if (operand.kind == ExpressionKind::Identifier && !operand.fileScope) {
+		const auto binding = _bindings.find(operand.name);
+		if (binding != _bindings.end()) {
+			alignment = std::max<uint64_t>(alignment, binding->second.alignment);
+		}
+	} else if (operand.kind == ExpressionKind::Member) {
+		const StructDecl* owner = structOf(*operand.left);
+		std::string name;
+		const size_t field = owner ? fieldIndexOf(*owner, operand.memberName, name) : 0;
+		if (owner && field != owner->fields.size()) {
+			alignment = std::max<uint64_t>(alignment, owner->fields[field].alignment);
+		}
+	}
+	return alignment;
 }
 
 // A place whose value is a whole vector.

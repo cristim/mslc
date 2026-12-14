@@ -49,10 +49,30 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	}
 	const size_t first = _position;
 	advance();
-	// An alignas is kept in the tokens and read, with the parameters bound, when an instance is made.
+	// An alignas is kept in the tokens and read, with the parameters bound, when an instance is made. Its value is
+	// also read here when it names no template parameter, to compare the declarations of the template with each other;
+	// a dependent one is only known to be given.
 	const size_t alignasLength = alignasTokensAhead(0);
+	bool dependent = false;
+	bool alignasGiven = false;
 	for (size_t i = 0; i < alignasLength; ++i) {
-		advance();
+		const Token& token = _tokens[first + 1 + i];
+		alignasGiven = alignasGiven || (token.kind == TokenKind::Identifier && token.text == "alignas");
+		for (const TemplateParameter& parameter: declaration.parameters) {
+			dependent = dependent || (token.kind == TokenKind::Identifier && !parameter.name.empty()
+				&& token.text == parameter.name);
+		}
+	}
+	StructHead head;
+	if (alignasLength && !dependent) {
+		head = parseStructHeadAlignment();
+	} else {
+		for (size_t i = 0; i < alignasLength; ++i) {
+			advance();
+		}
+		if (alignasGiven) {
+			head.requested = 0;
+		}
 	}
 	declaration.nameOffset = 1 + alignasLength;
 	if (kind() != TokenKind::Identifier) {
@@ -71,9 +91,8 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
 	if (at(TokenKind::Semicolon)) {
-		if (alignasLength) {
-			throw CompileError("alignas on the declaration of " + quoted + " without a body; it goes on the definition");
-		}
+		// An aligned that depends on a parameter on a declaration is not inherited by the definition, as in Apple.
+		noteTagDeclaration(declaration.name, dependent ? std::nullopt : head.requested, head.aligned, false, !dependent);
 		advance();
 		if (earlier != _classTemplates.end()) {
 			// A declaration of what exists adds nothing, and it cannot add a default.
@@ -90,6 +109,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (!at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
 	}
+	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, !dependent);
 	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 	if (!at(TokenKind::Semicolon)) {
 		throw CompileError("a declarator after the body of " + quoted + " is not lowered");
@@ -841,6 +861,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (StructDecl& made: _unit.structs) {
 		if (made.name == instance) {
 			made.classTemplate = definition.name;
+			made.alignment = std::max(made.alignment, definition.inheritedAligned);
 			made.classArguments = arguments;
 		}
 	}
@@ -1086,11 +1107,12 @@ ExpressionPtr Parser::tryParseTraitValue() {
 // In a statement (inStatement), two checks are left to the statement's lowering, and returned as the error that
 // lowering it is: one in a member function of a class template's instance, whose body is instantiated only where
 // the function is used ([temp.inst]) although mslc reads it with the class, and a condition the evaluator cannot
-// fold, so a function never lowered is not refused for it.
-std::string Parser::parseStaticAssert(bool inStatement) {
+// fold, so a function never lowered is not refused for it. A condition that waits for sizeof of an expression is
+// kept on the statement, and lowering folds it.
+std::string Parser::parseStaticAssert(bool inStatement, Statement* waiting) {
 	const size_t assertLine = line();
 	expect(TokenKind::LParen, "after \"static_assert\"");
-	const ExpressionPtr condition = parseConditional();
+	ExpressionPtr condition = parseConditional();
 	std::string message;
 	if (match(TokenKind::Comma)) {
 		if (!at(TokenKind::StringLiteral)) {
@@ -1131,6 +1153,12 @@ std::string Parser::parseStaticAssert(bool inStatement) {
 			throw;
 		}
 		failure = error.what();
+		// The size of an expression is known only to lowering, which folds the condition then.
+		if (waiting && failure.rfind("the size of an expression", 0) == 0) {
+			waiting->assertCondition = std::move(condition);
+			waiting->assertFailure = "static assertion failed" + (message.empty() ? std::string() : ": " + message)
+				+ " (line " + std::to_string(assertLine) + ")";
+		}
 	}
 	const bool deferred = inStatement && (!_classInProgress.empty() || failure.rfind("static assertion failed", 0) != 0);
 	if (!failure.empty() && !deferred) {

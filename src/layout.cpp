@@ -126,7 +126,6 @@ FieldPlacement placeFields(const StructDecl& decl, const std::function<FieldExte
 		uint64_t unionEnd = start;
 		for (size_t alternative = i; alternative < end;) {
 			uint64_t cursor = start;
-			uint32_t alternativeAlignment = 1;
 			for (; alternative < end && decl.fields[alternative].alternative == decl.fields[i].alternative; ++alternative) {
 				const StructField& field = decl.fields[alternative];
 				const FieldExtent member = memberOf(field);
@@ -134,9 +133,8 @@ FieldPlacement placeFields(const StructDecl& decl, const std::function<FieldExte
 				cursor = alignTo(cursor, memberAlignment);
 				placement.offsets[alternative] = cursor;
 				cursor += member.size;
-				alternativeAlignment = std::max({ alternativeAlignment, memberAlignment, field.alternativeAlignment });
 			}
-			unionEnd = std::max(unionEnd, alignTo(cursor, alternativeAlignment));
+			unionEnd = std::max(unionEnd, cursor);
 			i = alternative;
 		}
 		offset = alignTo(unionEnd, unionAlignment);

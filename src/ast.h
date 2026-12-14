@@ -353,6 +353,8 @@ struct Expression {
 	// IntLiteral: a ulong that sizeof gave, so a constant expression knows its value is
 	// unsigned and does not let it wrap as a signed one would.
 	bool isSizeof = false;
+	// Sizeof: the node asks for the alignment of its operand's type, not its size.
+	bool isAlignof = false;
 
 	// Identifier, Member, Index, Call
 	std::string name;
@@ -532,6 +534,10 @@ struct Statement {
 	// ExpressionStatement with no expression: a static_assert whose check is left to lowering, which is then
 	// this error (see Parser::parseStaticAssert). Empty for any other statement.
 	std::string refusal;
+	// ...and, when the check only waits for the size of an expression, the condition lowering folds, and the error
+	// a false one is.
+	ExpressionPtr assertCondition;
+	std::string assertFailure;
 
 	// Compound
 	std::vector<StatementPtr> children;
@@ -767,6 +773,8 @@ struct ClassTemplate: TemplateText {
 	bool defined = true;
 	// Where the name is among the tokens: after "struct", and after an "alignas(...)" that follows it.
 	size_t nameOffset = 1;
+	// The __attribute__((aligned)) alignment its forward declarations gave, which an instance of the definition has.
+	uint32_t inheritedAligned = 0;
 	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
 	// per parameter of the primary, each a concrete argument or a parameter of the specialization (patternParameter).
 	// The primary lists its specializations as declared.

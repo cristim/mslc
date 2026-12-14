@@ -900,7 +900,7 @@ void Emitter::foldDefaultSizeof(Expression& expression, const Parameter& target,
 			bound.pointeeMsl = parameter.type;
 			_bindings[parameter.name] = std::move(bound);
 		}
-		const uint64_t bytes = sizeofOperand(*expression.left);
+		const uint64_t bytes = measuredOperand(expression);
 		expression.kind = ExpressionKind::IntLiteral;
 		expression.intKind = ScalarKind::ULong;
 		expression.isSizeof = true;

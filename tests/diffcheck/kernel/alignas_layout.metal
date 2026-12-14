@@ -1,7 +1,7 @@
 // alignas on struct, field, array field, empty subobject, anonymous union and class template, read and
 // written through buffers, so the strides and offsets mslc gives them are compared with Apple's by the
 // values that come back. Every leaf is a uint or an int: a float would let a NaN pass a tolerance check.
-// alignof of aligned locals is written out as well.
+// alignof of aligned locals is written out as well. SR.t carries an alignas Apple ignores (above 2^28).
 #include <metal_stdlib>
 using namespace metal;
 // RUN: grid=16 local=16 seed=7 cases=2 elems=16
@@ -12,7 +12,7 @@ using namespace metal;
 
 struct alignas(16) SA { uint a; };
 struct SF { uint a; alignas(16) uint b; uint c; };
-struct SR { uint h; alignas(16) uint arr[2]; uint t; };
+struct SR { uint h; alignas(16) uint arr[2]; alignas(536870912) uint t; };
 struct alignas(16) EA {};
 struct SE { uint a; EA e; uint b; };
 struct UA { uint c; union alignas(16) { uint u; int i; }; };

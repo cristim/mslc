@@ -146,7 +146,7 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 
 		case ExpressionKind::Sizeof:
 			folded.scalar = ScalarKind::ULong;
-			folded.integer = sizeofOperand(*expression.left);
+			folded.integer = measuredOperand(expression);
 			return folded;
 
 		case ExpressionKind::Binary: return foldBinary(expression);

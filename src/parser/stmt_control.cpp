@@ -82,7 +82,8 @@ StatementPtr Parser::parseForStatement() {
 				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
 					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
-			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens);
+			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens)
+			|| atElaboratedStructLocal();
 
 		if (leadingAlignment && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
@@ -99,10 +100,10 @@ StatementPtr Parser::parseForStatement() {
 			if (declaration.type.isAuto && (declaration.type.isPointer || declaration.type.arrayLength)) {
 				throw CompileError("a pointer or an array declared with auto is not lowered yet");
 			}
-			if (kind() != TokenKind::Identifier) {
+			if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 				throw CompileError("expected a loop variable name in a for initialiser");
 			}
-			declaration.name = std::string(advance().text);
+			declaration.name = parseDeclaratorName();
 			declareLocal(declaration.name);
 			noteLocal(declaration.name);
 			parseVariableAlignment(declaration, leadingAlignment);

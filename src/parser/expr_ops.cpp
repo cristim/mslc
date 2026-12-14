@@ -147,7 +147,8 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 			&& !(kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && memberHidesName(name))
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
-		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread");
+		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
+		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
 		Type type = parseType(true, false);
 		// parseType reads the first array length only; float[2][3] has more.
@@ -174,7 +175,7 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 // "(", so a type is taken only where one can begin and ")" follows it.
 ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
-	const bool wantsAlignment = current().text == "alignof";
+	const bool wantsAlignment = current().text != "sizeof";
 	const auto measureType = [&](const Type& type) {
 		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
 	};
@@ -208,6 +209,43 @@ ExpressionPtr Parser::parseSizeof() {
 	expression->line = startLine;
 	const NestingScope scope(*this);
 	expression->left = parseUnary();
+	// "T::b" and "T::b[i]", a member named without an object, is sized and aligned by its declaration.
+	{
+		const Expression* base = expression->left.get();
+		size_t elements = 0;
+		for (; base->kind == ExpressionKind::Index && !base->isDereference; base = base->left.get()) {
+			++elements;
+		}
+		const size_t scope = base->kind == ExpressionKind::Identifier ? base->name.rfind("::") : std::string::npos;
+		const StructDecl* owner = scope == std::string::npos || scope == 0 ? nullptr
+			: _unit.findStruct(base->name.substr(0, scope));
+		const StructField* field = nullptr;
+		for (size_t i = 0; owner && i < owner->fields.size(); ++i) {
+			field = owner->fields[i].name == base->name.substr(scope + 2) ? &owner->fields[i] : field;
+		}
+		Type type;
+		bool typed = field != nullptr;
+		if (field) {
+			type = field->type;
+			for (size_t i = 0; i < elements && typed; ++i) {
+				typed = type.arrayLength.has_value();
+				if (typed) {
+					type.dropOuterDimension();
+				}
+			}
+		}
+		if (typed) {
+			expression->kind = ExpressionKind::IntLiteral;
+			expression->intKind = ScalarKind::ULong;
+			expression->isSizeof = true;
+			expression->intValue = measureType(type);
+			if (wantsAlignment && elements == 0) {
+				expression->intValue = std::max<uint64_t>(expression->intValue, field->alignment);
+			}
+			expression->left.reset();
+			return expression;
+		}
+	}
 	// A declared name is sized here, where the scope that decides which declaration it finds is open.
 	if (const std::optional<Type> declared = declaredObjectType(*expression->left)) {
 		expression->kind = ExpressionKind::IntLiteral;
@@ -220,15 +258,13 @@ ExpressionPtr Parser::parseSizeof() {
 		expression->left.reset();
 		return expression;
 	}
-	if (wantsAlignment) {
-		throw CompileError("alignof of this expression is not supported; write alignof(<type>) or name a declared object");
-	}
+	expression->isAlignof = wantsAlignment;
 	measure(*expression);
 	return expression;
 }
 
 ExpressionPtr Parser::parseUnary() {
-	if (atKeyword("sizeof") || atKeyword("alignof")) {
+	if (atKeyword("sizeof") || atKeyword("alignof") || atKeyword("__alignof") || atKeyword("__alignof__")) {
 		return parseSizeof();
 	}
 
@@ -563,11 +599,46 @@ ExpressionPtr Parser::parseNamedCast() {
 	return expression;
 }
 
-constexpr uint64_t kMaxAlignment = uint64_t(1) << 30;
+// Apple honours an alignas up to 2^28 bytes, accepts 2^29 to 2^32 and gives it no effect (the object keeps its own
+// alignment), and refuses anything larger. The result is the alignment to apply: 0 for an ignored value.
+static uint32_t alignasValue(uint64_t requested) {
+	if ((requested & (requested - 1)) != 0) {
+		throw CompileError("requested alignment is not a power of 2");
+	}
+	if (requested > (uint64_t(1) << 32)) {
+		throw CompileError("requested alignment must be 4294967296 bytes or smaller");
+	}
+	return requested > (uint64_t(1) << 28) ? 0 : static_cast<uint32_t>(requested);
+}
+
+// "(constant-expression)" after alignas or aligned: the alignment to apply, 0 for a value Apple ignores.
+uint32_t Parser::parseAlignmentOperand(const std::string& attribute) {
+	expect(TokenKind::LParen, ("after " + attribute).c_str());
+	const ExpressionPtr operand = parseAssignment();
+	int64_t folded = 0;
+	if (operand->kind == ExpressionKind::IntLiteral) {
+		folded = static_cast<int64_t>(operand->intValue);
+	} else {
+		try {
+			folded = evaluateConstant(*operand, false);
+		} catch (const CompileError& error) {
+			throw CompileError(attribute + " needs a constant integer argument (" + error.what() + ")");
+		}
+	}
+	if (folded < 0) {
+		throw CompileError("requested alignment is not a power of 2");
+	}
+	if (folded == 0 && attribute == "aligned") {
+		throw CompileError("requested alignment is not a power of 2");
+	}
+	const uint32_t value = alignasValue(static_cast<uint64_t>(folded));
+	expect(TokenKind::RParen, ("to close " + attribute).c_str());
+	return value;
+}
 
 // "alignas(constant-expression)" or "alignas(type-id)", one or several: the greatest alignment asked for. An
-// operand of 0 has no effect but still counts as given, so a place that takes no alignas refuses it too. A
-// value is held to 1 GiB: constant folding stops at INT_MAX and a buffer offset is 32 bits.
+// operand of 0, or one Apple ignores for being above 2^28, has no effect but still counts as given, so a place
+// that takes no alignas refuses it too.
 std::optional<uint32_t> Parser::parseAlignasList() {
 	std::optional<uint32_t> result;
 	while (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
@@ -581,30 +652,11 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 			}
 			value = alignofType(*type, _unit);
 		} else {
-			expect(TokenKind::LParen, "after alignas");
-			const ExpressionPtr operand = parseAssignment();
-			if (operand->kind == ExpressionKind::IntLiteral && operand->intValue > kMaxAlignment
-				&& (operand->intValue & (operand->intValue - 1)) == 0) {
-				throw CompileError("requested alignment exceeds " + std::to_string(kMaxAlignment) + " bytes");
+			if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RParen
+				&& _pendingTypedefs.count(qualify(std::string(lookahead().text)))) {
+				throw CompileError("alignas of the incomplete type \"" + std::string(lookahead().text) + "\"");
 			}
-			int64_t folded = 0;
-			if (operand->kind == ExpressionKind::IntLiteral) {
-				folded = static_cast<int64_t>(operand->intValue);
-			} else {
-				try {
-					folded = evaluateConstant(*operand, false);
-				} catch (const CompileError& error) {
-					throw CompileError(std::string("alignas needs a constant integer argument (") + error.what() + ")");
-				}
-			}
-			if (folded < 0 || (folded & (folded - 1)) != 0) {
-				throw CompileError("requested alignment is not a power of 2");
-			}
-			if (static_cast<uint64_t>(folded) > kMaxAlignment) {
-				throw CompileError("requested alignment exceeds " + std::to_string(kMaxAlignment) + " bytes");
-			}
-			value = static_cast<uint64_t>(folded);
-			expect(TokenKind::RParen, "to close alignas");
+			value = parseAlignmentOperand("alignas");
 		}
 		result = std::max(result.value_or(0), static_cast<uint32_t>(value));
 	}
@@ -613,7 +665,8 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 
 size_t Parser::alignasTokensAhead(size_t offset) const {
 	size_t length = 0;
-	while (lookahead(offset + length).kind == TokenKind::Identifier && lookahead(offset + length).text == "alignas"
+	while (lookahead(offset + length).kind == TokenKind::Identifier
+		&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
 		&& lookahead(offset + length + 1).kind == TokenKind::LParen) {
 		int depth = 0;
 		size_t i = length + 1;
@@ -625,7 +678,7 @@ size_t Parser::alignasTokensAhead(size_t offset) const {
 			}
 		}
 		if (lookahead(offset + i).kind == TokenKind::EndOfFile) {
-			return 0;
+			throw CompileError("expected ) to close " + std::string(lookahead(offset + length).text) + ", found end of file");
 		}
 		length = i + 1;
 	}

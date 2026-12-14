@@ -473,6 +473,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			}
 			declaration.functionConstantIndex = *argument;
 		});
+		declaration.alignment = std::max(declaration.alignment, parseAlignasList().value_or(0));
 		const Type& type = declaration.type;
 		if (type.arrayLength || deduceLength) {
 			throw CompileError(what + " is an array, and mslc lowers scalar function constants only");
@@ -564,11 +565,12 @@ void Parser::parseTypedef() {
 	std::optional<StructDecl> definedStruct;
 
 	if (matchIdentifier("struct")) {
-		const std::optional<uint32_t> alignment = parseStructHeadAlignment();
+		const StructHead head = parseStructHeadAlignment();
 		std::string tag;
 		if (kind() == TokenKind::Identifier) {
 			tag = std::string(advance().text);
 		}
+		const std::string declaredTag = tag.empty() ? tag : qualify(tag);
 
 		if (!tag.empty()) {
 			QualifiedName spelled;
@@ -579,21 +581,22 @@ void Parser::parseTypedef() {
 		if (at(TokenKind::LBrace)) {
 			StructDecl decl;
 			decl.name = tag;
-			decl.alignment = alignment.value_or(0);
-			parseStructBody(decl);
+			decl.alignment = head.requested.value_or(0);
+			const uint32_t inherited = tag.empty() ? head.aligned : noteTagDeclaration(tag, head.requested, head.aligned, true);
+			parseStructBody(decl, inherited);
 			anonymousStruct = tag.empty();
 			if (!anonymousStruct) {
 				declareName(tag, "struct");
 			}
 			definedStruct = std::move(decl);
-		} else if (alignment) {
-			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; it goes on the "
-				"definition");
+		} else if (head.requested || head.aligned) {
+			throw CompileError("alignas on a typedef of the struct \"" + tag + "\" without a body; an attribute list "
+				"cannot appear there, so write it on the definition");
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
-			_forwardStructs.insert(tag);
-			advance();
+			_forwardStructs.insert(declaredTag);
+			_pendingTypedefs[qualify(std::string(advance().text))] = declaredTag;
 			advance();
 			return;
 		} else if (tag.empty() || !_unit.findStruct(tag)) {
@@ -610,6 +613,14 @@ void Parser::parseTypedef() {
 			throw CompileError("typedef of the enum \"" + enumTag + "\", which is not declared");
 		}
 		isEnum = true;
+	} else if (const auto waiting = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::Identifier
+			&& lookahead(2).kind == TokenKind::Semicolon ? _pendingTypedefs.find(qualify(std::string(current().text)))
+			: _pendingTypedefs.end(); waiting != _pendingTypedefs.end()) {
+		// "typedef Alias Name;" where Alias waits for its struct: Name waits for the same one.
+		advance();
+		_pendingTypedefs[qualify(std::string(advance().text))] = waiting->second;
+		advance();
+		return;
 	} else {
 		target = parseType();
 		if (target.isPointer) {
@@ -682,12 +693,26 @@ void Parser::parseTypedef() {
 		}
 		_unit.structs.push_back(std::move(*definedStruct));
 		finishStructFunctions(_unit.structs.back());
+		resolvePendingTypedefs(_unit.structs.back().name);
 		if (anonymousStruct) {
 			return;
 		}
 	}
 
 	registerTypedef(name, target);
+}
+
+void Parser::resolvePendingTypedefs(const std::string& tag) {
+	for (auto waiting = _pendingTypedefs.begin(); waiting != _pendingTypedefs.end();) {
+		if (waiting->second != tag) {
+			++waiting;
+			continue;
+		}
+		Type target;
+		target.namedType = tag;
+		registerTypedef(waiting->first, target);
+		waiting = _pendingTypedefs.erase(waiting);
+	}
 }
 
 // The name is a typedef of target. A typedef under the name of the struct it names is the same
