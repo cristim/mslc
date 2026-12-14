@@ -537,6 +537,18 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			if (yes && no && samePointee(*yes, *no)) {
 				return yes;
 			}
+			// A pointer beside a null pointer constant, a literal 0 or nullptr, is that pointer.
+			const auto null = [](const Expression& arm) {
+				return arm.kind == ExpressionKind::Identifier ? arm.name == "nullptr"
+					: arm.kind == ExpressionKind::IntLiteral && arm.intValue == 0 && !arm.isSizeof && arm.enumName.empty()
+						&& promotedKind(arm.intKind) == arm.intKind;
+			};
+			if (yes && yes->isPointer && !yes->arrayLength && null(*expression.arguments[1])) {
+				return yes;
+			}
+			if (no && no->isPointer && !no->arrayLength && null(*expression.arguments[0])) {
+				return no;
+			}
 			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength
 				&& !yes->namedType.empty() && yes->namedType == no->namedType) {
 				return yes;
@@ -546,6 +558,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			}
 			if (yes->scalar == no->scalar && yes->vectorWidth == no->vectorWidth) {
 				return yes;
+			}
+			if (yes->isScalar() != no->isScalar()) {
+				// The scalar becomes the vector, packed or not, unless it is floating and the vector's elements are not.
+				const Type& scalar = yes->isScalar() ? *yes : *no;
+				const Type& vector = yes->isScalar() ? *no : *yes;
+				return isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar) ? std::nullopt : std::optional<Type>(vector);
 			}
 			return yes->isScalar() && no->isScalar() ? std::optional<Type>(scalarOf(commonKind(yes->scalar, no->scalar)))
 				: std::nullopt;
