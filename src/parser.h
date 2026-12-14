@@ -19,6 +19,15 @@ namespace mslc {
 // the emitter knows: a parameter is free to be called "position".
 bool isMSLBuiltinName(std::string_view name);
 
+// Whether the Metal Standard Library's headers have a namespace ("metal", "metal::precise") and a name in it; a
+// superset (see scripts/gen_stdlib_names.py). The scope "metal!" holds the functions and classes metal declares,
+// which the emitter asks for the names that compete with a user's function.
+struct StdlibLookup {
+	bool scopeExists = false;
+	bool hasName = false;
+};
+StdlibLookup stdlibLookup(std::string_view scope, std::string_view name);
+
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
 // satisfied). During overload resolution it removes that template from the candidates, as in C++
 // (SFINAE); anywhere else it is an error like any other.

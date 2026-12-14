@@ -238,15 +238,15 @@ std::optional<Type> Emitter::sizeofPlaceType(const Expression& place) {
 	return placeType(place);
 }
 
-// An enumerator, or a conditional or comma that yields one: a value of the enum's type, which the walk reads as its
-// underlying integer.
+// An enumerator, or a comma or a conditional of two that yields one: a value of the enum's type, which the walk
+// reads as its underlying integer.
 static bool isEnumerator(const Expression& expression) {
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral: return !expression.enumName.empty();
 		case ExpressionKind::Comma: return isEnumerator(*expression.right);
 		case ExpressionKind::Conditional:
 			return expression.arguments.size() == 2
-				&& (isEnumerator(*expression.arguments[0]) || isEnumerator(*expression.arguments[1]));
+				&& isEnumerator(*expression.arguments[0]) && isEnumerator(*expression.arguments[1]);
 		default: return false;
 	}
 }
@@ -297,17 +297,23 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	};
 	// What a binary operator of two plain arithmetic operands gives: scalars meet in the usual
 	// conversions; two vectors of one element type and width give the left one's type, packed or
-	// not (Apple: packed - float3 is 12, float3 - packed is 16); a vector beside a scalar of its own
-	// element type is the vector; anything else is not modelled.
+	// not (Apple: packed - float3 is 12, float3 - packed is 16); a vector beside a scalar is the vector, packed or
+	// not, the scalar converting to its element unless it is floating and the element is not (Apple refuses
+	// int3 * 2.0f); anything else is not modelled.
 	const auto arithmetic = [&](const Type& left, const Type& right) -> std::optional<Type> {
 		if (left.isScalar() && right.isScalar()) {
 			return scalarOf(commonKind(left.scalar, right.scalar));
 		}
-		if (left.scalar != right.scalar || left.scalar == ScalarKind::Bool || (left.vectorWidth != right.vectorWidth
-			&& !left.isScalar() && !right.isScalar())) {
+		if (left.isScalar() != right.isScalar()) {
+			const Type& scalar = left.isScalar() ? left : right;
+			const Type& vector = left.isScalar() ? right : left;
+			return vector.scalar == ScalarKind::Bool || (isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar))
+				? std::nullopt : std::optional<Type>(vector);
+		}
+		if (left.scalar != right.scalar || left.scalar == ScalarKind::Bool || left.vectorWidth != right.vectorWidth) {
 			return std::nullopt;
 		}
-		return left.isScalar() ? right : left;
+		return left;
 	};
 
 	// What a binary operator gives for operands of these types, or nothing where the operator does not
@@ -329,9 +335,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		if (op == BinaryOperator::Add && right.isPointer && !right.arrayLength && integer(left)) {
 			return right;
 		}
-		// The distance between two pointers to one type is a ptrdiff_t; there is none between void pointers.
-		if (op == BinaryOperator::Subtract && samePointee(left, right)
-			&& (left.scalar != ScalarKind::Void || !left.namedType.empty())) {
+		// The distance between two pointers to one type is a ptrdiff_t.
+		if (op == BinaryOperator::Subtract && samePointee(left, right)) {
 			return scalarOf(ScalarKind::Long);
 		}
 		if (!plain(left) || !plain(right)) {
@@ -340,6 +345,16 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		switch (op) {
 			case BinaryOperator::Less: case BinaryOperator::LessEqual: case BinaryOperator::Greater:
 			case BinaryOperator::GreaterEqual: case BinaryOperator::Equal: case BinaryOperator::NotEqual:
+				// A comparison with a vector is a bool vector of the arithmetic result's width, packed as it is
+				// (Apple: sizeof(pk > v) is 3, sizeof(v > pk) is 4).
+				if (!left.isScalar() || !right.isScalar()) {
+					std::optional<Type> compared = arithmetic(left, right);
+					if (compared) {
+						compared->scalar = ScalarKind::Bool;
+					}
+					return compared;
+				}
+				return scalarOf(ScalarKind::Bool);
 			case BinaryOperator::LogicalAnd: case BinaryOperator::LogicalOr:
 				return left.isScalar() && right.isScalar() ? std::optional<Type>(scalarOf(ScalarKind::Bool)) : std::nullopt;
 			case BinaryOperator::ShiftLeft: case BinaryOperator::ShiftRight:
@@ -403,6 +418,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	const auto templateCallType = [&](const FunctionTemplate& declaration, const Expression& call) -> std::optional<Type> {
 		std::vector<TemplateArgument> arguments;
 		const FunctionDecl* pattern = templatePattern(declaration, call.left->templateArguments, arguments);
+		// (The loop below indexes the parameters by argument.)
 		if (!pattern || !declaration.memberOf.empty() || pattern->parameters.size() != call.arguments.size()) {
 			return std::nullopt;
 		}
@@ -411,8 +427,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		for (size_t i = 0; i < call.arguments.size(); ++i) {
 			const Parameter& parameter = pattern->parameters[i];
 			const Type& type = parameter.type;
+			// An enumerator is a literal of its underlying type here, which is not what Apple deduces or converts.
 			const std::optional<Type> argument = sizeofExpressionType(*call.arguments[i]);
-			if (!argument || parameter.isReference || type.isPointer || type.arrayLength
+			if (!argument || isEnumerator(*call.arguments[i]) || parameter.isReference || type.isPointer || type.arrayLength
 				|| type.addressSpace != AddressSpace::None || type.resource != ResourceKind::None
 				|| !type.vectorWidthParam.empty() || pattern->dependentInstances.count(type.namedType)) {
 				return std::nullopt;
@@ -440,9 +457,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			value.isPacked = argument->isPacked;
 			value.namedType = argument->namedType;
 			value.enumName = argument->enumName;
-			const Type& bound = arguments[slot].type;
-			if (known[slot] && (!sameValueType(bound, value) || bound.isPacked != value.isPacked
-					|| bound.enumName != value.enumName)) {
+			if (known[slot] && !sameValueType(arguments[slot].type, value)) {
 				return std::nullopt;
 			}
 			known[slot] = true;
@@ -479,6 +494,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			if (const StructField* member = qualifiedMember(expression)) {
 				return member->type;
 			}
+			if (namesUnsizedObject(expression)) {
+				return std::nullopt;
+			}
 			// *&x, (&x)[i], *(&x + 1) and (&t)->b: the pointee of the address, or a field of it.
 			if (expression.kind != ExpressionKind::Identifier && isAddressExpression(*expression.left)) {
 				if (expression.kind == ExpressionKind::Member) {
@@ -507,15 +525,6 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				// cannot be told apart there. An entry point's is a buffer binding, which a hiding
 				// local is not.
 				if (_helper && namesPointerParameter(expression.name)) {
-					return std::nullopt;
-				}
-				// An entry point's "float out[]" is bound as its element, where Apple sizes the pointer it decays to.
-				// (A local that hides it is in the function's own storage.)
-				const auto bound = _bindings.find(expression.name);
-				if (!_helper && _entryPoint && bound != _bindings.end()
-					&& bound->second.storageClass == spirv::StorageClass::PhysicalStorageBuffer
-					&& std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
-						[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == expression.name; })) {
 					return std::nullopt;
 				}
 			} else if (expression.kind == ExpressionKind::Index) {
@@ -692,14 +701,11 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			});
 			if (!templates.empty()) {
 				// One template and no function beside it: choosing among several needs the arguments evaluated. A
-				// template named as a library function competes with it wherever "using namespace metal" reaches.
+				// template named as anything the library's headers declare competes with it wherever "using
+				// namespace metal" reaches (Apple: the library's overload wins, or the call is ambiguous).
 				const size_t tail = names.front().rfind("::");
 				const std::string last = tail == std::string::npos ? names.front() : names.front().substr(tail + 2);
-				const bool libraryName = isMSLBuiltinName(last) || findMathBuiltin(last) || findPackBuiltin(last)
-					|| findFieldPackBuiltin(last) || findScopedMathBuiltin("metal::" + last).has_value()
-					|| last == "select" || last == "all" || last == "any" || last == "transpose" || last == "determinant"
-					|| last == "as_type" || last.compare(0, 5, "simd_") == 0 || last.compare(0, 5, "quad_") == 0;
-				return templates.size() == 1 && set.empty() && !competesWithStdlib && !libraryName
+				return templates.size() == 1 && set.empty() && !stdlibLookup("metal!", last).hasName && last != "as_type"
 					? templateCallType(*templates.front(), expression) : std::nullopt;
 			}
 			if (expression.left->hasTemplateArguments) {
@@ -928,6 +934,69 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 		}
 	}
 	return node.isAlignof ? alignofOperand(operand) : sizeofOperand(operand);
+}
+
+// Whether a name, or the name an element or a member is reached from, is an object the walk cannot size: an entry
+// point's "float in[]", bound as its element where Apple sizes the pointer it decays to (and in[0] as the pointee),
+// or an auto local whose initialiser may be a packed vector the walk did not type. (A local that hides the parameter
+// is in the function's own storage.)
+bool Emitter::namesUnsizedObject(const Expression& place) {
+	const Expression* root = &place;
+	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
+		root = root->left.get();
+	}
+	const auto bound = root->kind == ExpressionKind::Identifier && !root->fileScope ? _bindings.find(root->name)
+		: _bindings.end();
+	if (bound == _bindings.end()) {
+		return false;
+	}
+	if (bound->second.packedUnknown) {
+		return root == &place;
+	}
+	return !_helper && _entryPoint && bound->second.storageClass == spirv::StorageClass::PhysicalStorageBuffer
+		&& std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+			[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == root->name; });
+}
+
+// Whether an expression the walk has no type for may still be a packed vector: it reads a name the walk cannot
+// type, or calls a function whose result is packed or only known once the call is lowered.
+bool Emitter::mayBePacked(const Expression& expression) {
+	if (const std::optional<Type> type = sizeofExpressionType(expression)) {
+		return type->isPacked;
+	}
+	if (expression.kind == ExpressionKind::Identifier) {
+		return true;
+	}
+	if (expression.kind == ExpressionKind::Construct) {
+		return expression.constructType && expression.constructType->isPacked;
+	}
+	if (expression.kind == ExpressionKind::Call) {
+		if (expression.left->kind != ExpressionKind::Identifier) {
+			return true;
+		}
+		// A candidate that takes this many arguments and returns a packed vector or an auto; one that returns its
+		// own type parameter is packed only if an argument is, which the scan below finds.
+		const size_t count = expression.arguments.size();
+		for (const HelperFunction* helper: helpersCalled(expression)) {
+			const Type& result = returnTypeOf(*helper->definition);
+			if (acceptsArgumentCount(helper->definition->parameters, count) && (result.isPacked || result.isAuto)) {
+				return true;
+			}
+		}
+		for (const FunctionTemplate* declaration: templatesCalled(expression)) {
+			std::vector<TemplateArgument> arguments;
+			const FunctionDecl* pattern = templatePattern(*declaration, expression.left->templateArguments, arguments);
+			if (pattern && acceptsArgumentCount(pattern->parameters, count)
+				&& (pattern->returnType.isPacked || pattern->returnType.isAuto)) {
+				return true;
+			}
+		}
+	}
+	const auto any = [&](const ExpressionPtr& child) { return child && mayBePacked(*child); };
+	return (expression.kind != ExpressionKind::Call && any(expression.left)) || any(expression.right)
+		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any)
+		|| std::any_of(expression.elements.begin(), expression.elements.end(),
+			[&](const InitializerElement& element) { return mayBePacked(*element.value); });
 }
 
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector

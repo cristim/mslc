@@ -597,6 +597,13 @@ void Emitter::emitVariableDeclaration(const VariableDeclaration& declaration, bo
 		if (!declaration.deferredLengths[i]) {
 			continue;
 		}
+		// A length of a floating type is no array length, whatever it folds to ("true ? sizeof(x) : 2.5f").
+		const std::optional<Type> written = sizeofExpressionType(*declaration.deferredLengths[i]);
+		if (!written || !written->isScalar() || written->isPointer || written->arrayLength || !written->namedType.empty()
+			|| (written->scalar != ScalarKind::Bool && !isIntegerKind(written->scalar))) {
+			throw CompileError("the length of the array \"" + declaration.name + "\" is not an expression of an integer "
+				"type that mslc reads from the declarations");
+		}
 		const FoldedConstant folded = foldExpression(*declaration.deferredLengths[i]);
 		// A negative length is sign-extended, so it is over the limit too.
 		const uint64_t length = folded.scalar == ScalarKind::Bool ? (folded.boolean ? 1 : 0) : folded.integer;
@@ -708,11 +715,16 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		type.enumName = *given;
 	}
 	// The value of a packed vector is the unpacked one; the auto has the type the initialiser was written with.
+	bool packedUnknown = false;
 	if (type.isVector() && !type.isMatrix()) {
 		const std::optional<Type> written = sizeofExpressionType(initializer);
 		type.isPacked = written && written->isPacked;
+		packedUnknown = !written && mayBePacked(initializer);
 	}
 	emitValueDeclaration(declaration, type, value, false);
+	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
+		binding->second.packedUnknown = true;
+	}
 }
 
 // A local of value type. deduced is the already evaluated initialiser of an
