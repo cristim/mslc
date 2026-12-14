@@ -590,6 +590,9 @@ uint32_t Parser::parseAlignmentOperand(const std::string& attribute) {
 	if (folded < 0) {
 		throw CompileError("requested alignment is not a power of 2");
 	}
+	if (folded == 0 && attribute == "aligned") {
+		throw CompileError("requested alignment is not a power of 2");
+	}
 	const uint32_t value = alignasValue(static_cast<uint64_t>(folded));
 	expect(TokenKind::RParen, ("to close " + attribute).c_str());
 	return value;

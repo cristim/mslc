@@ -847,7 +847,7 @@ private:
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-		bool isDefinition);
+		bool isDefinition, bool valueKnown = true);
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 

@@ -773,6 +773,8 @@ struct ClassTemplate: TemplateText {
 	bool defined = true;
 	// Where the name is among the tokens: after "struct", and after an "alignas(...)" that follows it.
 	size_t nameOffset = 1;
+	// The __attribute__((aligned)) alignment its forward declarations gave, which an instance of the definition has.
+	uint32_t inheritedAligned = 0;
 	// A specialization (a ClassTemplate of its own, named as the primary is) says which arguments it is for: one
 	// per parameter of the primary, each a concrete argument or a parameter of the specialization (patternParameter).
 	// The primary lists its specializations as declared.

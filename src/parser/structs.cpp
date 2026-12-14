@@ -26,12 +26,25 @@ uint32_t Parser::parseGnuAlignedList() {
 			}
 			const std::string name(advance().text);
 			if (name == "aligned" || name == "__aligned__") {
-				result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
+				if (at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen) {
+					advance();
+					advance();
+					result = std::max(result, 16u);
+				} else {
+					result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
+				}
+			} else if (name == "unused" || name == "__unused__" || name == "used" || name == "__used__"
+				|| name == "deprecated" || name == "__deprecated__" || name == "visibility") {
+				// No effect on layout: dropped, as Apple does.
+				if (at(TokenKind::LParen)) {
+					skipBalanced(TokenKind::LParen, TokenKind::RParen);
+				}
 			} else if (name == "packed" || name == "__packed__") {
 				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
 					"buffer layout cannot express (spirv-val refuses it)");
 			} else {
-				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; only aligned is");
+				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; aligned is, and unused, used, deprecated "
+					"and visibility are dropped");
 			}
 		} while (match(TokenKind::Comma));
 		expect(TokenKind::RParen, "to close the attribute");
@@ -60,8 +73,11 @@ Parser::StructHead Parser::parseStructHeadAlignment() {
 	return head;
 }
 
+// Apple compares the alignment a declaration asks for (its alignas, raised by its aligned attribute) with what the
+// earlier ones asked for (every alignas and aligned of the tag), but only once some declaration had an alignas.
+// valueKnown is false for a class template whose alignas depends on its parameters: only that one was given.
 uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-	bool isDefinition) {
+	bool isDefinition, bool valueKnown) {
 	TagAlignment& state = _tagAlignments[tag];
 	// A second definition is the redefinition error's to report.
 	if (!(isDefinition && state.defined)) {
@@ -73,8 +89,8 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 		if (!isDefinition && requested && state.defined && !state.given) {
 			throw CompileError(onDefinition);
 		}
-		if (requested) {
-			const uint32_t effective = *requested;
+		if (requested && valueKnown && state.given) {
+			const uint32_t effective = std::max(*requested, aligned);
 			// An ignored or zero alignas on a definition after a real one counts as 1, as in Apple.
 			const bool differs = (isDefinition && effective == 0 && state.effective != 0)
 				|| (effective != 0 && state.effective != 0 && effective != state.effective);
@@ -82,9 +98,11 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 				throw CompileError("redeclaration of \"" + tag + "\" has different alignment requirement ("
 					+ std::to_string(effective ? effective : 1) + " vs " + std::to_string(state.effective) + ")");
 			}
-			state.given = true;
-			state.effective = std::max(state.effective, effective);
 		}
+		if (valueKnown) {
+			state.effective = std::max({ state.effective, requested.value_or(0), aligned });
+		}
+		state.given = state.given || requested.has_value();
 	}
 	state.attribute = std::max(state.attribute, aligned);
 	state.defined = state.defined || isDefinition;
@@ -215,7 +233,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		const std::optional<uint32_t> trailing = at(TokenKind::LParen) ? std::nullopt : parseAlignasList();
 		field.alignment = std::max(leading.value_or(0), trailing.value_or(0));
-		const uint32_t gnuAligned = parseGnuAlignedList();
+		uint32_t gnuAligned = parseGnuAlignedList();
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
@@ -254,6 +272,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 					+ "\" needs a length: a member cannot be an array of unknown size");
 			}
 		}
+		gnuAligned = std::max(gnuAligned, parseGnuAlignedList());
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
