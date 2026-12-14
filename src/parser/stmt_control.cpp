@@ -2,6 +2,194 @@
 
 namespace mslc {
 
+namespace {
+
+// The text of the token that stands in for another while a header is read as a statement: no source token has it.
+const char kStandInSemicolon[] = ";";
+
+StatementPtr compoundOf(size_t line) {
+	auto block = std::make_unique<Statement>();
+	block->kind = StatementKind::Compound;
+	block->line = line;
+	return block;
+}
+
+// The declarations a header made, then the statement they are for, in a block of their own.
+StatementPtr withPrefix(std::vector<StatementPtr> prefix, StatementPtr statement) {
+	if (prefix.empty()) {
+		return statement;
+	}
+	StatementPtr block = compoundOf(statement->line);
+	block->children = std::move(prefix);
+	block->children.push_back(std::move(statement));
+	return block;
+}
+
+// "while (T x = e) body" declares and tests x on every iteration. The loop itself then has no condition, and its
+// body is "{ T x = e; if (x) {} else break; body }", so a continue comes back to the declaration.
+StatementPtr declaredConditionBody(std::vector<StatementPtr> declared, ExpressionPtr condition, StatementPtr body) {
+	auto test = std::make_unique<Statement>();
+	test->kind = StatementKind::If;
+	test->line = body->line;
+	test->expression = std::move(condition);
+	test->thenBranch = compoundOf(body->line);
+	test->elseBranch = std::make_unique<Statement>();
+	test->elseBranch->kind = StatementKind::Break;
+	test->elseBranch->line = body->line;
+	declared.push_back(std::move(test));
+	return withPrefix(std::move(declared), std::move(body));
+}
+
+ExpressionPtr nameOf(const std::string& name, size_t line) {
+	auto expression = std::make_unique<Expression>();
+	expression->kind = ExpressionKind::Identifier;
+	expression->line = line;
+	expression->name = name;
+	return expression;
+}
+
+}
+
+// A token that stands in for another while a header is read as the statement it means: the ")" of "if (T x = e)" as
+// the ";" of "T x = e;". It is found again by its text, since reading may split a ">>" ahead of it and move it.
+class Parser::StandIn {
+	Parser& _parser;
+	size_t _from;
+	Token _original;
+	const char* _mark;
+
+public:
+	StandIn(Parser& parser, size_t at, TokenKind kind, const char* mark)
+		: _parser(parser), _from(at), _original(parser._tokens[at]), _mark(mark) {
+		parser._tokens[at].kind = kind;
+		parser._tokens[at].text = std::string_view(mark, 1);
+	}
+	~StandIn() {
+		for (size_t i = _from; i < _parser._tokens.size(); ++i) {
+			if (_parser._tokens[i].text.data() == _mark) {
+				_parser._tokens[i] = _original;
+				return;
+			}
+		}
+	}
+	StandIn(const StandIn&) = delete;
+	StandIn& operator=(const StandIn&) = delete;
+};
+
+// The offset of the first token of this kind outside every bracket opened from the current token on: the ")" that
+// closes a header, or the ";" that ends a part of it. SIZE_MAX when a closing bracket or the end comes first.
+size_t Parser::headerEnd(TokenKind closer) const {
+	int depth = 0;
+	for (size_t i = 0;; ++i) {
+		const TokenKind next = lookahead(i).kind;
+		if (next == TokenKind::EndOfFile) {
+			return SIZE_MAX;
+		}
+		if (depth == 0 && next == closer) {
+			return i;
+		}
+		if (next == TokenKind::LParen || next == TokenKind::LBracket || next == TokenKind::LBrace) {
+			++depth;
+		} else if (next == TokenKind::RParen || next == TokenKind::RBracket || next == TokenKind::RBrace) {
+			if (depth-- == 0) {
+				return SIZE_MAX;
+			}
+		}
+	}
+}
+
+// Whether the "end" tokens ahead start a declaration, as in "if (float x = e)", and not an expression: an alignas or
+// an attribute, two names side by side, or an initialised name after ">", "*" or "&". An expression taken for one
+// ("sizeof x") is still read as an expression.
+bool Parser::headerDeclares(size_t end) const {
+	if (atKeyword("alignas") || atKeyword("__attribute__")) {
+		return true;
+	}
+	int depth = 0;
+	for (size_t i = 0; i + 1 < end; ++i) {
+		const TokenKind token = lookahead(i).kind;
+		if (token == TokenKind::LParen || token == TokenKind::LBracket || token == TokenKind::LBrace) {
+			++depth;
+		} else if (token == TokenKind::RParen || token == TokenKind::RBracket || token == TokenKind::RBrace) {
+			--depth;
+		}
+		if (depth != 0 || lookahead(i + 1).kind != TokenKind::Identifier) {
+			continue;
+		}
+		const TokenKind after = lookahead(i + 2).kind;
+		if (token == TokenKind::Identifier || ((token == TokenKind::Greater || token == TokenKind::Star
+				|| token == TokenKind::Ampersand) && (after == TokenKind::Assign || after == TokenKind::LBrace))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether the header of an if, a switch or a while, after its "(", declares anything: an init-statement or a
+// declaration as the condition. Its names then live in a scope the statement's bodies share.
+bool Parser::headerOpensScope() const {
+	const size_t end = headerEnd(TokenKind::RParen);
+	return end != SIZE_MAX && (headerEnd(TokenKind::Semicolon) != SIZE_MAX || headerDeclares(end));
+}
+
+// "if (init; condition)" and "switch (init; selector)", C++17: the statement ahead of the condition.
+void Parser::parseHeaderInit(std::vector<StatementPtr>& prefix) {
+	if (headerEnd(TokenKind::Semicolon) == SIZE_MAX) {
+		return;
+	}
+	StatementPtr init = parseStatement();
+	if (init->kind != StatementKind::DeclarationStatement && init->kind != StatementKind::ExpressionStatement) {
+		throw CompileError("the init-statement of an if or a switch is a declaration or an expression");
+	}
+	prefix.push_back(std::move(init));
+	for (StatementPtr& tail: _declaratorTail) {
+		prefix.push_back(std::move(tail));
+	}
+	_declaratorTail.clear();
+}
+
+// The condition of an if, a switch or a while (closer ")") or of a for (closer ";"), through its closer. "T x = e"
+// there declares x for the statement and tests it: the declaration is added to "declared" and the condition is x.
+ExpressionPtr Parser::parseCondition(TokenKind closer, const char* where, std::vector<StatementPtr>& declared) {
+	const size_t end = headerEnd(closer);
+	if (end == SIZE_MAX || !headerDeclares(end)) {
+		ExpressionPtr condition = parseExpression();
+		expect(closer, where);
+		return condition;
+	}
+	bool initialised = false;
+	int depth = 0;
+	for (size_t i = 0; i < end; ++i) {
+		const TokenKind token = lookahead(i).kind;
+		depth += token == TokenKind::LParen || token == TokenKind::LBracket ? 1
+			: token == TokenKind::RParen || token == TokenKind::RBracket ? -1 : 0;
+		initialised = initialised || (depth == 0 && (token == TokenKind::Assign || token == TokenKind::LBrace));
+	}
+	StatementPtr statement;
+	{
+		// Read as the statement "T x = e;".
+		const StandIn semicolon(*this, _position + end, TokenKind::Semicolon, kStandInSemicolon);
+		statement = parseStatement();
+		if (_tokens[_position - 1].text.data() != kStandInSemicolon || !_declaratorTail.empty()) {
+			throw CompileError(std::string("expected an expression or the declaration of one variable, and its end, ") + where);
+		}
+	}
+	if (statement->kind == StatementKind::ExpressionStatement && statement->expression) {
+		return std::move(statement->expression);
+	}
+	if (statement->kind != StatementKind::DeclarationStatement) {
+		throw CompileError(std::string("expected an expression or the declaration of a variable ") + where);
+	}
+	if (!initialised) {
+		// Apple: "variable declaration in condition must have an initializer", "cannot have a parenthesized initializer".
+		throw CompileError("the variable \"" + statement->declaration->name + "\" declared in a condition needs an "
+			"initialiser written with = or braces");
+	}
+	ExpressionPtr name = nameOf(statement->declaration->name, statement->line);
+	declared.push_back(std::move(statement));
+	return name;
+}
+
 StatementPtr Parser::parseIfStatement() {
 	auto statement = std::make_unique<Statement>();
 	statement->kind = StatementKind::If;
@@ -10,8 +198,17 @@ StatementPtr Parser::parseIfStatement() {
 	expectKeyword("if", "at the start of an if");
 	const bool constexprIf = matchIdentifier("constexpr");
 	expect(TokenKind::LParen, "after 'if'");
-	statement->expression = parseExpression();
-	expect(TokenKind::RParen, "after an if condition");
+	std::optional<LocalScope> locals;
+	const bool scoped = headerOpensScope();
+	if (scoped) {
+		locals.emplace(*this);
+	}
+	std::vector<StatementPtr> prefix;
+	parseHeaderInit(prefix);
+	statement->expression = parseCondition(TokenKind::RParen, "after an if condition", prefix);
+	if (constexprIf && !prefix.empty()) {
+		throw CompileError("an if constexpr with a declaration or an init-statement in its header is not lowered");
+	}
 
 	// The condition of if constexpr is a constant expression ([stmt.if]). In a template instance (of a function, or a member
 	// function of a class template instance) the branch it does not take is not instantiated, so it is skipped unread (it may name what only the other branch can, such as
@@ -45,13 +242,13 @@ StatementPtr Parser::parseIfStatement() {
 		}
 	}
 
-	statement->thenBranch = parseBody();
+	statement->thenBranch = parseBody(scoped);
 
 	if (matchIdentifier("else")) {
-		statement->elseBranch = parseBody();
+		statement->elseBranch = parseBody(scoped);
 	}
 
-	return statement;
+	return withPrefix(std::move(prefix), std::move(statement));
 }
 
 StatementPtr Parser::parseForStatement() {
@@ -143,10 +340,10 @@ StatementPtr Parser::parseForStatement() {
 
 	expect(TokenKind::Semicolon, "after a for initialiser");
 
-	if (!at(TokenKind::Semicolon)) {
-		statement->forCondition = parseExpression();
+	std::vector<StatementPtr> declared;
+	if (!match(TokenKind::Semicolon)) {
+		statement->forCondition = parseCondition(TokenKind::Semicolon, "after a for condition", declared);
 	}
-	expect(TokenKind::Semicolon, "after a for condition");
 
 	if (!at(TokenKind::RParen)) {
 		statement->forIncrement = parseExpression();
@@ -154,6 +351,10 @@ StatementPtr Parser::parseForStatement() {
 	expect(TokenKind::RParen, "after a for header");
 
 	statement->forBody = parseBody(true);
+	if (!declared.empty()) {
+		statement->forBody = declaredConditionBody(std::move(declared), std::move(statement->forCondition),
+			std::move(statement->forBody));
+	}
 
 	if (extraDeclarators.empty()) {
 		return statement;
@@ -182,10 +383,23 @@ StatementPtr Parser::parseWhileStatement() {
 
 	expectKeyword("while", "at the start of a while");
 	expect(TokenKind::LParen, "after 'while'");
-	statement->whileCondition = parseExpression();
-	expect(TokenKind::RParen, "after a while condition");
+	std::optional<LocalScope> locals;
+	const bool scoped = headerOpensScope();
+	if (scoped) {
+		locals.emplace(*this);
+	}
+	std::vector<StatementPtr> declared;
+	statement->whileCondition = parseCondition(TokenKind::RParen, "after a while condition", declared);
 
-	statement->whileBody = parseBody();
+	statement->whileBody = parseBody(scoped);
+	if (!declared.empty()) {
+		statement->whileBody = declaredConditionBody(std::move(declared), std::move(statement->whileCondition),
+			std::move(statement->whileBody));
+		statement->whileCondition = std::make_unique<Expression>();
+		statement->whileCondition->kind = ExpressionKind::BoolLiteral;
+		statement->whileCondition->line = statement->line;
+		statement->whileCondition->boolValue = true;
+	}
 
 	return statement;
 }
@@ -351,8 +565,9 @@ StatementPtr Parser::parseSwitchStatement() {
 
 	expectKeyword("switch", "at the start of a switch");
 	expect(TokenKind::LParen, "after 'switch'");
-	statement->expression = parseExpression();
-	expect(TokenKind::RParen, "after a switch selector");
+	std::vector<StatementPtr> prefix;
+	parseHeaderInit(prefix);
+	statement->expression = parseCondition(TokenKind::RParen, "after a switch selector", prefix);
 
 	// C++ takes any statement for a body, but a case label can only live inside
 	// a block, so the block is the only body that holds a switch's meaning.
@@ -432,7 +647,7 @@ StatementPtr Parser::parseSwitchStatement() {
 	statement->switchFallsOut = markerPending;
 	expect(TokenKind::RBrace, "to close a switch body");
 
-	return statement;
+	return withPrefix(std::move(prefix), std::move(statement));
 }
 
 StatementPtr Parser::parseReturnStatement() {

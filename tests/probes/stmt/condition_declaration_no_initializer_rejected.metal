@@ -1,0 +1,7 @@
+// EXPECT: error the variable "x" declared in a condition needs an initialiser written with = or braces
+//
+// Apple: "variable declaration in condition must have an initializer".
+kernel void condition_declaration_no_initializer_rejected(device float *out [[buffer(0)]], uint i [[thread_position_in_grid]])
+{
+    if (int x) { out[i] = x; }
+}
