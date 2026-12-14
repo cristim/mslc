@@ -575,7 +575,7 @@ private:
 	size_t libraryResourcePrefixTokens() const;
 	void parseUsing();
 	Type parseAliasTarget();
-	std::string parseStaticAssert(bool inStatement);
+	std::string parseStaticAssert(bool inStatement, Statement* waiting = nullptr);
 
 	bool peekQualifiedName(QualifiedName& out) const;
 	bool isDiscardFragment(QualifiedName& name) const;

@@ -260,7 +260,7 @@ StatementPtr Parser::parseStatement() {
 	}
 
 	if (matchIdentifier("static_assert")) {
-		statement->refusal = parseStaticAssert(true);
+		statement->refusal = parseStaticAssert(true, statement.get());
 		statement->kind = StatementKind::ExpressionStatement;
 		return statement;
 	}

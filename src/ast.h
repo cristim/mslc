@@ -532,6 +532,10 @@ struct Statement {
 	// ExpressionStatement with no expression: a static_assert whose check is left to lowering, which is then
 	// this error (see Parser::parseStaticAssert). Empty for any other statement.
 	std::string refusal;
+	// ...and, when the check only waits for the size of an expression, the condition lowering folds, and the error
+	// a false one is.
+	ExpressionPtr assertCondition;
+	std::string assertFailure;
 
 	// Compound
 	std::vector<StatementPtr> children;

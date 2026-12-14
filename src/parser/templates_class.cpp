@@ -1091,11 +1091,12 @@ ExpressionPtr Parser::tryParseTraitValue() {
 // In a statement (inStatement), two checks are left to the statement's lowering, and returned as the error that
 // lowering it is: one in a member function of a class template's instance, whose body is instantiated only where
 // the function is used ([temp.inst]) although mslc reads it with the class, and a condition the evaluator cannot
-// fold, so a function never lowered is not refused for it.
-std::string Parser::parseStaticAssert(bool inStatement) {
+// fold, so a function never lowered is not refused for it. A condition that waits for sizeof of an expression is
+// kept on the statement, and lowering folds it.
+std::string Parser::parseStaticAssert(bool inStatement, Statement* waiting) {
 	const size_t assertLine = line();
 	expect(TokenKind::LParen, "after \"static_assert\"");
-	const ExpressionPtr condition = parseConditional();
+	ExpressionPtr condition = parseConditional();
 	std::string message;
 	if (match(TokenKind::Comma)) {
 		if (!at(TokenKind::StringLiteral)) {
@@ -1136,6 +1137,12 @@ std::string Parser::parseStaticAssert(bool inStatement) {
 			throw;
 		}
 		failure = error.what();
+		// The size of an expression is known only to lowering, which folds the condition then.
+		if (waiting && failure.rfind("the size of an expression", 0) == 0) {
+			waiting->assertCondition = std::move(condition);
+			waiting->assertFailure = "static assertion failed" + (message.empty() ? std::string() : ": " + message)
+				+ " (line " + std::to_string(assertLine) + ")";
+		}
 	}
 	const bool deferred = inStatement && (!_classInProgress.empty() || failure.rfind("static assertion failed", 0) != 0);
 	if (!failure.empty() && !deferred) {
