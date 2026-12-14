@@ -477,6 +477,7 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	std::string parseTypedefDeclarator(Type& target);
 	// Gives the typedefs that waited for this struct tag their type, now that the struct is defined.
 	void resolvePendingTypedefs(const std::string& tag);
 	void declareAlias(const std::string& spelled, const Type& target);
@@ -751,7 +752,6 @@ private:
 	void appendStatement(std::vector<StatementPtr>& out);
 	SamplerState parseSamplerOptions(TokenKind closing);
 	bool parseAddressSpace(AddressSpace& space);
-	std::optional<uint32_t> tryParseArrayLength();
 	// "[N]", "[N][M]" or "[]" after a declarator's name, set on the type; true for "[]".
 	bool parseArrayDimensions(Type& type);
 	// The omitted outermost length of "T a[] = {...}", taken from the list.

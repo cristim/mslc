@@ -455,7 +455,7 @@ void Parser::recordGlobalAlignment(const VariableDeclaration& declaration) {
 VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaration) {
 	bool deduceLength = false;
 	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
-		if (declaration.type.isPointer || declaration.type.arrayLength) {
+		if (declaration.type.isPointer || declaration.type.isStdArray) {
 			throw CompileError("an array of pointers is not lowered yet");
 		}
 		deduceLength = parseArrayDimensions(declaration.type);
@@ -626,9 +626,6 @@ void Parser::parseTypedef() {
 		if (target.isPointer) {
 			throw CompileError("a typedef of a pointer type is not supported");
 		}
-		if (target.arrayLength && !target.isStdArray) {
-			throw CompileError("a typedef of an array type is not supported");
-		}
 		if (target.addressSpace != AddressSpace::None) {
 			throw CompileError("a typedef of a type with an address space is not supported");
 		}
@@ -647,11 +644,12 @@ void Parser::parseTypedef() {
 		throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 	}
 
-	const std::string name = qualify(std::string(advance().text));
-
-	if (at(TokenKind::LBracket)) {
-		throw CompileError("a typedef of an array type is not supported (\"" + name + "\")");
+	if ((isEnum || anonymousStruct) && lookahead().kind == TokenKind::LBracket) {
+		throw CompileError("a typedef of an array of an enum or of an unnamed struct is not supported (\""
+			+ std::string(current().text) + "\")");
 	}
+	const std::string name = qualify(parseTypedefDeclarator(target));
+
 	if (at(TokenKind::Comma)) {
 		throw CompileError("a typedef that declares several names is not supported; split \"" + name
 			+ "\" and the names after it into separate typedefs");
@@ -713,6 +711,22 @@ void Parser::resolvePendingTypedefs(const std::string& tag) {
 		registerTypedef(waiting->first, target);
 		waiting = _pendingTypedefs.erase(waiting);
 	}
+}
+
+// The name a typedef declares, and the array lengths after it, which join the target: "typedef float V[2];". The
+// lengths written before the name, "typedef float[2] V;", are not C++.
+std::string Parser::parseTypedefDeclarator(Type& target) {
+	if (target.arrayLength && !target.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
+		throw CompileError("brackets are not allowed here; write the array length after the name, as typedef float V[N]");
+	}
+	if (kind() != TokenKind::Identifier) {
+		throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
+	}
+	const std::string name(advance().text);
+	if (parseArrayDimensions(target)) {
+		throw CompileError("the typedef \"" + name + "\" of an array without a length is not supported");
+	}
+	return name;
 }
 
 // The name is a typedef of target. A typedef under the name of the struct it names is the same

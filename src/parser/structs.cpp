@@ -237,7 +237,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
-		if (field.type.arrayLength && !field.type.isStdArray) {
+		if (field.type.arrayLength && !field.type.isStdArray && !base.arrayLength) {
 			throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
 				+ "\" puts its length before the name; write the length after it, as in float a[2]");
 		}
@@ -448,13 +448,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 		if (target.isPointer) {
 			throw CompileError("a typedef of a pointer type is not supported");
 		}
-		if (target.arrayLength && !target.isStdArray) {
-			throw CompileError("a typedef of an array type is not supported");
-		}
-		if (kind() != TokenKind::Identifier) {
-			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
-		}
-		name = std::string(advance().text);
+		name = parseTypedefDeclarator(target);
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
 	registerTypedef(prefix + name, target);

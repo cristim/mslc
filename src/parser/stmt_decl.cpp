@@ -280,11 +280,8 @@ StatementPtr Parser::parseStatement() {
 	if (atKeyword("typedef") && lookahead().kind == TokenKind::Identifier && lookahead().text != "struct"
 		&& lookahead().text != "enum") {
 		advance();
-		const Type target = parseAliasTarget();
-		if (kind() != TokenKind::Identifier) {
-			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
-		}
-		const std::string spelled(advance().text);
+		Type target = parseAliasTarget();
+		const std::string spelled = parseTypedefDeclarator(target);
 		expect(TokenKind::Semicolon, "after a typedef");
 		declareAlias(spelled, target);
 		statement->kind = StatementKind::ExpressionStatement;
@@ -456,7 +453,7 @@ StatementPtr Parser::parseStatement() {
 			// "float a[4]" and "float a[] = {...}": the length follows the name.
 			bool deduceLength = false;
 			if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
-				if (declaration.isReference || declaration.type.isPointer || declaration.type.arrayLength
+				if (declaration.isReference || declaration.type.isPointer || declaration.type.isStdArray
 					|| declaration.type.resource != ResourceKind::None) {
 					throw CompileError("an array of references, pointers or resources is not lowered yet");
 				}

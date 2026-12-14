@@ -58,8 +58,13 @@ void Parser::deduceArrayLength(VariableDeclaration& declaration) {
 bool Parser::parseArrayDimensions(Type& type) {
 	bool deduced = false;
 	bool outermost = true;
-	if (type.arrayLength && !type.isStdArray && at(TokenKind::LBracket)) {
-		throw CompileError("an array of an array alias is not supported");
+	// An array of an array alias: "V v[3]" with "typedef float V[2];" is float[3][2], the alias's lengths innermost.
+	std::vector<uint32_t> aliasLengths;
+	if (type.arrayLength && !type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		aliasLengths.push_back(*type.arrayLength);
+		aliasLengths.insert(aliasLengths.end(), type.innerArrayLengths.begin(), type.innerArrayLengths.end());
+		type.arrayLength.reset();
+		type.innerArrayLengths.clear();
 	}
 	while (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
@@ -82,19 +87,8 @@ bool Parser::parseArrayDimensions(Type& type) {
 		outermost = false;
 		expect(TokenKind::RBracket, "to close an array length");
 	}
+	type.innerArrayLengths.insert(type.innerArrayLengths.end(), aliasLengths.begin(), aliasLengths.end());
 	return deduced;
-}
-
-std::optional<uint32_t> Parser::tryParseArrayLength() {
-	if (!at(TokenKind::LBracket) || lookahead().kind == TokenKind::LBracket) {
-		return std::nullopt;
-	}
-
-	advance();
-
-	const auto length = static_cast<uint32_t>(parseConstantIndex("an array length"));
-	expect(TokenKind::RBracket, "to close an array length");
-	return length;
 }
 
 // One type qualifier or address space at the cursor, applied to the type. MSL
@@ -654,15 +648,16 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		*base = type;
 	}
 	parseDeclaratorStars(type);
-	if (aliasArray && (type.isPointer || at(TokenKind::LBracket))) {
-		throw CompileError("a pointer to an array alias, and an array of one, are not supported");
+	if (aliasArray && type.isPointer) {
+		throw CompileError("a pointer to an array alias is not supported");
 	}
 
 	if (type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		throw CompileError("an array of array<T, N> is not lowered");
 	}
-	if (auto length = tryParseArrayLength()) {
-		type.arrayLength = length;
+	// "float[2][3]" where a type is written without a declarator: an alias target, sizeof, a compound literal.
+	if (parseArrayDimensions(type)) {
+		throw CompileError("an array type needs its length here; only a declared array takes it from its initialiser");
 	}
 
 	return type;
