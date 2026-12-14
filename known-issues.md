@@ -1757,10 +1757,16 @@ mslc is stricter than Apple, each with a loud error:
   buffer access mslc emits carries the natural `Aligned` operand.
 - Sizes and offsets of 4 GiB or more (`struct T { S s[16]; }` of an `alignas(1 << 28)` struct): a SPIR-V offset and
   stride are 32 bits. Apple compiles it.
-- `alignas(1u << 31)`, `alignas(1L << 31)` and a cast in the operand (`alignas(int(1u << 31))`,
-  `alignas(short(-32768))`): the constant folder holds no value above INT_MAX and reads no cast, where Apple accepts
-  and ignores each. `alignas(1 << 31)` and `alignas(-2147483647 - 1)` are INT_MIN and ignored, as in Apple. Elsewhere
-  INT_MIN is still refused as an enumerator (`enum E { A = 1 << 31 }`) and as the left operand of `>>`.
+- An `alignas` operand, like every constant expression the parser folds, is folded in its own type (int, uint,
+  long), so `alignas(1 << 31)`, `alignas(1u << 31)` and `alignas(1L << 32)` are accepted and ignored as in Apple.
+  Refused where Apple accepts, in an `alignas` and in any other constant expression:
+  - an unsigned result that wraps (`alignas(65536u * 65536u)`, which Apple reads as 0; `1u << 31 << 1`,
+    `4294967295u + 1u`, `0u - 1u`, `-1u`, `~0u`), an unsigned operand beside a negative one (`-1 < 1u`,
+    `(1 << 31) + 0u`, `0 ? 1u : -1`), and a ulong above INT64_MAX (`1uL << 63`): unsigned
+    wrapping is not modelled, so the folder refuses rather than hold a value Apple would not;
+  - a cast other than of a `sizeof` (`alignas(int(1u << 31))`, `alignas(short(-32768))`, `int(X)` of an enumerator);
+  - `sizeof` of an expression (`sizeof(1u << 31)`), an enumerator that needs 64 bits (`enum E { X = 1L << 40 }`,
+    or INT_MIN beside one past INT_MAX), and a shift as a template argument without parentheses (`T<1 << 31>`).
 - `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
   `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
   `} __attribute__((aligned(16)));`; Apple accepts all of them.
@@ -1781,11 +1787,18 @@ mslc is stricter than Apple, each with a loud error:
   arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
 - `using B = struct Fwd;` works, also before `Fwd` is defined. Still refused: a struct defined in the alias
   (`using B = struct S {...};`), `class` and `union` there, a member or local alias of a struct that is not defined
-  yet, a tag that shares the name of a function or constant, a pointer to the alias before the struct is defined
-  (`float h(device B *p);`), and `using B = struct W<float>;` of a class template that is only declared.
-- A pointer without an address space is refused with Apple's words wherever mslc reads it. It is not read, so not
-  refused, in a template that is never instantiated (`template <typename T> float h(T *p)`, a field `T *p` of a
-  class template, a default argument `typename T = float *`); Apple refuses those at the definition. An over-accept.
+  yet, a tag that shares the name of a function or constant declared before the alias or of a function template, a
+  pointer to the alias before the struct is defined
+  (`float h(device B *p);`), `typedef Fwd D;` of the tag before it is defined, and `using B = struct W<float>;` of
+  a class template that is only declared.
+- A pointer without an address space is refused with Apple's words wherever mslc reads it. A template is kept as
+  tokens until it is instantiated, so in one that never is, only a `*` straight after a builtin type or one of the
+  template's own type parameters is found (`T *p`, `T const *p`, `float *p`, as a field, a parameter, a local, a
+  default argument, in `sizeof` and in an alias template). Not found there, and accepted where Apple refuses at
+  the definition: a pointer to a struct or to a template instance (`F *p`, `Box<T> *p`), the second declarator of
+  `T a, *p;`, and a member template's own parameter (`template <typename U> float h(U *p)` inside a class template).
+  After any other name a `*` cannot be told from a product without reading the body, which needs the parameters
+  bound. An over-accept.
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A named `union U u;` local: mslc has no named unions at all.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
