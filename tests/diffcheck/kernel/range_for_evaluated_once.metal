@@ -31,11 +31,16 @@ kernel void k(device int *o [[buffer(0)]], uint g [[thread_position_in_grid]]) {
     // Each loop ends by its condition even if a break failed to leave it, so a wrong lowering shows as a wrong value.
     int r6 = 0;
     for (int s = 1; int x = 10 - s; s += x > 3 ? 1 : x) { if (s == 3 + n % 3) break; r6 = r6 * 2 + x; }
-    o[g * 7 + 0] = r0;
-    o[g * 7 + 1] = r1;
-    o[g * 7 + 2] = r2;
-    o[g * 7 + 3] = r3;
-    o[g * 7 + 4] = r4;
-    o[g * 7 + 5] = r5;
-    o[g * 7 + 6] = r6;
+    int t[2][3][2] = { { { 1, 2 }, { 3, 4 }, { 5, 6 } }, { { 7, 8 }, { 9, 10 }, { 11, 12 } } };
+    int u = n;
+    int r7 = 0;
+    for (int e : t[u++ & 1][u++ % 3]) { r7 = r7 * 16 + e; }
+    o[g * 8 + 0] = r0;
+    o[g * 8 + 1] = r1;
+    o[g * 8 + 2] = r2;
+    o[g * 8 + 3] = r3;
+    o[g * 8 + 4] = r4;
+    o[g * 8 + 5] = r5;
+    o[g * 8 + 6] = r6;
+    o[g * 8 + 7] = r7 * 4 + u - n;
 }

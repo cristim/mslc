@@ -1796,7 +1796,11 @@ mslc is stricter than Apple, each with a loud error:
   (`may_alias`, `annotate("x")` and `weak` on a struct; `unavailable` on a struct or a member). mslc cannot tell
   these apart from the few hundred names Apple knows and refuses or gives a meaning, so only the names measured
   to have no effect in every position are dropped. `packed` is refused too, where Apple ignores it on a variable or
-  a typedef with a warning. `used(1)` is refused everywhere; Apple refuses it on a file-scope constant only.
+  a typedef with a warning.
+- Arguments of the dropped attributes, where Apple only warns and mslc refuses: `used` with an argument (`used(2)`),
+  which Apple refuses on a file-scope constant only; and `visibility` with no argument or one that is not a string
+  (`visibility`, `visibility()`, `visibility(1)`) after the closing brace of a struct, where Apple ignores it, and
+  `visibility(1)` on a typedef.
 - An attribute inside a type-id (`alignof(float __attribute__((aligned(16))))`): Apple accepts and ignores it.
 - An unknown standard attribute (`struct [[frobnicate]] S`, `float a [[frobnicate]];`): Apple ignores it with a warning.
 - A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
