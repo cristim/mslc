@@ -91,8 +91,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
 	if (at(TokenKind::Semicolon)) {
-		// An aligned that depends on a parameter on a declaration is not inherited by the definition, as in Apple.
-		noteTagDeclaration(declaration.name, dependent ? std::nullopt : head.requested, head.aligned, false, !dependent);
+		noteTagDeclaration(declaration.name, head.requested, head.aligned, false, dependent);
 		advance();
 		if (earlier != _classTemplates.end()) {
 			// A declaration of what exists adds nothing, and it cannot add a default.
@@ -109,7 +108,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (!at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
 	}
-	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, !dependent);
+	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, dependent);
 	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 	if (!at(TokenKind::Semicolon)) {
 		throw CompileError("a declarator after the body of " + quoted + " is not lowered");

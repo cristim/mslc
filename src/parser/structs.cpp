@@ -75,37 +75,48 @@ Parser::StructHead Parser::parseStructHeadAlignment() {
 
 // Apple compares the alignment a declaration asks for (its alignas, raised by its aligned attribute) with what the
 // earlier ones asked for (every alignas and aligned of the tag), but only once some declaration had an alignas.
-// valueKnown is false for a class template whose alignas depends on its parameters: only that one was given.
+// A class template declaration whose alignas or aligned depends on a parameter takes no part: clang merges nothing
+// into it and nothing out of it (mergeAlignedAttrs returns at a dependent alignment), so the declarations after it
+// start over. Only the rule that an alignas after the definition needs an alignment on the definition reads it.
 uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-	bool isDefinition, bool valueKnown) {
+	bool isDefinition, bool dependent) {
 	TagAlignment& state = _tagAlignments[tag];
 	// A second definition is the redefinition error's to report.
 	if (!(isDefinition && state.defined)) {
 		const std::string onDefinition = "'alignas' must be specified on definition if it is specified on any "
 			"declaration of \"" + tag + "\"";
-		if (isDefinition && !requested && state.given) {
+		if (!isDefinition && requested && state.defined && !state.definitionAligned) {
 			throw CompileError(onDefinition);
 		}
-		if (!isDefinition && requested && state.defined && !state.given) {
-			throw CompileError(onDefinition);
-		}
-		if (requested && valueKnown && state.given) {
-			const uint32_t effective = std::max(*requested, aligned);
-			// An ignored or zero alignas on a definition after a real one counts as 1, as in Apple.
-			const bool differs = (isDefinition && effective == 0 && state.effective != 0)
-				|| (effective != 0 && state.effective != 0 && effective != state.effective);
-			if (differs) {
-				throw CompileError("redeclaration of \"" + tag + "\" has different alignment requirement ("
-					+ std::to_string(effective ? effective : 1) + " vs " + std::to_string(state.effective) + ")");
+		if (dependent) {
+			state.given = false;
+			state.effective = 0;
+			state.attribute = 0;
+		} else {
+			if (isDefinition && !requested && state.given) {
+				throw CompileError(onDefinition);
 			}
-		}
-		if (valueKnown) {
+			if (requested && state.given) {
+				const uint32_t effective = std::max(*requested, aligned);
+				// An ignored or zero alignas on a definition after a real one counts as 1, as in Apple.
+				const bool differs = (isDefinition && effective == 0 && state.effective != 0)
+					|| (effective != 0 && state.effective != 0 && effective != state.effective);
+				if (differs) {
+					throw CompileError("redeclaration of \"" + tag + "\" has different alignment requirement ("
+						+ std::to_string(effective ? effective : 1) + " vs " + std::to_string(state.effective) + ")");
+				}
+			}
 			state.effective = std::max({ state.effective, requested.value_or(0), aligned });
+			state.given = state.given || requested.has_value();
 		}
-		state.given = state.given || requested.has_value();
 	}
-	state.attribute = std::max(state.attribute, aligned);
-	state.defined = state.defined || isDefinition;
+	if (!dependent) {
+		state.attribute = std::max(state.attribute, aligned);
+	}
+	if (isDefinition && !state.defined) {
+		state.defined = true;
+		state.definitionAligned = dependent || requested.has_value() || state.attribute != 0;
+	}
 	return state.attribute;
 }
 
