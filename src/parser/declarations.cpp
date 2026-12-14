@@ -473,6 +473,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			}
 			declaration.functionConstantIndex = *argument;
 		});
+		declaration.alignment = std::max(declaration.alignment, parseAlignasList().value_or(0));
 		const Type& type = declaration.type;
 		if (type.arrayLength || deduceLength) {
 			throw CompileError(what + " is an array, and mslc lowers scalar function constants only");
