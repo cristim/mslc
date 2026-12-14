@@ -359,6 +359,22 @@ size_t Parser::attributeTokensAhead(size_t offset) const {
 	return 0;
 }
 
+// "struct S s;" in a body: the keyword, the tag of a struct defined earlier, and a declarator. "struct S {" and
+// "struct S;" define or declare a tag, and are not locals.
+bool Parser::atElaboratedStructLocal() {
+	if (!atKeyword("struct") || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
+		return false;
+	}
+	const size_t saved = _position;
+	advance();
+	size_t tokens = 0;
+	const std::string tag = peekResolved(tokens);
+	const TokenKind after = lookahead(tokens).kind;
+	_position = saved;
+	return _unit.findStruct(tag) != nullptr
+		&& (after == TokenKind::Identifier || after == TokenKind::Star || after == TokenKind::Ampersand);
+}
+
 bool Parser::atStructMemberType() const {
 	if (atKeyword("typedef") || atKeyword("using")) {
 		return true;

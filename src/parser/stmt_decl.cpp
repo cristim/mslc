@@ -414,7 +414,7 @@ StatementPtr Parser::parseStatement() {
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
-			|| atKeyword("threadgroup") || atKeyword("thread");
+			|| atKeyword("threadgroup") || atKeyword("thread") || atElaboratedStructLocal();
 
 		if (leadingAlignment && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)

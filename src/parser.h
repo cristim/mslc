@@ -245,6 +245,8 @@ private:
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).
 	bool atStructMemberType() const;
+	// "struct S s", "struct S *p" or "struct S &r" ahead: an elaborated struct type that starts a declaration.
+	bool atElaboratedStructLocal();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
 	void bindMemberTypes(const std::string& structName);

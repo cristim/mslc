@@ -82,7 +82,8 @@ StatementPtr Parser::parseForStatement() {
 				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
 					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
-			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens);
+			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens)
+			|| atElaboratedStructLocal();
 
 		if (leadingAlignment && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
