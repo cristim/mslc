@@ -680,6 +680,8 @@ uint32_t descriptorSet() const {
 	bool namesPointerParameter(const std::string& name) const;
 	uint64_t sizeofOperand(const Expression& operand);
 	uint64_t alignofOperand(const Expression& operand);
+	// "T::b" naming a member of the struct T, as in sizeof(T::b) and alignof(T::b); null for any other expression.
+	const StructField* qualifiedMember(const Expression& expression);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
 	uint64_t measuredOperand(const Expression& node);
 	bool isVectorPlace(const Expression& place);

@@ -208,6 +208,28 @@ ExpressionPtr Parser::parseSizeof() {
 	expression->line = startLine;
 	const NestingScope scope(*this);
 	expression->left = parseUnary();
+	// "T::b", a member named without an object, is sized and aligned by its declaration.
+	if (expression->left->kind == ExpressionKind::Identifier) {
+		const std::string& spelled = expression->left->name;
+		const size_t scope = spelled.rfind("::");
+		const StructDecl* owner = scope == std::string::npos || scope == 0 ? nullptr
+			: _unit.findStruct(spelled.substr(0, scope));
+		const StructField* field = nullptr;
+		for (size_t i = 0; owner && i < owner->fields.size(); ++i) {
+			field = owner->fields[i].name == spelled.substr(scope + 2) ? &owner->fields[i] : field;
+		}
+		if (field) {
+			expression->kind = ExpressionKind::IntLiteral;
+			expression->intKind = ScalarKind::ULong;
+			expression->isSizeof = true;
+			expression->intValue = measureType(field->type);
+			if (wantsAlignment) {
+				expression->intValue = std::max<uint64_t>(expression->intValue, field->alignment);
+			}
+			expression->left.reset();
+			return expression;
+		}
+	}
 	// A declared name is sized here, where the scope that decides which declaration it finds is open.
 	if (const std::optional<Type> declared = declaredObjectType(*expression->left)) {
 		expression->kind = ExpressionKind::IntLiteral;

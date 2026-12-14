@@ -734,12 +734,7 @@ void Emitter::emitStatement(const Statement& statement) {
 		if (!statement.assertCondition) {
 			throw CompileError(statement.refusal);
 		}
-		FoldedConstant folded;
-		try {
-			folded = foldExpression(*statement.assertCondition);
-		} catch (const CompileError&) {
-			throw CompileError(statement.refusal);
-		}
+		const FoldedConstant folded = foldExpression(*statement.assertCondition);
 		if (!(folded.scalar == ScalarKind::Bool ? folded.boolean : folded.integer != 0 || folded.number != 0.0)) {
 			throw CompileError(statement.assertFailure);
 		}

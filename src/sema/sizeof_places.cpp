@@ -369,6 +369,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Identifier:
 		case ExpressionKind::Member:
 		case ExpressionKind::Index: {
+			if (const StructField* member = qualifiedMember(expression)) {
+				return member->type;
+			}
 			if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 				const auto binding = _bindings.find(expression.name);
 				if (binding != _bindings.end() && binding->second.isBuffer) {
@@ -739,7 +742,27 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 // The alignment of an operand's type, raised by the alignas of the local or the member it names: that is the
 // alignment of the object, which the type alone does not say. An element, a swizzle, arithmetic and a literal are
 // values of their type.
+const StructField* Emitter::qualifiedMember(const Expression& expression) {
+	const size_t scope = expression.kind == ExpressionKind::Identifier ? expression.name.rfind("::") : std::string::npos;
+	if (scope == std::string::npos || scope == 0) {
+		return nullptr;
+	}
+	const StructDecl* owner = _unit.findStruct(expression.name.substr(0, scope));
+	std::string name;
+	const size_t field = owner ? fieldIndexOf(*owner, expression.name.substr(scope + 2), name) : 0;
+	return owner && field != owner->fields.size() ? &owner->fields[field] : nullptr;
+}
+
 uint64_t Emitter::alignofOperand(const Expression& operand) {
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf
+		&& sizeofExpressionType(*operand.left)) {
+		Type pointer;
+		pointer.isPointer = true;
+		return alignofType(pointer, _unit);
+	}
+	if (const StructField* member = qualifiedMember(operand)) {
+		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
+	}
 	const std::optional<Type> type = sizeofExpressionType(operand);
 	if (!type) {
 		throw CompileError("alignof of this expression is not lowered: its type is not one mslc reads from the "
