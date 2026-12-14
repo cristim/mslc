@@ -353,6 +353,8 @@ struct Expression {
 	// IntLiteral: a ulong that sizeof gave, so a constant expression knows its value is
 	// unsigned and does not let it wrap as a signed one would.
 	bool isSizeof = false;
+	// Sizeof: the node asks for the alignment of its operand's type, not its size.
+	bool isAlignof = false;
 
 	// Identifier, Member, Index, Call
 	std::string name;

@@ -732,6 +732,36 @@ uint64_t Emitter::sizeofOperand(const Expression& operand) {
 		"from the declarations; write sizeof(<type>)");
 }
 
+uint64_t Emitter::measuredOperand(const Expression& node) {
+	return node.isAlignof ? alignofOperand(*node.left) : sizeofOperand(*node.left);
+}
+
+// The alignment of an operand's type, raised by the alignas of the local or the member it names: that is the
+// alignment of the object, which the type alone does not say. An element, a swizzle, arithmetic and a literal are
+// values of their type.
+uint64_t Emitter::alignofOperand(const Expression& operand) {
+	const std::optional<Type> type = sizeofExpressionType(operand);
+	if (!type) {
+		throw CompileError("alignof of this expression is not lowered: its type is not one mslc reads from the "
+			"declarations; write alignof(<type>)");
+	}
+	uint64_t alignment = alignofType(*type, _unit);
+	if (operand.kind == ExpressionKind::Identifier && !operand.fileScope) {
+		const auto binding = _bindings.find(operand.name);
+		if (binding != _bindings.end()) {
+			alignment = std::max<uint64_t>(alignment, binding->second.alignment);
+		}
+	} else if (operand.kind == ExpressionKind::Member) {
+		const StructDecl* owner = structOf(*operand.left);
+		std::string name;
+		const size_t field = owner ? fieldIndexOf(*owner, operand.memberName, name) : 0;
+		if (owner && field != owner->fields.size()) {
+			alignment = std::max<uint64_t>(alignment, owner->fields[field].alignment);
+		}
+	}
+	return alignment;
+}
+
 // A place whose value is a whole vector.
 bool Emitter::isVectorPlace(const Expression& place) {
 	const std::optional<Type> type = placeType(place);

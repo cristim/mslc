@@ -679,6 +679,9 @@ uint32_t descriptorSet() const {
 	std::optional<Type> sizeofExpressionType(const Expression& expression);
 	bool namesPointerParameter(const std::string& name) const;
 	uint64_t sizeofOperand(const Expression& operand);
+	uint64_t alignofOperand(const Expression& operand);
+	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
+	uint64_t measuredOperand(const Expression& node);
 	bool isVectorPlace(const Expression& place);
 	bool isVectorComponent(const Expression& place);
 	bool bindsTemporary(const Expression& place);

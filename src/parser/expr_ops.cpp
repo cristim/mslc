@@ -174,7 +174,7 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 // "(", so a type is taken only where one can begin and ")" follows it.
 ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
-	const bool wantsAlignment = current().text == "alignof";
+	const bool wantsAlignment = current().text != "sizeof";
 	const auto measureType = [&](const Type& type) {
 		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
 	};
@@ -220,15 +220,13 @@ ExpressionPtr Parser::parseSizeof() {
 		expression->left.reset();
 		return expression;
 	}
-	if (wantsAlignment) {
-		throw CompileError("alignof of this expression is not supported; write alignof(<type>) or name a declared object");
-	}
+	expression->isAlignof = wantsAlignment;
 	measure(*expression);
 	return expression;
 }
 
 ExpressionPtr Parser::parseUnary() {
-	if (atKeyword("sizeof") || atKeyword("alignof")) {
+	if (atKeyword("sizeof") || atKeyword("alignof") || atKeyword("__alignof") || atKeyword("__alignof__")) {
 		return parseSizeof();
 	}
 
