@@ -563,11 +563,21 @@ ExpressionPtr Parser::parseNamedCast() {
 	return expression;
 }
 
-constexpr uint64_t kMaxAlignment = uint64_t(1) << 30;
+// Apple honours an alignas up to 2^28 bytes, accepts 2^29 to 2^32 and gives it no effect (the object keeps its own
+// alignment), and refuses anything larger. The result is the alignment to apply: 0 for an ignored value.
+static uint32_t alignasValue(uint64_t requested) {
+	if ((requested & (requested - 1)) != 0) {
+		throw CompileError("requested alignment is not a power of 2");
+	}
+	if (requested > (uint64_t(1) << 32)) {
+		throw CompileError("requested alignment must be 4294967296 bytes or smaller");
+	}
+	return requested > (uint64_t(1) << 28) ? 0 : static_cast<uint32_t>(requested);
+}
 
 // "alignas(constant-expression)" or "alignas(type-id)", one or several: the greatest alignment asked for. An
-// operand of 0 has no effect but still counts as given, so a place that takes no alignas refuses it too. A
-// value is held to 1 GiB: constant folding stops at INT_MAX and a buffer offset is 32 bits.
+// operand of 0, or one Apple ignores for being above 2^28, has no effect but still counts as given, so a place
+// that takes no alignas refuses it too.
 std::optional<uint32_t> Parser::parseAlignasList() {
 	std::optional<uint32_t> result;
 	while (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
@@ -583,10 +593,6 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 		} else {
 			expect(TokenKind::LParen, "after alignas");
 			const ExpressionPtr operand = parseAssignment();
-			if (operand->kind == ExpressionKind::IntLiteral && operand->intValue > kMaxAlignment
-				&& (operand->intValue & (operand->intValue - 1)) == 0) {
-				throw CompileError("requested alignment exceeds " + std::to_string(kMaxAlignment) + " bytes");
-			}
 			int64_t folded = 0;
 			if (operand->kind == ExpressionKind::IntLiteral) {
 				folded = static_cast<int64_t>(operand->intValue);
@@ -597,13 +603,10 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 					throw CompileError(std::string("alignas needs a constant integer argument (") + error.what() + ")");
 				}
 			}
-			if (folded < 0 || (folded & (folded - 1)) != 0) {
+			if (folded < 0) {
 				throw CompileError("requested alignment is not a power of 2");
 			}
-			if (static_cast<uint64_t>(folded) > kMaxAlignment) {
-				throw CompileError("requested alignment exceeds " + std::to_string(kMaxAlignment) + " bytes");
-			}
-			value = static_cast<uint64_t>(folded);
+			value = alignasValue(static_cast<uint64_t>(folded));
 			expect(TokenKind::RParen, "to close alignas");
 		}
 		result = std::max(result.value_or(0), static_cast<uint32_t>(value));
