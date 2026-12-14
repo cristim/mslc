@@ -14,42 +14,24 @@ static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t 
 	return natural;
 }
 
-// The GNU attribute names Apple's compiler (metalfe-32023.864) knows, by __has_attribute, apart from the ones
-// parseGnuAlignedList lowers or drops. One of these may carry meaning, so it is refused; any other name is unknown to
-// Apple too, which ignores it with a warning. Sorted, for the binary search.
-static const std::string_view kAppleKnownAttributes[] = {
-	"abi_tag", "acquire_capability", "address_space", "alias", "align_value", "alloc_align", "alloc_size",
-	"always_destroy", "always_inline", "annotate", "argument_with_type_tag", "artificial", "assume", "assume_aligned",
-	"availability", "blocks", "bounded", "btf_decl_tag", "btf_type_tag", "callback", "called_once", "capability",
-	"carries_dependency", "cdecl", "cf_consumed", "cf_returns_retained", "cleanup", "cold", "common", "const",
-	"constructor", "cpu_dispatch", "cpu_specific", "destructor", "diagnose_if", "disable_tail_calls", "enable_if",
-	"enum_extensibility", "error", "exclusive_trylock_function", "ext_vector_type", "fallthrough", "fastcall",
-	"flag_enum", "flatten", "format", "format_arg", "gnu_inline", "guarded_by", "hot", "iboutlet", "init_priority",
-	"intel_ocl_bicc", "internal_linkage", "kernel", "leaf", "lifetimebound", "loader_uninitialized", "lockable",
-	"malloc", "may_alias", "maybe_undef", "minsize", "mode", "ms_abi", "ms_struct", "musttail", "naked",
-	"no_address_safety_analysis", "no_builtin", "no_destroy", "no_instrument_function",
-	"no_profile_instrument_function", "no_randomize_layout", "no_sanitize", "no_sanitize_address",
-	"no_speculative_load_hardening", "no_split_stack", "no_stack_protector", "no_thread_safety_analysis", "nocommon",
-	"nodebug", "noderef", "noduplicate", "noescape", "noinline", "nomerge", "nonnull", "noreturn", "not_tail_called",
-	"nothrow", "ns_consumed", "ns_returns_retained", "objc_boxable", "objc_bridge", "objc_exception", "objc_gc",
-	"objc_ownership", "objc_precise_lifetime", "objc_root_class", "opencl_unroll_hint", "optnone", "os_consumed",
-	"overloadable", "ownership_holds", "pascal", "pass_object_size", "pcs", "pointer_with_type_tag", "preferred_name",
-	"preserve_all", "preserve_most", "pt_guarded_by", "pure", "randomize_layout", "regcall", "reinitializes",
-	"release_capability", "require_constant_initialization", "retain", "returns_nonnull", "scoped_lockable", "section",
-	"selectany", "sentinel", "shared_capability", "speculative_load_hardening", "standalone_debug", "stdcall",
-	"swift_name", "swift_private", "swiftcall", "sysv_abi", "target", "target_clones", "thiscall", "tls_model",
-	"transparent_union", "trivial_abi", "type_tag_for_datatype", "type_visibility", "unavailable", "uninitialized",
-	"vector_size", "vectorcall", "warn_unused", "warn_unused_result", "warning", "weak", "weak_import", "weakref",
-	"xray_always_instrument", "zero_call_used_regs",
-};
-
+// The "__attribute__((...))" lists at the current token. aligned is lowered. Six names that Apple (metalfe-32023.864)
+// accepts with no effect on a struct, a member, a variable, a typedef and an enum are dropped, each with the
+// arguments Apple takes for it. Any other name is refused: Apple ignores one it does not know with a warning, but
+// it knows a few hundred names, many of which it refuses or gives a meaning in one of these positions.
 uint32_t Parser::parseGnuAlignedList() {
 	uint32_t result = 0;
 	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
 		advance();
 		expect(TokenKind::LParen, "to open the attribute list");
 		expect(TokenKind::LParen, "to open the attribute list");
-		while (!at(TokenKind::RParen)) {
+		// An empty attribute between commas is accepted, as in Apple: "(( , aligned(4) ))".
+		for (bool first = true; !at(TokenKind::RParen); first = false) {
+			if (!first) {
+				expect(TokenKind::Comma, "between attributes");
+			}
+			if (at(TokenKind::Comma) || at(TokenKind::RParen)) {
+				continue;
+			}
 			if (kind() != TokenKind::Identifier) {
 				throw CompileError("expected an attribute name, found " + std::string(tokenKindName(kind())));
 			}
@@ -57,26 +39,53 @@ uint32_t Parser::parseGnuAlignedList() {
 			if (name.size() > 4 && name.compare(0, 2, "__") == 0 && name.compare(name.size() - 2, 2, "__") == 0) {
 				name = name.substr(2, name.size() - 4);
 			}
+			// The arguments, when there are any: the number of string literals, or SIZE_MAX for anything else.
+			const bool parenthesised = at(TokenKind::LParen);
+			size_t strings = 0;
 			if (name == "aligned") {
-				if (at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen) {
+				if (parenthesised && lookahead().kind == TokenKind::RParen) {
 					advance();
 					advance();
 					result = std::max(result, 16u);
 				} else {
-					result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
+					result = std::max(result, parenthesised ? parseAlignmentOperand("aligned") : 16u);
+				}
+				continue;
+			}
+			if (parenthesised) {
+				const size_t from = _position + 1;
+				skipBalanced(TokenKind::LParen, TokenKind::RParen);
+				for (size_t i = from; i + 1 < _position && strings != SIZE_MAX; ++i) {
+					const bool separator = (i - from) % 2 == 1;
+					if (_tokens[i].kind != (separator ? TokenKind::Comma : TokenKind::StringLiteral)) {
+						strings = SIZE_MAX;
+					} else if (!separator) {
+						++strings;
+					}
+				}
+				if (strings != SIZE_MAX && _position - 1 - from != (strings ? 2 * strings - 1 : 0)) {
+					strings = SIZE_MAX;
+				}
+			}
+			if (name == "unused" || name == "used" || name == "noreturn" || name == "const") {
+				if (strings != 0) {
+					throw CompileError("'" + name + "' attribute takes no arguments");
+				}
+			} else if (name == "deprecated") {
+				if (strings == SIZE_MAX || strings > 2) {
+					throw CompileError("'deprecated' attribute requires a string");
+				}
+			} else if (name == "visibility") {
+				if (strings != 1) {
+					throw CompileError(strings == SIZE_MAX ? "'visibility' attribute requires a string"
+						: "'visibility' attribute takes one argument");
 				}
 			} else if (name == "packed") {
 				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
 					"buffer layout cannot express (spirv-val refuses it)");
-			} else if (std::binary_search(std::begin(kAppleKnownAttributes), std::end(kAppleKnownAttributes), name)) {
+			} else {
 				throw CompileError("the attribute \"" + name + "\" is not lowered; aligned is, and unused, used, deprecated, "
-					"visibility and any name Apple's compiler does not know are dropped");
-			} else if (at(TokenKind::LParen)) {
-				// unused, used, deprecated, visibility, or a name Apple ignores as unknown: no effect on layout.
-				skipBalanced(TokenKind::LParen, TokenKind::RParen);
-			}
-			if (!match(TokenKind::Comma)) {
-				break;
+					"visibility, noreturn and const are dropped");
 			}
 		}
 		expect(TokenKind::RParen, "to close the attribute");

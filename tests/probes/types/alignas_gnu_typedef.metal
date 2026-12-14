@@ -20,6 +20,7 @@ struct S3 { f16 a; f16 b; };
 struct S4 { f16 a[4]; char c; };
 struct S5 { char c; f16 f __attribute__((aligned(8))); };
 template <typename U> struct W { char c; U u; };
+template <typename U = f16> struct WD { char c; U u; };
 static_assert(alignof(f16) == 16 && sizeof(f16) == 4, "after the type");
 static_assert(alignof(s16) == 16 && alignof(p16) == 16 && alignof(b32) == 32 && alignof(bare) == 16, "other positions");
 static_assert(alignof(g16) == 16 && alignof(g8) == 8, "a typedef of a typedef");
@@ -27,6 +28,7 @@ static_assert(alignof(T16) == 16 && sizeof(T16) == 4, "a struct");
 static_assert(sizeof(S) == 32 && alignof(S) == 16, "a member");
 static_assert(sizeof(S2) == 32 && sizeof(S3) == 32 && sizeof(S4) == 32 && sizeof(S5) == 32, "members");
 static_assert(sizeof(W<f16>) == 8 && alignof(W<f16>) == 4, "a template argument drops it");
+static_assert(sizeof(WD<>) == 8 && alignof(WD<>) == 4, "a default template argument drops it");
 static_assert(sizeof(f16[5]) == 32 && alignof(f16[5]) == 16 && sizeof(f16[2][3]) == 32, "an array is padded");
 kernel void alignas_gnu_typedef(device float *out [[buffer(0)]], device S *ps [[buffer(1)]], uint i [[thread_position_in_grid]])
 {

@@ -864,7 +864,7 @@ private:
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
-	// Any other attribute is refused, not dropped.
+	// A few names Apple accepts with no effect are dropped; any other attribute is refused.
 	uint32_t parseGnuAlignedList();
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.

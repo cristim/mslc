@@ -13,7 +13,7 @@ template <typename T> struct alignas(8) D { T a; } __attribute__((aligned(32)));
 template <typename T, typename U> struct E { T a; };
 template <typename T> struct E<T, int> { T a; } __attribute__((aligned(16)));
 template <typename T> struct F;
-template <typename T> struct F { T a; } __attribute__((aligned(16), frobnicate));
+template <typename T> struct F { T a; } __attribute__((aligned(16), unused));
 struct U { char c; A<float> s; char d; };
 static_assert(alignof(A<float>) == 16 && sizeof(A<float>) == 16 && alignof(A<uint>) == 16, "the template");
 static_assert(alignof(A<int>) == 4 && alignof(A<short>) == 8, "explicit specializations");
