@@ -845,6 +845,7 @@ private:
 	// The same specifiers where a variable declaration starts.
 	StructHead parseAlignmentSpecifiers();
 	bool atAttributedVariable() const;
+	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
 	// Any other attribute is refused, not dropped.
 	uint32_t parseGnuAlignedList();
