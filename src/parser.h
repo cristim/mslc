@@ -802,6 +802,8 @@ private:
 	ExpressionPtr parseAssignment();
 	ExpressionPtr parseConditional();
 	ExpressionPtr parseCast();
+	bool atCompoundLiteral() const;
+	ExpressionPtr parseCompoundLiteral();
 	ExpressionPtr parseNamedCast();
 	ExpressionPtr parsePointerCast();
 
