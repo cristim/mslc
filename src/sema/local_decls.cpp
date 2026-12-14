@@ -587,7 +587,30 @@ void Emitter::emitVariableDeclaration(const VariableDeclaration& declaration, bo
 		return;
 	}
 
-	emitValueDeclaration(declaration, declaration.type, InvalidId, storageOnly);
+	if (declaration.deferredLengths.empty()) {
+		emitValueDeclaration(declaration, declaration.type, InvalidId, storageOnly);
+		return;
+	}
+	// Array lengths written with the size of an expression, which the parser left for here.
+	Type type = declaration.type;
+	for (size_t i = 0; i < declaration.deferredLengths.size(); ++i) {
+		if (!declaration.deferredLengths[i]) {
+			continue;
+		}
+		const FoldedConstant folded = foldExpression(*declaration.deferredLengths[i]);
+		// A negative length is sign-extended, so it is over the limit too.
+		const uint64_t length = folded.scalar == ScalarKind::Bool ? (folded.boolean ? 1 : 0) : folded.integer;
+		if (folded.isComposite || (folded.scalar != ScalarKind::Bool && !isIntegerKind(folded.scalar))
+			|| length > UINT32_MAX) {
+			throw CompileError("the length of the array \"" + declaration.name + "\" needs a constant integer between "
+				"1 and 4294967295");
+		}
+		if (length == 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
+		(i == 0 ? *type.arrayLength : type.innerArrayLengths[i - 1]) = static_cast<uint32_t>(length);
+	}
+	emitValueDeclaration(declaration, type, InvalidId, storageOnly);
 }
 
 // The type an auto takes from the value it is initialised with, keeping what the
