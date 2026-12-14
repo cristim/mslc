@@ -100,7 +100,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 					+ ", which cannot be narrowed to the underlying type " + scalarKindName(fixedUnderlying));
 			}
 		}
-		if (value > UINT_MAX || value < -INT_MAX) {
+		if (value > UINT_MAX || value < INT_MIN) {
 			throw CompileError("the enumerator \"" + name + "\" does not fit in an int or an unsigned int");
 		}
 
@@ -275,6 +275,13 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 		case ExpressionKind::Index:
 			return constantArrayElement(expression, nested, attribute);
 		case ExpressionKind::Unary: {
+			// An enumerator or a template argument that is INT_MIN is written back as the negation of 2147483648
+			// held as an int, which no literal of the source is.
+			if (expression.unaryOperator == UnaryOperator::Negate && expression.left->kind == ExpressionKind::IntLiteral
+				&& expression.left->intKind == ScalarKind::Int && !expression.left->isSizeof
+				&& expression.left->intValue == uint64_t(1) << 31) {
+				return INT_MIN;
+			}
 			const int64_t operand = evaluateConstant(*expression.left, true, attribute);
 			if ((expression.unaryOperator == UnaryOperator::Negate || expression.unaryOperator == UnaryOperator::BitNot)
 				&& containsUnsigned(*expression.left)) {
@@ -325,7 +332,9 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 					return expression.binaryOperator == BinaryOperator::Divide ? left / right : left % right;
 				case BinaryOperator::ShiftLeft:
 				case BinaryOperator::ShiftRight:
-					if (right < 0 || right > 31 || left < 0) {
+					// A negative int shifted right is an arithmetic shift, as Apple folds it; shifted left it is
+					// undefined, so no constant.
+					if (right < 0 || right > 31 || (left < 0 && expression.binaryOperator == BinaryOperator::ShiftLeft)) {
 						throw CompileError("a shift in a constant expression has a negative operand or a "
 							"count outside 0 to 31");
 					}
