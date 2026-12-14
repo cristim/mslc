@@ -584,6 +584,9 @@ void Parser::parseTypedef() {
 			StructDecl decl;
 			decl.name = tag;
 			decl.isUnion = isUnion;
+			if (!tag.empty()) {
+				noteTagKind(tag, isUnion);
+			}
 			decl.alignment = head.requested.value_or(0);
 			const uint32_t inherited = tag.empty() ? head.aligned : noteTagDeclaration(tag, head.requested, head.aligned, true);
 			parseStructBody(decl, inherited);

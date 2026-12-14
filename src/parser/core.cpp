@@ -321,9 +321,10 @@ void Parser::parseDeclaration() {
 		&& lookahead(2 + headLength).kind == TokenKind::Semicolon) {
 		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
 		// An alignas or aligned on it has to be repeated on the definition (noteTagDeclaration).
-		advance();
+		const bool isUnion = advance().text == "union";
 		const StructHead head = parseStructHeadAlignment();
 		const std::string tag = qualify(std::string(advance().text));
+		noteTagKind(tag, isUnion);
 		noteTagDeclaration(tag, head.requested, head.aligned, false);
 		_forwardStructs.insert(tag);
 		advance();

@@ -109,6 +109,12 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 	return state.attribute;
 }
 
+void Parser::noteTagKind(const std::string& tag, bool isUnion) {
+	if (_tagIsUnion.emplace(tag, isUnion).first->second != isUnion) {
+		throw CompileError("use of \"" + tag + "\" with tag type that does not match previous declaration");
+	}
+}
+
 StructDecl Parser::parseStructDeclaration(bool isUnion) {
 	StructDecl decl;
 	decl.isUnion = isUnion;
@@ -120,6 +126,7 @@ StructDecl Parser::parseStructDeclaration(bool isUnion) {
 	}
 
 	decl.name = qualify(std::string(advance().text));
+	noteTagKind(decl.name, isUnion);
 	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}

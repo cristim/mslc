@@ -78,6 +78,9 @@ class Parser {
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
 	std::map<std::string, TagAlignment> _tagAlignments;
+	// Whether each tag was declared with "union": a later declaration of it has to use the same keyword.
+	std::map<std::string, bool> _tagIsUnion;
+	void noteTagKind(const std::string& tag, bool isUnion);
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
 	struct EnumConstant {
