@@ -148,7 +148,7 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
 		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
-		|| ((atKeyword("struct") || atKeyword("enum"))
+		|| ((atTagKeyword() || atKeyword("enum"))
 			&& (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
 		Type type = parseType(true, false);

@@ -109,8 +109,9 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 	return state.attribute;
 }
 
-StructDecl Parser::parseStructDeclaration() {
+StructDecl Parser::parseStructDeclaration(bool isUnion) {
 	StructDecl decl;
+	decl.isUnion = isUnion;
 
 	const StructHead head = parseStructHeadAlignment();
 	decl.alignment = head.requested.value_or(0);
@@ -153,6 +154,9 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 
 	// Holds the bare names of the member types, once there is one, so the fields after it can spell them.
 	std::optional<LocalScope> memberScope;
+	if (decl.isUnion) {
+		parseUnionMembers(decl, memberScope);
+	}
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		parseStructItem(decl, memberScope);
 	}
@@ -316,27 +320,11 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 		throw CompileError("an anonymous struct in the body of \"" + decl.name + "\" is not lowered; only an anonymous "
 			"struct inside an anonymous union is");
 	}
-	const uint32_t id = isUnion ? ++decl.unionCount : 0;
-	uint32_t alternatives = 0;
+	if (isUnion) {
+		parseUnionMembers(decl, memberScope);
+	}
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
-		const size_t before = decl.fields.size();
-		const bool aggregate = atAnonymousAggregate();
-		if (aggregate) {
-			parseAnonymousAggregate(decl, memberScope, isUnion);
-		} else {
-			parseStructItem(decl, memberScope);
-		}
-		if (!isUnion) {
-			continue;
-		}
-		for (size_t i = before; i < decl.fields.size(); ++i) {
-			if (decl.fields[i].unionId != 0) {
-				throw CompileError("a union nested in the anonymous union of \"" + decl.name + "\" is not lowered");
-			}
-			decl.fields[i].unionId = id;
-			decl.fields[i].alternative = aggregate ? alternatives : alternatives + static_cast<uint32_t>(i - before);
-		}
-		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
+		parseStructItem(decl, memberScope);
 	}
 	expect(TokenKind::RBrace, "to close a union body");
 	if (alignment) {
@@ -355,6 +343,30 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 			+ "\") is not lowered; only an anonymous union is");
 	}
 	expect(TokenKind::Semicolon, "after a union in a struct body");
+}
+
+// The members of a union, up to its closing brace: fields of decl laid out over one another, each declaration or
+// anonymous struct being one alternative. The union is an anonymous one, or the whole body of "union U {...}".
+void Parser::parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope) {
+	const uint32_t id = ++decl.unionCount;
+	uint32_t alternatives = 0;
+	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+		const size_t before = decl.fields.size();
+		const bool aggregate = atAnonymousAggregate();
+		if (aggregate) {
+			parseAnonymousAggregate(decl, memberScope, true);
+		} else {
+			parseStructItem(decl, memberScope);
+		}
+		for (size_t i = before; i < decl.fields.size(); ++i) {
+			if (decl.fields[i].unionId != 0) {
+				throw CompileError("a union nested in a union of \"" + decl.name + "\" is not lowered");
+			}
+			decl.fields[i].unionId = id;
+			decl.fields[i].alternative = aggregate ? alternatives : alternatives + static_cast<uint32_t>(i - before);
+		}
+		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
+	}
 }
 
 // The number of tokens of the attribute that starts "offset" tokens ahead, "__attribute__((...))" or "[[...]]", or
@@ -381,7 +393,7 @@ size_t Parser::attributeTokensAhead(size_t offset) const {
 // "struct S s;" in a body: the keyword, the tag of a struct defined earlier, and a declarator. "struct S {" and
 // "struct S;" define or declare a tag, and are not locals.
 bool Parser::atElaboratedStructLocal() {
-	if (!atKeyword("struct") || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
+	if (!atTagKeyword() || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
 		return false;
 	}
 	const size_t saved = _position;

@@ -233,11 +233,14 @@ private:
 
 	// Top-level declarations
 	void parseDeclaration();
-	StructDecl parseStructDeclaration();
+	// "struct" or "union", which declare a tag the same way.
+	bool atTagKeyword() const { return atKeyword("struct") || atKeyword("union"); }
+	StructDecl parseStructDeclaration(bool isUnion);
 	class LocalScope;
 	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
 	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	bool atAnonymousAggregate() const;
+	void parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
 	void finishStructFunctions(const StructDecl& decl);
