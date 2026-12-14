@@ -151,16 +151,6 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
 		Type type = parseType(true, false);
-		// parseType reads the first array length only; float[2][3] has more.
-		while (type.arrayLength && at(TokenKind::LBracket)) {
-			advance();
-			const int64_t length = parseConstantIndex("an array length");
-			if (length <= 0) {
-				throw CompileError("zero-length arrays are not permitted in C++");
-			}
-			type.innerArrayLengths.push_back(static_cast<uint32_t>(length));
-			expect(TokenKind::RBracket, "to close an array length");
-		}
 		if (at(TokenKind::RParen)) {
 			advance();
 			return type;
