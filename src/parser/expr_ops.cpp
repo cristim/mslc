@@ -253,7 +253,10 @@ ExpressionPtr Parser::parseSizeof() {
 		expression->isSizeof = true;
 		expression->intValue = measureType(*declared);
 		if (wantsAlignment) {
-			expression->intValue = std::max<uint64_t>(expression->intValue, declaredObjectAlignment(*expression->left));
+			// An alignas or aligned on the variable is its alignment, whatever its type's is.
+			if (const uint32_t declared = declaredObjectAlignment(*expression->left)) {
+				expression->intValue = declared;
+			}
 		}
 		expression->left.reset();
 		return expression;
@@ -694,9 +697,17 @@ void Parser::checkMinimumAlignment(uint32_t requested, uint64_t natural, const s
 
 // A reference is a pointer to the variable's own alignment, and Apple holds its alignas to a pointer's 8. A type
 // not known yet (auto) is checked where it is, by sema.
-void Parser::parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading) {
-	const std::optional<uint32_t> trailing = parseAlignasList();
-	declaration.alignment = std::max(leading.value_or(0), trailing.value_or(0));
+void Parser::parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading,
+	uint32_t leadingAligned) {
+	const size_t from = _position;
+	const StructHead trailing = parseAlignmentSpecifiers();
+	declaration.alignment = std::max(leading.value_or(0), trailing.requested.value_or(0));
+	declaration.gnuAligned = std::max(leadingAligned, trailing.aligned);
+	// Apple: "expected ';' at end of declaration". An alignas may stand before the length, an attribute may not.
+	if (_position != from && !trailing.requested && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		throw CompileError("the array length of \"" + declaration.name + "\" goes before its __attribute__, as in "
+			"float a[3] __attribute__((aligned(16)))");
+	}
 }
 
 void Parser::checkVariableAlignment(const VariableDeclaration& declaration) {

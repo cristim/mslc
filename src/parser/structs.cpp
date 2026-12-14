@@ -87,7 +87,7 @@ uint32_t Parser::parseGnuAlignedList() {
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
 // or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
-Parser::StructHead Parser::parseStructHeadAlignment() {
+Parser::StructHead Parser::parseAlignmentSpecifiers() {
 	StructHead head;
 	for (;;) {
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
@@ -95,9 +95,13 @@ Parser::StructHead Parser::parseStructHeadAlignment() {
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
 			head.aligned = std::max(head.aligned, parseGnuAlignedList());
 		} else {
-			break;
+			return head;
 		}
 	}
+}
+
+Parser::StructHead Parser::parseStructHeadAlignment() {
+	const StructHead head = parseAlignmentSpecifiers();
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
 			"write alignas(N) there");

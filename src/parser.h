@@ -716,7 +716,7 @@ private:
 	bool _inEnableIf = false;
 	bool _dependentCondition = false;
 	size_t _functionOrder = 0;
-	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt);
+	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();
 	void recordGlobalAlignment(const VariableDeclaration& declaration);
@@ -742,7 +742,8 @@ private:
 	bool parseQualifier(Type& type, bool afterPointer);
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
-	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment);
+	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
+		uint32_t leadingAligned);
 	void parseSamplerLocal(VariableDeclaration& declaration);
 	bool parensDeclareFunction();
 	void rejectParameterListInitializer(const VariableDeclaration& declaration);
@@ -830,8 +831,8 @@ private:
 	size_t alignasTokensAhead(size_t offset) const;
 	// Rejects an alignas that asks for less than the natural alignment of what it is on.
 	void checkMinimumAlignment(uint32_t requested, uint64_t natural, const std::string& what) const;
-	// The alignment of a variable: the one before its type, if any, raised by the alignas after its name.
-	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading);
+	// The alignment of a variable: the alignas and aligned before its name, if any, raised by the ones after it.
+	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading, uint32_t leadingAligned);
 	// A variable's alignas against the natural alignment of its type, which a reference has as a pointer.
 	void checkVariableAlignment(const VariableDeclaration& declaration);
 	// What follows "struct" ahead of its name: alignas and __attribute__((aligned)) in any order. The alignas part
@@ -841,6 +842,9 @@ private:
 		uint32_t aligned = 0;
 	};
 	StructHead parseStructHeadAlignment();
+	// The same specifiers where a variable declaration starts.
+	StructHead parseAlignmentSpecifiers();
+	bool atAttributedVariable() const;
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
 	// Any other attribute is refused, not dropped.
 	uint32_t parseGnuAlignedList();
