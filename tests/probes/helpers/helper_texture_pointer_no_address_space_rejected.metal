@@ -1,4 +1,4 @@
-// EXPECT: error is a pointer outside the thread
+// EXPECT: error pointer type must have explicit address space qualifier
 // Apple: refused, "pointer type must have explicit address space qualifier" (black-box, xcrun metal, macOS 26).
 #include <metal_stdlib>
 using namespace metal;
