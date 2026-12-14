@@ -85,6 +85,10 @@ bool Emitter::hasSideEffects(const Expression& e) {
 	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
 		return true;
 	}
+	// An overloaded operator[] is a call of a function of the program, whether it is called or inlined.
+	if (e.kind == ExpressionKind::Index && indexOperatorOwner(e)) {
+		return true;
+	}
 	if (e.kind == ExpressionKind::Call && e.left) {
 		if (e.left->kind == ExpressionKind::Identifier) {
 			const std::string& name = e.left->name;
