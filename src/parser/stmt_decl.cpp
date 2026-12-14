@@ -422,7 +422,9 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (looksLikeType) {
+		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
+			// Falls through to the expression statement below.
+		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
 			VariableDeclaration declaration;
 			Type base;
@@ -547,6 +549,16 @@ bool Parser::atParenthesizedDeclarator() const {
 	const TokenKind after = lookahead(2 * open + 1).kind;
 	return after == TokenKind::Semicolon || after == TokenKind::Assign || after == TokenKind::Comma
 		|| after == TokenKind::LBracket || after == TokenKind::LBrace;
+}
+
+// "float(a) + 1;" and "float2(a).x;": a type and a parenthesis that does not hold a declarator. As in C++ the
+// statement is then an expression, a cast, and Apple only warns that its result is unused.
+bool Parser::castExpressionAhead() {
+	const size_t saved = _position;
+	parseType(true, true);
+	const bool cast = at(TokenKind::LParen) && !atParenthesizedDeclarator();
+	_position = saved;
+	return cast;
 }
 
 // The name of a declarator, with any parentheses around it consumed.
