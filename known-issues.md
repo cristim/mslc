@@ -1746,8 +1746,8 @@ and the values must agree). `alignof` takes a type, a declared name, a member (`
 and a call of a plain function, `__alignof` and `__alignof__`.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
 `aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
-`unused`, `used`, `deprecated` and `visibility` are dropped, and so is any attribute name Apple's compiler does not
-know (Apple ignores it with a warning). Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
+`unused`, `used`, `deprecated`, `visibility`, `noreturn` and `const` are dropped, each with only the arguments Apple
+takes for it, and every other attribute name is refused. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
 anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
 `tests/diffcheck/kernel/alignas_layout.metal`.
 
@@ -1791,10 +1791,13 @@ mslc is stricter than Apple, each with a loud error:
   and a local struct are not lowered at all, with or without it.
 - `alignof` of an enumerator of an aligned enum is its integer type's, 4 (Apple: the enum's), and so is `alignof` of
   an `auto` variable initialised from a value of an aligned typedef (Apple: the typedef's).
-- An attribute name that Apple's compiler knows and mslc does not lower (`may_alias`, `mode`, `vector_size`; the 153
-  names are in `kAppleKnownAttributes`) is refused wherever a GNU attribute list is read; Apple accepts the two tried
-  (`may_alias` on a struct, `const` on a member). `packed` is refused there too, where Apple ignores it on a variable
-  or a typedef with a warning.
+- Every GNU attribute but `aligned` and the six dropped names is refused, wherever a list is read. That includes a
+  name Apple does not know, which Apple ignores with a warning, and names Apple accepts in some of these positions
+  (`may_alias`, `annotate("x")` and `weak` on a struct; `unavailable` on a struct or a member). mslc cannot tell
+  these apart from the few hundred names Apple knows and refuses or gives a meaning, so only the names measured
+  to have no effect in every position are dropped. `packed` is refused too, where Apple ignores it on a variable or
+  a typedef with a warning. `used(1)` is refused everywhere; Apple refuses it on a file-scope constant only.
+- An attribute inside a type-id (`alignof(float __attribute__((aligned(16))))`): Apple accepts and ignores it.
 - An unknown standard attribute (`struct [[frobnicate]] S`, `float a [[frobnicate]];`): Apple ignores it with a warning.
 - A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
   (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
@@ -1814,10 +1817,12 @@ mslc is stricter than Apple, each with a loud error:
   accepted (Apple refuses it with "'alignas' must be specified on definition").
 - `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
 - A named `union U u;` local: mslc has no named unions at all.
-- A range-based `for` over anything but an array whose length its declaration gives (a local, a constant, a member
-  of one): Apple also takes a braced list, any array expression, and in a member function a member named without
-  its object. One whose variable has the name of its range (`for (float a : a)`) and the C++20
-  `for (init; T a : range)` are refused too; Apple accepts both.
+- A range-based `for` over anything but an array whose length its declaration gives (a local, a constant, a member or
+  an element of one, with any indexes): Apple also takes a braced list, any other array expression (`(n++, arr)`),
+  and in a member function a member named without its object. One whose variable has the name of the array its
+  range starts from (`for (float a : a)`), the C++20 `for (init; T a : range)`, a row of an array of arrays taken by
+  reference (`for (thread auto &row : m)`, then `for (int e : row)`) and `thread auto &&x : a` are refused too;
+  Apple accepts each.
 - `if (device float *p = out)`: a pointer declared in a condition is a pointer value, which mslc does not lower.
 - `S(s).a;` as an expression statement (a functional cast to a struct is not lowered), and a default member
   initialiser, with or without parentheses around the name (`float(a) = 1;` in a struct).
