@@ -86,14 +86,34 @@ bool matchVectorPattern(const FunctionTemplate& declaration, size_t given, const
 }
 
 // A template's signature read with the explicit arguments, the type parameters to deduce standing
-// for themselves (a marker type) and a constant neither given nor defaulted unknown. Null when the
-// explicit arguments do not fit, which makes it no candidate.
+// for themselves (a marker type) and a constant that is not given unknown. Null when the explicit
+// arguments do not fit, which makes it no candidate.
 const FunctionDecl* Emitter::templatePattern(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& given, std::vector<TemplateArgument>& arguments) {
-	arguments.clear();
 	if (given.size() > declaration.parameters.size()) {
+		arguments.clear();
 		return nullptr;
 	}
+	// A constant with a default is deduced before its default is taken (vec<T, N> with "int N = 2" given
+	// a float4 has N = 4), so the signature is read with it unknown where it can be: one that needs the
+	// value (N as an array bound) is read with the default, as nothing there deduces it.
+	const bool defaulted = std::any_of(declaration.parameters.begin() + given.size(), declaration.parameters.end(),
+		[](const TemplateParameter& parameter) { return !parameter.isType && parameter.hasDefault; });
+	if (defaulted) {
+		try {
+			if (const FunctionDecl* pattern = readPattern(declaration, given, arguments, true)) {
+				return pattern;
+			}
+		} catch (const CompileError&) {
+		}
+	}
+	return readPattern(declaration, given, arguments, false);
+}
+
+// The signature with each constant that has a default left unknown (deferDefaults) or set to its default.
+const FunctionDecl* Emitter::readPattern(const FunctionTemplate& declaration,
+	const std::vector<TemplateArgument>& given, std::vector<TemplateArgument>& arguments, bool deferDefaults) {
+	arguments.clear();
 	for (size_t i = 0; i < declaration.parameters.size(); ++i) {
 		const TemplateParameter& parameter = declaration.parameters[i];
 		TemplateArgument argument;
@@ -105,7 +125,7 @@ const FunctionDecl* Emitter::templatePattern(const FunctionTemplate& declaration
 			}
 		} else if (parameter.isType) {
 			argument.type.namedType = templateMarker(parameter);
-		} else if (parameter.hasDefault) {
+		} else if (parameter.hasDefault && !deferDefaults) {
 			try {
 				argument = templateDefault(declaration, i, arguments);
 			} catch (const SubstitutionFailure&) {
@@ -418,16 +438,18 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 	for (size_t j = given; j < declaration.parameters.size(); ++j) {
 		const TemplateParameter& parameter = declaration.parameters[j];
-		if (parameter.isType && !known[j]) {
-			if (!parameter.hasDefault) {
-				return false;
-			}
-			try {
-				deduced[j] = templateDefault(declaration, j, deduced);
-			} catch (const SubstitutionFailure&) {
-				return false;
-			}
-		} else if (!parameter.isType && deduced[j].unbound) {
+		if (parameter.isType ? known[j] : !deduced[j].unbound) {
+			continue;
+		}
+		if (!parameter.hasDefault) {
+			return false;
+		}
+		try {
+			deduced[j] = templateDefault(declaration, j, deduced);
+		} catch (const SubstitutionFailure&) {
+			return false;
+		}
+		if (!parameter.isType && !fitsTemplateConstant(parameter.kind, deduced[j].value)) {
 			return false;
 		}
 	}
