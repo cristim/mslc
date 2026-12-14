@@ -469,7 +469,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
 			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
-				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst) {
+				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
+				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;
 			}
 			if (!want.vectorWidthParam.empty()) {

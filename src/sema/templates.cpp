@@ -54,6 +54,10 @@ bool matchVectorPattern(const FunctionTemplate& declaration, size_t given, const
 		|| !value.namedType.empty() || !value.enumName.empty()) {
 		return false;
 	}
+	if (patternType.widthNotDeduced()) {
+		// vec<T, N + 1> deduces no length: the instance's own parameter type decides whether the argument fits.
+		return true;
+	}
 	if (!patternType.vectorWidthParam.empty()) {
 		size_t widthIndex = declaration.parameters.size();
 		for (size_t j = given; j < declaration.parameters.size(); ++j) {

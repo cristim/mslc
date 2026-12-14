@@ -471,40 +471,44 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 		throw CompileError("vec<T, N> takes a scalar type, bool or one of the integer, half and float types, as T");
 	}
 	expect(TokenKind::Comma, "between the element type and the length of vec");
+	const size_t lengthAt = _position;
 	const ExpressionPtr length = parseAdditive();
+	const size_t lengthEnd = _position;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this vec length is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
 	closeAngle("to close the template arguments of vec");
-	if (length->kind == ExpressionKind::Identifier && length->name.rfind("<template ", 0) == 0
-		&& !_enumConstants.count(length->name)) {
-		if (_deducingSignature) {
-			type.scalar = element.scalar;
-			type.namedType = element.namedType;
-			type.vectorWidth = 0;
+	const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
+		if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
+			&& !_enumConstants.count(expr.name)) {
+			return true;
+		}
+		if (expr.left && self(self, *expr.left)) { return true; }
+		if (expr.right && self(self, *expr.right)) { return true; }
+		for (const ExpressionPtr& arg: expr.arguments) {
+			if (arg && self(self, *arg)) { return true; }
+		}
+		return false;
+	};
+	if (usesTemplateConstant(usesTemplateConstant, *length)) {
+		if (!_deducingSignature) {
+			throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
+				"argument explicitly");
+		}
+		type.scalar = element.scalar;
+		type.namedType = element.namedType;
+		type.vectorWidth = 0;
+		// The constant's name alone is deduced from a vector's width. A length that computes with it, "(N)"
+		// included, deduces nothing ([temp.deduct.type]): it is kept as its spelling until the constant is known.
+		if (lengthEnd == lengthAt + 1) {
 			type.vectorWidthParam = length->name;
 			return;
 		}
-		throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
-			"argument explicitly");
-	}
-	if (_deducingSignature) {
-		const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
-			if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
-				&& !_enumConstants.count(expr.name)) {
-				return true;
-			}
-			if (expr.left && self(self, *expr.left)) { return true; }
-			if (expr.right && self(self, *expr.right)) { return true; }
-			for (const ExpressionPtr& arg: expr.arguments) {
-				if (arg && self(self, *arg)) { return true; }
-			}
-			return false;
-		};
-		if (usesTemplateConstant(usesTemplateConstant, *length)) {
-			throw SubstitutionFailure("non-deducible expression in vec length");
+		for (size_t i = lengthAt; i < lengthEnd; ++i) {
+			type.vectorWidthParam += (i == lengthAt ? "" : " ") + std::string(_tokens[i].text);
 		}
+		return;
 	}
 	const int64_t count = evaluateConstant(*length, false);
 	if (count < 2 || count > 4) {
