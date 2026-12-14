@@ -254,12 +254,16 @@ void Preprocessor::directive(Cursor& cursor) {
 
 void Preprocessor::pragmaDirective(Cursor& cursor, const std::vector<Token>& line, const Loc& at) {
 	if (line.size() >= 2 && isName(line[1])) {
-		applyPragma(&cursor, line[1].text, at);
+		bool numbered = false;
+		for (size_t i = 2; i < line.size(); ++i) {
+			numbered = numbered || line[i].kind == TokenKind::IntegerLiteral;
+		}
+		applyPragma(&cursor, line[1].text, numbered, at);
 	}
 }
 
 // What #pragma and _Pragma share: the pragmas whose effect mslc honours, by first word.
-void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, const Loc& at) {
+void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, bool numbered, const Loc& at) {
 	if (first == "once") {
 		if (cursor) {
 			cursor->file.once = true;
@@ -273,8 +277,15 @@ void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, const Loc
 		fail(at, "#pragma " + std::string(first) + " is not supported");
 	}
 
+	// pack with a number changes where the members of the structs after it sit (Apple: 5 bytes for
+	// { char; float } under pack(1)), so dropping it would lay them out wrongly. pack(), pack(pop) and
+	// pack(push) alone change nothing while no numbered one is accepted.
+	if (first == "pack" && numbered) {
+		fail(at, "#pragma pack with an alignment is not supported; write __attribute__((packed)) on the struct");
+	}
+
 	// A pragma is advice to the compiler. Apple's accepts one it does not know,
-	// and so does mslc, but a pragma that mslc does not act on (pack, unroll,
+	// and so does mslc, but a pragma that mslc does not act on (unroll,
 	// clang diagnostic) is dropped, not honoured.
 }
 
