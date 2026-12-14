@@ -1773,6 +1773,12 @@ mslc is stricter than Apple, each with a loud error:
 - An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
   `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
 - `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
+- `sizeof`/`alignof` of a function-template call with explicit arguments (`sizeof(tid<float>(1))`) and of pointer
+  arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
+- `using B = struct Fwd;` (a `struct` keyword in an alias).
+- Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
+  then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
+  accepted (Apple refuses it with "'alignas' must be specified on definition").
 - `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
 - Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A named `union U u;` local: mslc has no named unions at all.
