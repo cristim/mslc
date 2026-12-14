@@ -597,9 +597,11 @@ void Parser::recordLocalDeclaration(const VariableDeclaration& declaration) {
 		recordObjectType(declaration.name, declaration.type, declaration.alignment);
 		return;
 	}
-	if (declaration.type.isConstexpr || declaration.type.isStatic) {
-		throw CompileError("the length of the constexpr or static array \"" + declaration.name + "\" is the size of an "
-			"expression, which is worked out after parsing; write sizeof(<type>)");
+	// A threadgroup array's storage is reserved before the function is lowered, from the type as parsed.
+	if (declaration.type.isConstexpr || declaration.type.isStatic
+		|| declaration.type.addressSpace == AddressSpace::Threadgroup) {
+		throw CompileError("the length of the constexpr, static or threadgroup array \"" + declaration.name
+			+ "\" is the size of an expression, which is worked out after parsing; write sizeof(<type>)");
 	}
 }
 

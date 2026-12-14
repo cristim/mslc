@@ -1,4 +1,4 @@
-// EXPECT: error the length of the constexpr or static array "a" is the size of an expression
+// EXPECT: error the length of the constexpr, static or threadgroup array "a" is the size of an expression
 //
 // A constexpr array is folded by the parser, which does not know the size of an expression. Apple accepts it (16
 // bytes); mslc is deliberately stricter and says so.

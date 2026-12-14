@@ -238,6 +238,19 @@ std::optional<Type> Emitter::sizeofPlaceType(const Expression& place) {
 	return placeType(place);
 }
 
+// An enumerator, or a conditional or comma that yields one: a value of the enum's type, which the walk reads as its
+// underlying integer.
+static bool isEnumerator(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::IntLiteral: return !expression.enumName.empty();
+		case ExpressionKind::Comma: return isEnumerator(*expression.right);
+		case ExpressionKind::Conditional:
+			return expression.arguments.size() == 2
+				&& (isEnumerator(*expression.arguments[0]) || isEnumerator(*expression.arguments[1]));
+		default: return false;
+	}
+}
+
 // An address, or one moved by an integer: &x, &x + 1, 1 + &x.
 static bool isAddressExpression(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Unary) {
@@ -497,7 +510,11 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					return std::nullopt;
 				}
 				// An entry point's "float out[]" is bound as its element, where Apple sizes the pointer it decays to.
-				if (!_helper && _entryPoint && std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+				// (A local that hides it is in the function's own storage.)
+				const auto bound = _bindings.find(expression.name);
+				if (!_helper && _entryPoint && bound != _bindings.end()
+					&& bound->second.storageClass == spirv::StorageClass::PhysicalStorageBuffer
+					&& std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
 						[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == expression.name; })) {
 					return std::nullopt;
 				}
@@ -637,9 +654,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			}
 			if (yes->isScalar() != no->isScalar()) {
 				// The scalar becomes the vector, packed or not, unless it is floating and the vector's elements are not.
+				// An enumerator, which is a literal here, does not (Apple: "cannot convert between vector values").
 				const Type& scalar = yes->isScalar() ? *yes : *no;
 				const Type& vector = yes->isScalar() ? *no : *yes;
-				return isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar) ? std::nullopt : std::optional<Type>(vector);
+				const Expression& scalarArm = *expression.arguments[yes->isScalar() ? 0 : 1];
+				return (isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar)) || isEnumerator(scalarArm)
+					? std::nullopt : std::optional<Type>(vector);
 			}
 			return yes->isScalar() && no->isScalar() ? std::optional<Type>(scalarOf(commonKind(yes->scalar, no->scalar)))
 				: std::nullopt;
@@ -671,8 +691,15 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					|| findScopedMathBuiltin("metal::" + sub).has_value();
 			});
 			if (!templates.empty()) {
-				// One template and no function beside it: choosing among several needs the arguments evaluated.
-				return templates.size() == 1 && set.empty() && !competesWithStdlib
+				// One template and no function beside it: choosing among several needs the arguments evaluated. A
+				// template named as a library function competes with it wherever "using namespace metal" reaches.
+				const size_t tail = names.front().rfind("::");
+				const std::string last = tail == std::string::npos ? names.front() : names.front().substr(tail + 2);
+				const bool libraryName = isMSLBuiltinName(last) || findMathBuiltin(last) || findPackBuiltin(last)
+					|| findFieldPackBuiltin(last) || findScopedMathBuiltin("metal::" + last).has_value()
+					|| last == "select" || last == "all" || last == "any" || last == "transpose" || last == "determinant"
+					|| last == "as_type" || last.compare(0, 5, "simd_") == 0 || last.compare(0, 5, "quad_") == 0;
+				return templates.size() == 1 && set.empty() && !competesWithStdlib && !libraryName
 					? templateCallType(*templates.front(), expression) : std::nullopt;
 			}
 			if (expression.left->hasTemplateArguments) {
@@ -817,10 +844,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		}
 		case ExpressionKind::Unary: {
 			if (expression.unaryOperator == UnaryOperator::AddressOf) {
-				// A pointer to an array or to a pointer has no Type; measuredOperand sizes "&a" itself.
+				// A pointer to an array, a pointer or a resource has no Type; measuredOperand sizes "&a" itself.
 				std::optional<Type> pointee = isAddressable(*expression.left)
 					? sizeofExpressionType(*expression.left) : std::nullopt;
-				if (!pointee || pointee->isPointer || pointee->arrayLength) {
+				if (!pointee || pointee->isPointer || pointee->arrayLength || pointee->resource != ResourceKind::None) {
 					return std::nullopt;
 				}
 				pointee->isPointer = true;
@@ -904,7 +931,7 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 }
 
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector
-// element requested"). A texture or a sampler is left out.
+// element requested").
 bool Emitter::isAddressable(const Expression& operand) {
 	if ((operand.kind != ExpressionKind::Identifier && operand.kind != ExpressionKind::Member
 			&& operand.kind != ExpressionKind::Index) || isComputedValue(operand)) {
@@ -919,8 +946,7 @@ bool Emitter::isAddressable(const Expression& operand) {
 			return false;
 		}
 	}
-	const std::optional<Type> type = sizeofExpressionType(operand);
-	return type && type->resource == ResourceKind::None;
+	return sizeofExpressionType(operand).has_value();
 }
 
 // The field a member expression names when its object is not a bound place but has a type here: the pointee of an
