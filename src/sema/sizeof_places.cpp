@@ -746,12 +746,15 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 // The alignment of an operand's type, raised by the alignas of the local or the member it names: that is the
 // alignment of the object, which the type alone does not say. An element, a swizzle, arithmetic and a literal are
 // values of their type.
-const StructField* Emitter::qualifiedMember(const Expression& expression) {
+const StructField* Emitter::qualifiedMember(const Expression& expression, const StructDecl** ownerOut) {
 	const size_t scope = expression.kind == ExpressionKind::Identifier ? expression.name.rfind("::") : std::string::npos;
 	if (scope == std::string::npos || scope == 0) {
 		return nullptr;
 	}
 	const StructDecl* owner = _unit.findStruct(expression.name.substr(0, scope));
+	if (ownerOut) {
+		*ownerOut = owner;
+	}
 	std::string name;
 	const size_t field = owner ? fieldIndexOf(*owner, expression.name.substr(scope + 2), name) : 0;
 	return owner && field != owner->fields.size() ? &owner->fields[field] : nullptr;
@@ -769,8 +772,9 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 		pointer.isPointer = true;
 		return alignofType(pointer, _unit);
 	}
-	if (const StructField* member = qualifiedMember(operand)) {
-		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
+	const StructDecl* qualifiedOwner = nullptr;
+	if (const StructField* member = qualifiedMember(operand, &qualifiedOwner)) {
+		return fieldAlignment(*qualifiedOwner, *member, static_cast<uint32_t>(alignofType(member->type, _unit)));
 	}
 	const std::optional<Type> type = sizeofExpressionType(operand);
 	if (!type) {
@@ -788,7 +792,7 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 		std::string name;
 		const size_t field = owner ? fieldIndexOf(*owner, operand.memberName, name) : 0;
 		if (owner && field != owner->fields.size()) {
-			alignment = std::max<uint64_t>(alignment, owner->fields[field].alignment);
+			alignment = fieldAlignment(*owner, owner->fields[field], static_cast<uint32_t>(alignment));
 		}
 	}
 	return alignment;
