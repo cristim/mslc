@@ -330,7 +330,8 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (matchIdentifier("struct")) {
+	// "struct F f() {...}" and "struct F *p" name a struct that exists as the type of a declaration.
+	if (!atElaboratedStructLocal() && matchIdentifier("struct")) {
 		StructDecl decl = parseStructDeclaration();
 		declareName(decl.name, "struct");
 		_unit.structs.push_back(std::move(decl));
