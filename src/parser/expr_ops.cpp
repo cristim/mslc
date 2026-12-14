@@ -148,7 +148,8 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
 		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
-		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
+		|| ((atKeyword("struct") || atKeyword("enum"))
+			&& (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
 		Type type = parseType(true, false);
 		if (at(TokenKind::RParen)) {
@@ -171,7 +172,8 @@ ExpressionPtr Parser::parseSizeof() {
 	};
 	advance();
 
-	if (at(TokenKind::LParen)) {
+	// "sizeof (T){...}" is sizeof of the compound literal, not sizeof(T) and a brace.
+	if (at(TokenKind::LParen) && !atCompoundLiteral()) {
 		if (const std::optional<Type> parsed = tryParseParenthesizedTypeId()) {
 			const Type& type = *parsed;
 			if (_structBody && _structBody->name == type.namedType && !type.isPointer) {
@@ -332,13 +334,50 @@ ExpressionPtr Parser::parseUnary() {
 		return expression;
 	}
 
-	if (at(TokenKind::LParen)) {
+	if (at(TokenKind::LParen) && !atCompoundLiteral()) {
 		if (auto cast = parseCast()) {
 			return cast;
 		}
 	}
 
 	return parsePostfix();
+}
+
+// "(...) {" ahead: a parenthesis whose closing one is followed by a brace, which in an expression only a compound
+// literal is.
+bool Parser::atCompoundLiteral() const {
+	if (!at(TokenKind::LParen)) {
+		return false;
+	}
+	int depth = 0;
+	for (size_t i = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		depth += lookahead(i).kind == TokenKind::LParen ? 1 : lookahead(i).kind == TokenKind::RParen ? -1 : 0;
+		if (depth == 0) {
+			return lookahead(i + 1).kind == TokenKind::LBrace;
+		}
+	}
+	return false;
+}
+
+// C's compound literal, "(T){...}", which Apple takes in C++ as a temporary of T: the braced list "T{...}" is. An
+// array one, "(float[2]){1, 2}", is a value array, as array<float, 2>{1, 2} is.
+ExpressionPtr Parser::parseCompoundLiteral() {
+	const size_t atLine = line();
+	std::optional<Type> type = tryParseParenthesizedTypeId();
+	if (!type) {
+		throw CompileError("expected a type in the parentheses before a braced list (a compound literal)");
+	}
+	if (type->isPointer || type->addressSpace != AddressSpace::None || type->resource != ResourceKind::None
+		|| type->isAtomic) {
+		throw CompileError("a compound literal of a pointer, a resource, an atomic or a type in an address space is not "
+			"lowered");
+	}
+	type->isStdArray = type->arrayLength.has_value();
+	ExpressionPtr list = parseInitializerList();
+	list->constructType = *type;
+	list->line = atLine;
+	list->namesConcreteStruct = !type->namedType.empty() && type->namedType.rfind("<template ", 0) != 0;
+	return list;
 }
 
 // A nonconsuming null result lets a speculative C-style cast backtrack.
