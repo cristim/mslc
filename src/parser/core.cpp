@@ -559,9 +559,6 @@ void Parser::parseNamespaceAlias() {
 
 // The type a "using N = type;" names, up to the ";".
 Type Parser::parseAliasTarget() {
-	if (atKeyword("struct") || atKeyword("enum")) {
-		throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
-	}
 	const Type target = parseType();
 	if (target.isPointer && target.arrayLength) {
 		throw CompileError("a type alias of an array of pointers is not supported");
@@ -651,6 +648,23 @@ void Parser::parseUsing() {
 			const bool declaredOnly = _forwardStructs.count(waitingOn) && !_unit.findStruct(waitingOn);
 			if (pending != _pendingTypedefs.end() || declaredOnly) {
 				_pendingTypedefs[qualify(spelled)] = pending != _pendingTypedefs.end() ? pending->second : waitingOn;
+				advance();
+				advance();
+				return;
+			}
+		}
+		// "using B = struct Tag;" before Tag is defined, as "typedef struct Tag B;": both names stay incomplete.
+		if (_blocks.empty() && atKeyword("struct") && lookahead().kind == TokenKind::Identifier
+			&& lookahead(2).kind == TokenKind::Semicolon) {
+			QualifiedName tag;
+			tag.parts = {std::string(lookahead().text)};
+			// A name declared as something else (an enum, a typedef) is left to the elaborated-type check.
+			if (const std::string resolved = resolveName(tag);
+				!_unit.findStruct(resolved) && (!_declared.count(resolved) || _forwardStructs.count(resolved))) {
+				const std::string declaredTag = _forwardStructs.count(resolved) ? resolved : qualify(tag.parts.front());
+				_forwardStructs.insert(declaredTag);
+				_pendingTypedefs[qualify(spelled)] = declaredTag;
+				advance();
 				advance();
 				advance();
 				return;
