@@ -958,10 +958,22 @@ bool Emitter::namesUnsizedObject(const Expression& place) {
 			[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == root->name; });
 }
 
+// The walk's type for an expression that has been lowered, so is known to be well formed: a braced list of a scalar,
+// vector or matrix type, "packed_float3{1, 2, 3}", is that type, which the walk leaves untyped since it does not
+// check the list.
+std::optional<Type> Emitter::loweredExpressionType(const Expression& expression) {
+	if (expression.kind == ExpressionKind::InitList && expression.constructType
+		&& expression.constructType->namedType.empty() && !expression.constructType->isPointer
+		&& !expression.constructType->arrayLength) {
+		return expression.constructType;
+	}
+	return sizeofExpressionType(expression);
+}
+
 // Whether an expression the walk has no type for may still be a packed vector: it reads a name the walk cannot
 // type, or calls a function whose result is packed or only known once the call is lowered.
 bool Emitter::mayBePacked(const Expression& expression) {
-	if (const std::optional<Type> type = sizeofExpressionType(expression)) {
+	if (const std::optional<Type> type = loweredExpressionType(expression)) {
 		return type->isPacked;
 	}
 	if (expression.kind == ExpressionKind::Identifier) {

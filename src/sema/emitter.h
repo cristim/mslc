@@ -684,6 +684,7 @@ uint32_t descriptorSet() const {
 	const StructField* qualifiedMember(const Expression& expression);
 	bool isAddressable(const Expression& operand);
 	bool namesUnsizedObject(const Expression& place);
+	std::optional<Type> loweredExpressionType(const Expression& expression);
 	bool mayBePacked(const Expression& expression);
 	bool readWrittenPacking(Type& deduced, const Expression& initializer);
 	const StructField* typedMember(const Expression& member);

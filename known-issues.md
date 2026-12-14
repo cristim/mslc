@@ -1773,7 +1773,8 @@ mslc is stricter than Apple, each with a loud error:
   several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
   parameter, a default argument, an `auto` result, an array or pointer argument (it decays), a scalar to a vector
   parameter (`tid<float4>(x)`), a member template (`m.f(x)`), an enumerator argument (`tid(e1)`), and a template
-  named as anything the library's headers declare in `metal` (`length`, `normalize`, `move`, `vec`; Apple chooses by
+  named as anything the library's headers declare in `metal`, enums, enumerators and constants included (`length`,
+  `normalize`, `move`, `vec`, `memory_order`; Apple chooses by
   overload or calls it ambiguous; the names are generated from the headers by `scripts/gen_stdlib_names.py`, and the
   `stdlib/names` test checks the file is current where Apple's toolchain is installed). Names of nested namespaces
   (`metal::raytracing::intersector`) do not compete, in Apple or here.
@@ -1796,12 +1797,16 @@ mslc is stricter than Apple, each with a loud error:
   without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
   `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
   member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
-  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), and of a
-  template named as a library function.
+  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
+  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
+  reference to a member of a member function's result (`m.get().p`).
+- Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
+  `thread auto *p = &x;` (Apple accepts the last two).
 - Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
   value, `float3x3 * packed_float3`, a packed `auto` local bound to a `thread float3&`, `const int n[4] = {...};
   float b[n[3]];` (an element of a const array as a length), a scoped enumerator passed to a `float` parameter of a
-  plain function (`plain(K::ka)`).
+  plain function (`plain(K::ka)`), and a reference with no address space (`const auto &r = pk;`, `const float &r = x;`;
+  Apple: "reference type must have explicit address space qualifier").
 - `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is

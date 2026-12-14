@@ -663,7 +663,7 @@ bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
 	if (!deduced.isVector() || deduced.isMatrix()) {
 		return false;
 	}
-	const std::optional<Type> written = sizeofExpressionType(initializer);
+	const std::optional<Type> written = loweredExpressionType(initializer);
 	deduced.isPacked = written && written->isPacked;
 	return !written && mayBePacked(initializer);
 }

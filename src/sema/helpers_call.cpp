@@ -635,7 +635,7 @@ Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::str
 	} else {
 		throw CompileError(refused + "a value of this type (an array, a pointer or a resource)");
 	}
-	if (const std::optional<Type> written = sizeofExpressionType(returned); written && written->isPacked) {
+	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
 		deduced.isPacked = true;
 	}
 	return deduced;

@@ -11,8 +11,9 @@ happens to spell one is not caught.
 
 A second line per namespace, led by its name and "!", holds what the namespace itself
 declares to be called or instantiated: the identifier before a "(" outside any body,
-the name after struct, class, union or using there, and the name a typedef ends in.
-Those are the names a user's function
+the name after struct, class, union, enum or using there, the name a typedef ends in,
+the name before an "=" (a constant) and the enumerators of an unscoped enum. Those are
+the names a user's function
 of the same spelling competes with once "using namespace metal" is in reach.
 
 Usage:
@@ -26,7 +27,7 @@ import re
 import sys
 import textwrap
 
-TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*|[{};(]")
+TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*|[{};(=]")
 
 
 def strip(text):
@@ -45,15 +46,19 @@ def scan(text, sections):
         names = [scope[1] for scope in scopes[:depth] if scope[0] != "block"]
         return "::".join(["metal"] + names)
 
-    def declares(name):
-        if all(scope[0] == "ns" or scope[1] == "metal" for scope in scopes):
-            sections.setdefault(section(len(scopes)) + "!", set()).add(name)
+    def declares(name, depth=None):
+        depth = len(scopes) if depth is None else depth
+        if all(scope[0] == "ns" or scope[1] == "metal" for scope in scopes[:depth]):
+            sections.setdefault(section(depth) + "!", set()).add(name)
 
     for token in TOKEN.findall(strip(text)):
         if token == "(":
             if statement and statement[-1] != "(":
                 declares(statement[-1])
             statement.append(token)
+        elif token == "=":
+            if statement and "(" not in statement and "template" not in statement:
+                declares(statement[-1])
         elif token == "{":
             if len(statement) >= 2 and statement[-2] == "namespace" and not statement[-1].startswith("_"):
                 name = statement[-1]
@@ -62,6 +67,8 @@ def scan(text, sections):
                 after = statement[statement.index("enum") + 1:]
                 rest = [t for t in after if t not in ("class", "struct")]
                 scoped = len(rest) != len(after)
+                if rest:
+                    declares(rest[0])
                 scopes.append(("enum", rest[0], not scoped) if rest else ("block", None, False))
             else:
                 scopes.append(("block", None, False))
@@ -82,6 +89,7 @@ def scan(text, sections):
             # An unscoped enum's enumerators are also names of the enclosing namespace.
             if scopes and scopes[-1][0] == "enum" and scopes[-1][2]:
                 sections.setdefault(section(len(scopes) - 1), set()).add(token)
+                declares(token, len(scopes) - 1)
 
 
 def main():
