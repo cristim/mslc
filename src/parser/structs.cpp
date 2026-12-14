@@ -14,18 +14,50 @@ static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t 
 	return natural;
 }
 
+// The GNU attribute names Apple's compiler (metalfe-32023.864) knows, by __has_attribute, apart from the ones
+// parseGnuAlignedList lowers or drops. One of these may carry meaning, so it is refused; any other name is unknown to
+// Apple too, which ignores it with a warning. Sorted, for the binary search.
+static const std::string_view kAppleKnownAttributes[] = {
+	"abi_tag", "acquire_capability", "address_space", "alias", "align_value", "alloc_align", "alloc_size",
+	"always_destroy", "always_inline", "annotate", "argument_with_type_tag", "artificial", "assume", "assume_aligned",
+	"availability", "blocks", "bounded", "btf_decl_tag", "btf_type_tag", "callback", "called_once", "capability",
+	"carries_dependency", "cdecl", "cf_consumed", "cf_returns_retained", "cleanup", "cold", "common", "const",
+	"constructor", "cpu_dispatch", "cpu_specific", "destructor", "diagnose_if", "disable_tail_calls", "enable_if",
+	"enum_extensibility", "error", "exclusive_trylock_function", "ext_vector_type", "fallthrough", "fastcall",
+	"flag_enum", "flatten", "format", "format_arg", "gnu_inline", "guarded_by", "hot", "iboutlet", "init_priority",
+	"intel_ocl_bicc", "internal_linkage", "kernel", "leaf", "lifetimebound", "loader_uninitialized", "lockable",
+	"malloc", "may_alias", "maybe_undef", "minsize", "mode", "ms_abi", "ms_struct", "musttail", "naked",
+	"no_address_safety_analysis", "no_builtin", "no_destroy", "no_instrument_function",
+	"no_profile_instrument_function", "no_randomize_layout", "no_sanitize", "no_sanitize_address",
+	"no_speculative_load_hardening", "no_split_stack", "no_stack_protector", "no_thread_safety_analysis", "nocommon",
+	"nodebug", "noderef", "noduplicate", "noescape", "noinline", "nomerge", "nonnull", "noreturn", "not_tail_called",
+	"nothrow", "ns_consumed", "ns_returns_retained", "objc_boxable", "objc_bridge", "objc_exception", "objc_gc",
+	"objc_ownership", "objc_precise_lifetime", "objc_root_class", "opencl_unroll_hint", "optnone", "os_consumed",
+	"overloadable", "ownership_holds", "pascal", "pass_object_size", "pcs", "pointer_with_type_tag", "preferred_name",
+	"preserve_all", "preserve_most", "pt_guarded_by", "pure", "randomize_layout", "regcall", "reinitializes",
+	"release_capability", "require_constant_initialization", "retain", "returns_nonnull", "scoped_lockable", "section",
+	"selectany", "sentinel", "shared_capability", "speculative_load_hardening", "standalone_debug", "stdcall",
+	"swift_name", "swift_private", "swiftcall", "sysv_abi", "target", "target_clones", "thiscall", "tls_model",
+	"transparent_union", "trivial_abi", "type_tag_for_datatype", "type_visibility", "unavailable", "uninitialized",
+	"vector_size", "vectorcall", "warn_unused", "warn_unused_result", "warning", "weak", "weak_import", "weakref",
+	"xray_always_instrument", "zero_call_used_regs",
+};
+
 uint32_t Parser::parseGnuAlignedList() {
 	uint32_t result = 0;
 	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
 		advance();
 		expect(TokenKind::LParen, "to open the attribute list");
 		expect(TokenKind::LParen, "to open the attribute list");
-		do {
+		while (!at(TokenKind::RParen)) {
 			if (kind() != TokenKind::Identifier) {
 				throw CompileError("expected an attribute name, found " + std::string(tokenKindName(kind())));
 			}
-			const std::string name(advance().text);
-			if (name == "aligned" || name == "__aligned__") {
+			std::string name(advance().text);
+			if (name.size() > 4 && name.compare(0, 2, "__") == 0 && name.compare(name.size() - 2, 2, "__") == 0) {
+				name = name.substr(2, name.size() - 4);
+			}
+			if (name == "aligned") {
 				if (at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen) {
 					advance();
 					advance();
@@ -33,20 +65,20 @@ uint32_t Parser::parseGnuAlignedList() {
 				} else {
 					result = std::max(result, at(TokenKind::LParen) ? parseAlignmentOperand("aligned") : 16u);
 				}
-			} else if (name == "unused" || name == "__unused__" || name == "used" || name == "__used__"
-				|| name == "deprecated" || name == "__deprecated__" || name == "visibility") {
-				// No effect on layout: dropped, as Apple does.
-				if (at(TokenKind::LParen)) {
-					skipBalanced(TokenKind::LParen, TokenKind::RParen);
-				}
-			} else if (name == "packed" || name == "__packed__") {
+			} else if (name == "packed") {
 				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
 					"buffer layout cannot express (spirv-val refuses it)");
-			} else {
-				throw CompileError("the attribute \"" + name + "\" on a struct is not lowered; aligned is, and unused, used, deprecated "
-					"and visibility are dropped");
+			} else if (std::binary_search(std::begin(kAppleKnownAttributes), std::end(kAppleKnownAttributes), name)) {
+				throw CompileError("the attribute \"" + name + "\" is not lowered; aligned is, and unused, used, deprecated, "
+					"visibility and any name Apple's compiler does not know are dropped");
+			} else if (at(TokenKind::LParen)) {
+				// unused, used, deprecated, visibility, or a name Apple ignores as unknown: no effect on layout.
+				skipBalanced(TokenKind::LParen, TokenKind::RParen);
 			}
-		} while (match(TokenKind::Comma));
+			if (!match(TokenKind::Comma)) {
+				break;
+			}
+		}
 		expect(TokenKind::RParen, "to close the attribute");
 		expect(TokenKind::RParen, "to close the attribute list");
 	}
