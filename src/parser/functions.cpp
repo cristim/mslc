@@ -194,6 +194,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	if (arraySuffix) {
 		advance();
 		expect(TokenKind::RBracket, "to close an array parameter");
+		param.arraySuffix = true;
 	}
 
 	if (at(TokenKind::LBracket)) {

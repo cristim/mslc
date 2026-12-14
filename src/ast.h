@@ -272,6 +272,9 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
+	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
+	// decays it to a pointer, which sizeof and alignof of the name would have to read.
+	bool arraySuffix = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
