@@ -254,16 +254,17 @@ void Preprocessor::directive(Cursor& cursor) {
 
 void Preprocessor::pragmaDirective(Cursor& cursor, const std::vector<Token>& line, const Loc& at) {
 	if (line.size() >= 2 && isName(line[1])) {
-		bool numbered = false;
+		std::string arguments;
 		for (size_t i = 2; i < line.size(); ++i) {
-			numbered = numbered || line[i].kind == TokenKind::IntegerLiteral;
+			arguments += line[i].text;
 		}
-		applyPragma(&cursor, line[1].text, numbered, at);
+		applyPragma(&cursor, line[1].text, arguments, at);
 	}
 }
 
-// What #pragma and _Pragma share: the pragmas whose effect mslc honours, by first word.
-void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, bool numbered, const Loc& at) {
+// What #pragma and _Pragma share: the pragmas whose effect mslc honours, by first word. The arguments are
+// what follows that word, without white space.
+void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, const std::string& arguments, const Loc& at) {
 	if (first == "once") {
 		if (cursor) {
 			cursor->file.once = true;
@@ -277,10 +278,12 @@ void Preprocessor::applyPragma(Cursor* cursor, std::string_view first, bool numb
 		fail(at, "#pragma " + std::string(first) + " is not supported");
 	}
 
-	// pack with a number changes where the members of the structs after it sit (Apple: 5 bytes for
-	// { char; float } under pack(1)), so dropping it would lay them out wrongly. pack(), pack(pop) and
-	// pack(push) alone change nothing while no numbered one is accepted.
-	if (first == "pack" && numbered) {
+	// pack with an alignment changes where the members of the structs after it sit (Apple: 5 bytes for
+	// { char; float } under pack(1)), so dropping it would lay them out wrongly. The alignment may be a
+	// macro (Apple expands it), so only the forms that set none are let through: they change nothing while
+	// no other one is accepted. A label, as in pack(push, name), is refused with the rest.
+	if (first == "pack" && arguments != "" && arguments != "()" && arguments != "(pop)" && arguments != "(push)"
+		&& arguments != "(show)") {
 		fail(at, "#pragma pack with an alignment is not supported; write __attribute__((packed)) on the struct");
 	}
 

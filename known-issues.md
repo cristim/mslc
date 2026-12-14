@@ -1820,7 +1820,8 @@ own bytes in each:
   `const device uint &r = in[i].a; o[i] = r + 1u;` reads there as well; elements whose member happens to sit at a
   multiple of 4 are right, and the same access by value is right). mslc lowers the reference because it keeps the
   address of the bytes inside the function; `&b[i].a` stays refused, as the address of any member is.
-- Seen in two independent reviews, each against a twin kernel without the construct, not re-run for this note: a
+- Seen in two independent reviews and re-run on Apple's GPU in the second, each against a twin kernel without the
+  construct: a
   32-byte vector (`long3`, `ulong3`, `ulong4`) at an unaligned offset, where Apple also overwrites or zeroes the
   neighbouring padding byte (`ulong2` matches); elements of an `array<uint, 3>` member of a packed struct, where Apple
   differs from its own `uint a[3]` twin (0x01000020 against 0x20); and a dynamic index into a program-scope
@@ -1844,7 +1845,9 @@ mslc is stricter than Apple, each with a loud error:
   (`__attribute__((packed)) float a;`), spelled `[[gnu::packed]]`, and on an enum (Apple: `sizeof` 1; "an
   __attribute__ on an enum is not lowered").
 - `typedef P __attribute__((packed)) PT;` (Apple ignores the attribute with a warning).
-- `#pragma pack(N)`, `#pragma pack(push, N)` and `_Pragma("pack(N)")`: Apple packs the structs that follow
-  (`sizeof` 5 for `{ char c; float a; }` under `pack(push, 1)`); mslc keeps no pack state and refuses the pragma
-  instead of dropping it. `pack()`, `pack(push)` and `pack(pop)` set no alignment and are accepted. Write
+- `#pragma pack(N)`, `#pragma pack(push, N)` and `_Pragma("pack(N)")`, with N a number or a macro (`#define AL 1`,
+  `#pragma pack(push, AL)`; Apple expands it): Apple packs the structs that follow (`sizeof` 5 for
+  `{ char c; float a; }`); mslc keeps no pack state and refuses the pragma instead of dropping it. Only `pack()`,
+  `pack(push)`, `pack(pop)` and `pack(show)` are accepted, since they set no alignment; a label
+  (`pack(push, name)`, `pack(pop, name)`) is refused with the rest, which Apple accepts. Write
   `__attribute__((packed))`.
