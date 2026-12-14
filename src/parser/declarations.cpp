@@ -570,6 +570,7 @@ void Parser::parseTypedef() {
 		if (kind() == TokenKind::Identifier) {
 			tag = std::string(advance().text);
 		}
+		const std::string declaredTag = tag.empty() ? tag : qualify(tag);
 
 		if (!tag.empty()) {
 			QualifiedName spelled;
@@ -594,8 +595,8 @@ void Parser::parseTypedef() {
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
-			_forwardStructs.insert(tag);
-			_pendingTypedefs[qualify(std::string(advance().text))] = tag;
+			_forwardStructs.insert(declaredTag);
+			_pendingTypedefs[qualify(std::string(advance().text))] = declaredTag;
 			advance();
 			return;
 		} else if (tag.empty() || !_unit.findStruct(tag)) {
@@ -612,6 +613,14 @@ void Parser::parseTypedef() {
 			throw CompileError("typedef of the enum \"" + enumTag + "\", which is not declared");
 		}
 		isEnum = true;
+	} else if (const auto waiting = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::Identifier
+			&& lookahead(2).kind == TokenKind::Semicolon ? _pendingTypedefs.find(qualify(std::string(current().text)))
+			: _pendingTypedefs.end(); waiting != _pendingTypedefs.end()) {
+		// "typedef Alias Name;" where Alias waits for its struct: Name waits for the same one.
+		advance();
+		_pendingTypedefs[qualify(std::string(advance().text))] = waiting->second;
+		advance();
+		return;
 	} else {
 		target = parseType();
 		if (target.isPointer) {
