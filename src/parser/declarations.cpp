@@ -650,8 +650,13 @@ void Parser::parseTypedef() {
 		throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 	}
 
+	if (lookahead().kind == TokenKind::LBracket && isEnum && !enumTag.empty()) {
+		// "typedef enum E {...} EA[2];" is the typedef of an array of E.
+		resolveTypeName(enumTag, target);
+		isEnum = false;
+	}
 	if ((isEnum || anonymousStruct) && lookahead().kind == TokenKind::LBracket) {
-		throw CompileError("a typedef of an array of an enum or of an unnamed struct is not supported (\""
+		throw CompileError("a typedef of an array of an unnamed enum or struct is not supported (\""
 			+ std::string(current().text) + "\")");
 	}
 	const std::string name = qualify(parseTypedefDeclarator(target));

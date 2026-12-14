@@ -433,6 +433,10 @@ std::optional<Type> Parser::parseLocalTag() {
 	const std::string key = "<local " + std::to_string(++_localTags) + ">::" + spelled;
 	std::map<std::string, std::string>& names = _blocks.back().names;
 	const auto bound = names.find(spelled);
+	if (bound != names.end() && !bound->second.empty()) {
+		noteTagKind(bound->second, isUnion);
+	}
+	noteTagKind(key, isUnion);
 	const size_t orderBefore = _functionOrder;
 	if (match(TokenKind::Semicolon)) {
 		if (head.requested || head.aligned) {
