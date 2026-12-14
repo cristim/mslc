@@ -695,6 +695,17 @@ void Parser::checkMinimumAlignment(uint32_t requested, uint64_t natural, const s
 	}
 }
 
+// Apple gives a typedef or an enum the alignment its aligned asks for even below the type's own, and then lays a
+// member of it out at an offset that is not a multiple of its size, which a SPIR-V buffer layout cannot express.
+void Parser::checkTypeAligned(uint32_t aligned, Type target, const std::string& what) const {
+	target.aligned = 0;
+	const uint64_t natural = alignofType(target, _unit);
+	if (aligned < natural) {
+		throw CompileError("aligned(" + std::to_string(aligned) + ") on " + what + " is below the alignment of its type, "
+			+ std::to_string(natural) + ", and a member of it would sit at an offset a SPIR-V buffer layout cannot express");
+	}
+}
+
 // A reference is a pointer to the variable's own alignment, and Apple holds its alignas to a pointer's 8. A type
 // not known yet (auto) is checked where it is, by sema.
 void Parser::parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading,

@@ -108,6 +108,9 @@ class Parser {
 	const StructDecl* _structBody = nullptr;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;
+	// The __attribute__((aligned)) of each enum declared with one, by tag or typedef name, and of the last enum read.
+	std::map<std::string, uint32_t> _enumAligned;
+	uint32_t _lastEnumAligned = 0;
 
 	// Every file-scope name and what it names, so a typedef or an enum constant
 	// that collides with another declaration is reported, as it is in Apple's
@@ -276,6 +279,7 @@ private:
 		std::map<std::string, std::string> enumTypes;
 		std::map<std::string, EnumConstant> enumConstants;
 		std::map<std::string, ScalarKind> enumUnderlying;
+		std::map<std::string, uint32_t> enumAligned;
 		std::map<std::string, std::string> declared;
 		std::map<std::string, std::string> declaredBesideTag;
 		std::vector<std::string> namespacePath;
@@ -831,6 +835,8 @@ private:
 	size_t alignasTokensAhead(size_t offset) const;
 	// Rejects an alignas that asks for less than the natural alignment of what it is on.
 	void checkMinimumAlignment(uint32_t requested, uint64_t natural, const std::string& what) const;
+	// Rejects an aligned on a typedef or an enum that is below the alignment of the type it names.
+	void checkTypeAligned(uint32_t aligned, Type target, const std::string& what) const;
 	// The alignment of a variable: the alignas and aligned before its name, if any, raised by the ones after it.
 	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading, uint32_t leadingAligned);
 	// A variable's alignas against the natural alignment of its type, which a reference has as a pointer.

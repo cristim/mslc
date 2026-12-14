@@ -317,6 +317,17 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			checkMinimumAlignment(field.alignment, alignofType(field.type, _unit), "the member \"" + field.name + "\"");
 		}
 		field.alignment = std::max(field.alignment, gnuAligned);
+		// A member of an aligned typedef or enum starts on that alignment, as one with its own aligned does.
+		if (field.type.aligned && !field.type.isPointer) {
+			Type plain = field.type;
+			plain.aligned = 0;
+			if (sizeofType(plain, _unit) != sizeofType(field.type, _unit)) {
+				throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name + "\" has elements of a "
+					"type aligned to " + std::to_string(field.type.aligned) + " whose total size is not a multiple of "
+					"it; Apple pads such an array, which is not lowered");
+			}
+			field.alignment = std::max(field.alignment, field.type.aligned);
+		}
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
