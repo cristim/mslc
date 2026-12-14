@@ -790,13 +790,16 @@ private:
 	StatementPtr parseCompoundStatement(bool sharesEnclosingScope = false);
 	StatementPtr parseIfStatement();
 	StatementPtr parseForStatement();
-	// Declarations in the header of an if, a switch, a while or a for (stmt_control.cpp).
+	// Declarations in the header of an if, a switch, a while or a for, and the range-based for (stmt_control.cpp).
 	class StandIn;
 	size_t headerEnd(TokenKind closer) const;
 	bool headerDeclares(size_t end) const;
 	bool headerOpensScope() const;
 	void parseHeaderInit(std::vector<StatementPtr>& prefix);
 	ExpressionPtr parseCondition(TokenKind closer, const char* where, std::vector<StatementPtr>& declared);
+	size_t rangeForColon() const;
+	StatementPtr parseRangeFor(StatementPtr statement, size_t colon);
+	size_t _rangeForCount = 0;
 	StatementPtr parseWhileStatement();
 	StatementPtr parseDoWhileStatement();
 	StatementPtr parseSwitchStatement();
