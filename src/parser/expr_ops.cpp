@@ -627,7 +627,7 @@ uint32_t Parser::parseAlignmentOperand(const std::string& attribute) {
 	}
 	// Apple reads a negative int as its unsigned 32-bit pattern, so INT_MIN (1 << 31) is 2^31, which it ignores,
 	// and every other negative value is no power of 2.
-	if (folded == INT_MIN) {
+	if (folded == INT_MIN && constantKind(*operand) == ScalarKind::Int) {
 		folded = int64_t(1) << 31;
 	}
 	if (folded < 0) {

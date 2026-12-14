@@ -138,52 +138,62 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	return tag;
 }
 
-// Whether an unsigned operand (a sizeof, a u literal, or a named unsigned constant such as an unsigned template
-// parameter) is anywhere in a constant expression, which makes the operation around it unsigned ([expr.arith.conv]).
-// The evaluator works in signed arithmetic and refuses the operations whose unsigned result would differ.
-bool Parser::containsUnsigned(const Expression& expression) const {
-	if (expression.kind == ExpressionKind::IntLiteral) {
-		return expression.isSizeof || expression.intKind == ScalarKind::UInt || expression.intKind == ScalarKind::ULong;
-	}
-	if (expression.kind == ExpressionKind::Identifier) {
-		const ConstantInt* found = findConstantInt(expression);
-		return found && (found->kind == ScalarKind::UInt || found->kind == ScalarKind::ULong);
-	}
-	if (expression.kind == ExpressionKind::Construct) {
-		// A cast to a type no wider than an int gives an int, which wraps nothing.
-		const ScalarKind target = expression.constructType ? expression.constructType->scalar : ScalarKind::Int;
-		return (target == ScalarKind::UInt || target == ScalarKind::ULong)
-			&& expression.arguments.size() == 1 && containsUnsigned(*expression.arguments.front());
-	}
-	// A conditional's type is that of its two values after the usual arithmetic conversions ([expr.cond]): either
-	// one being unsigned makes it unsigned, whichever is chosen. Its condition does not take part.
-	if (expression.kind == ExpressionKind::Conditional) {
-		return expression.arguments.size() == 2
-			&& (containsUnsigned(*expression.arguments[0]) || containsUnsigned(*expression.arguments[1]));
-	}
-	return (expression.left && containsUnsigned(*expression.left))
-		|| (expression.right && containsUnsigned(*expression.right));
+// The type two operands are brought to by the usual arithmetic conversions ([expr.arith.conv]), each being an
+// int, uint, long or ulong: a long holds every uint, so it wins over one.
+static ScalarKind commonKind(ScalarKind a, ScalarKind b) {
+	const auto rank = [](ScalarKind kind) {
+		return kind == ScalarKind::ULong ? 3 : kind == ScalarKind::Long ? 2 : kind == ScalarKind::UInt ? 1 : 0;
+	};
+	return rank(a) >= rank(b) ? a : b;
 }
 
-// Whether a constant expression is known to have the type int: int literals and named int constants under the
-// operators that keep an int. Anything else (a uint, a long, a narrower type, a cast) answers false.
-bool Parser::isPlainInt(const Expression& expression) const {
+static bool isUnsignedKind(ScalarKind kind) {
+	return kind == ScalarKind::UInt || kind == ScalarKind::ULong;
+}
+
+// Whether a constant expression has an unsigned type (a sizeof, a u literal, a named unsigned constant such as an
+// unsigned template parameter, or an operation one of them makes unsigned). The evaluator works in signed
+// arithmetic and refuses the operations whose unsigned result would differ.
+bool Parser::containsUnsigned(const Expression& expression) const {
+	return isUnsignedKind(constantKind(expression));
+}
+
+// The type an integer constant expression has after the integral promotions and the usual arithmetic conversions:
+// int, uint, long or ulong. A shift has its left operand's type and a comparison is an int. What evaluateConstant
+// refuses anyway answers int.
+ScalarKind Parser::constantKind(const Expression& expression) const {
+	const auto promoted = [](ScalarKind kind) {
+		return kind == ScalarKind::UInt || kind == ScalarKind::Long || kind == ScalarKind::ULong ? kind : ScalarKind::Int;
+	};
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
-			return !expression.isSizeof && expression.intKind == ScalarKind::Int;
+			return expression.isSizeof ? ScalarKind::ULong : promoted(expression.intKind);
 		case ExpressionKind::Identifier: {
 			const ConstantInt* found = findConstantInt(expression);
-			return found && found->kind == ScalarKind::Int;
+			return found ? promoted(found->kind) : ScalarKind::Int;
 		}
 		case ExpressionKind::Unary:
-			return expression.left && isPlainInt(*expression.left);
-		case ExpressionKind::Binary: {
-			const bool isShift = expression.binaryOperator == BinaryOperator::ShiftLeft
-				|| expression.binaryOperator == BinaryOperator::ShiftRight;
-			return isPlainInt(*expression.left) && (isShift || isPlainInt(*expression.right));
-		}
+			return expression.unaryOperator == UnaryOperator::Not ? ScalarKind::Int : constantKind(*expression.left);
+		case ExpressionKind::Binary:
+			switch (expression.binaryOperator) {
+				case BinaryOperator::ShiftLeft:
+				case BinaryOperator::ShiftRight:
+					return constantKind(*expression.left);
+				case BinaryOperator::Add: case BinaryOperator::Subtract: case BinaryOperator::Multiply:
+				case BinaryOperator::Divide: case BinaryOperator::Modulo: case BinaryOperator::BitAnd:
+				case BinaryOperator::BitOr: case BinaryOperator::BitXor:
+					return commonKind(constantKind(*expression.left), constantKind(*expression.right));
+				default:
+					return ScalarKind::Int;
+			}
+		case ExpressionKind::Conditional:
+			return expression.arguments.size() == 2
+				? commonKind(constantKind(*expression.arguments[0]), constantKind(*expression.arguments[1])) : ScalarKind::Int;
+		case ExpressionKind::Construct:
+			return expression.constructType && expression.constructType->isScalar() && !expression.constructType->isPointer
+				? promoted(expression.constructType->scalar) : ScalarKind::Int;
 		default:
-			return false;
+			return ScalarKind::Int;
 	}
 }
 
@@ -233,17 +243,37 @@ bool integerRange(ScalarKind kind, int64_t& low, int64_t& high) {
 }
 
 // Folds the integer constant expressions an enumerator, an attribute index or an
-// array length may be. Every step is held to what an int holds, so a result that
-// would wrap is an error here, and that is narrower than Apple's compiler, which
-// widens. A `u` literal is only accepted as the whole expression, since mixing it
-// with a signed operand changes the arithmetic to unsigned, which this does not
-// model.
+// array length may be. Every step is held to what its type holds (constantKind): an
+// int, a uint up to UINT_MAX, a long, a ulong up to INT64_MAX. A signed result outside
+// its type is no constant in Apple's compiler either. An unsigned one that would wrap
+// is refused too, which is narrower than Apple's, as is mixing an unsigned operand
+// with a negative one: unsigned wrapping is not modelled.
 int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool attribute) const {
-	const auto fit = [](int64_t value) {
-		if (value > INT_MAX || value < INT_MIN) {
-			throw CompileError("an integer constant expression overflows an int");
+	const auto overflow = [] {
+		return CompileError("an integer constant expression overflows an int");
+	};
+	const auto fit = [&](int64_t value, ScalarKind kind = ScalarKind::Int) {
+		const int64_t low = kind == ScalarKind::Int ? INT_MIN : kind == ScalarKind::Long ? INT64_MIN : 0;
+		const int64_t high = kind == ScalarKind::Int ? INT_MAX : kind == ScalarKind::UInt ? UINT_MAX : INT64_MAX;
+		if (value > high || value < low) {
+			throw kind == ScalarKind::Int ? overflow() : CompileError("an integer constant expression overflows its "
+				"type, or wraps as an unsigned one, which is not supported");
 		}
 		return value;
+	};
+	// The 64-bit result of + - * on two values, which a long can overflow.
+	const auto wide = [&](BinaryOperator op, int64_t a, int64_t b) {
+		const uint64_t bits = op == BinaryOperator::Add ? uint64_t(a) + uint64_t(b)
+			: op == BinaryOperator::Subtract ? uint64_t(a) - uint64_t(b) : uint64_t(a) * uint64_t(b);
+		const int64_t result = static_cast<int64_t>(bits);
+		const bool lost = op == BinaryOperator::Add ? (b >= 0) != (result >= a)
+			: op == BinaryOperator::Subtract ? (b >= 0) != (result <= a)
+			: a != 0 && ((a == -1 && b == INT64_MIN) || (b == -1 && a == INT64_MIN) || result / a != b);
+		if (lost) {
+			throw CompileError("an integer constant expression overflows its type, or wraps as an unsigned one, "
+				"which is not supported");
+		}
+		return result;
 	};
 
 	switch (expression.kind) {
@@ -256,7 +286,7 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 			if (expression.isSizeof) {
 				return fit(static_cast<int64_t>(expression.intValue));
 			}
-			if (nested && expression.intValue > INT_MAX) {
+			if (nested && expression.intValue > INT_MAX && constantKind(expression) == ScalarKind::Int) {
 				throw CompileError("an integer above INT_MAX inside a constant expression is not supported");
 			}
 			if (expression.intValue > INT64_MAX) {
@@ -289,7 +319,11 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 					"complemented, wraps, and a constant expression that does so is not supported");
 			}
 			switch (expression.unaryOperator) {
-				case UnaryOperator::Negate: return fit(-operand);
+				case UnaryOperator::Negate:
+					if (operand == INT64_MIN) {
+						throw overflow();
+					}
+					return fit(-operand, constantKind(*expression.left));
 				case UnaryOperator::Plus: return operand;
 				case UnaryOperator::Not: return operand == 0 ? 1 : 0;
 				case UnaryOperator::BitNot: return ~operand;
@@ -310,43 +344,58 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 			}
 
 			const int64_t right = evaluateConstant(*expression.right, true, attribute);
-			// An unsigned operand makes the operation unsigned, so a negative operand converts to a huge one
-			// and a negative result wraps; neither is modelled, and neither is guessed at. Otherwise the
-			// signed result of every operator here is the unsigned one.
-			if ((containsUnsigned(*expression.left) || containsUnsigned(*expression.right))
+			// Operands brought to an unsigned type make the operation unsigned, so a negative operand converts to
+			// a huge one and a negative result wraps; neither is modelled, and neither is guessed at. Otherwise
+			// the signed result of every operator here is the unsigned one. A shift converts neither operand.
+			const bool isShift = expression.binaryOperator == BinaryOperator::ShiftLeft
+				|| expression.binaryOperator == BinaryOperator::ShiftRight;
+			if (!isShift && isUnsignedKind(commonKind(constantKind(*expression.left), constantKind(*expression.right)))
 				&& (left < 0 || right < 0 || (expression.binaryOperator == BinaryOperator::Subtract && left < right))) {
 				throw CompileError("a constant expression that mixes an unsigned operand with a negative value or "
 					"subtracts below zero would wrap as an unsigned one, which is not supported");
 			}
+			const ScalarKind kind = constantKind(expression);
 			switch (expression.binaryOperator) {
-				case BinaryOperator::Add: return fit(left + right);
-				case BinaryOperator::Subtract: return fit(left - right);
-				case BinaryOperator::Multiply: return fit(left * right);
+				case BinaryOperator::Add:
+				case BinaryOperator::Subtract:
+				case BinaryOperator::Multiply:
+					return fit(wide(expression.binaryOperator, left, right), kind);
 				case BinaryOperator::Divide:
 				case BinaryOperator::Modulo:
 					if (right == 0) {
 						throw CompileError("division by zero in a constant expression");
 					}
-					// INT_MIN % -1 is as undefined as INT_MIN / -1, so it is no constant either.
-					fit(left / right);
+					// The smallest value over -1 overflows, and its remainder is as undefined, so neither is a
+					// constant; the host would trap on both.
+					if (right == -1) {
+						fit(wide(BinaryOperator::Subtract, 0, left), kind);
+						return expression.binaryOperator == BinaryOperator::Divide ? -left : 0;
+					}
 					return expression.binaryOperator == BinaryOperator::Divide ? left / right : left % right;
 				case BinaryOperator::ShiftLeft:
-				case BinaryOperator::ShiftRight:
-					// A negative int shifted right is an arithmetic shift, as Apple folds it; shifted left it is
+				case BinaryOperator::ShiftRight: {
+					// A negative value shifted right is an arithmetic shift, as Apple folds it; shifted left it is
 					// undefined, so no constant.
-					if (right < 0 || right > 31 || (left < 0 && expression.binaryOperator == BinaryOperator::ShiftLeft)) {
+					const int width = kind == ScalarKind::Long || kind == ScalarKind::ULong ? 64 : 32;
+					if (right < 0 || right >= width || (left < 0 && expression.binaryOperator == BinaryOperator::ShiftLeft)) {
 						throw CompileError("a shift in a constant expression has a negative operand or a "
-							"count outside 0 to 31");
+							"count outside 0 to " + std::to_string(width - 1));
 					}
 					if (expression.binaryOperator == BinaryOperator::ShiftRight) {
 						return left >> right;
 					}
-					// C++14 [expr.shift]: an int result the unsigned type holds is converted to the signed one, so
-					// 1 << 31 is INT_MIN, as Apple folds it. A uint or a long left operand keeps its own value.
-					if ((left << right) <= static_cast<int64_t>(UINT32_MAX) && isPlainInt(*expression.left)) {
-						return static_cast<int32_t>(static_cast<uint32_t>(left << right));
+					// C++14 [expr.shift]: a signed result the unsigned type of its width holds is converted to the
+					// signed one, so 1 << 31 is INT_MIN and 1L << 63 is the smallest long, as Apple folds them.
+					// One that needs more bits is no constant. An unsigned one keeps its value.
+					if (static_cast<uint64_t>(left) > (UINT64_MAX >> right)) {
+						throw overflow();
 					}
-					return fit(left << right);
+					const uint64_t shifted = static_cast<uint64_t>(left) << right;
+					if (kind == ScalarKind::Int && shifted <= UINT32_MAX) {
+						return static_cast<int32_t>(static_cast<uint32_t>(shifted));
+					}
+					return fit(static_cast<int64_t>(shifted), kind);
+				}
 				case BinaryOperator::BitAnd: return left & right;
 				case BinaryOperator::BitOr: return left | right;
 				case BinaryOperator::BitXor: return left ^ right;
@@ -451,10 +500,6 @@ int64_t Parser::namedConstantValue(const Expression& identifier, bool nested, bo
 
 	if (attribute && (found->kind == ScalarKind::Long || found->kind == ScalarKind::ULong)) {
 		throw CompileError("a long is not an index; use an int or a uint");
-	}
-	if (nested && (found->value > INT_MAX || found->value < INT_MIN)) {
-		throw CompileError("an integer constant outside what an int holds inside a constant expression is not "
-			"supported");
 	}
 	return found->value;
 }
@@ -613,6 +658,10 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 	}
 	if (type.scalar == ScalarKind::Bool && value != 0) {
 		value = 1;
+	}
+	// A negative int converts to a uint by its bits: "const uint a = 1 << 31;" is 2147483648.
+	if (type.scalar == ScalarKind::UInt && value < 0 && value >= INT_MIN) {
+		value += int64_t(1) << 32;
 	}
 	if (value < low || value > high) {
 		return;
