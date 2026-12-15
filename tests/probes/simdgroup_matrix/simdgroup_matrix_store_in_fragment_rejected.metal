@@ -1,5 +1,6 @@
-// EXPECT: valid
-// Apple compiles the matrix functions in a fragment (and vertex) function too; nothing here is tied to a kernel.
+// EXPECT: error threadgroup_barrier is only supported in a kernel function
+// Apple compiles simdgroup_store in a fragment function. Here a store waits at a threadgroup barrier, which only
+// a kernel has.
 #include <metal_stdlib>
 using namespace metal;
 fragment float4 f(float4 p [[position]], device float* a [[buffer(0)]]) {

@@ -14,22 +14,28 @@ namespace {
 // simdgroup has: threads that pass the same arguments load, compute and store the same values.
 // Measured on Apple's GPU: load and store index (origin.y + row) * elements_per_row + origin.x + column,
 // with row and column swapped by transpose_matrix, and M() is zero.
+// A simdgroup's load or store is one step on Apple. Here the threads run apart, so each is fenced by threadgroup
+// barriers: no thread's read or write of that memory before or after it falls in the middle of another's.
 const char kTypes[] = R"msl(
 namespace metal {
 #define __MSLC_SIMDGROUP_INDEX(r, c) \
 	((matrix_origin.y + (transpose_matrix ? c : r)) * elements_per_row + matrix_origin.x + (transpose_matrix ? r : c))
-#define __MSLC_SIMDGROUP_LOAD_STORE(T, M, space) \
+#define __MSLC_SIMDGROUP_LOAD_STORE(T, M, space, memory) \
 inline void simdgroup_load(thread M& d, const space T* src, ulong elements_per_row = 8, \
 	ulong2 matrix_origin = ulong2(0, 0), bool transpose_matrix = false) { \
+	threadgroup_barrier(mem_flags::memory); \
 	for (ulong r = 0; r < 8; ++r) { \
 		for (ulong c = 0; c < 8; ++c) { d.__elements[r * 8 + c] = src[__MSLC_SIMDGROUP_INDEX(r, c)]; } \
 	} \
+	threadgroup_barrier(mem_flags::memory); \
 } \
 inline void simdgroup_store(M a, space T* dst, ulong elements_per_row = 8, \
 	ulong2 matrix_origin = ulong2(0, 0), bool transpose_matrix = false) { \
+	threadgroup_barrier(mem_flags::memory); \
 	for (ulong r = 0; r < 8; ++r) { \
 		for (ulong c = 0; c < 8; ++c) { dst[__MSLC_SIMDGROUP_INDEX(r, c)] = a.__elements[r * 8 + c]; } \
 	} \
+	threadgroup_barrier(mem_flags::memory); \
 }
 #define __MSLC_SIMDGROUP_TYPE(T, M, filled) \
 struct M { \
@@ -44,8 +50,8 @@ inline M filled(T value) { \
 	for (int i = 0; i < 64; ++i) { d.__elements[i] = value; } \
 	return d; \
 } \
-__MSLC_SIMDGROUP_LOAD_STORE(T, M, device) \
-__MSLC_SIMDGROUP_LOAD_STORE(T, M, threadgroup)
+__MSLC_SIMDGROUP_LOAD_STORE(T, M, device, mem_device) \
+__MSLC_SIMDGROUP_LOAD_STORE(T, M, threadgroup, mem_threadgroup)
 #if __MSLC_SIMDGROUP_FLOAT
 __MSLC_SIMDGROUP_TYPE(float, simdgroup_float8x8, __make_filled_simdgroup_float8x8)
 #endif
