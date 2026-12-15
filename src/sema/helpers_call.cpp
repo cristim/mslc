@@ -320,6 +320,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	const Type& type = parameter.type;
 	const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
 	const ConversionCost none;
+	if (type.isUnloweredVector()) {
+		return none;
+	}
 
 	// A struct of texture and sampler pointers binds a reference to (or a copy of) the same struct only.
 	if (argument.resourceStruct || resourceStructOf(type)) {

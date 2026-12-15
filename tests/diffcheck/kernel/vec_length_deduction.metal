@@ -14,6 +14,8 @@ template <typename T, int N, int M = N + 1> static vec<T, M> grow(vec<T, N> v) {
 template <typename T, bool B = is_same<T, float>::value> static int isFloat(T x) { return B ? 1 : 2; }
 template <typename T, int N> static vec<T, N + 1> ext(vec<T, N> v) { vec<T, N + 1> r = vec<T, N + 1>(v, T(9)); return r; }
 static float4 ext(float4 v) { return v * 2.0f; }
+template <typename T, int N> static vec<T, N + 1> extr(vec<T, N> v) { return vec<T, N + 1>(v, T(7)); }
+static float4 extr(const thread float4& v) { return v * 3.0f; }
 template <typename T, int N> static vec<T, N - 1> cut(vec<T, N> v) { return vec<T, N - 1>(v.y, v.x); }
 template <typename T, int N, int M> static vec<T, N + M> cat(vec<T, N> a, vec<T, M> b) { return vec<T, N + M>(a, b); }
 template <typename T, int N> static T pairSum(vec<T, N> v, vec<T, N + 1> w) { return v[N - 1] + w[N] * T(N); }
@@ -41,7 +43,10 @@ kernel void k(const device float4* in [[buffer(0)]], const device int4* ini [[bu
 	float3 e2 = ext(a.xy);
 	float3 e2b = ext(a.zw);
 	float4 e4 = ext(a);
-	o[g * 8 + 3] = e3.w + e2.y + e2b.z + e4.w + cut(a.yzw).y + cut(a.xyz).x;
+	float4 r4 = extr(a);
+	float4 r4b = extr(a + 1.0f);
+	float3 r2 = extr(a.xy);
+	o[g * 8 + 3] = e3.w + e2.y + e2b.z + e4.w + r4.z + r4b.y + r2.z + cut(a.yzw).y + cut(a.xyz).x;
 	float4 c = cat(a.xy, a.wz);
 	o[g * 8 + 4] = c.x + 2.0f * c.y + 3.0f * c.z + 4.0f * c.w;
 	o[g * 8 + 5] = pairSum(a.xy, a.yzw) + pairSum(a.xyz, a);

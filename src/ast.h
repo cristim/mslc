@@ -159,6 +159,8 @@ struct Type {
 	bool isVector() const { return vectorWidth > 1 || !vectorWidthParam.empty(); }
 	bool widthNotDeduced() const { return !vectorWidthParam.empty() && vectorWidthParam.rfind("<template ", 0) != 0; }
 	bool isMatrix() const { return matrixColumns > 0; }
+	// A vec<T, N> of a length Metal has no vector for, in a template instance's signature (parseLibraryVec).
+	bool isUnloweredVector() const { return namedType.rfind("unlowered vec<", 0) == 0; }
 	bool isTexture() const {
 		return resource == ResourceKind::Texture1D || resource == ResourceKind::Texture2D
 			|| resource == ResourceKind::TextureCube || resource == ResourceKind::Texture3D || resource == ResourceKind::Texture2DArray

@@ -512,8 +512,15 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	}
 	const int64_t count = evaluateConstant(*length, false);
 	if (count < 2 || count > 4) {
-		throw UnloweredVector("vec<T, " + std::to_string(count) + "> is not lowered: Metal's vectors have 2, 3 or 4 "
-			"components");
+		const std::string spelled = "vec<T, " + std::to_string(count) + ">";
+		// Apple has this vector as a type, so a template whose signature names it is a candidate there. It
+		// competes here under a type no argument has, and is refused when its body is read, if it is chosen.
+		if (_signatureOnly) {
+			type = Type();
+			type.namedType = "unlowered " + spelled;
+			return;
+		}
+		throw CompileError(spelled + " is not lowered: Metal's vectors have 2, 3 or 4 components");
 	}
 	type.scalar = element.scalar;
 	type.namedType = element.namedType;

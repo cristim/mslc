@@ -79,6 +79,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		return argument.unbound || (argument.isType && isDeductionMarker(argument.type));
 	});
 	_deducingSignature = deducing;
+	_signatureOnly = !withBody;
 	const size_t returnTypeStart = _position;
 	bool dependentReturn = false;
 	if (declaration.constructorMember) {
@@ -164,6 +165,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		_skipDefaults = false;
 	}
 	_deducingSignature = false;
+	_signatureOnly = false;
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{
 		size_t index = 0;
@@ -206,7 +208,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		bound.insert(argument.type.namedType);
 	}
 	const auto declared = [&](const Type& type) {
-		if (!type.namedType.empty() && !_unit.findStruct(type.namedType) && !bound.count(type.namedType)
+		if (!type.namedType.empty() && !type.isUnloweredVector() && !_unit.findStruct(type.namedType)
+			&& !bound.count(type.namedType)
 			&& !_dependentInstances.count(type.namedType)) {
 			throw CompileError("unknown type name \"" + type.namedType + "\" in the declaration of " + quoted);
 		}
@@ -343,9 +346,6 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 		}
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + failure.what());
-	} catch (const UnloweredVector& error) {
-		throw UnloweredVector("in the function template \"" + declaration.name + "\" (declared at line "
-			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());
 	} catch (const CompileError& error) {
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());

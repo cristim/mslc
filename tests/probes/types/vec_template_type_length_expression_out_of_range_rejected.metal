@@ -1,6 +1,6 @@
 // EXPECT: error vec<T, 5> is not lowered
 // Refs #499: Apple accepts a vec of 5 (and of 1) as a type; mslc has no such vector and says so where
-// no function takes the argument as it is (known-issues.md).
+// the template is the overload chosen (known-issues.md).
 #include <metal_stdlib>
 using namespace metal;
 template <typename T, int N>

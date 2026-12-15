@@ -1750,12 +1750,14 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   parameter type decides whether the argument fits. It works in a return type, a parameter, a pointer and a class
   template argument (`Box<vec<T, N + 1>>`). Beside a template with a fixed length the call is ambiguous, as on Apple.
 - A length expression that leaves 2..4 (`vec<T, N + 1>` for a `float4`, `N - 1` for a `float2`): Apple has vectors of 1
-  and of 5 and more as types, so the template stays a candidate there. mslc has no such vector. Where a function that
-  is no template takes every argument as it is (no conversion, no const reference bound to a non-const lvalue), Apple
-  chooses that function and so does mslc. Anywhere else the call is refused loudly where Apple accepts: the template
-  alone, beside a more general template (`T ext(T)`), beside a function that needs a conversion or binds a const
-  reference (Apple chooses the template and its vec of 5 in each), beside a function that is not viable, and with
-  explicit arguments (`ext<float, 4>(a)`). The template is never dropped in favour of an overload Apple would not pick.
+  and of 5 and more as types, so the template stays a candidate there. mslc has no such vector, and reads the
+  instance's signature with a placeholder for it (a type no argument has), so the instance takes part in overload
+  resolution as on Apple: a function beside it wins a tie (the template by value against a function by value, by
+  const reference or by reference), and wins where the template cannot bind the argument. The call is refused loudly
+  only where the template is what Apple chooses, measured with `sizeof` of the call: the template alone or beside a
+  function that is not viable, beside a more general template (`T ext(T)`), beside a function that needs a conversion
+  (`float4 ext(float4, int)` given a float), a template taking `thread vec<T, N>&` beside a const-reference function
+  for a non-const lvalue, and explicit arguments (`ext<float, 4>(a)`).
 - Refused loudly where Apple accepts: a default that names `vec<float, N>` in a signature that also needs that
   default's value (`template <int N, int M = sizeof(vec<float, N>)> f(vec<float, N>, float a[M])`); a parameter
   spelled through an alias template (`template <typename T, int N> using V = vec<T, N>;` then `f(V<T, N>)`: "not an
