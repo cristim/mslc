@@ -1624,21 +1624,28 @@ Apple accepts, and mslc refuses (each a loud error):
   second `operator[]` (`m[1][0]`), a non-const member function or a user `operator=`/`op=` called on it (`o[0].add(x)`,
   `o[0] = x`), and a write on a prvalue receiver (`S{...}[1] = 9.0f`, which lands in the temporary, as on Apple).
   Compared with Apple by value in `tests/diffcheck/kernel/struct_operator_subscript_places.metal`,
-  `struct_operator_subscript_reference_arguments.metal` and `struct_operator_subscript_write.metal`. A read that
-  needs no place (`x = a[1]`) still calls the function.
+  `struct_operator_subscript_reference_arguments.metal` and `struct_operator_subscript_write.metal`, which ctest
+  runs (as `diffcheck/kernel/<name>`) only in a build configured with `-DMSLC_DIFFCHECK=ON`; the probes alone do not
+  compare values. A read that needs no place (`x = a[1]`) still calls the function.
   Still refused, each with a diagnostic (remaining `cristim/mslc#470` work; Apple accepts all of them):
   - a body with a branching, conditional (`return c ? x : y;`) or loop return, used as a place. A Function pointer
     cannot be returned by an OpFunction or merged by OpPhi under Vulkan 1.3, so only the single-terminal-return
     form is inlined; an `operator[]` that calls itself (`(*this)[i]`) cannot be inlined either;
-  - `&a[1]` and `thread S* p = &a; (*p)[1] = x`; `sizeof(a[1]++)`;
+  - `&a[1]`, and `thread S* p = &a; (*p)[1] = x` or the read `const thread S* p = &a; (*p)[1]` (a pointer to a
+    struct local is not lowered, with or without `operator[]`); `sizeof(a[1]++)`;
   - `a[1]` passed by reference (it is copied in and out, like an element): to a function with more than one
     candidate or to a function template that deduces from it (`gen(a[1])` with `thread T&`); beside another
     reference argument on the same object, distinct elements included (`f(a[1], a[1])`, `both(a[1], a[2])`,
-    `both(m[1][0], m[1][1])`, `g(a[1], a)`); and beside a by-value argument that calls, on the same object, a
-    non-const `operator[]` whose body is more than the return of a member or of an element of an array or vector
-    member at an index of parameters, scalar members and literals (`h(a[1], a[2])` with a counting operator,
-    `return v[idx(i)];`, `return v[in[i]];`, `return v[kk + i];` with a struct `kk`). Beside a call on another object, or on the same one when the body is only `return v[i];`,
-    it is lowered;
+    `both(m[1][0], m[1][1])`, `g(a[1], a)`); and beside a by-value argument that calls, on the same variable, a
+    non-const `operator[]` whose body may write the member the copied-in place lies in. The body is read by its
+    shape: an assignment, a step or a library output parameter (`sincos`, `modf`, `frexp`) names the member it
+    writes, through a reference local too; a non-const member function of the struct itself, a function taking
+    a reference or a pointer, a `switch`, a store through `*this`, or a call that cannot be named may write any; a
+    member's own member function or `operator[]`, or an operator on a struct member, may write that member. So `addTo(a.v[1], a[2])` is lowered
+    when the body only reads (`return in.v[i];`, `v[min(i, 3)]`, a by-value helper, a const member function) or
+    writes another member (a counter, also in an `if` or a loop), and refused when it writes `v`, calls
+    `idx(i)` non-const, or is a `switch`. An argument that itself goes through `operator[]` (`h(a[1], a[2])`) may
+    lie in any member, so any write in the body refuses it;
   - a write through `operator[]` on the object a call returns by reference (`same(a)[1] = x`) or on a conditional
     (`(c ? a : b)[1] = x`);
   - `device T&` and `threadgroup T&` returns, and `device` or `threadgroup` qualified member functions at all (so

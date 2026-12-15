@@ -1,6 +1,8 @@
 // RUN: grid=16 local=8 cases=4
 // A reference argument beside a by-value argument that calls an overloaded operator[], compared with Apple by value:
-// on another object, on the same object when the operator only returns its place, and a writing operator on another
+// on another object, on the same object when the operator's body writes nothing (a member chain, a builtin, a
+// helper, a conditional, a cast of an element read, a const member function) or writes only members the copied-in
+// place does not lie in (a counter, in a loop, on an array element, on a member), and a writing operator on another
 // object. Also a three-step chain past what the operator refers to, and the operator used inside a helper on a
 // reference parameter, and a member function and a user operator= whose argument reads the same object.
 #include <metal_stdlib>
@@ -31,6 +33,36 @@ struct Cells {
   Cell items[2];
   thread Cell& operator[](int i) thread { return items[i]; }
 };
+
+struct In { float v[4]; };
+int wrap4(int i) { return i & 3; }
+struct Pure {
+  In in;
+  float v[4];
+  int off;
+  int pick(int i) const { return (i + off) & 3; }
+  thread float& operator[](int i) thread { return in.v[i]; }
+  thread float& operator[](uint i) thread { return v[min(int(i), 3)]; }
+  thread float& operator[](short i) thread { return v[wrap4(int(i))]; }
+  thread float& operator[](int2 i) thread { return v[i.x > 1 ? 3 : 0]; }
+  thread float& operator[](uint2 i) thread { return v[(int)in.v[i.x]]; }
+  thread float& operator[](int3 i) thread { return v[pick(i.x)]; }
+};
+
+struct Counting {
+  float v[4];
+  int n;
+  float x;
+  thread float& operator[](int i) thread { n += 1; return v[i & 3]; }
+  thread float& operator[](uint i) thread {
+    int j = int(i);
+    while (j > 3) { j -= 4; n++; }
+    for (int t = 0; t < 2; ++t) { n += t; }
+    if (j < 0) { return v[0]; }
+    return v[j];
+  }
+};
+struct Holder { Counting c; float y; };
 
 void addTo(thread float& x, float y) { x += y; }
 float inHelper(thread Q& s, int i) {
@@ -67,8 +99,29 @@ kernel void k(device float* r [[buffer(0)]], uint g [[thread_position_in_grid]])
 
   r[g * 8 + 4] = inHelper(q, 1) + q.v[1] * 10.0f + q.v[2] * 100.0f;
 
+  Pure p = Pure{In{{1.0f, 2.0f, 3.0f, 0.0f}}, {5.0f, 6.0f + f, 7.0f, 8.0f}, 1};
+  addTo(p.v[1], p[1]);
+  addTo(p.in.v[2], p[3]);
+  addTo(p.v[0], p[9u]);
+  addTo(p.v[2], p[short(6)]);
+  addTo(p.v[3], p[int2(2, 0)]);
+  addTo(p.in.v[1], p[uint2(1, 0)]);
+  addTo(p.v[1], p[int3(2, 0, 0)]);
+  addTo(p[uint2(0, 0)], p[2]);
+  r[g * 8 + 6] = p.v[0] + p.v[1] * 10.0f + p.v[2] * 100.0f + p.v[3] * 1000.0f;
+  r[g * 8 + 7] = p.in.v[0] + p.in.v[1] * 10.0f + p.in.v[2] * 100.0f + p.in.v[3] * 1000.0f;
+
+  Counting c = Counting{{1.0f, 2.0f + f, 3.0f, 4.0f}, 0, 9.0f};
+  addTo(c.v[1], c[2]);
+  addTo(c.x, c[9u]);
+  Counting cs[2] = {c, c};
+  addTo(cs[1].v[0], cs[1][3]);
+  Holder h = Holder{c, 5.0f};
+  addTo(h.y, h.c[1]);
+  r[g * 8 + 5] = c.v[1] + c.x * 100.0f + float(c.n) * 10000.0f + cs[1].v[0] * 0.01f + float(cs[1].n + h.c.n) * 0.0001f + h.y;
+
   Cells o = Cells{{Cell{1.0f + f}, Cell{2.0f}}};
   o[1].add(o[0].val);
   o[0] = o[1].val;
-  r[g * 8 + 5] = o.items[0].val + o.items[1].val * 100.0f;
+  r[g * 8 + 4] += (o.items[0].val + o.items[1].val * 100.0f) * 1000.0f;
 }
