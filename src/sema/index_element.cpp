@@ -464,6 +464,14 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 		throw CompileError("recursive call: " + quoted + " calls itself; SPIR-V for Vulkan forbids recursion");
 	}
 	const Expression& receiver = *expression.left;
+	// With one candidate nothing ranked "this", so a const object is refused here, as Apple refuses it.
+	std::optional<bool> constValue;
+	const OverloadArgument called = classifyReceiver(receiver, constValue, false);
+	if (called.kind == OverloadArgument::Kind::Variable ? called.inThread && !called.changeable
+		: constValue.value_or(false)) {
+		throw CompileError("no viable overloaded operator[]: " + quoted + " is not const, and the object it is "
+			"called on is const");
+	}
 	if (!validMemberReceiver(definition, receiver)) {
 		throw CompileError("the member function \"operator[]\" is called on an object in device, constant or "
 			"threadgroup memory, which Apple rejects");
