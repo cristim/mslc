@@ -1724,8 +1724,15 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 	const bool copiedIn = std::any_of(passed.begin(), passed.end(), [](const Passed& p) { return p.temporary; });
 	if (copiedIn) {
 		std::set<std::string> roots;
+		// Per copied-in variable, the members its copied places start at; an empty name is the whole variable.
+		std::map<std::string, std::set<std::string>> copiedMembers;
 		for (const Passed& p: passed) {
-			if (p.temporary) roots.insert(p.root);
+			if (p.temporary) {
+				roots.insert(p.root);
+				const auto member = std::find_if(p.steps.begin(), p.steps.end(),
+					[](const AccessStep& step) { return !step.isIndex; });
+				copiedMembers[p.root].insert(member == p.steps.end() ? std::string() : member->memberName);
+			}
 		}
 		const auto mayWrite = [&](const auto& self, const Expression& e) -> bool {
 			if (e.kind == ExpressionKind::Assign) {
@@ -1746,47 +1753,211 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 					return true;
 				}
 			}
-			// So does a non-const operator[] called on a copied-in object, through "this", unless its body is
-			// only the return of a member, or of an element of an array or vector member at an index that
-			// calls nothing (read in the callee's scope, so by its shape and the struct's fields alone).
+			// So does a non-const operator[] called on a copied-in object, through "this", when its body may
+			// write a member a copied-in place lies in. The body is read in the callee's scope, so by its shape,
+			// the struct's fields and the operator's parameters alone.
 			if (const StructDecl* owner = e.kind == ExpressionKind::Index ? indexOperatorOwner(e) : nullptr) {
-				// The field a name in the body is, spelled v or this->v; null for a parameter.
-				const auto fieldNamed = [&](const Expression& part, bool& named) -> const StructField* {
-					const bool viaThis = part.kind == ExpressionKind::Member
-						&& part.left->kind == ExpressionKind::Identifier && part.left->name == "this";
-					named = part.kind == ExpressionKind::Identifier || viaThis;
-					std::string name;
-					const size_t field = named ? fieldIndexOf(*owner, viaThis ? part.memberName : part.name, name)
-						: owner->fields.size();
-					return field < owner->fields.size() ? &owner->fields[field] : nullptr;
-				};
-				const auto plainIndex = [&](const auto& self, const Expression& part) -> bool {
-					bool named = false;
-					const StructField* field = fieldNamed(part, named);
-					return part.kind == ExpressionKind::IntLiteral || (named && (!field || field->type.namedType.empty()))
-						|| (part.kind == ExpressionKind::Binary && self(self, *part.left) && self(self, *part.right));
-				};
-				const auto names = [&](const auto& self, const Expression& part) -> bool {
-					bool named = false;
-					if (fieldNamed(part, named); named) {
-						return true;
+				const FunctionDecl* callee = nullptr;
+				std::map<std::string, Type> locals;
+				// The type of a parameter or of a chain of members and elements of the object, when it has one
+				// the declarations state.
+				const auto typeOf = [&](const auto& self, const Expression& part) -> std::optional<Type> {
+					const auto fieldOf = [&](const StructDecl& decl, const std::string& member) -> std::optional<Type> {
+						std::string name;
+						const size_t field = fieldIndexOf(decl, member, name);
+						return field < decl.fields.size() ? std::optional<Type>(decl.fields[field].type) : std::nullopt;
+					};
+					if (part.kind == ExpressionKind::Identifier) {
+						for (const Parameter& parameter: callee->parameters) {
+							if (parameter.name == part.name && part.name != "this") {
+								return parameter.type;
+							}
+						}
+						const auto local = locals.find(part.name);
+						return local != locals.end() ? std::optional<Type>(local->second) : std::nullopt;
 					}
 					if (part.kind == ExpressionKind::Member) {
-						return self(self, *part.left);
+						if (part.left->kind == ExpressionKind::Identifier && part.left->name == "this") {
+							return fieldOf(*owner, part.memberName);
+						}
+						const std::optional<Type> object = self(self, *part.left);
+						const StructDecl* decl = object && !object->arrayLength && !object->isPointer
+							? _unit.findStruct(object->namedType) : nullptr;
+						return decl ? fieldOf(*decl, part.memberName) : std::nullopt;
 					}
-					const StructField* array = part.kind == ExpressionKind::Index ? fieldNamed(*part.left, named) : nullptr;
-					return array && (array->type.arrayLength || array->type.namedType.empty())
-						&& std::all_of(part.arguments.begin(), part.arguments.end(),
-							[&](const ExpressionPtr& index) { return plainIndex(plainIndex, *index); });
+					if (part.kind == ExpressionKind::Index) {
+						std::optional<Type> object = self(self, *part.left);
+						if (!object || object->isPointer || (!object->arrayLength && !object->namedType.empty())) {
+							return std::nullopt;
+						}
+						if (!object->arrayLength) {
+							Type component;
+							component.scalar = object->scalar;
+							return component;
+						}
+						object->arrayLength.reset();
+						if (!object->innerArrayLengths.empty()) {
+							object->arrayLength = object->innerArrayLengths.front();
+							object->innerArrayLengths.erase(object->innerArrayLengths.begin());
+						}
+						return object;
+					}
+					return std::nullopt;
+				};
+				const auto isStruct = [](const std::optional<Type>& type) {
+					return type && !type->arrayLength && !type->isPointer && !type->namedType.empty();
+				};
+				// A store through a chain of members and elements. The parser spells a member of the object
+				// this->v, so that names the member written; a chain from "this" itself may write any, and one
+				// from a bare name is the operator's own parameter or local.
+				std::set<std::string> written;
+				std::map<std::string, const Expression*> references;
+				const auto storesTo = [&](const auto& self, const Expression& chain) -> bool {
+					const Expression* node = &chain;
+					while (node->kind == ExpressionKind::Member || node->kind == ExpressionKind::Index) {
+						if (node->kind == ExpressionKind::Member && node->left->kind == ExpressionKind::Identifier
+							&& node->left->name == "this") {
+							written.insert(node->memberName);
+							return false;
+						}
+						node = node->left.get();
+					}
+					if (node->kind != ExpressionKind::Identifier || node->name == "this") {
+						return true;
+					}
+					const auto reference = references.find(node->name);
+					return reference != references.end() && self(self, *reference->second);
+				};
+				const auto writesTo = [&](const Expression& chain) { return storesTo(storesTo, chain); };
+				const auto writes = [&](const auto& self, const Expression& part) -> bool {
+					if ((part.kind == ExpressionKind::Assign || (part.kind == ExpressionKind::Unary && isStep(part.unaryOperator)))
+						&& writesTo(*part.left)) {
+						return true;
+					}
+					if (part.kind == ExpressionKind::Call) {
+						// A member function that is not const, a function taking a reference or a pointer, or one
+						// that cannot be named here.
+						const Expression& function = *part.left;
+						const bool ownMember = function.kind == ExpressionKind::Member
+							&& function.left->kind == ExpressionKind::Identifier && function.left->name == "this";
+						// A member function of something else may write what it is called on.
+						if (function.kind == ExpressionKind::Member && !ownMember) {
+							if (writesTo(*function.left)) {
+								return true;
+							}
+						} else if (function.kind != ExpressionKind::Identifier && !ownMember) {
+							return true;
+						}
+						if (function.kind == ExpressionKind::Identifier || ownMember) {
+							const std::string& name = ownMember ? function.memberName : function.name;
+							std::vector<HelperFunction*> named = helpersNamed(owner->name + "::" + name);
+							if (named.empty() && !ownMember) {
+								named = helpersNamed(name);
+							}
+							const std::string library = builtinCalleeName(name);
+							// The library functions with an output parameter store to the place it is given.
+							if (named.empty() && (library == "sincos" || library == "modf" || library == "frexp")
+								&& std::any_of(part.arguments.begin(), part.arguments.end(),
+									[&](const ExpressionPtr& argument) { return writesTo(*argument); })) {
+								return true;
+							}
+							if (named.empty() ? ownMember || library.find("atomic_") != std::string::npos
+									|| !(isMSLBuiltinName(library) || findMathBuiltin(library))
+								: std::any_of(named.begin(), named.end(), [](const HelperFunction* helper) {
+									return std::any_of(helper->definition->parameters.begin(), helper->definition->parameters.end(),
+										[](const Parameter& p) { return p.isMutableReference() || p.type.isPointer; }); })) {
+								return true;
+							}
+						}
+					}
+					// An element of a struct is its operator[], and an operator on a struct may be a member: each
+					// may write the struct it is applied to.
+					if (part.kind == ExpressionKind::Index) {
+						const std::optional<Type> object = typeOf(typeOf, *part.left);
+						if (!object || (isStruct(object) && writesTo(*part.left))) {
+							return true;
+						}
+					}
+					if (part.kind == ExpressionKind::Binary || part.kind == ExpressionKind::Unary) {
+						for (const Expression* operand: { part.left.get(), part.right.get() }) {
+							if (operand && isStruct(typeOf(typeOf, *operand)) && writesTo(*operand)) {
+								return true;
+							}
+						}
+					}
+					for (const Expression* child: { part.left.get(), part.right.get() }) {
+						if (child && part.kind != ExpressionKind::Call && self(self, *child)) return true;
+					}
+					return std::any_of(part.arguments.begin(), part.arguments.end(),
+						[&](const ExpressionPtr& argument) { return self(self, *argument); });
 				};
 				const Expression& object = storeRoot(*e.left);
 				const std::vector<HelperFunction*> ops = helpersNamed(owner->name + "::operator[]");
 				if (object.kind == ExpressionKind::Identifier && roots.count(object.name)
 					&& std::any_of(ops.begin(), ops.end(), [&](const HelperFunction* op) {
-						const Statement* body = op->definition->body.get();
-						return op->definition->parameters[0].isMutableReference()
-							&& !(body && body->children.size() == 1 && body->children[0]->expression
-								&& names(names, *body->children[0]->expression)); })) {
+						callee = op->definition;
+						const Statement* body = callee->body.get();
+						if (!callee->parameters[0].isMutableReference()) {
+							return false;
+						}
+						written.clear();
+						locals.clear();
+						references.clear();
+						// Every statement of the body is read; one this does not know counts as a write.
+						const auto statementWrites = [&](const auto& self, const Statement& statement) -> bool {
+							const auto declares = [&](const VariableDeclaration& local) {
+								locals[local.name] = local.type;
+								if (local.isReference && local.initializer) {
+									references[local.name] = local.initializer.get();
+								}
+								return (local.isReference && !local.initializer)
+									|| (local.initializer && writes(writes, *local.initializer));
+							};
+							switch (statement.kind) {
+								case StatementKind::Compound:
+									return std::any_of(statement.children.begin(), statement.children.end(),
+										[&](const StatementPtr& child) { return self(self, *child); });
+								case StatementKind::DeclarationStatement:
+									return !statement.declaration || !statement.children.empty() || declares(*statement.declaration);
+								case StatementKind::If:
+									return !statement.expression || writes(writes, *statement.expression)
+										|| (statement.thenBranch && self(self, *statement.thenBranch))
+										|| (statement.elseBranch && self(self, *statement.elseBranch));
+								case StatementKind::For:
+									return (statement.forInitializer && declares(*statement.forInitializer))
+										|| (statement.expression && writes(writes, *statement.expression))
+										|| (statement.forCondition && writes(writes, *statement.forCondition))
+										|| (statement.forIncrement && writes(writes, *statement.forIncrement))
+										|| (statement.forBody && self(self, *statement.forBody));
+								case StatementKind::While:
+									return (statement.whileCondition && writes(writes, *statement.whileCondition))
+										|| (statement.whileBody && self(self, *statement.whileBody));
+								case StatementKind::ExpressionStatement:
+								case StatementKind::Return:
+									return statement.expression && writes(writes, *statement.expression);
+								case StatementKind::Break:
+								case StatementKind::Continue:
+									return false;
+								default:
+									return true;
+							}
+						};
+						if (!body || statementWrites(statementWrites, *body)) {
+							return true;
+						}
+						// Called on a member of the variable, anything written is inside that member; called on
+						// the variable or an element of it, the members written are the variable's own.
+						const Expression* inMember = nullptr;
+						for (const Expression* node = e.left.get(); node != &object; node = node->left.get()) {
+							inMember = node->kind == ExpressionKind::Member ? node : inMember;
+						}
+						const std::set<std::string>& copied = copiedMembers[object.name];
+						if (inMember) {
+							return !written.empty() && (copied.count(std::string()) || copied.count(inMember->memberName));
+						}
+						return !written.empty() && (copied.count(std::string())
+							|| std::any_of(written.begin(), written.end(),
+								[&](const std::string& member) { return copied.count(member) > 0; })); })) {
 					return true;
 				}
 			}

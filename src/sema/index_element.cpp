@@ -365,8 +365,7 @@ const FunctionDecl* Emitter::indexOperatorPlace(const Expression& index) {
 	const StructDecl* owner = indexOperatorOwner(index);
 	std::vector<Id> prepared;
 	const HelperFunction* op = owner ? resolveIndexOverload(index, *owner, prepared, true) : nullptr;
-	return op && op->definition->returnsReference && !op->definition->returnType.isConst
-		&& op->definition->parameters[0].isMutableReference() ? op->definition : nullptr;
+	return op && op->definition->returnsReference && !op->definition->returnType.isConst ? op->definition : nullptr;
 }
 
 // The place a chain names once the operator[] call nearest its head is inlined: the address that call
