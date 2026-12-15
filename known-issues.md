@@ -552,9 +552,16 @@ compared with the output at either source. Like Apple, the last two skip a field
   attribute or `[[attribute(n)]]` on a colour output (`[[color(0), index(1), flat]]`),
   `[[raster_order_group(n)]]`, a colour output inside a nested struct, and an attribute list before
   the field's type.
+- Also refused although Apple accepts them, and already so before `[[index(n)]]` was lowered: a
+  fragment parameter of a struct type whose fields carry `[[color(n)]]` and that has no
+  `[[stage_in]]` (`fragment Out f(In i)`), for which mslc reports the misleading `pointer parameter
+  needs an explicit address space`; `[[id(n)]]` or `[[user(name)]]` alone on a field of the
+  returned struct; and a struct declared with the `class` keyword. A `float`, `float2` or `float3`
+  colour input is the #118 policy above.
 - Accepted although Apple refuses them at the declaration, in a struct no stage uses:
-  `[[color(8)]]` and a `bool4` colour field. A fragment function that returns such a struct is
-  refused.
+  `[[color(8)]]`, a `bool4` colour field, and an array member with a colour attribute after its
+  bounds (`float4 a[2] [[color(1), index(0)]];`, Apple: `'color' attribute cannot be applied to
+  types`). A fragment function that returns such a struct is refused.
 - A source gated by `[[function_constant(name)]]` is declared whatever the constant is, as any
   gated colour output is; its values were not read back. Two fields of one colour and one index
   are refused even when a function constant gates one of them
