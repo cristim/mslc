@@ -1723,6 +1723,10 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 	// writes (assignment, a call of a helper) while naming that storage.
 	const bool copiedIn = std::any_of(passed.begin(), passed.end(), [](const Passed& p) { return p.temporary; });
 	if (copiedIn) {
+		std::set<std::string> roots;
+		for (const Passed& p: passed) {
+			if (p.temporary) roots.insert(p.root);
+		}
 		const auto mayWrite = [&](const auto& self, const Expression& e) -> bool {
 			if (e.kind == ExpressionKind::Assign) {
 				return true;
@@ -1742,11 +1746,47 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 					return true;
 				}
 			}
-			// So does an overloaded operator[] with a non-const overload, through "this".
+			// So does a non-const operator[] called on a copied-in object, through "this", unless its body is
+			// only the return of a member, or of an element of an array or vector member at an index that
+			// calls nothing (read in the callee's scope, so by its shape and the struct's fields alone).
 			if (const StructDecl* owner = e.kind == ExpressionKind::Index ? indexOperatorOwner(e) : nullptr) {
+				// The field a name in the body is, spelled v or this->v; null for a parameter.
+				const auto fieldNamed = [&](const Expression& part, bool& named) -> const StructField* {
+					const bool viaThis = part.kind == ExpressionKind::Member
+						&& part.left->kind == ExpressionKind::Identifier && part.left->name == "this";
+					named = part.kind == ExpressionKind::Identifier || viaThis;
+					std::string name;
+					const size_t field = named ? fieldIndexOf(*owner, viaThis ? part.memberName : part.name, name)
+						: owner->fields.size();
+					return field < owner->fields.size() ? &owner->fields[field] : nullptr;
+				};
+				const auto plainIndex = [&](const auto& self, const Expression& part) -> bool {
+					bool named = false;
+					const StructField* field = fieldNamed(part, named);
+					return part.kind == ExpressionKind::IntLiteral || (named && (!field || field->type.namedType.empty()))
+						|| (part.kind == ExpressionKind::Binary && self(self, *part.left) && self(self, *part.right));
+				};
+				const auto names = [&](const auto& self, const Expression& part) -> bool {
+					bool named = false;
+					if (fieldNamed(part, named); named) {
+						return true;
+					}
+					if (part.kind == ExpressionKind::Member) {
+						return self(self, *part.left);
+					}
+					const StructField* array = part.kind == ExpressionKind::Index ? fieldNamed(*part.left, named) : nullptr;
+					return array && (array->type.arrayLength || array->type.namedType.empty())
+						&& std::all_of(part.arguments.begin(), part.arguments.end(),
+							[&](const ExpressionPtr& index) { return plainIndex(plainIndex, *index); });
+				};
+				const Expression& object = storeRoot(*e.left);
 				const std::vector<HelperFunction*> ops = helpersNamed(owner->name + "::operator[]");
-				if (std::any_of(ops.begin(), ops.end(), [](const HelperFunction* op) {
-						return op->definition->parameters[0].isMutableReference(); })) {
+				if (object.kind == ExpressionKind::Identifier && roots.count(object.name)
+					&& std::any_of(ops.begin(), ops.end(), [&](const HelperFunction* op) {
+						const Statement* body = op->definition->body.get();
+						return op->definition->parameters[0].isMutableReference()
+							&& !(body && body->children.size() == 1 && body->children[0]->expression
+								&& names(names, *body->children[0]->expression)); })) {
 					return true;
 				}
 			}
@@ -1756,10 +1796,6 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 			return std::any_of(e.arguments.begin(), e.arguments.end(),
 				[&](const ExpressionPtr& a) { return self(self, *a); });
 		};
-		std::set<std::string> roots;
-		for (const Passed& p: passed) {
-			if (p.temporary) roots.insert(p.root);
-		}
 		for (size_t i = 0; i < call.arguments.size(); ++i) {
 			const Parameter& parameter = definition.parameters[first + i];
 			if (parameter.isMutableReference()) {
