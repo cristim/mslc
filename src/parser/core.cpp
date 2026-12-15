@@ -779,7 +779,7 @@ bool isResourcePointer(const Type& type) {
 }
 
 void rejectUnloweredReturn(const Type& returned, const std::string& quoted, bool allowStdArray) {
-	if (isResourcePointer(returned)) {
+	if (isResourcePointer(returned) || returned.widthNotDeduced() || returned.isUnloweredVector()) {
 		return;
 	}
 	if (returned.isPointer || (returned.arrayLength && !(allowStdArray && returned.isStdArray))

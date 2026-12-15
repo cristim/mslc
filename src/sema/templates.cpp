@@ -403,6 +403,10 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				}
 				// Apple deduces T = "device float" for such an lvalue and binds it, as a plain float& cannot.
 				if (parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread) {
+					// vec<T, N + 1>& deduces no length, and what it binds is decided once it is a type.
+					if (parameter.type.widthNotDeduced()) {
+						continue;
+					}
 					throw refuse(i, "which is an lvalue in device, constant or threadgroup memory, where Apple "
 						"deduces an address-space-qualified type");
 				}

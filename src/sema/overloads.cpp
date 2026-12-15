@@ -224,6 +224,11 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		if (pattern->returnType.isAuto) {
 			return nullptr;
 		}
+		// A pointer to a vec of a length not known yet is no result a call can use: the instance is refused
+		// if it is chosen, so it says nothing about this call's result.
+		if (pattern->returnType.widthNotDeduced() && pattern->returnType.isPointer) {
+			continue;
+		}
 		consider(pattern->returnType);
 	}
 	return chosen;

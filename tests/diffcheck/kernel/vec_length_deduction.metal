@@ -3,7 +3,8 @@
 // deduced length wins, the default fills an N nothing deduces, a later default reads a deduced one), and a
 // length that computes with N (vec<T, N + 1>) in a return type, a local, a parameter and a pointer, which
 // deduces nothing and takes N from another parameter; where it would make a vec of 5 the function beside the
-// template is called. Compared with Apple by value.
+// template is called, also where the template takes a pointer to that vec or a reference to an array of it.
+// Compared with Apple by value.
 #include <metal_stdlib>
 using namespace metal;
 template <typename T> struct Box { T value; };
@@ -21,6 +22,11 @@ template <typename T, int N, int M> static vec<T, N + M> cat(vec<T, N> a, vec<T,
 template <typename T, int N> static T pairSum(vec<T, N> v, vec<T, N + 1> w) { return v[N - 1] + w[N] * T(N); }
 template <typename T, int N> static T boxed(vec<T, N> v, Box<vec<T, N + 1>> b) { return v[0] - b.value[N]; }
 template <typename T, int N> static T pointed(vec<T, N> v, thread vec<T, N + 1>* p) { return v[N - 1] * p[1][N]; }
+template <typename T, int N> static int ptrd(vec<T, N> v, thread vec<T, N + 1>* p) { return N; }
+static float4 ptrd(float4 v, thread float4* p) { return v + p[1]; }
+template <typename T, int N> static T cref(vec<T, N> v, constant vec<T, N + 1>& w) { return v[N - 1] + w[N]; }
+template <typename T, int N> static int aref(vec<T, N> v, thread vec<T, N + 1> (&q)[2]) { return 1; }
+static float3 aref(float2 v, thread float3* p) { return p[1] * v.y; }
 template <typename T, int N> static int pick(vec<T, N> v, vec<T, N + 1> w) { return 1; }
 static int pick(float2 v, float3 w) { return 2; }
 struct S {
@@ -28,7 +34,8 @@ struct S {
 	template <typename T, int N = 2> T lastScaled(vec<T, N> v) const { return v[N - 1] * T(scale); }
 };
 kernel void k(const device float4* in [[buffer(0)]], const device int4* ini [[buffer(1)]],
-	device float* o [[buffer(2)]], device int* oi [[buffer(3)]], uint g [[thread_position_in_grid]]) {
+	device float* o [[buffer(2)]], device int* oi [[buffer(3)]], constant float4* cin [[buffer(4)]],
+	uint g [[thread_position_in_grid]]) {
 	float4 a = in[g];
 	int4 b = ini[g];
 	S s;
@@ -50,7 +57,10 @@ kernel void k(const device float4* in [[buffer(0)]], const device int4* ini [[bu
 	float4 c = cat(a.xy, a.wz);
 	o[g * 8 + 4] = c.x + 2.0f * c.y + 3.0f * c.z + 4.0f * c.w;
 	o[g * 8 + 5] = pairSum(a.xy, a.yzw) + pairSum(a.xyz, a);
-	o[g * 8 + 6] = boxed(a.zw, box) + pointed(a.xy, arr);
+	float4 arr4[2] = { a, a.wzyx };
+	float4 pd = ptrd(a, arr4);
+	float3 ar = aref(a.xy, arr);
+	o[g * 8 + 6] = boxed(a.zw, box) + pointed(a.xy, arr) + pd.y + float(ptrd(a.xy, arr)) + ar.z + cref(a.xyz, cin[g]);
 	o[g * 8 + 7] = s.lastScaled(a) + s.lastScaled(a.xy);
 	int4 ei = ext(b.xyz);
 	oi[g * 8 + 0] = last(b) + last(b.xy) + grow(b.xy).z + ei.w + cut(b.wzy).x;
