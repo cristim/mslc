@@ -177,7 +177,22 @@ void rewriteTemplateId(PreprocessedSource& source, size_t at, bool& usesFloat, b
 
 }
 
+// Whether the file uses the name as its own: somewhere it stands without "<" after it, as a variable, a parameter
+// or a function of that name does where it is declared, and the library's template never does but in "using".
+bool isOwnName(const std::vector<Token>& tokens, std::string_view name) {
+	for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+		const TokenKind before = i > 0 ? tokens[i - 1].kind : TokenKind::EndOfFile;
+		if (tokens[i].kind == TokenKind::Identifier && tokens[i].text == name && tokens[i + 1].kind != TokenKind::Less
+			&& before != TokenKind::ColonColon && before != TokenKind::Dot && before != TokenKind::Arrow) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
+	const bool ownTemplate = isOwnName(source.tokens, kTemplate);
+	const bool ownMakeFilled = isOwnName(source.tokens, kMakeFilled);
 	bool usesFloat = false;
 	bool usesHalf = false;
 	std::optional<size_t> threadElements;
@@ -200,7 +215,8 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 		}
 		usesFloat = usesFloat || token.text == kFloat;
 		usesHalf = usesHalf || token.text == kHalf;
-		if ((token.text == kTemplate || token.text == kMakeFilled) && source.tokens[i + 1].kind == TokenKind::Less) {
+		if (((token.text == kTemplate && !ownTemplate) || (token.text == kMakeFilled && !ownMakeFilled))
+			&& source.tokens[i + 1].kind == TokenKind::Less) {
 			rewriteTemplateId(source, i, usesFloat, usesHalf);
 		}
 	}
