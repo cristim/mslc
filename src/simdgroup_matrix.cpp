@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace mslc {
@@ -50,6 +51,69 @@ __MSLC_SIMDGROUP_TYPE(float, simdgroup_float8x8, __make_filled_simdgroup_float8x
 #endif
 #if __MSLC_SIMDGROUP_HALF
 __MSLC_SIMDGROUP_TYPE(half, simdgroup_half8x8, __make_filled_simdgroup_half8x8)
+#endif
+}
+)msl";
+
+// Measured on Apple's GPU: d[r][c] is c[r][c] with a[r][k] * b[k][c] added by a fused multiply-add for k = 0
+// to 7 in that order, in half when all four matrices are half and in float otherwise, then converted to d's type.
+const char kProducts[] = R"msl(
+namespace metal {
+#define __MSLC_SIMDGROUP_ACCUMULATE(MR, MT, MU, MV, R, W) \
+inline void simdgroup_multiply_accumulate(thread MR& d, MT a, MU b, MV c) { \
+	for (int r = 0; r < 8; ++r) { \
+		for (int j = 0; j < 8; ++j) { \
+			W sum = W(c.__elements[r * 8 + j]); \
+			for (int k = 0; k < 8; ++k) { sum = fma(W(a.__elements[r * 8 + k]), W(b.__elements[k * 8 + j]), sum); } \
+			d.__elements[r * 8 + j] = R(sum); \
+		} \
+	} \
+}
+#define __MSLC_SIMDGROUP_MULTIPLY(MR, MT, MU) \
+inline void simdgroup_multiply(thread MR& d, MT a, MU b) { simdgroup_multiply_accumulate(d, a, b, MR()); }
+#define __MSLC_SIMDGROUP_OPERATORS(MT, MU) \
+inline MT operator*(MT a, MU b) { \
+	MT d; \
+	simdgroup_multiply(d, a, b); \
+	return d; \
+} \
+inline thread MT& operator*=(thread MT& a, MU b) { \
+	a = a * b; \
+	return a; \
+}
+#define __F simdgroup_float8x8
+#define __H simdgroup_half8x8
+#if __MSLC_SIMDGROUP_FLOAT
+__MSLC_SIMDGROUP_ACCUMULATE(__F, __F, __F, __F, float, float)
+__MSLC_SIMDGROUP_MULTIPLY(__F, __F, __F)
+__MSLC_SIMDGROUP_OPERATORS(__F, __F)
+#endif
+#if __MSLC_SIMDGROUP_HALF
+__MSLC_SIMDGROUP_ACCUMULATE(__H, __H, __H, __H, half, half)
+__MSLC_SIMDGROUP_MULTIPLY(__H, __H, __H)
+__MSLC_SIMDGROUP_OPERATORS(__H, __H)
+#endif
+#if __MSLC_SIMDGROUP_FLOAT && __MSLC_SIMDGROUP_HALF
+#define __MSLC_SIMDGROUP_MIXED(MT, MU) \
+__MSLC_SIMDGROUP_ACCUMULATE(__F, MT, MU, __H, float, float) \
+__MSLC_SIMDGROUP_ACCUMULATE(__H, MT, MU, __F, half, float)
+__MSLC_SIMDGROUP_MIXED(__F, __F)
+__MSLC_SIMDGROUP_MIXED(__F, __H)
+__MSLC_SIMDGROUP_MIXED(__H, __F)
+__MSLC_SIMDGROUP_MIXED(__H, __H)
+#define __MSLC_SIMDGROUP_UNLIKE(MT, MU) \
+__MSLC_SIMDGROUP_ACCUMULATE(__F, MT, MU, __F, float, float) \
+__MSLC_SIMDGROUP_ACCUMULATE(__H, MT, MU, __H, half, float) \
+__MSLC_SIMDGROUP_MULTIPLY(__F, MT, MU) \
+__MSLC_SIMDGROUP_MULTIPLY(__H, MT, MU)
+__MSLC_SIMDGROUP_UNLIKE(__F, __H)
+__MSLC_SIMDGROUP_UNLIKE(__H, __F)
+__MSLC_SIMDGROUP_ACCUMULATE(__H, __F, __F, __H, half, float)
+__MSLC_SIMDGROUP_ACCUMULATE(__F, __H, __H, __F, float, float)
+__MSLC_SIMDGROUP_MULTIPLY(__H, __F, __F)
+__MSLC_SIMDGROUP_MULTIPLY(__F, __H, __H)
+__MSLC_SIMDGROUP_OPERATORS(__F, __H)
+__MSLC_SIMDGROUP_OPERATORS(__H, __F)
 #endif
 }
 )msl";
@@ -147,7 +211,7 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 	options.sourcePath = "<metal_simdgroup_matrix>";
 	options.macros.emplace_back("__MSLC_SIMDGROUP_FLOAT", usesFloat ? "1" : "0");
 	options.macros.emplace_back("__MSLC_SIMDGROUP_HALF", usesHalf ? "1" : "0");
-	PreprocessedSource library = preprocess(kTypes, options);
+	PreprocessedSource library = preprocess(std::string(kTypes) + kProducts, options);
 	library.tokens.pop_back();
 	library.origins.resize(library.tokens.size());
 
