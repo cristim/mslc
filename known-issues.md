@@ -29,6 +29,13 @@ What follows from that lowering:
   every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
   have one, and its multiply-add leaves the order and fusing to the driver.
 - `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
+- An all-half product is a chain of half `Fma` instructions, which is what Apple computes (the same bits on an
+  M1 Pro and on the Paravirtual device of the GitHub macOS runner). Whether a Vulkan driver fuses a half `Fma`
+  is its own business: lavapipe on that runner computes it as a half multiply and a half add, and an all-half
+  product then differs from Apple's by one half-precision ULP or more (CI run 49449813836: 0x4b66 for Apple's 0x4b67, which
+  is exactly the unfused value). The float `Fma` was fused on both. `simdgroup_matrix_half_products` therefore
+  compares the all-half forms on small integers, where every step is exact, and the fused half chain is pinned
+  by the `simdgroup_matrix_multiply_half` probe; the same may hold for `fma()` on half operands in any kernel.
 - The guarantee depends on the device's subgroup size.
   - 32 or more: a load or store needs control flow uniform over the subgroup. That is Apple's rule when the
     subgroup is exactly 32 threads and follows `thread_index_in_threadgroup`, which Vulkan does not promise

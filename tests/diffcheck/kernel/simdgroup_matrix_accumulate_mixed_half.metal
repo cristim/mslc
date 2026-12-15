@@ -1,6 +1,6 @@
-// The 8 forms of simdgroup_multiply_accumulate with a half result against the Apple GPU, bit for bit: the sum is
-// kept in half only when all four matrices are half, in float otherwise, and converted to half at the end.
-// One threadgroup is one whole simdgroup of 32.
+// The 7 forms of simdgroup_multiply_accumulate with a half result and a float matrix among the operands against
+// the Apple GPU, bit for bit: the sum is kept in float and converted to half at the end. The all-half form is in
+// simdgroup_matrix_half_products. One threadgroup is one whole simdgroup of 32.
 #include <metal_stdlib>
 using namespace metal;
 // RUN: grid=32 local=32 seed=1 cases=3 elems=2048
@@ -28,6 +28,4 @@ kernel void k(const device float* a [[buffer(0)]], const device half* b [[buffer
 	simdgroup_store(hd, oh + 320);
 	simdgroup_multiply_accumulate(hd, hx, hy, fc);
 	simdgroup_store(hd, oh + 384);
-	simdgroup_multiply_accumulate(hd, hx, hy, hc);
-	simdgroup_store(hd, oh + 448);
 }

@@ -1,6 +1,6 @@
-// The 8 half and float forms of simdgroup_multiply and the mixed operator* and operator*= against the Apple GPU,
-// bit for bit. a * b has the type of a; the sum is kept in float unless every matrix is half.
-// One threadgroup is one whole simdgroup of 32.
+// The 7 mixed half and float forms of simdgroup_multiply and the mixed operator* and operator*= against the Apple
+// GPU, bit for bit. a * b has the type of a; with a float matrix among them the sum is kept in float. The all-half
+// forms are in simdgroup_matrix_half_products. One threadgroup is one whole simdgroup of 32.
 #include <metal_stdlib>
 using namespace metal;
 // RUN: grid=32 local=32 seed=1 cases=3 elems=2048
@@ -28,15 +28,10 @@ kernel void k(const device float* a [[buffer(0)]], const device half* b [[buffer
 	simdgroup_store(hd, oh + 320);
 	simdgroup_multiply(hd, hx, fy);
 	simdgroup_store(hd, oh + 384);
-	simdgroup_multiply(hd, hx, hy);
-	simdgroup_store(hd, oh + 448);
-	simdgroup_store(fx * hy, o + 512);
-	simdgroup_store(hx * fy, oh + 576);
-	simdgroup_store(hx * hy * hx, oh + 640);
+	simdgroup_store(fx * hy, o + 448);
+	simdgroup_store(hx * fy, oh + 512);
 	fx *= hy;
 	hx *= fy;
-	hy *= hy;
-	simdgroup_store(fx, o + 704);
-	simdgroup_store(hx, oh + 768);
-	simdgroup_store(hy, oh + 832);
+	simdgroup_store(fx, o + 576);
+	simdgroup_store(hx, oh + 640);
 }
