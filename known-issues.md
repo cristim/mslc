@@ -8,12 +8,13 @@
 constructor, `make_filled_simdgroup_matrix`, `simdgroup_load`, `simdgroup_store`, `simdgroup_multiply`,
 `simdgroup_multiply_accumulate`, `operator*` and `operator*=` are MSL source that `src/simdgroup_matrix.cpp` puts in
 front of a file naming one of the types. Every thread holds all 64 elements and does the whole load, product and
-store itself; there is no subgroup operation and no cooperative matrix. Each `simdgroup_load` and `simdgroup_store` runs between two
-threadgroup barriers (`OpControlBarrier`, Workgroup scope, device or threadgroup memory): on Apple a simdgroup's
-load or store is one step, and here the 32 threads run apart (lavapipe's subgroup is 4). Without them
-`load(C); multiply_accumulate; store(C)` applied the product several times, and one thread's write just after a
-store was overwritten by a slower thread's store (`simdgroup_matrix_accumulate_in_place`,
-`simdgroup_matrix_transpose_in_place`). Measured on the Apple GPU and matched bit
+store itself; there is no subgroup operation and no cooperative matrix. Each `simdgroup_load` and `simdgroup_store` in a kernel
+runs between two barriers, because on Apple a simdgroup's load or store is one step and here the threads run
+apart: without them `load(C); multiply_accumulate; store(C)` applied the product several times, and one thread's
+write just after a store was overwritten by a slower thread's store. The barrier is chosen at run time from the
+`SubgroupSize` builtin: `OpControlBarrier` at Subgroup scope when the subgroup holds at least 32 threads (it then
+orders a whole Apple simdgroup, whatever the other subgroups do), at Workgroup scope otherwise (a narrower
+subgroup holds part of a simdgroup, so the whole threadgroup has to wait). Measured on the Apple GPU and matched bit
 for bit on lavapipe by `tests/diffcheck/kernel/simdgroup_matrix_*.metal`: the load and store layout (stride, origin,
 transpose), the product as `sum = c[r][c]; sum = fma(a[r][k], b[k][c], sum)` for k = 0 to 7, and the working type
 (half only when all four matrices are half, float otherwise, converted to the result's type at the end).
@@ -24,20 +25,30 @@ What follows from that lowering:
   addresses. Threads that pass different arguments each get their own matrix, which Apple does not define.
 - Apple needs whole simdgroups: with 8 or 16 threads in a threadgroup its product is partial (measured, wrong
   values). mslc gives the whole product for any group size.
-- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), Float16 for a half
-  matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
+- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform in
+  every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
   have one, and its multiply-add leaves the order and fusing to the driver.
 - `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
-- A load or store has to be in control flow that is uniform over the whole threadgroup, since that is what a
-  barrier needs; Apple needs it uniform over the simdgroup only. A kernel whose simdgroups take different branches
-  or loop counts around one is not defined here and can hang. Memory shared between threadgroups is not ordered,
-  as on Apple.
-- `simdgroup_load` and `simdgroup_store` are refused outside a kernel (Vulkan has a control barrier in compute
-  only), with the message "threadgroup_barrier is only supported in a kernel function" although the file calls
-  none. Apple compiles them in a vertex or fragment function; the constructors and the products work there.
+- The guarantee depends on the device's subgroup size.
+  - 32 or more: a load or store needs control flow uniform over the subgroup. That is Apple's rule when the
+    subgroup is exactly 32 threads and follows `thread_index_in_threadgroup`, which Vulkan does not promise
+    (a 64-wide subgroup holds two simdgroups, and a divergent load is then undefined, as it would be under the
+    Workgroup barrier). Only Mesa's KosmicKrisp on the Apple GPU, which reports 32, was measured: kernels whose
+    simdgroups diverge match the Apple GPU there: a
+    load and store in `if (sg == 0)`, a simdgroup that returns before the others load, an in-place accumulate
+    with a simdgroup-dependent trip count, a simdgroup-dependent loop around a load (`sg` being
+    `thread_index_in_threadgroup / 32`). That device runs a simdgroup in step anyway, so the run shows the
+    subgroup barrier is valid and breaks nothing, not that it is needed.
+  - Fewer than 32 (lavapipe: 4): the Workgroup barrier needs control flow uniform over the whole threadgroup.
+    The four shapes above are undefined there: on lavapipe they give wrong values (measured), and another driver
+    may hang. Nothing checks for this at compile time: mslc has no uniformity analysis, for these barriers or for
+    a `threadgroup_barrier` the source writes. Uniform kernels, the in-place ones included, match on lavapipe.
+  - Memory shared between threadgroups is not ordered, as on Apple.
+- In a vertex or fragment function no barrier is emitted (SPIR-V has a control barrier in compute only), so a
+  load or store there is not ordered against the other invocations. Apple compiles it; so does mslc.
 - Cost on lavapipe, measured through diffcheck on an idle machine: 16 products in one kernel 4 s for the whole run
-  (1 product 3 s, most of it the harness), the 8-round in-place kernel 3 s. The barriers add two instructions per
-  load or store function (16 bytes each) and no capability.
+  (1 product 3 s, most of it the harness), the 8-round in-place kernel 3 s. Each barrier is a load of the builtin, a compare, a
+  branch and the two `OpControlBarrier` instructions: a store-only kernel grew from 3552 to 4044 bytes.
 
 Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix_*_rejected`):
 
