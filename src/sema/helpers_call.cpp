@@ -58,6 +58,18 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		}
 	} else if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
 		argument.pointerLike = true;
+		argument.binding = pointerForm(expression) ? pointerRoot(expression) : nullptr;
+		argument.offsetPointer = argument.binding != nullptr;
+	} else if (expression.kind == ExpressionKind::Binary && pointerForm(expression)) {
+		// a + n and a - n point into what a points at: the same pointer type chooses the overload.
+		// (c ? a : b) + n has the arms' common type, which one root does not give: it stays unranked.
+		const Expression* base = &expression;
+		while (base->kind == ExpressionKind::Binary) {
+			base = pointerForm(*base->left) ? base->left.get() : base->right.get();
+		}
+		argument.pointerLike = true;
+		argument.binding = base->kind == ExpressionKind::Conditional ? nullptr : pointerRoot(expression);
+		argument.offsetPointer = argument.binding != nullptr;
 	} else if (expression.kind == ExpressionKind::Index && expression.isDereference && expression.left
 		&& expression.left->kind == ExpressionKind::Member && !expression.left->isArrow
 		&& expression.left->left) {
@@ -354,8 +366,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 					"null pointer conversion is not lowered yet");
 			}
 			if (argument.pointerLike) {
-				throw CompileError("a pointer argument other than a local array or a whole buffer (&x, a + n "
-					"or a pointer into a buffer) chooses among overloads, which is not lowered yet");
+				throw CompileError("a pointer argument other than a local array, a whole buffer or an offset "
+					"into one (&x of a variable, &s[i].member) chooses among overloads, which is not lowered yet");
 			}
 			return none;
 		}

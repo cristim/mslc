@@ -784,12 +784,14 @@ uint32_t descriptorSet() const {
 		bool inConstant = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
+		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
+		bool offsetPointer = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
 		// parameter of the calling helper.
 		bool buffer() const {
-			return kind == Kind::Variable && !expression->fileScope && binding && binding->isPointer
+			return (kind == Kind::Variable || offsetPointer) && !expression->fileScope && binding && binding->isPointer
 				&& ((binding->isBuffer && binding->bufferPointeeType != InvalidId) || binding->elementPointer);
 		}
 	};
