@@ -8,7 +8,12 @@
 constructor, `make_filled_simdgroup_matrix`, `simdgroup_load`, `simdgroup_store`, `simdgroup_multiply`,
 `simdgroup_multiply_accumulate`, `operator*` and `operator*=` are MSL source that `src/simdgroup_matrix.cpp` puts in
 front of a file naming one of the types. Every thread holds all 64 elements and does the whole load, product and
-store itself; there is no subgroup operation and no cooperative matrix. Measured on the Apple GPU and matched bit
+store itself; there is no subgroup operation and no cooperative matrix. Each `simdgroup_load` and `simdgroup_store` runs between two
+threadgroup barriers (`OpControlBarrier`, Workgroup scope, device or threadgroup memory): on Apple a simdgroup's
+load or store is one step, and here the 32 threads run apart (lavapipe's subgroup is 4). Without them
+`load(C); multiply_accumulate; store(C)` applied the product several times, and one thread's write just after a
+store was overwritten by a slower thread's store (`simdgroup_matrix_accumulate_in_place`,
+`simdgroup_matrix_transpose_in_place`). Measured on the Apple GPU and matched bit
 for bit on lavapipe by `tests/diffcheck/kernel/simdgroup_matrix_*.metal`: the load and store layout (stride, origin,
 transpose), the product as `sum = c[r][c]; sum = fma(a[r][k], b[k][c], sum)` for k = 0 to 7, and the working type
 (half only when all four matrices are half, float otherwise, converted to the result's type at the end).
@@ -23,8 +28,16 @@ What follows from that lowering:
   matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
   have one, and its multiply-add leaves the order and fusing to the driver.
 - `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
-- lavapipe compiles each product in about a second; a kernel with 16 products took 20 to 90 seconds on a loaded
-  machine.
+- A load or store has to be in control flow that is uniform over the whole threadgroup, since that is what a
+  barrier needs; Apple needs it uniform over the simdgroup only. A kernel whose simdgroups take different branches
+  or loop counts around one is not defined here and can hang. Memory shared between threadgroups is not ordered,
+  as on Apple.
+- `simdgroup_load` and `simdgroup_store` are refused outside a kernel (Vulkan has a control barrier in compute
+  only), with the message "threadgroup_barrier is only supported in a kernel function" although the file calls
+  none. Apple compiles them in a vertex or fragment function; the constructors and the products work there.
+- Cost on lavapipe, measured through diffcheck on an idle machine: 16 products in one kernel 4 s for the whole run
+  (1 product 3 s, most of it the harness), the 8-round in-place kernel 3 s. The barriers add two instructions per
+  load or store function (16 bytes each) and no capability.
 
 Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix_*_rejected`):
 
@@ -35,7 +48,17 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
 - `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
   parameter, a named constant): the template-id is resolved from its tokens.
 - `simdgroup_load` and `simdgroup_store` on a kernel's `threadgroup T* [[threadgroup(n)]]` argument: a helper's
-  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works.
+  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works, whole:
+  `simdgroup_load(m, tg + 8, 32)` and `&tg[8]` are refused (an offset into a local array is not a pointer argument
+  for any function). `matrix_origin` reaches the same elements: `simdgroup_load(m, tg, 32, ulong2(8, 0))`.
+- A matrix reached by a computed index, `simdgroup_load(m[i + 1], a)`: the argument would be evaluated twice to
+  choose the overload. `m[i]`, `m[2]`, `s.m`, `s.more[i]` and `ss[1].more[i]` work; an element of an array of
+  vectors does not bind a reference among overloads either.
+- A function of the file's own named like a library one beside `using namespace metal`
+  (`void simdgroup_load(thread simdgroup_float8x8&, device int*)`): the call is ambiguous here, and Apple overloads
+  across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
+  argument-dependent lookup refusal.
+- `using metal::simdgroup_matrix;` and then the unqualified template-id.
 - `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
   constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
 - `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
@@ -44,6 +67,9 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
   common type; mslc ranks `a + n` and `&a[i]` by one buffer and refuses this (the same holds outside simdgroup code).
 - A member function of the file's own named `thread_elements`, called with `.`, in a file that uses the matrix
   types: the refusal above is made on the name.
+- A file that uses `simdgroup_matrix` or `make_filled_simdgroup_matrix` as a name of its own (anywhere without
+  `<` after it, as a variable's declaration has it) and also as the library's template: the name is then left to
+  the file everywhere. The aliases still work.
 
 mslc accepts what Apple rejects: `threadgroup simdgroup_float8x8 m;` (Apple: the default constructor is deleted
 in threadgroup memory; a threadgroup scalar of any struct with a defaulted constructor is accepted the same
