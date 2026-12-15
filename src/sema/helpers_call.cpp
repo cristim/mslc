@@ -2,30 +2,31 @@
 
 namespace mslc {
 
-// A name, a field of a struct, or an element of a local array of scalars or structs: what a reference binds
-// without question.
+// A name, a field of a struct, or an element of an array of scalars or structs that is a local or such a field:
+// what a reference binds without question.
 bool Emitter::isWholeVariable(const Expression& expression) {
 	// A field of a struct is an object of its own, which a swizzle is not.
 	if (expression.kind == ExpressionKind::Member) {
 		return structOf(*expression.left) && isWholeVariable(*expression.left);
 	}
 	const Expression* root = &expression;
-	size_t depth = 0;
 	while (root->kind == ExpressionKind::Index) {
 		root = root->left.get();
-		++depth;
-	}
-	if (root->kind != ExpressionKind::Identifier) {
-		return false;
 	}
 	if (root == &expression) {
-		return true;
+		return root->kind == ExpressionKind::Identifier;
 	}
-	const Binding* binding = findBinding(*root);
-	// An element of an array of structs is the whole struct; an index past the array's own is its operator[].
-	return binding && binding->pointeeMsl.arrayLength
-		&& binding->pointeeMsl.vectorWidth <= 1 && binding->pointeeMsl.matrixColumns == 0
-		&& (binding->pointeeMsl.namedType.empty() || depth == binding->pointeeMsl.arrayRank());
+	const Type* array = nullptr;
+	if (root->kind == ExpressionKind::Identifier) {
+		const Binding* binding = findBinding(*root);
+		array = binding ? &binding->pointeeMsl : nullptr;
+	} else if (root->kind == ExpressionKind::Member && isWholeVariable(*root)) {
+		const StructDecl& parent = *structOf(*root->left);
+		std::string declared;
+		const size_t field = fieldIndexOf(parent, root->memberName, declared);
+		array = field < parent.fields.size() ? &parent.fields[field].type : nullptr;
+	}
+	return array && array->arrayLength && array->vectorWidth <= 1 && array->matrixColumns == 0;
 }
 
 // A name, an element or a member of one, with nothing in it that evaluating twice would repeat.
