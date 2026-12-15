@@ -1758,6 +1758,18 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   function that is not viable, beside a more general template (`T ext(T)`), beside a function that needs a conversion
   (`float4 ext(float4, int)` given a float), a template taking `thread vec<T, N>&` beside a const-reference function
   for a non-const lvalue, and explicit arguments (`ext<float, 4>(a)`).
+- Around such a template, also refused loudly where Apple accepts: a member template beside an exact member function
+  (`s.ext(a)`: a member function and a member template of one name are not one overload set in mslc); `sizeof` or
+  `decltype` of the call (neither is lowered for a call whose type is not read from the declarations); a template
+  whose body, not its signature, names the out-of-range vector, chosen as the only template; and a pointer to the
+  out-of-range vector as a parameter beside another overload (`f(vec<T, N>, thread vec<T, N + 1>*)` beside
+  `f(float4, thread float4*)`). The last is a regression against the tree before #499, which dropped the template
+  silently and chose the function: the placeholder loses the pointer's address space and the signature is refused.
+- A "no matching function" diagnostic can name the placeholder: `f(vec<T, N>, vec<T, N + 1>)` given two `float4`
+  lists the candidate as `template f(float4,unlowered vec<T, 5>)`. The rejection itself matches Apple.
+- Accepted where Apple reports an ambiguity: the out-of-range template beside a template with a fixed length
+  (`vec<T, N + 1> ext(vec<T, N>)` beside `int ext(vec<T, 4>)`, `int q = ext(a)`). mslc orders the fixed length first,
+  the same `vec<T, N>` against `vec<T, 3>` difference described above.
 - Refused loudly where Apple accepts: a default that names `vec<float, N>` in a signature that also needs that
   default's value (`template <int N, int M = sizeof(vec<float, N>)> f(vec<float, N>, float a[M])`); a parameter
   spelled through an alias template (`template <typename T, int N> using V = vec<T, N>;` then `f(V<T, N>)`: "not an
@@ -1768,7 +1780,10 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
   `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
-  parameter (a helper takes no device reference).
+  parameter (a helper takes no device reference). An array-reference parameter is not parsed at all ("expected a
+  parameter name"), which makes `f(vec<T, N>, thread vec<T, N + 1> (&a)[2])` beside `f(float4, int)`, called as
+  `f(a, 3)`, an error: a regression against the tree before #499, where the length expression dropped the template
+  before its parameter list was read and the function was chosen, as on Apple.
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
   mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
