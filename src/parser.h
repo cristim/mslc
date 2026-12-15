@@ -240,7 +240,7 @@ private:
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
-	void finishStructFunctions(const StructDecl& decl);
+	void finishStructFunctions(StructDecl& decl);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).

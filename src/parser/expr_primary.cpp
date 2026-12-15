@@ -573,12 +573,14 @@ ExpressionPtr Parser::parsePrimary() {
 			type.namedType = braced;
 			std::vector<ExpressionPtr> arguments = parseArgumentList("to close a constructor's argument list");
 			ExpressionPtr call = constructWithConstructor(type, arguments, atLine);
-			if (call) {
-				call->namesConcreteStruct = resolved.rfind("<template ", 0) != 0;
-			}
 			if (!call) {
-				throw CompileError("\"" + braced + "\" has a constructor with nothing to do, and a value of it is not lowered");
+				// S() with a default constructor that has nothing to do is the zero value, as S{} is.
+				call = std::make_unique<Expression>();
+				call->kind = ExpressionKind::InitList;
+				call->line = atLine;
+				call->constructType = type;
 			}
+			call->namesConcreteStruct = resolved.rfind("<template ", 0) != 0;
 			return call;
 		}
 

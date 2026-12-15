@@ -687,7 +687,7 @@ std::string Parser::unqualifiedName(const std::string& name) {
 	return tail == std::string::npos ? name : name.substr(tail + 2);
 }
 
-void Parser::finishStructFunctions(const StructDecl& decl) {
+void Parser::finishStructFunctions(StructDecl& decl) {
 	const std::vector<size_t> starts = std::move(_pendingMembers);
 	_pendingMembers.clear();
 	std::vector<FunctionTemplate> templates = std::move(_pendingMemberTemplates);
@@ -743,6 +743,8 @@ void Parser::finishStructFunctions(const StructDecl& decl) {
 	}
 	_memberFunctions.clear();
 	_position = resume;
+	const auto made = _constructors.find(decl.name);
+	decl.trivialDefault = made != _constructors.end() && made->second.hasDefault;
 }
 
 
