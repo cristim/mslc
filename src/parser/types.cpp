@@ -512,7 +512,7 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	}
 	const int64_t count = evaluateConstant(*length, false);
 	if (count < 2 || count > 4) {
-		throw CompileError("vec<T, " + std::to_string(count) + "> is not lowered: Metal's vectors have 2, 3 or 4 "
+		throw UnloweredVector("vec<T, " + std::to_string(count) + "> is not lowered: Metal's vectors have 2, 3 or 4 "
 			"components");
 	}
 	type.scalar = element.scalar;

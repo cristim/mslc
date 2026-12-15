@@ -611,6 +611,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		size_t pointerArgIndex;
 	};
 	std::vector<DeferredPointerTemplate> pointerValueCandidates;
+	std::string unlowered;
 	for (const TemplateCandidate& candidate: patterns) {
 		std::vector<TemplateArgument> deduced = candidate.arguments;
 		if (!deduceTemplateArguments(*candidate.declaration, *candidate.pattern, candidate.given, arguments, deduced)) {
@@ -653,6 +654,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			patternOf[made] = &candidate;
 		} catch (const SubstitutionFailure&) {
 			// The signature with these arguments is ill-formed (an enable_if): not a candidate.
+		} catch (const UnloweredVector& error) {
+			if (unlowered.empty()) {
+				unlowered = error.what();
+			}
 		}
 	}
 
@@ -667,6 +672,14 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		if (std::none_of(costs.begin(), costs.end(), [](const ConversionCost& cost) { return cost.rank == kNoConversion; })) {
 			viable.emplace_back(entry, std::move(costs));
 		}
+	}
+	// A template whose instance names a vector mslc does not have is a candidate on Apple. It loses only to a
+	// function that is no template and takes every argument as it is; anything else it could beat or tie.
+	if (!unlowered.empty() && std::none_of(viable.begin(), viable.end(), [&](const auto& entry) {
+			return !isInstance(entry.first->definition) && std::all_of(entry.second.begin(), entry.second.end(),
+				[](const ConversionCost& cost) { return cost.rank == kExact && cost.qualification <= 0; });
+		})) {
+		throw CompileError(unlowered);
 	}
 	// A plain T parameter that would have deduced a pointer from a buffer or local array cannot be
 	// instantiated here, so it is dropped only when a viable non-template or more specialized viable

@@ -343,6 +343,9 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 		}
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + failure.what());
+	} catch (const UnloweredVector& error) {
+		throw UnloweredVector("in the function template \"" + declaration.name + "\" (declared at line "
+			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());
 	} catch (const CompileError& error) {
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());

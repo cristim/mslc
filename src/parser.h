@@ -27,6 +27,13 @@ public:
 	using CompileError::CompileError;
 };
 
+// A vec<T, N> of a length Metal has no numbered vector for. Apple has the type, so a template whose
+// signature names it stays a candidate there: overload resolution decides whether mslc can do without it.
+class UnloweredVector: public CompileError {
+public:
+	using CompileError::CompileError;
+};
+
 // One instance of a function template as an ordinary helper: the template's tokens re-parsed
 // with the arguments bound, one per template parameter and in order. With withBody false only
 // the signature is read, so that a call can be ranked before an instance is committed to.
