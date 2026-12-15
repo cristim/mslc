@@ -1749,9 +1749,19 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   C++: N comes from another parameter or an explicit argument, T is still deduced from it, and the instance's own
   parameter type decides whether the argument fits. It works in a return type, a parameter, a pointer and a class
   template argument (`Box<vec<T, N + 1>>`). Beside a template with a fixed length the call is ambiguous, as on Apple.
-- Refused loudly where Apple accepts: a length expression that leaves 2..4 (`vec<T, N + 1>` for a `float4`, `N - 1` for a
-  `float2`; Apple has vectors of 1 and of 5 and more as types, mslc does not). The template is not dropped: the call is
-  an error even where a non-template overload would have been chosen, which the template being dropped used to allow.
+- A length expression that leaves 2..4 (`vec<T, N + 1>` for a `float4`, `N - 1` for a `float2`): Apple has vectors of 1
+  and of 5 and more as types, so the template stays a candidate there. mslc has no such vector. Where a function that
+  is no template takes every argument as it is (no conversion, no const reference bound to a non-const lvalue), Apple
+  chooses that function and so does mslc. Anywhere else the call is refused loudly where Apple accepts: the template
+  alone, beside a more general template (`T ext(T)`), beside a function that needs a conversion or binds a const
+  reference (Apple chooses the template and its vec of 5 in each), beside a function that is not viable, and with
+  explicit arguments (`ext<float, 4>(a)`). The template is never dropped in favour of an overload Apple would not pick.
+- Refused loudly where Apple accepts: a default that names `vec<float, N>` in a signature that also needs that
+  default's value (`template <int N, int M = sizeof(vec<float, N>)> f(vec<float, N>, float a[M])`); a parameter
+  spelled through an alias template (`template <typename T, int N> using V = vec<T, N>;` then `f(V<T, N>)`: "not an
+  integer constant", or "no matching function" when N has a default); pointer arithmetic as the argument of a
+  `device vec<T, N>*` parameter (`f(in + 1)`, as for any pointer value); and an index past the vector in a branch the
+  deduced length makes dead (`if (N == 4) return a[3];` for a `float3`: mslc checks the index, Apple accepts).
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
@@ -1760,6 +1770,8 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
   mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
+  The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
+  accepted, where Apple finds no match.
 
 ## alignas (#497, #500)
 
