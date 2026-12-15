@@ -2,7 +2,8 @@
 // The length N of vec<T, N> in function templates (#499): deduced from a vector beside a default (the
 // deduced length wins, the default fills an N nothing deduces, a later default reads a deduced one), and a
 // length that computes with N (vec<T, N + 1>) in a return type, a local, a parameter and a pointer, which
-// deduces nothing and takes N from another parameter. Compared with Apple by value.
+// deduces nothing and takes N from another parameter; where it would make a vec of 5 the function beside the
+// template is called. Compared with Apple by value.
 #include <metal_stdlib>
 using namespace metal;
 template <typename T> struct Box { T value; };
@@ -12,6 +13,7 @@ template <typename T, int N = 3> static vec<T, N> splat(T x) { return vec<T, N>(
 template <typename T, int N, int M = N + 1> static vec<T, M> grow(vec<T, N> v) { return vec<T, M>(v, T(M)); }
 template <typename T, bool B = is_same<T, float>::value> static int isFloat(T x) { return B ? 1 : 2; }
 template <typename T, int N> static vec<T, N + 1> ext(vec<T, N> v) { vec<T, N + 1> r = vec<T, N + 1>(v, T(9)); return r; }
+static float4 ext(float4 v) { return v * 2.0f; }
 template <typename T, int N> static vec<T, N - 1> cut(vec<T, N> v) { return vec<T, N - 1>(v.y, v.x); }
 template <typename T, int N, int M> static vec<T, N + M> cat(vec<T, N> a, vec<T, M> b) { return vec<T, N + M>(a, b); }
 template <typename T, int N> static T pairSum(vec<T, N> v, vec<T, N + 1> w) { return v[N - 1] + w[N] * T(N); }
@@ -35,13 +37,18 @@ kernel void k(const device float4* in [[buffer(0)]], const device int4* ini [[bu
 	o[g * 8 + 0] = last(a) + last(a.xyz) + last(a.xy) + last<float, 4>(a);
 	o[g * 8 + 1] = lastf(a) + lastf(a.zw) + splat(a.x).z + splat<float, 2>(a.y).y;
 	o[g * 8 + 2] = grow(a.xyz).w + grow(a.xy).z + grow(a.xy).y;
-	o[g * 8 + 3] = ext(a.xyz).w + ext(a.xy).y + ext(a.zw).z + cut(a.yzw).y + cut(a.xyz).x;
+	float4 e3 = ext(a.xyz);
+	float3 e2 = ext(a.xy);
+	float3 e2b = ext(a.zw);
+	float4 e4 = ext(a);
+	o[g * 8 + 3] = e3.w + e2.y + e2b.z + e4.w + cut(a.yzw).y + cut(a.xyz).x;
 	float4 c = cat(a.xy, a.wz);
 	o[g * 8 + 4] = c.x + 2.0f * c.y + 3.0f * c.z + 4.0f * c.w;
 	o[g * 8 + 5] = pairSum(a.xy, a.yzw) + pairSum(a.xyz, a);
 	o[g * 8 + 6] = boxed(a.zw, box) + pointed(a.xy, arr);
 	o[g * 8 + 7] = s.lastScaled(a) + s.lastScaled(a.xy);
-	oi[g * 8 + 0] = last(b) + last(b.xy) + grow(b.xy).z + ext(b.xyz).w + cut(b.wzy).x;
+	int4 ei = ext(b.xyz);
+	oi[g * 8 + 0] = last(b) + last(b.xy) + grow(b.xy).z + ei.w + cut(b.wzy).x;
 	oi[g * 8 + 1] = isFloat(a.x) * 10 + isFloat(b.x);
 	oi[g * 8 + 2] = pick(a.xy, a.xyz) * 10 + pick(a.xyz, a) + pairSum(b.xy, b.yzw);
 	oi[g * 8 + 3] = splat(b.x).z + cat(b.xy, b.zw).w + s.lastScaled(b.xyz);
