@@ -757,7 +757,7 @@ uint32_t descriptorSet() const {
 	}
 	void noteCall(const FunctionDecl& callee);
 	bool isPlainVariable(const Expression& expression) const;
-	bool isWholeVariable(const Expression& expression) const;
+	bool isWholeVariable(const Expression& expression);
 	struct PointerFit {
 		Type element;
 		Type wanted;

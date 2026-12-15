@@ -2,11 +2,18 @@
 
 namespace mslc {
 
-// A name, or an element of a local array of scalars: what a reference binds without question.
-bool Emitter::isWholeVariable(const Expression& expression) const {
+// A name, a field of a struct, or an element of a local array of scalars or structs: what a reference binds
+// without question.
+bool Emitter::isWholeVariable(const Expression& expression) {
+	// A field of a struct is an object of its own, which a swizzle is not.
+	if (expression.kind == ExpressionKind::Member) {
+		return structOf(*expression.left) && isWholeVariable(*expression.left);
+	}
 	const Expression* root = &expression;
+	size_t depth = 0;
 	while (root->kind == ExpressionKind::Index) {
 		root = root->left.get();
+		++depth;
 	}
 	if (root->kind != ExpressionKind::Identifier) {
 		return false;
@@ -15,9 +22,10 @@ bool Emitter::isWholeVariable(const Expression& expression) const {
 		return true;
 	}
 	const Binding* binding = findBinding(*root);
+	// An element of an array of structs is the whole struct; an index past the array's own is its operator[].
 	return binding && binding->pointeeMsl.arrayLength
 		&& binding->pointeeMsl.vectorWidth <= 1 && binding->pointeeMsl.matrixColumns == 0
-		&& binding->pointeeMsl.namedType.empty();
+		&& (binding->pointeeMsl.namedType.empty() || depth == binding->pointeeMsl.arrayRank());
 }
 
 // A name, an element or a member of one, with nothing in it that evaluating twice would repeat.
