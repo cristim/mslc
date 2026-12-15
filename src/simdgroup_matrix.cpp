@@ -14,8 +14,8 @@ namespace {
 // simdgroup has: threads that pass the same arguments load, compute and store the same values.
 // Measured on Apple's GPU: load and store index (origin.y + row) * elements_per_row + origin.x + column,
 // with row and column swapped by transpose_matrix, and M() is zero.
-// A simdgroup's load or store is one step on Apple. Here the threads run apart, so each is fenced by threadgroup
-// barriers: no thread's read or write of that memory before or after it falls in the middle of another's.
+// A simdgroup's load or store is one step on Apple. Here the threads run apart, so each is fenced by barriers
+// (emitBarrierCall): no thread's read or write of that memory before or after it falls in the middle of another's.
 const char kTypes[] = R"msl(
 namespace metal {
 #define __MSLC_SIMDGROUP_INDEX(r, c) \
@@ -23,19 +23,19 @@ namespace metal {
 #define __MSLC_SIMDGROUP_LOAD_STORE(T, M, space, memory) \
 inline void simdgroup_load(thread M& d, const space T* src, ulong elements_per_row = 8, \
 	ulong2 matrix_origin = ulong2(0, 0), bool transpose_matrix = false) { \
-	threadgroup_barrier(mem_flags::memory); \
+	__mslc_simdgroup_matrix_barrier(mem_flags::memory); \
 	for (ulong r = 0; r < 8; ++r) { \
 		for (ulong c = 0; c < 8; ++c) { d.__elements[r * 8 + c] = src[__MSLC_SIMDGROUP_INDEX(r, c)]; } \
 	} \
-	threadgroup_barrier(mem_flags::memory); \
+	__mslc_simdgroup_matrix_barrier(mem_flags::memory); \
 } \
 inline void simdgroup_store(M a, space T* dst, ulong elements_per_row = 8, \
 	ulong2 matrix_origin = ulong2(0, 0), bool transpose_matrix = false) { \
-	threadgroup_barrier(mem_flags::memory); \
+	__mslc_simdgroup_matrix_barrier(mem_flags::memory); \
 	for (ulong r = 0; r < 8; ++r) { \
 		for (ulong c = 0; c < 8; ++c) { dst[__MSLC_SIMDGROUP_INDEX(r, c)] = a.__elements[r * 8 + c]; } \
 	} \
-	threadgroup_barrier(mem_flags::memory); \
+	__mslc_simdgroup_matrix_barrier(mem_flags::memory); \
 }
 #define __MSLC_SIMDGROUP_TYPE(T, M, filled) \
 struct M { \
@@ -50,8 +50,14 @@ inline M filled(T value) { \
 	for (int i = 0; i < 64; ++i) { d.__elements[i] = value; } \
 	return d; \
 } \
+__MSLC_SIMDGROUP_MEMORY(T, M)
+#if __MSLC_SIMDGROUP_LOAD_OR_STORE
+#define __MSLC_SIMDGROUP_MEMORY(T, M) \
 __MSLC_SIMDGROUP_LOAD_STORE(T, M, device, mem_device) \
 __MSLC_SIMDGROUP_LOAD_STORE(T, M, threadgroup, mem_threadgroup)
+#else
+#define __MSLC_SIMDGROUP_MEMORY(T, M)
+#endif
 #if __MSLC_SIMDGROUP_FLOAT
 __MSLC_SIMDGROUP_TYPE(float, simdgroup_float8x8, __make_filled_simdgroup_float8x8)
 #endif
@@ -195,6 +201,8 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 	const bool ownMakeFilled = isOwnName(source.tokens, kMakeFilled);
 	bool usesFloat = false;
 	bool usesHalf = false;
+	// A file that names neither gets neither, so its kernels need no barrier and no subgroup size.
+	bool usesMemory = false;
 	std::optional<size_t> threadElements;
 	// The end-of-file token ends the scan, so a template-id cut short by it is still read in bounds.
 	for (size_t i = 0; i < source.tokens.size(); ++i) {
@@ -213,6 +221,7 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 		if (token.text == "simdgroup_bfloat8x8") {
 			throw CompileError(describeOrigin(source, i) + ": simdgroup_bfloat8x8 is not lowered: mslc has no bfloat");
 		}
+		usesMemory = usesMemory || token.text == "simdgroup_load" || token.text == "simdgroup_store";
 		usesFloat = usesFloat || token.text == kFloat;
 		usesHalf = usesHalf || token.text == kHalf;
 		if (((token.text == kTemplate && !ownTemplate) || (token.text == kMakeFilled && !ownMakeFilled))
@@ -233,6 +242,7 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 	options.sourcePath = "<metal_simdgroup_matrix>";
 	options.macros.emplace_back("__MSLC_SIMDGROUP_FLOAT", usesFloat ? "1" : "0");
 	options.macros.emplace_back("__MSLC_SIMDGROUP_HALF", usesHalf ? "1" : "0");
+	options.macros.emplace_back("__MSLC_SIMDGROUP_LOAD_OR_STORE", usesMemory ? "1" : "0");
 	PreprocessedSource library = preprocess(std::string(kTypes) + kProducts, options);
 	library.tokens.pop_back();
 	library.origins.resize(library.tokens.size());

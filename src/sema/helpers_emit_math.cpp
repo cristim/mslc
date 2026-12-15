@@ -185,7 +185,7 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 		emitAtomicCall(call);
 		return true;
 	}
-	if (name == "threadgroup_barrier" || name == "simdgroup_barrier") {
+	if (name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier) {
 		emitBarrierCall(call);
 		return true;
 	}

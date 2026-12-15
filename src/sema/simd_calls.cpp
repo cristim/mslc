@@ -520,6 +520,16 @@ void Emitter::declareSubgroupLaneInputs() {
 		subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId);
 		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
 	}
+	// A matrix load or store in a kernel picks its barrier by the subgroup's size (emitBarrierCall). The library
+	// defines the two only for a file that names them, so their presence is the file's use of them.
+	const auto isMatrixBarrier = [](const std::string& name) { return name == kSimdgroupMatrixBarrier; };
+	bool fenced = false;
+	for (const FunctionDecl& helper: _unit.helpers) {
+		fenced = fenced || (_entryPoint->stage == Stage::Kernel && helper.body && callsFunction(*helper.body, isMatrixBarrier));
+	}
+	if (fenced) {
+		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
+	}
 }
 
 } // namespace mslc

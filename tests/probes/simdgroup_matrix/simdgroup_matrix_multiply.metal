@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Fma
-// DISASM-NOT: GroupNonUniform
+// DISASM-NOT: OpGroupNonUniform
 // DISASM-NOT: OpCapability Float16
 // DISASM-NOT: OpFMul
 // simdgroup_multiply, simdgroup_multiply_accumulate (the destination may be an operand), operator* and operator*=:

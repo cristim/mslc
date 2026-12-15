@@ -386,9 +386,15 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	if (expression.arguments.size() != 1) {
 		throw CompileError(name + " takes one argument: the mem_flags to order");
 	}
+	const bool isMatrix = name == kSimdgroupMatrixBarrier;
+	// SPIR-V has a control barrier in compute only, so a matrix load or store in a vertex or fragment function
+	// is not ordered against the other invocations; Apple compiles it there.
+	if (isMatrix && (_entryPoint->stage == Stage::Vertex || _entryPoint->stage == Stage::Fragment)) {
+		return;
+	}
 	if (_entryPoint->stage != Stage::Kernel) {
-		throw StageError(name + " is only supported in a kernel function; Vulkan allows a "
-			"control barrier only in compute shaders");
+		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported "
+			"in a kernel function; Vulkan allows a control barrier only in compute shaders");
 	}
 
 	uint32_t semantics = 0;
@@ -396,6 +402,26 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
 	if (semantics != 0) {
 		semantics |= 8;  // AcquireRelease
+	}
+	if (isMatrix) {
+		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
+		// the other subgroups do; a narrower one holds part of a simdgroup, so the whole threadgroup has to wait.
+		const Id size = _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(spirv::BuiltIn::SubgroupSize) });
+		const Id wide = _builder.emitTyped(spirv::OpUGreaterThanEqual, _boolType, { size, constantU32(32) });
+		const Id subgroupLabel = _builder.nextId();
+		const Id workgroupLabel = _builder.nextId();
+		const Id mergeLabel = _builder.nextId();
+		_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+		terminate(spirv::OpBranchConditional, { wide, subgroupLabel, workgroupLabel });
+		beginBlock(subgroupLabel);
+		_builder.emit(spirv::OpControlBarrier, { constantU32(3), constantU32(3), constantU32(semantics) });
+		branchUnlessTerminated(mergeLabel);
+		beginBlock(workgroupLabel);
+		_builder.emit(spirv::OpControlBarrier, { constantU32(2), constantU32(crossesWorkgroup ? 1 : 2),
+			constantU32(semantics) });
+		branchUnlessTerminated(mergeLabel);
+		beginBlock(mergeLabel);
+		return;
 	}
 
 	const bool isSimd = name == "simdgroup_barrier";

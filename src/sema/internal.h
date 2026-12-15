@@ -236,6 +236,8 @@ void collectWritten(const Statement& statement, const ReferenceSlots& references
 std::set<std::string> atomicTextureReceivers(const Statement& body);
 bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted);
 bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted);
+// What <metal_simdgroup_matrix> calls around a load and a store (see emitBarrierCall).
+constexpr char kSimdgroupMatrixBarrier[] = "__mslc_simdgroup_matrix_barrier";
 bool callsBarrier(const Expression& expression);
 bool callsBarrier(const Statement& statement);
 using ScopeStack = std::vector<std::set<std::string>>;
