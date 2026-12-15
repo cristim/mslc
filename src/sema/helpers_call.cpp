@@ -1840,9 +1840,24 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 						const Expression& function = *part.left;
 						const bool ownMember = function.kind == ExpressionKind::Member
 							&& function.left->kind == ExpressionKind::Identifier && function.left->name == "this";
-						// A member function of something else may write what it is called on.
+						// A member function of something else may write what it is called on, unless it is const.
 						if (function.kind == ExpressionKind::Member && !ownMember) {
-							if (writesTo(*function.left)) {
+							const std::optional<Type> object = typeOf(typeOf, *function.left);
+							const std::vector<HelperFunction*> methods = isStruct(object)
+								? helpersNamed(object->namedType + "::" + function.memberName) : std::vector<HelperFunction*>();
+							const bool allConst = !methods.empty() && std::none_of(methods.begin(), methods.end(),
+								[](const HelperFunction* method) { return method->definition->parameters[0].isMutableReference(); });
+							// Whatever its "this", it may write a place it is handed by reference or pointer.
+							const bool takesPlace = std::any_of(methods.begin(), methods.end(), [](const HelperFunction* method) {
+								const std::vector<Parameter>& parameters = method->definition->parameters;
+								return std::any_of(parameters.begin() + 1, parameters.end(),
+									[](const Parameter& p) { return p.isMutableReference() || p.type.isPointer; }); });
+							// One that cannot be named may write any place among its arguments.
+							const bool unnamedWrites = methods.empty() && std::any_of(part.arguments.begin(), part.arguments.end(),
+								[&](const ExpressionPtr& argument) {
+									return (argument->kind == ExpressionKind::Identifier || argument->kind == ExpressionKind::Member
+										|| argument->kind == ExpressionKind::Index) && writesTo(*argument); });
+							if (takesPlace || unnamedWrites || (!allConst && writesTo(*function.left))) {
 								return true;
 							}
 						} else if (function.kind != ExpressionKind::Identifier && !ownMember) {
@@ -1856,12 +1871,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 							}
 							const std::string library = builtinCalleeName(name);
 							// The library functions with an output parameter store to the place it is given.
-							if (named.empty() && (library == "sincos" || library == "modf" || library == "frexp")
-								&& std::any_of(part.arguments.begin(), part.arguments.end(),
-									[&](const ExpressionPtr& argument) { return writesTo(*argument); })) {
+							const bool output = named.empty() && (library == "sincos" || library == "modf" || library == "frexp");
+							if (output && std::any_of(part.arguments.begin(), part.arguments.end(),
+									[&](const ExpressionPtr& argument) {
+										return (argument->kind == ExpressionKind::Identifier || argument->kind == ExpressionKind::Member
+											|| argument->kind == ExpressionKind::Index) && writesTo(*argument); })) {
 								return true;
 							}
-							if (named.empty() ? ownMember || library.find("atomic_") != std::string::npos
+							if (named.empty() ? library.find("atomic_") != std::string::npos
 									|| !(isMSLBuiltinName(library) || findMathBuiltin(library))
 								: std::any_of(named.begin(), named.end(), [](const HelperFunction* helper) {
 									return std::any_of(helper->definition->parameters.begin(), helper->definition->parameters.end(),
@@ -1932,6 +1949,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 								case StatementKind::While:
 									return (statement.whileCondition && writes(writes, *statement.whileCondition))
 										|| (statement.whileBody && self(self, *statement.whileBody));
+								case StatementKind::Switch:
+									return (statement.expression && writes(writes, *statement.expression))
+										|| std::any_of(statement.switchPreamble.begin(), statement.switchPreamble.end(),
+											[&](const StatementPtr& child) { return self(self, *child); })
+										|| std::any_of(statement.switchCases.begin(), statement.switchCases.end(),
+											[&](const SwitchCase& label) {
+												return std::any_of(label.body.begin(), label.body.end(),
+													[&](const StatementPtr& child) { return self(self, *child); }); });
 								case StatementKind::ExpressionStatement:
 								case StatementKind::Return:
 									return statement.expression && writes(writes, *statement.expression);

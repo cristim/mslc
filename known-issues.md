@@ -1624,7 +1624,8 @@ Apple accepts, and mslc refuses (each a loud error):
   second `operator[]` (`m[1][0]`), a non-const member function or a user `operator=`/`op=` called on it (`o[0].add(x)`,
   `o[0] = x`), and a write on a prvalue receiver (`S{...}[1] = 9.0f`, which lands in the temporary, as on Apple).
   Compared with Apple by value in `tests/diffcheck/kernel/struct_operator_subscript_places.metal`,
-  `struct_operator_subscript_reference_arguments.metal` and `struct_operator_subscript_write.metal`, which ctest
+  `struct_operator_subscript_reference_arguments.metal`, `struct_operator_subscript_body_reads.metal` and
+  `struct_operator_subscript_write.metal`, which ctest
   runs (as `diffcheck/kernel/<name>`) only in a build configured with `-DMSLC_DIFFCHECK=ON`; the probes alone do not
   compare values. A read that needs no place (`x = a[1]`) still calls the function.
   Still refused, each with a diagnostic (remaining `cristim/mslc#470` work; Apple accepts all of them):
@@ -1640,12 +1641,15 @@ Apple accepts, and mslc refuses (each a loud error):
     non-const `operator[]` whose body may write the member the copied-in place lies in. The body is read by its
     shape: an assignment, a step or a library output parameter (`sincos`, `modf`, `frexp`) names the member it
     writes, through a reference local too; a non-const member function of the struct itself, a function taking
-    a reference or a pointer, a `switch`, a store through `*this`, or a call that cannot be named may write any; a
-    member's own member function or `operator[]`, or an operator on a struct member, may write that member. So `addTo(a.v[1], a[2])` is lowered
+    a reference or a pointer (a member's member function too), a store through `*this`, or a call that cannot be
+    named may write any; a member's own non-const member function or `operator[]`, or an operator on a struct member, may write that member. So `addTo(a.v[1], a[2])` is lowered
     when the body only reads (`return in.v[i];`, `v[min(i, 3)]`, a by-value helper, a const member function) or
-    writes another member (a counter, also in an `if` or a loop), and refused when it writes `v`, calls
-    `idx(i)` non-const, or is a `switch`. An argument that itself goes through `operator[]` (`h(a[1], a[2])`) may
-    lie in any member, so any write in the body refuses it;
+    writes another member (a counter, also in an `if`, a loop or a `switch`), and refused when it writes `v` or
+    calls `idx(i)` non-const. An argument that itself goes through `operator[]` (`h(a[1], a[2])`) may lie in any
+    member, so any write in the body refuses it. The test is by member and by shape, so these are refused too,
+    where the base compiled them correctly: a body writing `v[0]` beside a copied `a.v[2]`, or another element of an
+    array member (`a.subs[1].val` beside `a.subs[0][1]` with a writing nested operator); a write in a branch or a
+    `switch` case that is not taken at run time;
   - a write through `operator[]` on the object a call returns by reference (`same(a)[1] = x`) or on a conditional
     (`(c ? a : b)[1] = x`);
   - `device T&` and `threadgroup T&` returns, and `device` or `threadgroup` qualified member functions at all (so
