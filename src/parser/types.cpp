@@ -55,7 +55,7 @@ void Parser::deduceArrayLength(VariableDeclaration& declaration) {
 	declaration.type.arrayLength = static_cast<uint32_t>(list->elements.size());
 }
 
-bool Parser::parseArrayDimensions(Type& type) {
+bool Parser::parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting) {
 	bool deduced = false;
 	bool outermost = true;
 	// An array of an array alias: "V v[3]" with "typedef float V[2];" is float[3][2], the alias's lengths innermost.
@@ -66,6 +66,7 @@ bool Parser::parseArrayDimensions(Type& type) {
 		type.arrayLength.reset();
 		type.innerArrayLengths.clear();
 	}
+	std::vector<ExpressionPtr> lengths;
 	while (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
 		if (at(TokenKind::RBracket)) {
@@ -73,8 +74,10 @@ bool Parser::parseArrayDimensions(Type& type) {
 				throw CompileError("only the outermost array length may be omitted");
 			}
 			deduced = true;
+			lengths.emplace_back();
 		} else {
-			const int64_t length = parseConstantIndex("an array length");
+			lengths.emplace_back();
+			const int64_t length = parseConstantIndex("an array length", false, waiting ? &lengths.back() : nullptr);
 			if (length <= 0) {
 				throw CompileError("zero-length arrays are not permitted in C++");
 			}
@@ -88,6 +91,13 @@ bool Parser::parseArrayDimensions(Type& type) {
 		expect(TokenKind::RBracket, "to close an array length");
 	}
 	type.innerArrayLengths.insert(type.innerArrayLengths.end(), aliasLengths.begin(), aliasLengths.end());
+	if (std::any_of(lengths.begin(), lengths.end(), [](const ExpressionPtr& length) { return length != nullptr; })) {
+		if (deduced) {
+			throw CompileError("an array whose first length is deduced has a length that is the size of an expression, "
+				"which is worked out after parsing; write sizeof(<type>)");
+		}
+		*waiting = std::move(lengths);
+	}
 	return deduced;
 }
 
@@ -230,6 +240,10 @@ void Parser::parseDeclaratorStars(Type& type) {
 	while (at(TokenKind::Star)) {
 		if (type.isPointer) {
 			throw CompileError("a pointer to a pointer is not supported");
+		}
+		// Apple's wording, for every pointer declarator: a parameter, a local, a field, sizeof(float *).
+		if (type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
 		}
 		advance();
 		type.isPointer = true;
@@ -465,45 +479,56 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 		throw CompileError("vec<T, N> takes a scalar type, bool or one of the integer, half and float types, as T");
 	}
 	expect(TokenKind::Comma, "between the element type and the length of vec");
+	const size_t lengthAt = _position;
 	const ExpressionPtr length = parseAdditive();
+	const size_t lengthEnd = _position;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this vec length is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
 	closeAngle("to close the template arguments of vec");
-	if (length->kind == ExpressionKind::Identifier && length->name.rfind("<template ", 0) == 0
-		&& !_enumConstants.count(length->name)) {
-		if (_deducingSignature) {
-			type.scalar = element.scalar;
-			type.namedType = element.namedType;
-			type.vectorWidth = 0;
+	const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
+		if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
+			&& !_enumConstants.count(expr.name)) {
+			return true;
+		}
+		if (expr.left && self(self, *expr.left)) { return true; }
+		if (expr.right && self(self, *expr.right)) { return true; }
+		for (const ExpressionPtr& arg: expr.arguments) {
+			if (arg && self(self, *arg)) { return true; }
+		}
+		return false;
+	};
+	if (usesTemplateConstant(usesTemplateConstant, *length)) {
+		if (!_deducingSignature) {
+			throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
+				"argument explicitly");
+		}
+		type.scalar = element.scalar;
+		type.namedType = element.namedType;
+		type.vectorWidth = 0;
+		// The constant's name alone is deduced from a vector's width. A length that computes with it, "(N)"
+		// included, deduces nothing ([temp.deduct.type]): it is kept as its spelling until the constant is known.
+		if (lengthEnd == lengthAt + 1) {
 			type.vectorWidthParam = length->name;
 			return;
 		}
-		throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
-			"argument explicitly");
-	}
-	if (_deducingSignature) {
-		const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
-			if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
-				&& !_enumConstants.count(expr.name)) {
-				return true;
-			}
-			if (expr.left && self(self, *expr.left)) { return true; }
-			if (expr.right && self(self, *expr.right)) { return true; }
-			for (const ExpressionPtr& arg: expr.arguments) {
-				if (arg && self(self, *arg)) { return true; }
-			}
-			return false;
-		};
-		if (usesTemplateConstant(usesTemplateConstant, *length)) {
-			throw SubstitutionFailure("non-deducible expression in vec length");
+		for (size_t i = lengthAt; i < lengthEnd; ++i) {
+			type.vectorWidthParam += (i == lengthAt ? "" : " ") + std::string(_tokens[i].text);
 		}
+		return;
 	}
 	const int64_t count = evaluateConstant(*length, false);
 	if (count < 2 || count > 4) {
-		throw CompileError("vec<T, " + std::to_string(count) + "> is not lowered: Metal's vectors have 2, 3 or 4 "
-			"components");
+		const std::string spelled = "vec<T, " + std::to_string(count) + ">";
+		// Apple has this vector as a type, so a template whose signature names it is a candidate there. It
+		// competes here under a type no argument has, and is refused when its body is read, if it is chosen.
+		if (_signatureOnly) {
+			type.namedType = "unlowered " + spelled;
+			type.vectorWidth = 0;
+			return;
+		}
+		throw CompileError(spelled + " is not lowered: Metal's vectors have 2, 3 or 4 components");
 	}
 	type.scalar = element.scalar;
 	type.namedType = element.namedType;

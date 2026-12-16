@@ -386,9 +386,15 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	if (expression.arguments.size() != 1) {
 		throw CompileError(name + " takes one argument: the mem_flags to order");
 	}
+	const bool isMatrix = name == kSimdgroupMatrixBarrier;
+	// SPIR-V has a control barrier in compute only, so a matrix load or store in a vertex or fragment function
+	// is not ordered against the other invocations; Apple compiles it there.
+	if (isMatrix && (_entryPoint->stage == Stage::Vertex || _entryPoint->stage == Stage::Fragment)) {
+		return;
+	}
 	if (_entryPoint->stage != Stage::Kernel) {
-		throw StageError(name + " is only supported in a kernel function; Vulkan allows a "
-			"control barrier only in compute shaders");
+		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported "
+			"in a kernel function; Vulkan allows a control barrier only in compute shaders");
 	}
 
 	uint32_t semantics = 0;
@@ -396,6 +402,26 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
 	if (semantics != 0) {
 		semantics |= 8;  // AcquireRelease
+	}
+	if (isMatrix) {
+		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
+		// the other subgroups do; a narrower one holds part of a simdgroup, so the whole threadgroup has to wait.
+		const Id size = _builder.emitTyped(spirv::OpLoad, _uintType, { subgroupBuiltin(spirv::BuiltIn::SubgroupSize) });
+		const Id wide = _builder.emitTyped(spirv::OpUGreaterThanEqual, _boolType, { size, constantU32(32) });
+		const Id subgroupLabel = _builder.nextId();
+		const Id workgroupLabel = _builder.nextId();
+		const Id mergeLabel = _builder.nextId();
+		_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+		terminate(spirv::OpBranchConditional, { wide, subgroupLabel, workgroupLabel });
+		beginBlock(subgroupLabel);
+		_builder.emit(spirv::OpControlBarrier, { constantU32(3), constantU32(3), constantU32(semantics) });
+		branchUnlessTerminated(mergeLabel);
+		beginBlock(workgroupLabel);
+		_builder.emit(spirv::OpControlBarrier, { constantU32(2), constantU32(crossesWorkgroup ? 1 : 2),
+			constantU32(semantics) });
+		branchUnlessTerminated(mergeLabel);
+		beginBlock(mergeLabel);
+		return;
 	}
 
 	const bool isSimd = name == "simdgroup_barrier";
@@ -705,6 +731,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		// argument is; any other receiver is evaluated to learn what it is.
 		// Assignment operators sequence the RHS before the LHS, so the receiver is not emitted here.
 		std::string ownerName;
+		const Expression* calledOn = member.left.get();
 		if (texture && !texture->pointeeMsl.namedType.empty()) {
 			ownerName = texture->pointeeMsl.namedType;
 		} else if (isAssignmentOperatorCall(call)) {
@@ -712,13 +739,17 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				ownerName = owner->name;
 			}
 		} else {
-			_pendingObject = emitExpression(*member.left);
+			// o[0].add(x): the object is what the overloaded operator[] refers to, not a copy of it.
+			if (const Expression* place = bindIndexOperatorPlace(*calledOn, IndexPlace::Lowerable)) {
+				calledOn = place;
+			}
+			_pendingObject = emitExpression(*calledOn);
 			if (const std::string* owner = _types.structNameOf(_builder.typeOf(_pendingObject), nullptr)) {
 				ownerName = *owner;
 			}
 		}
 		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
-			receiver = member.left.get();
+			receiver = calledOn;
 			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
 		}
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
@@ -735,13 +766,13 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 					"through an object, which is not lowered; call it as " + ownerName + suffix + "<...>(...)");
 			}
 			// Apple takes a member function on a device or constant object only when it is qualified so.
-			if (const OverloadArgument object = classifyArgument(*member.left);
+			if (const OverloadArgument object = classifyArgument(*calledOn);
 				object.kind == OverloadArgument::Kind::Variable && !object.inThread) {
 				throw CompileError("the member function template \"" + ownerName + suffix + "\" is called on an object "
 					"in device, constant or threadgroup memory, which Apple rejects (a member function is for a "
 					"thread object); copy the object to a local first");
 			}
-			receiver = member.left.get();
+			receiver = calledOn;
 			return resolveOverload(call, {}, templates, {}, prepared, receiver);
 		}
 		if (found != _helpers.end() && !member.templateArguments.empty()) {
@@ -770,7 +801,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				+ " arguments, and it takes " + std::to_string(parameters.size() - 1));
 		}
 
-		receiver = member.left.get();
+		receiver = calledOn;
 		return &found->second;
 	}
 

@@ -607,6 +607,9 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	if (!target.namedType.empty()) {
 		const StructDecl& decl = *_unit.findStruct(target.namedType);
 		if (decl.hasConstructors) {
+			if (list.elements.empty() && _unit.defaultConstructsTrivially(decl)) {
+				return _types.zero(toType);
+			}
 			throw CompileError("brace initialization of " + spelled + " with declared constructors is not lowered yet");
 		}
 		const bool hasArrayMember = std::any_of(decl.fields.begin(), decl.fields.end(),

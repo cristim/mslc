@@ -522,7 +522,7 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	// is not lowered: zero-filling would skip it and read a different value.
 	if (!element.namedType.empty()) {
 		const StructDecl* decl = _unit.findStruct(element.namedType);
-		if (decl && decl->hasConstructors) {
+		if (decl && decl->hasConstructors && (threadgroup || !_unit.defaultConstructsTrivially(*decl))) {
 			size_t elements = 1;
 			for (const uint32_t length: type.innerArrayLengths) { elements *= length; }
 			elements *= *type.arrayLength;
@@ -587,7 +587,37 @@ void Emitter::emitVariableDeclaration(const VariableDeclaration& declaration, bo
 		return;
 	}
 
-	emitValueDeclaration(declaration, declaration.type, InvalidId, storageOnly);
+	if (declaration.deferredLengths.empty()) {
+		emitValueDeclaration(declaration, declaration.type, InvalidId, storageOnly);
+		return;
+	}
+	// Array lengths written with the size of an expression, which the parser left for here.
+	Type type = declaration.type;
+	for (size_t i = 0; i < declaration.deferredLengths.size(); ++i) {
+		if (!declaration.deferredLengths[i]) {
+			continue;
+		}
+		// A length of a floating type is no array length, whatever it folds to ("true ? sizeof(x) : 2.5f").
+		const std::optional<Type> written = sizeofExpressionType(*declaration.deferredLengths[i]);
+		if (!written || !written->isScalar() || written->isPointer || written->arrayLength || !written->namedType.empty()
+			|| (written->scalar != ScalarKind::Bool && !isIntegerKind(written->scalar))) {
+			throw CompileError("the length of the array \"" + declaration.name + "\" is not an expression of an integer "
+				"type that mslc reads from the declarations");
+		}
+		const FoldedConstant folded = foldExpression(*declaration.deferredLengths[i]);
+		// A negative length is sign-extended, so it is over the limit too.
+		const uint64_t length = folded.scalar == ScalarKind::Bool ? (folded.boolean ? 1 : 0) : folded.integer;
+		if (folded.isComposite || (folded.scalar != ScalarKind::Bool && !isIntegerKind(folded.scalar))
+			|| length > UINT32_MAX) {
+			throw CompileError("the length of the array \"" + declaration.name + "\" needs a constant integer between "
+				"1 and 4294967295");
+		}
+		if (length == 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
+		(i == 0 ? *type.arrayLength : type.innerArrayLengths[i - 1]) = static_cast<uint32_t>(length);
+	}
+	emitValueDeclaration(declaration, type, InvalidId, storageOnly);
 }
 
 // The type an auto takes from the value it is initialised with, keeping what the
@@ -625,6 +655,17 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 	}
 	throw CompileError("the type of " + quoted + " cannot be deduced from its initialiser: it is an array, "
 		"a pointer, a texture or another type that is not lowered as a local value yet");
+}
+
+// The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
+// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
+bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
+	if (!deduced.isVector() || deduced.isMatrix()) {
+		return false;
+	}
+	const std::optional<Type> written = loweredExpressionType(initializer);
+	deduced.isPacked = written && written->isPacked;
+	return !written && mayBePacked(initializer);
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
@@ -684,7 +725,11 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (vote) {
 		type.enumName = *given;
 	}
+	const bool packedUnknown = readWrittenPacking(type, initializer);
 	emitValueDeclaration(declaration, type, value, false);
+	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
+		binding->second.packedUnknown = true;
+	}
 }
 
 // A local of value type. deduced is the already evaluated initialiser of an
@@ -697,8 +742,8 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		const VariableDeclaration& declaration;
 		~KeepAlignment() {
 			const auto binding = emitter._bindings.find(declaration.name);
-			if (declaration.alignment != 0 && binding != emitter._bindings.end() && std::uncaught_exceptions() == 0) {
-				binding->second.alignment = declaration.alignment;
+			if (declaration.declaredAlignment() != 0 && binding != emitter._bindings.end() && std::uncaught_exceptions() == 0) {
+				binding->second.alignment = declaration.declaredAlignment();
 			}
 		}
 	} keepAlignment { *this, declaration };

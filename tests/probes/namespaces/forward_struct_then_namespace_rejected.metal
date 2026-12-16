@@ -1,0 +1,9 @@
+// EXPECT: error redefinition of "Fwd" as different kind of symbol
+//
+// Apple: "redefinition of 'Fwd' as different kind of symbol".
+struct Fwd;
+namespace Fwd { }
+kernel void forward_struct_then_namespace_rejected(device float *out [[buffer(0)]], uint i [[thread_position_in_grid]])
+{
+    out[i] = 1.0f;
+}

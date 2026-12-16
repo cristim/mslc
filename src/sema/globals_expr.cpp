@@ -303,16 +303,13 @@ Id Emitter::emitStep(const Expression& expression, bool wantValue) {
 	if (target && target->isPointer) {
 		throw CompileError("the value of ++ or -- on a pointer is not lowered; step it as a statement");
 	}
+	// a[i]++ through an overloaded operator[]: the place is named once, for the read and the store.
+	if (const Expression* place = bindIndexOperatorPlace(*expression.left, IndexPlace::Required)) {
+		return emitStep(withObject(expression, *place), true);
+	}
 	if (!readsWithoutEffect(*expression.left)) {
 		throw CompileError("the value of ++ or -- whose operand has a call, an increment or an assignment in it "
 			"is not lowered; step in a statement of its own");
-	}
-	for (const Expression* chain = expression.left.get();
-		chain->kind == ExpressionKind::Member || chain->kind == ExpressionKind::Index; chain = chain->left.get()) {
-		if (indexOperatorOwner(*chain)) {
-			throw CompileError("the value of ++ or -- through an overloaded operator[] is not lowered; step it in a "
-			"statement of its own (cristim/mslc#470)");
-		}
 	}
 	Id address = InvalidId;
 	if (hasIndex(*expression.left)) {

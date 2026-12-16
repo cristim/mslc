@@ -102,6 +102,20 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
 
+	// "T (&a)[N]" in a function template is a reference to an array, which is not lowered. A call ranks the
+	// instance as it would one taking "T a[N]" (the argument is an array either way), so a function beside the
+	// template can still be chosen; the instance is refused when its body is read, if it is chosen.
+	const bool arrayReference = helper && _inInstance && at(TokenKind::LParen)
+		&& lookahead().kind == TokenKind::Ampersand;
+	if (arrayReference) {
+		if (!_signatureOnly) {
+			throw CompileError("a parameter that is a reference to an array (\"T (&a)[N]\") is not lowered yet; "
+				"take the array as \"T a[N]\"");
+		}
+		advance();
+		advance();
+	}
+
 	// A prototype and an unused parameter may leave the name out.
 	const bool unnamed = (helper || allowUnnamed)
 		&& (at(TokenKind::Comma) || at(TokenKind::RParen) || (allowUnnamed && at(TokenKind::LBracket)));
@@ -112,6 +126,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	if (!unnamed) {
 		param.name = std::string(advance().text);
 		declareLocal(param.name);
+	}
+	if (arrayReference) {
+		expect(TokenKind::RParen, "to close the name of a reference to an array");
 	}
 
 	if (helper) {
@@ -146,7 +163,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			&& param.type.resource == ResourceKind::None && !param.type.isAtomic
 			&& (param.type.addressSpace == AddressSpace::Device
 				|| param.type.addressSpace == AddressSpace::Constant);
-		if (param.type.isPointer && !threadPointer && !bufferPointer && !isResourcePointer(param.type)) {
+		// A vec whose length is not known yet, or is one Metal has no vector for, is checked once it is a type.
+		const bool pending = param.type.widthNotDeduced() || param.type.isUnloweredVector();
+		if (!pending && param.type.isPointer && !threadPointer && !bufferPointer && !isResourcePointer(param.type)) {
 			throw CompileError(what + "is a pointer outside the thread, threadgroup, device and constant "
 				"address spaces or to an atomic or a resource, which a helper function does not take yet; it "
 				"takes scalar, vector, matrix and struct values, a thread or threadgroup pointer to a local "
@@ -164,7 +183,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (constantReference) {
 			param.type.isConst = true;
 		}
-		if (param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
+		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
 			&& !threadPointer && !isResourcePointer(param.type)) {
 			throw CompileError(what + "is in the " + addressSpaceName(param.type.addressSpace)
@@ -197,6 +216,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	if (arraySuffix) {
 		advance();
 		expect(TokenKind::RBracket, "to close an array parameter");
+		param.arraySuffix = true;
 	}
 
 	if (at(TokenKind::LBracket)) {
@@ -439,6 +459,20 @@ FieldAttributes Parser::parseFieldAttributes() {
 	if (!attributes.functionConstant.empty() && !attributes.colorIndex && !attributes.sampleMask) {
 		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]] or [[sample_mask]] "
 			"field only");
+	}
+	// Apple checks a blend source index where the field is declared, in a struct no stage uses too.
+	if (attributes.blendIndex) {
+		if (!attributes.colorIndex) {
+			throw CompileError("attribute 'index' requires attribute 'color'");
+		}
+		if (*attributes.blendIndex > 1) {
+			throw CompileError("'index' attribute parameter is out of bounds: must be between 0 and 1");
+		}
+		if (*attributes.blendIndex != 0 && *attributes.colorIndex != 0) {
+			throw CompileError("'index(1)' attribute cannot be specified with 'color("
+				+ std::to_string(*attributes.colorIndex) + ")' attribute; a non-zero blend source index "
+				"is allowed only for 'color(0)'");
+		}
 	}
 
 	return attributes;

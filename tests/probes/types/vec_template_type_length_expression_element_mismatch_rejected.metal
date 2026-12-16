@@ -1,0 +1,12 @@
+// EXPECT: error no matching function for call to "f"
+// Refs #499: vec<float, N + 1> takes no int3 (Apple: no matching function).
+#include <metal_stdlib>
+using namespace metal;
+template <int N>
+static float f(vec<float, N> v, vec<float, N + 1> w) {
+	return v[N - 1];
+}
+
+kernel void k(device float* out [[buffer(0)]]) {
+	out[0] = f(float2(1.0f, 2.0f), int3(3, 4, 5));
+}
