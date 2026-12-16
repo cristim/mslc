@@ -389,7 +389,9 @@ StatementPtr Parser::parseStatement() {
 	{
 		// An alignas ahead of a declaration is read first, so that what follows it is told to be a type before
 		// anything is parsed as one: "alignas(16) return;" is not a declaration.
-		const std::optional<uint32_t> leadingAlignment = parseAlignasList();
+		const StructHead leading = parseAlignmentSpecifiers();
+		const std::optional<uint32_t> leadingAlignment = leading.requested;
+		uint32_t leadingAligned = leading.aligned;
 		Type probe;
 		size_t nameTokens = 0;
 		const std::string name = kind() == TokenKind::Identifier || at(TokenKind::ColonColon)
@@ -416,16 +418,20 @@ StatementPtr Parser::parseStatement() {
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
 			|| atKeyword("threadgroup") || atKeyword("thread") || atElaboratedStructLocal();
 
-		if (leadingAlignment && !looksLikeType) {
+		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (looksLikeType) {
+		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
+			// Falls through to the expression statement below.
+		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
 			declaration.type = parseType(true, true, &base);
+			// "float __attribute__((aligned(16))) a, b;": between the type and the names it is on each of them.
+			leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
 			// An array alias ends in its name; written brackets end in "]".
@@ -451,7 +457,7 @@ StatementPtr Parser::parseStatement() {
 			declaration.name = parseDeclaratorName();
 			declareLocal(declaration.name);
 			noteLocal(declaration.name);
-			parseVariableAlignment(declaration, leadingAlignment);
+			parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 
 			// "float a[4]" and "float a[] = {...}": the length follows the name.
 			bool deduceLength = false;
@@ -463,7 +469,8 @@ StatementPtr Parser::parseStatement() {
 				if (declaration.type.isAuto) {
 					throw CompileError("an array cannot be declared with auto; write the element type");
 				}
-				deduceLength = parseArrayDimensions(declaration.type);
+				deduceLength = parseArrayDimensions(declaration.type, &declaration.deferredLengths);
+				declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
 				if (deduceLength && !at(TokenKind::Assign) && !at(TokenKind::LBrace)) {
 					throw CompileError("the array \"" + declaration.name + "\" has no size and needs an initialiser list");
 				}
@@ -475,7 +482,7 @@ StatementPtr Parser::parseStatement() {
 				}
 				declaration.initializer = parseAssignment();
 				checkVariableAlignment(declaration);
-				recordObjectType(declaration.name, declaration.type, declaration.alignment);
+				recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
 				statement->declaration = std::move(declaration);
 				expect(TokenKind::Semicolon, "after a reference declaration");
 				return statement;
@@ -492,9 +499,8 @@ StatementPtr Parser::parseStatement() {
 			if (deduceLength) {
 				deduceArrayLength(declaration);
 			}
-			recordConstant(declaration, true);
 			checkVariableAlignment(declaration);
-			recordObjectType(declaration.name, declaration.type, declaration.alignment);
+			recordLocalDeclaration(declaration);
 
 			// "T a, b = 1, c;" declares each name from the type before the first
 			// declarator's stars and brackets, which bind to that name alone.
@@ -507,7 +513,7 @@ StatementPtr Parser::parseStatement() {
 				auto next = std::make_unique<Statement>();
 				next->kind = StatementKind::DeclarationStatement;
 				next->line = line();
-				next->declaration = parseNextLocalDeclarator(base, leadingAlignment);
+				next->declaration = parseNextLocalDeclarator(base, leadingAlignment, leadingAligned);
 				_declaratorTail.push_back(std::move(next));
 			}
 
@@ -544,6 +550,16 @@ bool Parser::atParenthesizedDeclarator() const {
 		|| after == TokenKind::LBracket || after == TokenKind::LBrace;
 }
 
+// "float(a) + 1;" and "float2(a).x;": a type and a parenthesis that does not hold a declarator. As in C++ the
+// statement is then an expression, a cast, and Apple only warns that its result is unused.
+bool Parser::castExpressionAhead() {
+	const size_t saved = _position;
+	parseType(true, true);
+	const bool cast = at(TokenKind::LParen) && !atParenthesizedDeclarator();
+	_position = saved;
+	return cast;
+}
+
 // The name of a declarator, with any parentheses around it consumed.
 std::string Parser::parseDeclaratorName() {
 	size_t open = 0;
@@ -558,13 +574,15 @@ std::string Parser::parseDeclaratorName() {
 }
 
 // A declarator after the first in "T a, *b, c[2] = {...};", after its comma.
-VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment) {
+VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
+	uint32_t leadingAligned) {
 	VariableDeclaration another;
 	if (at(TokenKind::Ampersand)) {
 		throw CompileError("a reference after the first declarator is not lowered yet; "
 			"references are not lowered in a declaration with several declarators");
 	}
 	another.type = base;
+	leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 	parseDeclaratorStars(another.type);
 	if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
@@ -572,23 +590,39 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 	another.name = parseDeclaratorName();
 	declareLocal(another.name);
 	noteLocal(another.name);
-	parseVariableAlignment(another, leadingAlignment);
+	parseVariableAlignment(another, leadingAlignment, leadingAligned);
 
 	bool deduceLength = false;
 	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		if (another.type.isPointer) {
 			throw CompileError("an array of pointers is not lowered yet");
 		}
-		deduceLength = parseArrayDimensions(another.type);
+		deduceLength = parseArrayDimensions(another.type, &another.deferredLengths);
+		another.gnuAligned = std::max(another.gnuAligned, parseGnuAlignedList());
 	}
 	parseLocalInitializer(another);
 	if (deduceLength) {
 		deduceArrayLength(another);
 	}
-	recordConstant(another, true);
 	checkVariableAlignment(another);
-	recordObjectType(another.name, another.type, another.alignment);
+	recordLocalDeclaration(another);
 	return another;
+}
+
+// What later constant expressions and sizeof read of a local. One whose array length waits for lowering has no
+// length here, so it is left out and a sizeof of it waits too; a constexpr one is folded here and cannot wait.
+void Parser::recordLocalDeclaration(const VariableDeclaration& declaration) {
+	if (declaration.deferredLengths.empty()) {
+		recordConstant(declaration, true);
+		recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
+		return;
+	}
+	// A threadgroup array's storage is reserved before the function is lowered, from the type as parsed.
+	if (declaration.type.isConstexpr || declaration.type.isStatic
+		|| declaration.type.addressSpace == AddressSpace::Threadgroup) {
+		throw CompileError("the length of the constexpr, static or threadgroup array \"" + declaration.name
+			+ "\" is the size of an expression, which is worked out after parsing; write sizeof(<type>)");
+	}
 }
 
 // A sampler declared in the shader: "constexpr sampler s(options);", with a

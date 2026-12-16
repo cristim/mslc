@@ -231,16 +231,26 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 		element = { vector.size, vector.alignment };
 	}
 
-	// An array steps by its element's size, which already ends on its alignment.
+	// An aligned typedef or enum keeps its size, so an array of it does not end on its alignment: Apple pads each
+	// dimension to it (float aligned to 16: sizeof(f16[5]) is 32, sizeof(f16[2][3]) is 32).
+	const uint32_t aligned = type.isPointer ? 0 : type.aligned;
+	if (aligned) {
+		element.alignment = aligned;
+	}
+
+	// An array steps by its element's size, which otherwise already ends on its alignment.
 	uint64_t size = element.size;
 	if (type.arrayLength) {
 		std::vector<uint32_t> lengths{ *type.arrayLength };
 		lengths.insert(lengths.end(), type.innerArrayLengths.begin(), type.innerArrayLengths.end());
-		for (const uint32_t length: lengths) {
-			if (length != 0 && size > (uint64_t(1) << 62) / length) {
+		for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
+			if (*length != 0 && size > (uint64_t(1) << 61) / *length) {
 				throw CompileError("sizeof of an array too large to count");
 			}
-			size *= length;
+			size *= *length;
+			if (aligned) {
+				size = (size + aligned - 1) / aligned * aligned;
+			}
 		}
 	}
 	return { size, element.alignment };

@@ -4,6 +4,7 @@
 #include "parser.h"
 #include "preprocessor.h"
 #include "sema.h"
+#include "simdgroup_matrix.h"
 #include "spirv.h"
 
 #include <algorithm>
@@ -71,8 +72,9 @@ namespace {
 			preprocessOptions.macros.emplace_back(effective.macroNames[i], value ? value : "1");
 		}
 
-		const mslc::PreprocessedSource preprocessed = mslc::preprocess(
+		mslc::PreprocessedSource preprocessed = mslc::preprocess(
 			std::string_view(source, sourceLength), preprocessOptions);
+		mslc::addSimdgroupMatrixLibrary(preprocessed);
 		mslc::Parser parser(preprocessed.tokens);
 		parser.setSeeds(seeds);
 		const mslc::TranslationUnit unit = [&]() {

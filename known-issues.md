@@ -1,5 +1,107 @@
 # Known issues
 
+## simdgroup_matrix: every thread holds the whole matrix, and what is not lowered (#477)
+
+**Status:** lowered 2026-12-15, with the limits below.
+
+`simdgroup_float8x8`, `simdgroup_half8x8`, `simdgroup_matrix<T, 8, 8>`, `simdgroup_matrix<T, 8>`, the diagonal
+constructor, `make_filled_simdgroup_matrix`, `simdgroup_load`, `simdgroup_store`, `simdgroup_multiply`,
+`simdgroup_multiply_accumulate`, `operator*` and `operator*=` are MSL source that `src/simdgroup_matrix.cpp` puts in
+front of a file naming one of the types. Every thread holds all 64 elements and does the whole load, product and
+store itself; there is no subgroup operation and no cooperative matrix. Each `simdgroup_load` and `simdgroup_store` in a kernel
+runs between two barriers, because on Apple a simdgroup's load or store is one step and here the threads run
+apart: without them `load(C); multiply_accumulate; store(C)` applied the product several times, and one thread's
+write just after a store was overwritten by a slower thread's store. The barrier is chosen at run time from the
+`SubgroupSize` builtin: `OpControlBarrier` at Subgroup scope when the subgroup holds at least 32 threads (it then
+orders a whole Apple simdgroup, whatever the other subgroups do), at Workgroup scope otherwise (a narrower
+subgroup holds part of a simdgroup, so the whole threadgroup has to wait). Measured on the Apple GPU and matched bit
+for bit on lavapipe by `tests/diffcheck/kernel/simdgroup_matrix_*.metal`: the load and store layout (stride, origin,
+transpose), the product as `sum = c[r][c]; sum = fma(a[r][k], b[k][c], sum)` for k = 0 to 7, and the working type
+(half only when all four matrices are half, float otherwise, converted to the result's type at the end).
+
+What follows from that lowering:
+
+- A simdgroup does 32 times Apple's arithmetic, and all its threads store the same 64 values to the same
+  addresses. Threads that pass different arguments each get their own matrix, which Apple does not define.
+- Apple needs whole simdgroups: with 8 or 16 threads in a threadgroup its product is partial (measured, wrong
+  values). mslc gives the whole product for any group size.
+- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform in
+  every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
+  have one, and its multiply-add leaves the order and fusing to the driver.
+- `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
+- An all-half product is a chain of half `Fma` instructions, which is what Apple computes (the same bits on an
+  M1 Pro and on the Paravirtual device of the GitHub macOS runner). Whether a Vulkan driver fuses a half `Fma`
+  is its own business: lavapipe on that runner computes it as a half multiply and a half add, and an all-half
+  product then differs from Apple's by one half-precision ULP or more (CI run 49449813836: 0x4b66 for Apple's 0x4b67, which
+  is exactly the unfused value). The float `Fma` was fused on both. `simdgroup_matrix_half_products` therefore
+  compares the all-half forms on small integers, where every step is exact, and the fused half chain is pinned
+  by the `simdgroup_matrix_multiply_half` probe; the same may hold for `fma()` on half operands in any kernel.
+- The guarantee depends on the device's subgroup size.
+  - 32 or more: a load or store needs control flow uniform over the subgroup. That is Apple's rule when the
+    subgroup is exactly 32 threads and follows `thread_index_in_threadgroup`, which Vulkan does not promise
+    (a 64-wide subgroup holds two simdgroups, and a divergent load is then undefined, as it would be under the
+    Workgroup barrier). Only Mesa's KosmicKrisp on the Apple GPU, which reports 32, was measured: kernels whose
+    simdgroups diverge match the Apple GPU there: a
+    load and store in `if (sg == 0)`, a simdgroup that returns before the others load, an in-place accumulate
+    with a simdgroup-dependent trip count, a simdgroup-dependent loop around a load (`sg` being
+    `thread_index_in_threadgroup / 32`). That device runs a simdgroup in step anyway, so the run shows the
+    subgroup barrier is valid and breaks nothing, not that it is needed.
+  - Fewer than 32 (lavapipe: 4): the Workgroup barrier needs control flow uniform over the whole threadgroup.
+    The four shapes above are undefined there: on lavapipe they give wrong values (measured), and another driver
+    may hang. Nothing checks for this at compile time: mslc has no uniformity analysis, for these barriers or for
+    a `threadgroup_barrier` the source writes. Uniform kernels, the in-place ones included, match on lavapipe.
+  - Memory shared between threadgroups is not ordered, as on Apple.
+- In a vertex or fragment function no barrier is emitted (SPIR-V has a control barrier in compute only), so a
+  load or store there is not ordered against the other invocations. Apple compiles it; so does mslc.
+- Cost on lavapipe, measured through diffcheck on an idle machine: 16 products in one kernel 4 s for the whole run
+  (1 product 3 s, most of it the harness), the 8-round in-place kernel 3 s. Each barrier is a load of the builtin, a compare, a
+  branch and the two `OpControlBarrier` instructions: a store-only kernel grew from 3552 to 4044 bytes.
+
+Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix_*_rejected`):
+
+- `m.thread_elements()`. On Apple it is the `vec<T, 64>` one thread holds, of which a 32-thread simdgroup fills
+  components 0 and 1 per thread, in a device order (thread 0 has elements 0 and 1, thread 1 has 2 and 3, thread 2
+  has 8 and 9, thread 8 has 4 and 5). There is no such view when every thread holds the whole matrix.
+- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
+- `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
+  parameter, a named constant): the template-id is resolved from its tokens.
+- `simdgroup_load` and `simdgroup_store` on a kernel's `threadgroup T* [[threadgroup(n)]]` argument: a helper's
+  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works, whole:
+  `simdgroup_load(m, tg + 8, 32)` and `&tg[8]` are refused (an offset into a local array is not a pointer argument
+  for any function). `matrix_origin` reaches the same elements: `simdgroup_load(m, tg, 32, ulong2(8, 0))`.
+- A matrix reached by a computed index, `simdgroup_load(m[i + 1], a)`: the argument would be evaluated twice to
+  choose the overload. `m[i]`, `m[2]`, `s.m`, `s.more[i]` and `ss[1].more[i]` work; an element of an array of
+  vectors does not bind a reference among overloads either.
+- A function of the file's own named like a library one beside `using namespace metal`
+  (`void simdgroup_load(thread simdgroup_float8x8&, device int*)`): the call is ambiguous here, and Apple overloads
+  across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
+  argument-dependent lookup refusal.
+- `using metal::simdgroup_matrix;` and then the unqualified template-id.
+- `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
+  constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
+- `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
+
+- An offset from a conditional pointer, `g((c ? w : r) + 1)`, where `g` is overloaded: Apple ranks it by the arms'
+  common type; mslc ranks `a + n` and `&a[i]` by one buffer and refuses this (the same holds outside simdgroup code).
+- A member function of the file's own named `thread_elements`, called with `.`, in a file that uses the matrix
+  types: the refusal above is made on the name.
+- A file that uses `simdgroup_matrix` or `make_filled_simdgroup_matrix` as a name of its own (anywhere without
+  `<` after it, as a variable's declaration has it) and also as the library's template: the name is then left to
+  the file everywhere. The aliases still work.
+
+mslc accepts what Apple rejects: `threadgroup simdgroup_float8x8 m;` (Apple: the default constructor is deleted
+in threadgroup memory; a threadgroup scalar of any struct with a defaulted constructor is accepted the same
+way), `device simdgroup_float8x8*` as a buffer, and `m.__elements` (Apple's storage
+member is private). `alignof(simdgroup_float8x8)` is 4 here and 256 on Apple; `sizeof` agrees (256, half 128).
+
+## Found while lowering simdgroup_matrix, not fixed (#477)
+
+- A member's constructor is not run when the enclosing struct is default-constructed:
+  `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
+  Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
+- `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
+  parameter. spirv-val accepts the duplicate.
+
 ## determinant: overflow gives NaN where Apple gives an infinity, and the 4x4 cancellation order differs
 
 `determinant` lowers to GLSL.std.450 `Determinant`. When a product overflows (a 2x2 or 3x3 float
@@ -150,8 +252,8 @@ A `thread` or `threadgroup` pointer local into a one-dimensional local array, a 
 (`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
 Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
 2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
-a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`, a
-pointer local without an address space, an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
+a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
+an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
@@ -525,6 +627,48 @@ What it does not cover:
   Apple's rules.
 - A mismatched input and output type at one index is refused with Apple's wording, but only
   against the return type of the same function.
+
+## Dual-source blending ([[index(n)]]) limits (#498)
+
+mslc lowers `[[color(0), index(1)]]` on a fragment output field to `Location 0` plus `Index 1`, and
+follows Apple's rules (metalfe-32023.864): the index is 0 or 1, needs `[[color]]`, is non-zero only
+on `color(0)`, the two sources of a colour have one type, and a fetched `[[color(0)]]` input is
+compared with the output at either source. Like Apple, the last two skip a field gated by
+`[[function_constant(name)]]`. What it does not cover:
+
+- The values are checked by a scratch read-back on lavapipe (`SRC1_COLOR` and `SRC1_ALPHA` factors,
+  with negative controls), not by `tools/diffcheck`, whose hosts set no blend state. Nothing in the
+  suite runs a dual-source pipeline, and no module was compared against Metal on a GPU.
+- A consumer has to enable `dualSrcBlend` and pick the `SRC1` factors itself. The reflection JSON
+  lists bindings only, so it does not say that an entry point writes a second source.
+- The checks on the attribute run where a field is parsed. A class template nobody instantiates is
+  not parsed, so `template <typename T> struct S { T a [[index(1)]]; };` is accepted where Apple
+  reports `attribute 'index' requires attribute 'color'`.
+- Apple's wording is kept for the attribute errors, except that Apple prints `'color(1)'` for any
+  non-zero colour (`[[color(7), index(1)]]` included) and mslc prints the colour that was written.
+  A pair of different types and a duplicated pair are refused in mslc's own words; Apple reports
+  `invalid return type 'Out' for fragment function` with a note per field.
+- `[[index(n)]]` on a parameter is refused as `unsupported attribute "index"`, where Apple says
+  `'index' attribute only applies to non-static data members`.
+- Refused although Apple accepts them, none of them specific to the index: an interpolation
+  attribute or `[[attribute(n)]]` on a colour output (`[[color(0), index(1), flat]]`),
+  `[[raster_order_group(n)]]`, a colour output inside a nested struct, and an attribute list before
+  the field's type.
+- Also refused although Apple accepts them, and already so before `[[index(n)]]` was lowered: a
+  fragment parameter of a struct type whose fields carry `[[color(n)]]` and that has no
+  `[[stage_in]]` (`fragment Out f(In i)`), for which mslc reports the misleading `pointer parameter
+  needs an explicit address space`; `[[id(n)]]` or `[[user(name)]]` alone on a field of the
+  returned struct; and a struct declared with the `class` keyword. A `float`, `float2` or `float3`
+  colour input is the #118 policy above.
+- Accepted although Apple refuses them at the declaration, in a struct no stage uses:
+  `[[color(8)]]`, a `bool4` colour field, and an array member with a colour attribute after its
+  bounds (`float4 a[2] [[color(1), index(0)]];`, Apple: `'color' attribute cannot be applied to
+  types`). A fragment function that returns such a struct is refused.
+- A source gated by `[[function_constant(name)]]` is declared whatever the constant is, as any
+  gated colour output is; its values were not read back. Two fields of one colour and one index
+  are refused even when a function constant gates one of them
+  (`float4 a [[color(0)]]; float4 b [[color(0), function_constant(c)]];`), which Apple accepts.
+  That holds without `[[index(n)]]` too.
 
 ## half `fwidth` narrows each derivative to half before the sum (#173)
 
@@ -926,8 +1070,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
 
 - `using T = S; T{1,2}`: an alias of a struct, scalar, vector, pointer (`using P = device float*;`) or array
   (`using A = float[4];`) works at file scope and in a function (it ends with its block). Still refused where Apple
-  accepts: a `struct` keyword (`using T = struct S;`, `using F = enum E;`; the enum message reads 'a "enum" keyword'
-  and should read 'an "enum" keyword', not yet fixed), an attribute (`using T [[maybe_unused]] = S;`), a function
+  accepts: an attribute (`using T [[maybe_unused]] = S;`), a function
   alias that hides another declaration of its name, a `const` or address space written beside a pointer alias
   (`const P p`), a pointer or array of an array alias (`A x[2]`, `A*`), and an array alias as a struct member or a
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
@@ -1017,7 +1160,9 @@ measured with `xcrun metal` and `mslc` on the same source.
   signature is read for deduction and decided when it is read again with the type.
 - Refused: `enable_if` as a non-type parameter's type (`typename enable_if<C, int>::type = 0`), as a
   statement-level local's type (`enable_if_t<C, int> y = 1;`), and a non-type default that reads a type
-  parameter (`bool B = is_same<T, float>::value`), which is evaluated before the type is deduced.
+  parameter (`bool B = is_same<T, float>::value`) where the signature itself needs that constant
+  (`enable_if_t<B, int> f(T)`), as it is then evaluated before the type is deduced. Elsewhere such a default is
+  evaluated after deduction (#499).
 - Not diagnosed (mslc is more lenient than Apple, no wrong value): two templates of one name and signature
   that differ only in their defaults, or a default repeated on a redeclaration (Apple: "template parameter
   redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
@@ -1617,14 +1762,56 @@ Apple accepts, and mslc refuses (each a loud error):
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
 - An operator only declared (a library import) or declared below its use is refused at the use.
-- Writes through a non-const `thread T& operator[](I) thread` on a thread local (`a[1] = 5.0f;`, `a[2] += 2.0f;`, `++a[3];`,
-  `o[1].val = 42.0f;`) are lowered by inlining the callee when its body is statements then one final `return <place>;`.
-  Still refused, each with a diagnostic naming the form (remaining `cristim/mslc#470` work, Apple accepts all of them):
-  a body with a branching, conditional (`return c ? x : y;`) or loop return; the value of `a[i]++` or `++a[i]`; a write on a
-  prvalue receiver (`S{...}[1] = 9.0f`); `thread float& r = a[1];`; passing `a[1]` to a `thread float&` parameter;
-  `&a[1]`; `device T&` and `threadgroup T&` returns; a free function or member function returning a reference as a
-  write target (`ref(x) = 5.0f;`, `(a += b) += c`); `++(++a)`. A Function pointer cannot be returned by an OpFunction
-  or merged by OpPhi under Vulkan 1.3, which is why only the single-terminal-return form can be inlined.
+- A non-const `thread T& operator[](I) thread` whose body is statements then one final `return <place>;` is inlined
+  where what it refers to is used as a place, so the caller's own object is named and not a copy: writes (`a[1] = 5.0f;`,
+  `a[2] += 2.0f;`, `++a[3];`, `o[1].val = 42.0f;`, an element or swizzle of a returned vector, `w[1][3] = x`), the value
+  of `a[i]++` and `++a[i]`, `thread T& r = a[1];` (a const reference too), `a[1]` passed to a `thread T&` parameter, a
+  second `operator[]` (`m[1][0]`), a non-const member function or a user `operator=`/`op=` called on it (`o[0].add(x)`,
+  `o[0] = x`), and a write on a prvalue receiver (`S{...}[1] = 9.0f`, which lands in the temporary, as on Apple).
+  Compared with Apple by value in `tests/diffcheck/kernel/struct_operator_subscript_places.metal`,
+  `struct_operator_subscript_reference_arguments.metal`, `struct_operator_subscript_body_reads.metal` and
+  `struct_operator_subscript_write.metal`, which ctest
+  runs (as `diffcheck/kernel/<name>`) only in a build configured with `-DMSLC_DIFFCHECK=ON`; the probes alone do not
+  compare values. A read that needs no place (`x = a[1]`) still calls the function.
+  Still refused, each with a diagnostic (remaining `cristim/mslc#470` work; Apple accepts all of them):
+  - a body with a branching, conditional (`return c ? x : y;`) or loop return, used as a place. A Function pointer
+    cannot be returned by an OpFunction or merged by OpPhi under Vulkan 1.3, so only the single-terminal-return
+    form is inlined; an `operator[]` that calls itself (`(*this)[i]`) cannot be inlined either;
+  - `&a[1]`, and `thread S* p = &a; (*p)[1] = x` or the read `const thread S* p = &a; (*p)[1]` (a pointer to a
+    struct local is not lowered, with or without `operator[]`); `sizeof(a[1]++)`;
+  - `a[1]` passed by reference (it is copied in and out, like an element): to a function with more than one
+    candidate or to a function template that deduces from it (`gen(a[1])` with `thread T&`); beside another
+    reference argument on the same object, distinct elements included (`f(a[1], a[1])`, `both(a[1], a[2])`,
+    `both(m[1][0], m[1][1])`, `g(a[1], a)`); and beside a by-value argument that calls, on the same variable, a
+    non-const `operator[]` whose body may write the member the copied-in place lies in. The body is read by its
+    shape: an assignment, a step or a library output parameter (`sincos`, `modf`, `frexp`) names the member it
+    writes, through a reference local too; a non-const member function of the struct itself, a function taking
+    a reference or a pointer (a member's member function too), a store through `*this`, or a call that cannot be
+    named may write any; a member's own non-const member function or `operator[]`, or an operator on a struct member, may write that member. So `addTo(a.v[1], a[2])` is lowered
+    when the body only reads (`return in.v[i];`, `v[min(i, 3)]`, a by-value helper, a const member function) or
+    writes another member (a counter, also in an `if`, a loop or a `switch`), and refused when it writes `v` or
+    calls `idx(i)` non-const. An argument that itself goes through `operator[]` (`h(a[1], a[2])`) may lie in any
+    member, so any write in the body refuses it. The test is by member and by shape, so these are refused too,
+    where the base compiled them correctly: a body writing `v[0]` beside a copied `a.v[2]`, or another element of an
+    array member (`a.subs[1].val` beside `a.subs[0][1]` with a writing nested operator); a write in a branch or a
+    `switch` case that is not taken at run time;
+  - a write through `operator[]` on the object a call returns by reference (`same(a)[1] = x`) or on a conditional
+    (`(c ? a : b)[1] = x`);
+  - `device T&` and `threadgroup T&` returns, and `device` or `threadgroup` qualified member functions at all (so
+    `operator[]` on an object in device or threadgroup memory); only `thread` and `constant` ones are lowered;
+  - a named member function returning a reference (`thread float& at(int) thread`, "expected a field name"), and a
+    reference-returning `operator[]` defined outside its struct;
+  - an `operator[]` member template, and the call spelled `a.operator[](i)`;
+  - a free function or member function returning a reference as a write target (`ref(x) = 5.0f;`, `(a += b) += c`);
+    `++(++a)`; `(x = 3.0f) += 2.0f` on any place.
+  Not refused, and different from Apple: a const reference bound to what an `operator[]` that cannot be inlined, or one
+  returning a const reference, refers to is a copy made at the declaration, so it does not see a later store.
+  The same object under two names (`thread S& b = a; f(b[1], a.v[1])`, `addTo(a.v[1], b[2])` with a writing operator)
+  is not noticed, as for any reference argument ("Two names for one object").
+  Refused as Apple does: an `operator[]` (or any function) returning a non-const reference to a vector element, a
+  defaulted `operator[]` parameter, more or fewer than one parameter, a free or static `operator[]`, and a write,
+  step or non-const reference through a by-value or const-reference `operator[]` or on a const object (a const
+  local, member, reference parameter or prvalue with only a non-const `operator[]`; the wording varies with the use). `auto& x = a[1]` is accepted without an address space, as any such reference is.
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
 
@@ -1668,9 +1855,9 @@ access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma exp
 and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
 and `is_uniform_v` are not lowered.
 
-`<metal_array>`, `<metal_numeric>`, `<metal_config>`, `<metal_compute>`, `<metal_simdgroup>` and `<metal_uniform>`
-read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`, `<metal_vertex_value>`, `<metal_pixel>`,
-`<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_simdgroup_matrix>`, `<metal_logging>`,
+`<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
+`<metal_simdgroup>` and `<metal_uniform>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
 
@@ -1735,6 +1922,62 @@ For two function templates that differ only in whether the length of a `vec` par
 reports such a call ambiguous, so mslc accepts a program Apple rejects. The scalar-against-vector case (`T` against
 `vec<T, N>`) is ordered the same way by both.
 
+## Deducing the length of `vec<T, N>`: defaults, length expressions and what is left (#499)
+
+Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for values, on the Apple GPU
+(`tests/diffcheck/kernel/vec_length_deduction.metal`).
+
+- A length with a default (`int N = 2`) is deduced first and takes its default only where nothing deduces it; a later
+  default may read a deduced parameter (`int M = N + 1`, `bool B = is_same<T, float>::value`). A signature that needs the
+  constant's value to be read at all (N as an array bound, `float a[N]`) is read with the default, as before.
+- `vec<T, N + 1>` (any length that computes with a constant still to deduce, `(N)` included) deduces no length, as in
+  C++: N comes from another parameter or an explicit argument, T is still deduced from it, and the instance's own
+  parameter type decides whether the argument fits. It works in a return type, a parameter, a pointer and a class
+  template argument (`Box<vec<T, N + 1>>`). Beside a template with a fixed length the call is ambiguous, as on Apple.
+- A length expression that leaves 2..4 (`vec<T, N + 1>` for a `float4`, `N - 1` for a `float2`): Apple has vectors of 1
+  and of 5 and more as types, so the template stays a candidate there. mslc has no such vector, and reads the
+  instance's signature with a placeholder for it (a type no argument has), so the instance takes part in overload
+  resolution as on Apple: a function beside it wins a tie (the template by value against a function by value, by
+  const reference or by reference), and wins where the template cannot bind the argument. The call is refused loudly
+  only where the template is what Apple chooses, measured with `sizeof` of the call: the template alone or beside a
+  function that is not viable, beside a more general template (`T ext(T)`), beside a function that needs a conversion
+  (`float4 ext(float4, int)` given a float), a template taking `thread vec<T, N>&` beside a const-reference function
+  for a non-const lvalue, and explicit arguments (`ext<float, 4>(a)`).
+- Around such a template, also refused loudly where Apple accepts: a member template beside an exact member function
+  (`s.ext(a)`: a member function and a member template of one name are not one overload set in mslc); `sizeof` or
+  `decltype` of the call (neither is lowered for a call whose type is not read from the declarations); a template
+  whose body, not its signature, names the out-of-range vector, chosen as the only template. A pointer or a reference
+  to the out-of-range vector as a parameter, in any address space, and a pointer to it as the return type, keep the
+  template out and let the function beside it be chosen, as on Apple.
+- A "no matching function" diagnostic can name the placeholder: `f(vec<T, N>, vec<T, N + 1>)` given two `float4`
+  lists the candidate as `template f(float4,unlowered vec<T, 5>)`. The rejection itself matches Apple.
+- Accepted where Apple reports an ambiguity: the out-of-range template beside a template with a fixed length
+  (`vec<T, N + 1> ext(vec<T, N>)` beside `int ext(vec<T, 4>)`, `int q = ext(a)`). mslc orders the fixed length first,
+  the same `vec<T, N>` against `vec<T, 3>` difference described above.
+- Refused loudly where Apple accepts: a default that names `vec<float, N>` in a signature that also needs that
+  default's value (`template <int N, int M = sizeof(vec<float, N>)> f(vec<float, N>, float a[M])`); a parameter
+  spelled through an alias template (`template <typename T, int N> using V = vec<T, N>;` then `f(V<T, N>)`: "not an
+  integer constant", or "no matching function" when N has a default); pointer arithmetic as the argument of a
+  `device vec<T, N>*` parameter (`f(in + 1)`, as for any pointer value); and an index past the vector in a branch the
+  deduced length makes dead (`if (N == 4) return a[3];` for a `float3`: mslc checks the index, Apple accepts).
+- Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
+  (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
+  class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
+  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
+  parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
+  is known and in range, and `constant vec<T, N + 1>&` works).
+- A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
+  pointer `T a[2]` is, so a function beside the template is chosen where Apple chooses it (the template takes no
+  `int`; it ties with a function taking the array as a pointer, and the function wins the tie). Where the template is
+  chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
+  Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
+  Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
+- Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
+  `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
+  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
+  The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
+  accepted, where Apple finds no match.
+
 ## alignas (#497, #500)
 
 `alignas(N)` and GNU `__attribute__((aligned(N)))` raise alignment, and through it offsets, sizes and array strides,
@@ -1742,13 +1985,36 @@ on a struct (prefix, suffix and typedef spellings), a union (including an anonym
 `struct alignas(16)` inside a union), a field, a class template head and its specializations, a local, a for-init
 declaration (also `float(a)`), a file-scope constant (also after `[[function_constant]]`) and a file-scope sampler.
 A forward declaration may carry `alignas` or `aligned`, with Apple's rules (it must be repeated on the definition,
-and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), `&x`, arithmetic
-and a call of a plain function, `__alignof` and `__alignof__`.
+and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), an address and
+what it points at (`&x`, `&x + 1`, `*&x`, `(&t)->b`), arithmetic, a conditional, a call of a plain function or of a
+function template (`tid(x)`, `tid<float>(1)`), `__alignof` and `__alignof__`; `sizeof` takes the same. A local array
+length may be `sizeof` or `alignof` of any such expression (`float a[alignof(t.b)]`, `float a[sizeof(x)]` with `x`
+auto): it is folded when the local is lowered.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
 `aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
-`unused`, `used`, `deprecated` and `visibility` on a struct or field are dropped. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
+`unused`, `used`, `deprecated`, `visibility`, `noreturn` and `const` are dropped, each with only the arguments Apple
+takes for it, and every other attribute name is refused. Values follow Apple: 2^28 is honoured, 2^29 to 2^32 are accepted and ignored,
 anything above 2^32 or not a power of two is refused. Layouts were compared against Apple's GPU in
 `tests/diffcheck/kernel/alignas_layout.metal`.
+
+`aligned` is also read (#502), with Apple's values in the probes `alignas_gnu_*` and its layouts compared against
+Apple's GPU in `tests/diffcheck/kernel/alignas_gnu_layout.metal`:
+
+- on a local, a for-init variable and a file-scope constant or sampler, before the type, between the type and the
+  names, after a name and after its array length. On a variable it may be below the type's alignment, and `alignof`
+  of the variable is then that value: `alignof` of a declared name is its `alignas` or `aligned` when it has one.
+- on a typedef (`typedef float __attribute__((aligned(16))) f16;`, also before the type or after the name) and on an
+  enum (after the keyword or the closing brace). The type gets that alignment and keeps its size; a member of it
+  starts on it, a typedef of it inherits it, a template argument drops it, and `sizeof` pads an array of it at each
+  dimension (`sizeof(f16[5])` is 32).
+- before or after the body of an anonymous union, and of an anonymous struct inside one.
+- after the body of a class template or of a specialization of one, where it may depend on a parameter.
+
+A declaration as the condition of an `if`, a `while`, a `switch` or a `for`, the C++17 init-statement of an `if` and a
+`switch`, and the range-based `for` over an array are lowered, with or without `alignas`
+(`tests/diffcheck/kernel/condition_declarations.metal` compares their values with Apple's GPU). A parenthesised
+declarator (`float(a)`) is read on a struct member and at file scope as well, and `float(a) + 1;` is an expression
+statement.
 
 mslc is stricter than Apple, each with a loud error:
 
@@ -1756,38 +2022,142 @@ mslc is stricter than Apple, each with a loud error:
   stride are 32 bits. Apple compiles it.
 - `alignas(1 << 31)` and `alignas(-2147483647 - 1)`: the constant folder reports "overflows an int" or "not a power
   of 2" where Apple reads the value as an unsigned 32-bit constant and ignores it. Write `2147483648u`.
+- `aligned` on a typedef or an enum below the alignment of its type (`typedef float __attribute__((aligned(2))) f2;`):
+  Apple gives the type that alignment and puts a member of it at offset 2, which is not a SPIR-V buffer layout.
+- A struct member that is an array of an aligned typedef or enum whose size is not a multiple of the alignment
+  (`f16 a[5]`): Apple pads the array to 32 bytes with the elements 4 apart; mslc lays an array out by its stride alone.
+- `aligned` where mslc does not read it: on a parameter, between an address space and the type
+  (`constant __attribute__((aligned(16))) float g`), ahead of `typedef`, in a `using` alias, on a typedef in a function
+  body, on an enum without enumerators, on the name of a typedef that defines a struct, and ahead of the `union`
+  keyword of an anonymous union. Apple accepts each. An anonymous struct outside a union, a union with a declarator
+  and a local struct are not lowered at all, with or without it.
+- `alignof` of an enumerator of an aligned enum is its integer type's, 4 (Apple: the enum's), and so is `alignof` of
+  an `auto` variable initialised from a value of an aligned typedef (Apple: the typedef's).
+- Every GNU attribute but `aligned` and the six dropped names is refused, wherever a list is read. That includes a
+  name Apple does not know, which Apple ignores with a warning, and names Apple accepts in some of these positions
+  (`may_alias`, `annotate("x")` and `weak` on a struct; `unavailable` on a struct or a member). mslc cannot tell
+  these apart from the few hundred names Apple knows and refuses or gives a meaning, so only the names measured
+  to have no effect in every position are dropped. `packed` is refused too, where Apple ignores it on a variable or
+  a typedef with a warning.
+- Arguments of the dropped attributes, where Apple only warns and mslc refuses: `used` with an argument (`used(2)`),
+  which Apple refuses on a file-scope constant only; and `visibility` with no argument or one that is not a string
+  (`visibility`, `visibility()`, `visibility(1)`) after the closing brace of a struct, where Apple ignores it, and
+  `visibility(1)` on a typedef.
+- An attribute inside a type-id (`alignof(float __attribute__((aligned(16))))`): Apple accepts and ignores it.
+- An unknown standard attribute (`struct [[frobnicate]] S`, `float a [[frobnicate]];`): Apple ignores it with a warning.
+- A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
+  (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
+- An `alignas` operand, like every constant expression the parser folds, is folded in its own type (int, uint,
+  long), so `alignas(1 << 31)`, `alignas(1u << 31)` and `alignas(1L << 32)` are accepted and ignored as in Apple.
+  Refused where Apple accepts, in an `alignas` and in any other constant expression:
+  - an unsigned result that wraps (`alignas(65536u * 65536u)`, which Apple reads as 0; `1u << 31 << 1`,
+    `4294967295u + 1`, `0u - 1u`, `sizeof(int) - 5`, `-3u`, `~0u`), an unsigned operand beside a negative one
+    (`-1 < 1u`, `-1 == 4294967295u`, `(1 << 31) + 0u`, `0 ? 1u : -1`), a ulong above INT64_MAX (`1UL << 63`) and a
+    decimal literal from 2^63 up (`9223372036854775808`, which Apple wraps to the smallest long): unsigned wrapping
+    is not modelled, so the folder refuses rather than hold a value Apple would not. What does not wrap folds with
+    Apple's value: `1u < 2`, `-1 == 4294967295` (a long, so false), `-1L < 1u`;
+  - a cast other than of a `sizeof` (`alignas(int(1u << 31))`, `alignas(short(-32768))`, `int(X)` of an enumerator);
+  - `sizeof` of an expression (`sizeof(1u << 31)`), an enumerator that needs 64 bits (`enum E { X = 1L << 40 }`,
+    or INT_MIN beside one past INT_MAX), and a shift as a template argument without parentheses (`T<1 << 31>`).
 - `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
   `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
   `} __attribute__((aligned(16)));`; Apple accepts all of them.
 - A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
   (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
-- `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
-  `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
+- `sizeof`/`alignof` of a call to a function template is typed for one template with no function beside it, whose
+  parameters are concrete or exactly a type parameter by value. Refused with "not lowered" where Apple accepts:
+  several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
+  parameter, a default argument, an `auto` result, an array or pointer argument (it decays), a scalar to a vector
+  parameter (`tid<float4>(x)`), a member template (`m.f(x)`), an enumerator argument (`tid(e1)`), and a template
+  named as anything the library's headers declare in `metal`, enums, enumerators and constants included (`length`,
+  `normalize`, `move`, `vec`, `memory_order`; Apple chooses by
+  overload or calls it ambiguous; the names are generated from the headers by `scripts/gen_stdlib_names.py`, and the
+  `stdlib/names` test checks the file is current where Apple's toolchain is installed). Names of nested namespaces
+  (`metal::raytracing::intersector`) do not compete, in Apple or here.
+- `alignas(sizeof(N))` of a non-type template parameter is taken as depending on it, where clang reads the constant
+  4: `template <int N> struct alignas(16) P; template <int N> struct alignas(sizeof(N)) P; template <int N> struct P
+  {...};` is accepted, and Apple refuses it ("different alignment requirement (4 vs 16)"). An over-accept.
+- A pointer to a specialization that is declared and not yet defined (`template <> struct P<float>;
+  float f(device P<float> *p);`): refused as "declared and not defined"; Apple accepts it.
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
   `(struct F){...}`.
 - `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
-- An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
-  `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
-- `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
-- `sizeof`/`alignof` of a function-template call with explicit arguments (`sizeof(tid<float>(1))`) and of pointer
-  arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
+- An array length written with `sizeof` or `alignof` of an expression waits for lowering only on a local: refused on
+  a `constexpr` or `threadgroup` array, on an array whose first length is deduced (`float a[][sizeof(c)] = {...}`), in
+  `array<T, sizeof(e)>` and in a template argument; Apple accepts them. (An array declared in a for-initialiser is
+  not parsed at all.)
+- Addresses in `sizeof`/`alignof`, refused where Apple accepts: `*&arr`, `(&arr)[0]`, `c ? &arr : &arr` and `*&p` (the
+  pointee is an array or a pointer), `&(c ? x : y)`, `!&x`, `+&x`, `&x == &y`, `c ? &x : nullptr_t()`, an enum variable
+  as the index (`(&x)[e]`), and anything past the first member through an address (`(&u)->t.b`, `(&t)->arr[1]`,
+  `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
+  or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
+  arithmetic on a bool vector.
+- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
+  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
+- `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
+  without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
+  `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
+  member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
+  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
+  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
+  reference to a member of a member function's result (`m.get().p`).
+- Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
+  `thread auto *p = &x;` (Apple accepts the last two).
+- Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
+  value, `float3x3 * packed_float3`, a packed `auto` local bound to a `thread float3&`, `const int n[4] = {...};
+  float b[n[3]];` (an element of a const array as a length), a scoped enumerator passed to a `float` parameter of a
+  plain function (`plain(K::ka)`), and a reference with no address space (`const auto &r = pk;`, `const float &r = x;`;
+  Apple: "reference type must have explicit address space qualifier").
 - `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
   accepted (Apple refuses it with "'alignas' must be specified on definition").
 - `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
-- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A named `union U u;` local: mslc has no named unions at all.
+- A range-based `for` over anything but an array whose length its declaration gives (a local, a constant, a member or
+  an element of one, with any indexes): Apple also takes a braced list, any other array expression (`(n++, arr)`),
+  and in a member function a member named without its object. One whose variable has the name of the array its
+  range starts from (`for (float a : a)`), the C++20 `for (init; T a : range)`, a row of an array of arrays taken by
+  reference (`for (thread auto &row : m)`, then `for (int e : row)`) and `thread auto &&x : a` are refused too;
+  Apple accepts each.
+- `if (device float *p = out)`: a pointer declared in a condition is a pointer value, which mslc does not lower.
+- `S(s).a;` as an expression statement (a functional cast to a struct is not lowered), and a default member
+  initialiser, with or without parentheses around the name (`float(a) = 1;` in a struct).
+- `using B = struct Fwd;` works, also before `Fwd` is defined. Still refused: a struct defined in the alias
+  (`using B = struct S {...};`), `class` and `union` there, a member or local alias of a struct that is not defined
+  yet, a tag that shares the name of a function or constant declared before the alias or of a function template, a
+  pointer to the alias before the struct is defined
+  (`float h(device B *p);`), `typedef Fwd D;` of the tag before it is defined, and `using B = struct W<float>;` of
+  a class template that is only declared.
+- A pointer without an address space is refused with Apple's words wherever mslc reads it. A template is kept as
+  tokens until it is instantiated, so in one that never is, only a `*` straight after a builtin type or one of the
+  template's own type parameters is found (`T *p`, `T const *p`, `float *p`, as a field, a parameter, a local, a
+  default argument, in `sizeof` and in an alias template). Not found there, and accepted where Apple refuses at
+  the definition: a pointer to a struct or to a template instance (`F *p`, `Box<T> *p`), the second declarator of
+  `T a, *p;`, and a member template's own parameter (`template <typename U> float h(U *p)` inside a class template).
+  After any other name a `*` cannot be told from a product without reading the body, which needs the parameters
+  bound. An over-accept.
+- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
+- A named `union U u;` local: mslc has no named unions at all. Nor a `class` at file scope
+  (`class C { public: float a; };`), an `enum` declared inside a function, or a class template as a member of a
+  struct (`struct F; struct S { template <typename T> struct F {...}; };`): each is refused by name, and Apple
+  accepts all three.
 - Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
   (`for (alignas(16) float a : arr)`), with or without `alignas`.
 - A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
   `float(a) + 1;` as an expression statement (Apple accepts it with an unused-value warning).
 
-`alignas` on a logical SPIR-V `Function` or `Workgroup` variable emits no alignment decoration, since logical
-addressing has none. It changes `alignof` and `sizeof` and the diagnostics only.
+Two differences on references predate this work: `float &r = x;` in a function is accepted without the address space
+Apple requires (also as the variable of a range-based `for`), and `alignas(8)` on a reference to a 16-aligned struct
+is refused where Apple accepts it and gives `alignof` 8.
+
+`alignas` or `aligned` on a logical SPIR-V `Function` or `Workgroup` variable emits no alignment decoration, since
+logical addressing has none. It changes `alignof` and `sizeof` and the diagnostics only.
 
 Apple's own compiler crashes (exit 139) when a kernel uses a struct whose forward declaration had an ignored
 `alignas` (`struct alignas(1 << 30) Fwd; struct alignas(8) Fwd {...};`); the probe for that case has no kernel use.
+It also crashes on a class template declared with `alignas(16)` and again with `alignas(0)` or an ignored value, so
+those orders have no Apple answer; mslc applies the rules for a struct to them.
 
 ## packed (#505)
 

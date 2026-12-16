@@ -27,33 +27,8 @@ void Emitter::branchUnlessTerminated(Id label) {
 Id Emitter::emitPlaceAddress(const Expression& left) {
 	Id address = InvalidId;
 	rejectAtomicMemberUse(left);
-	// o[1].val: the operator[] call nearest the root yields the object the rest of the chain walks from, so it
-	// is bound to a name and the chain is rewritten to start there.
-	if (left.kind == ExpressionKind::Member || left.kind == ExpressionKind::Index) {
-		const Expression* nearest = nullptr;
-		size_t depth = 0, nearestDepth = 0;
-		for (const Expression* node = &left; node->kind == ExpressionKind::Member || node->kind == ExpressionKind::Index;
-			node = node->left.get(), ++depth) {
-			if (indexOperatorOwner(*node)) {
-				nearest = node;
-				nearestDepth = depth;
-			}
-		}
-		if (nearest && nearest != &left) {
-			const Id base = emitIndex(*nearest, true);
-			ExpressionPtr rewritten = cloneExpression(left);
-			Expression* slot = rewritten.get();
-			for (size_t i = 1; i < nearestDepth; ++i) {
-				slot = slot->left.get();
-			}
-			auto name = std::make_unique<Expression>();
-			name->kind = ExpressionKind::Identifier;
-			name->name = "%operator_index_result" + std::to_string(base);
-			name->line = left.line;
-			bindLocal(name->name, base, valueTypeAt(base), *placeType(*nearest));
-			slot->left = std::move(name);
-			return emitPlaceAddress(*rewritten);
-		}
+	if (const Expression* bound = bindIndexOperatorPlace(left, IndexPlace::Required)) {
+		return emitPlaceAddress(*bound);
 	}
 	if (left.kind == ExpressionKind::Index) {
 		address = emitIndex(left, true);
@@ -108,6 +83,10 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 // assignment. A builtin such as sample or sin cannot.
 bool Emitter::hasSideEffects(const Expression& e) {
 	if (e.kind == ExpressionKind::Assign || (e.kind == ExpressionKind::Unary && isStep(e.unaryOperator))) {
+		return true;
+	}
+	// An overloaded operator[] is a call of a function of the program, whether it is called or inlined.
+	if (e.kind == ExpressionKind::Index && indexOperatorOwner(e)) {
 		return true;
 	}
 	if (e.kind == ExpressionKind::Call && e.left) {
@@ -337,7 +316,7 @@ void Emitter::requireStorable(const Expression& target) {
 		|| root.kind == ExpressionKind::BoolLiteral) {
 		throw CompileError("cannot assign to a literal or an enumerator constant");
 	}
-	if (isTemporaryPart(target) && !computedOnlyByIndexOperator(target)) {
+	if (isTemporaryPart(target) && !throughIndexOperator(target)) {
 		throw CompileError("expression is not assignable");
 	}
 	rejectPlaceThroughConditional(target, "assigning to");

@@ -30,12 +30,6 @@ constexpr char kAnonymousStructTypedef[] = "typedef of an anonymous struct";
 
 std::string joinParts(const std::vector<std::string>& parts, size_t from, size_t to);
 
-struct StdlibLookup {
-	bool scopeExists = false;
-	bool hasName = false;
-};
-
-StdlibLookup stdlibLookup(std::string_view scope, std::string_view name);
 const std::unordered_map<std::string_view, ScalarKind>& scalarTypeNames();
 bool isScalarTypeName(std::string_view text, ScalarKind& outKind);
 bool isUnpackedTypeName(std::string_view text, Type& outType);

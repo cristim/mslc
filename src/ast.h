@@ -81,7 +81,8 @@ struct Type {
 	// 0 for a scalar, 2/3/4/8/16 for a vector. For a matrix, the row count, which
 	// is the width of each column vector.
 	uint32_t vectorWidth = 0;
-	// "<template N>" when parsing vec<T, N> in a function template signature for deduction.
+	// "<template N>" when parsing vec<T, N> in a function template signature for deduction, or the
+	// spelling of a length that computes with such a constant ("N + 1"), which deduces nothing.
 	std::string vectorWidthParam;
 
 	// 0 unless this is a matrix, which MSL spells floatCxR: C columns of R rows.
@@ -104,6 +105,10 @@ struct Type {
 	// Set for an unscoped enum, to its tag: the type is stored as its underlying
 	// integer, but Apple does not convert an integer or another enum to it.
 	std::string enumName;
+
+	// The __attribute__((aligned(N))) of the typedef or the enum the type was spelled with; 0 when none. It is the
+	// alignment of the type and not part of its identity: a template argument drops it, as in Apple.
+	uint32_t aligned = 0;
 
 	bool isPointer = false;
 	bool isConst = false;
@@ -156,7 +161,10 @@ struct Type {
 
 	bool isScalar() const { return vectorWidth == 0 && vectorWidthParam.empty(); }
 	bool isVector() const { return vectorWidth > 1 || !vectorWidthParam.empty(); }
+	bool widthNotDeduced() const { return !vectorWidthParam.empty() && vectorWidthParam.rfind("<template ", 0) != 0; }
 	bool isMatrix() const { return matrixColumns > 0; }
+	// A vec<T, N> of a length Metal has no vector for, in a template instance's signature (parseLibraryVec).
+	bool isUnloweredVector() const { return namedType.rfind("unlowered vec<", 0) == 0; }
 	bool isTexture() const {
 		return resource == ResourceKind::Texture1D || resource == ResourceKind::Texture2D
 			|| resource == ResourceKind::TextureCube || resource == ResourceKind::Texture3D || resource == ResourceKind::Texture2DArray
@@ -272,6 +280,9 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
+	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
+	// decays it to a pointer, which sizeof and alignof of the name would have to read.
+	bool arraySuffix = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
@@ -524,6 +535,14 @@ struct VariableDeclaration {
 
 	// alignas on the variable; 0 when none.
 	uint32_t alignment = 0;
+	// __attribute__((aligned)) on the variable; 0 when none. Unlike alignas it may be below the type's alignment,
+	// and alignof of the variable is then that.
+	uint32_t gnuAligned = 0;
+	uint32_t declaredAlignment() const { return std::max(alignment, gnuAligned); }
+
+	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
+	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
+	std::vector<ExpressionPtr> deferredLengths;
 };
 
 struct Statement {
@@ -655,6 +674,8 @@ struct StructField {
 
 struct StructDecl {
 	bool hasConstructors = false;
+	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
+	bool trivialDefault = false;
 	std::string name;
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
@@ -896,6 +917,9 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
+	// storage needs no constructor call, and S() and S{} are its zero value.
+	bool defaultConstructsTrivially(const StructDecl& decl) const;
 	// Whether both functions are members of instances of one class template, which call each other in any order.
 	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };

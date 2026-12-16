@@ -87,7 +87,7 @@ StageVariable Emitter::declareFramebufferFetch(const Type& type, uint32_t index,
 	const Type* output = nullptr;
 	if (const StructDecl* decl = structValue(returned)) {
 		for (const StructField& field: decl->fields) {
-			if (field.attributes.colorIndex == index && field.attributes.blendIndex.value_or(0) == 0) {
+			if (field.attributes.colorIndex == index && field.attributes.functionConstant.empty()) {
 				output = &field.type;
 			}
 		}
@@ -484,7 +484,11 @@ void Emitter::checkStageInterfacesAgree() const {
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
 void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
-	const Expression& place = *declaration.initializer;
+	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
+	// also take a copy, so it keeps the call when the operator cannot be inlined.
+	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,
+		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
+	const Expression& place = referred ? *referred : *declaration.initializer;
 	if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
@@ -517,14 +521,16 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		}
 		if (!vectorComponent) rejectPlaceThroughConditional(place, "binding a reference to");
 		const Id value = emitExpression(place);
-		const Type referenced = declaration.type.isAuto
+		Type referenced = declaration.type.isAuto
 			? deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name) : declaration.type;
+		const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 		requireSameReferent(declaration, referenced, _builder.typeOf(value));
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 		_builder.emit(spirv::OpStore, { variable, value });
 		bindLocal(declaration.name, variable, _builder.typeOf(value), referenced);
+		_bindings[declaration.name].packedUnknown = packedUnknown;
 		return;
 	}
 	if (bindsTemporary(place) && !declaration.type.isConst
@@ -567,8 +573,9 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
-	const Type referenced = declaration.type.isAuto
+	Type referenced = declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
+	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 	requireSameReferent(declaration, referenced, pointee);
 
 	Binding binding;
@@ -582,6 +589,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	binding.readOnly = constReference || rootReadOnly;
 	binding.isAddress = true;
 	binding.allBytesStruct = _types.isAllBytesStruct(pointee);
+	binding.packedUnknown = packedUnknown;
 	_bindings[declaration.name] = binding;
 }
 

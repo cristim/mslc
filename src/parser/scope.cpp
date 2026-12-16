@@ -60,6 +60,8 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 		out.isPacked = false;
 		out.namedType.clear();
 		out.enumName = enumType->second;
+		const auto aligned = _enumAligned.find(enumType->first);
+		out.aligned = aligned == _enumAligned.end() ? 0 : aligned->second;
 		return true;
 	}
 
@@ -86,6 +88,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.namedType = alias->second.namedType;
 	out.enumName = alias->second.enumName;
 	out.isAtomic = alias->second.isAtomic;
+	out.aligned = alias->second.aligned;
 	if (alias->second.isPointer) {
 		out.isPointer = true;
 		out.addressSpace = alias->second.addressSpace;
@@ -101,6 +104,20 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.isMultisampled = alias->second.isMultisampled;
 	out.isConst = out.isConst || alias->second.isConst;
 	return true;
+}
+
+// "struct F;", "typedef struct F B;" or "using B = struct F;" before F is defined: F becomes a struct tag, which a
+// name already declared as another kind cannot be. A function, a variable or an enumerator may share it, and a
+// typedef named after the struct it names is that struct.
+void Parser::declareForwardStruct(const std::string& tag) {
+	const auto declared = _declared.find(tag);
+	const std::string kind = _namespaces.count(tag) ? "namespace" : declared == _declared.end() ? "struct" : declared->second;
+	const bool ownTypedef = kind == "typedef" && (_unit.findStruct(tag) || _forwardStructs.count(tag));
+	if (kind != "struct" && kind != "enum constant" && !tagBesideObject(kind, "struct") && !ownTypedef) {
+		throw CompileError("redefinition of \"" + tag + "\" as different kind of symbol: declared as " + kind
+			+ " and again as struct");
+	}
+	_forwardStructs.insert(tag);
 }
 
 void Parser::declareName(const std::string& name, const char* what) {
@@ -125,6 +142,14 @@ void Parser::declareName(const std::string& name, const char* what) {
 	}
 	if (_namespaceAliases.count(name)) {
 		throw CompileError("redefinition of \"" + name + "\": declared as namespace alias and again as " + what);
+	}
+
+	// "struct F;" and "using B = struct F;" make F a struct tag before it is defined: until then only what may
+	// share a name with a tag may be declared under it.
+	if (_forwardStructs.count(name) && std::string_view(what) != "struct"
+		&& !tagBesideObject(what, "struct")) {
+		throw CompileError("redefinition of \"" + name + "\" as different kind of symbol: declared as struct and "
+			"again as " + what);
 	}
 
 	// Functions overload, and a struct or enum tag may share a name with a function
