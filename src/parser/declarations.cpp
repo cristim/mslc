@@ -573,7 +573,7 @@ void Parser::parseTypedef() {
 	uint32_t aligned = parseGnuAlignedList();
 
 	if (matchIdentifier("struct")) {
-		const StructHead head = parseStructHeadAlignment();
+		const StructHead head = parseStructHeadAlignment(true);
 		std::string tag;
 		if (kind() == TokenKind::Identifier) {
 			tag = std::string(advance().text);
@@ -675,10 +675,6 @@ void Parser::parseTypedef() {
 	if (at(TokenKind::Comma)) {
 		throw CompileError("a typedef that declares several names is not supported; split \"" + name
 			+ "\" and the names after it into separate typedefs");
-	}
-	if (name == "__attribute__" && at(TokenKind::LParen)) {
-		throw CompileError("an __attribute__ after the type of a typedef is not lowered (Apple "
-			"ignores packed there with a warning, and honours aligned)");
 	}
 	expect(TokenKind::Semicolon, "after a typedef");
 

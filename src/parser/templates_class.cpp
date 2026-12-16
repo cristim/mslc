@@ -53,6 +53,18 @@ void Parser::skipClosingAttributes(const std::vector<TemplateParameter>& paramet
 		skipBalanced(TokenKind::LParen, TokenKind::RParen);
 	}
 	for (size_t i = from; i < _position; ++i) {
+		if (_tokens[i].kind != TokenKind::Identifier) {
+			continue;
+		}
+		const bool isParam = std::any_of(parameters.begin(), parameters.end(),
+			[&](const TemplateParameter& parameter) {
+				return !parameter.name.empty() && _tokens[i].text == parameter.name;
+			});
+		if (!isParam && (_tokens[i].text == "packed" || _tokens[i].text == "__packed__")) {
+			throw CompileError("packed is lowered on the definition of a struct and on a field, after its name; here it is not");
+		}
+	}
+	for (size_t i = from; i < _position; ++i) {
 		for (const TemplateParameter& parameter: parameters) {
 			if (_tokens[i].kind == TokenKind::Identifier && !parameter.name.empty() && _tokens[i].text == parameter.name) {
 				return;
@@ -75,17 +87,21 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	const size_t alignasLength = alignasTokensAhead(0);
 	bool dependent = false;
 	bool alignasGiven = false;
+	bool packedGiven = false;
 	for (size_t i = 0; i < alignasLength; ++i) {
 		const Token& token = _tokens[first + 1 + i];
 		alignasGiven = alignasGiven || (token.kind == TokenKind::Identifier && token.text == "alignas");
-		for (const TemplateParameter& parameter: declaration.parameters) {
-			dependent = dependent || (token.kind == TokenKind::Identifier && !parameter.name.empty()
-				&& token.text == parameter.name);
-		}
+		const bool isParam = std::any_of(declaration.parameters.begin(), declaration.parameters.end(),
+			[&](const TemplateParameter& parameter) {
+				return token.kind == TokenKind::Identifier && !parameter.name.empty() && token.text == parameter.name;
+			});
+		packedGiven = packedGiven || (token.kind == TokenKind::Identifier && !isParam
+			&& (token.text == "packed" || token.text == "__packed__"));
+		dependent = dependent || isParam;
 	}
 	StructHead head;
 	if (alignasLength && !dependent) {
-		head = parseStructHeadAlignment();
+		head = parseStructHeadAlignment(true);
 	} else {
 		for (size_t i = 0; i < alignasLength; ++i) {
 			advance();
@@ -111,6 +127,9 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
 	if (at(TokenKind::Semicolon)) {
+		if (head.packed || packedGiven) {
+			throw CompileError("packed on the declaration of \"" + declaration.spelled + "\" without a body; it goes on the definition");
+		}
 		noteTagDeclaration(declaration.name, head.requested, head.aligned, false, dependent);
 		advance();
 		if (earlier != _classTemplates.end()) {

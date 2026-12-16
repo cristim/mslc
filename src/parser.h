@@ -879,9 +879,9 @@ private:
 		uint32_t aligned = 0;
 		bool packed = false;
 	};
-	StructHead parseStructHeadAlignment();
+	StructHead parseStructHeadAlignment(bool allowPacked = false);
 	// The same specifiers where a variable declaration starts.
-	StructHead parseAlignmentSpecifiers();
+	StructHead parseAlignmentSpecifiers(bool allowPacked = false);
 	bool atAttributedVariable() const;
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);

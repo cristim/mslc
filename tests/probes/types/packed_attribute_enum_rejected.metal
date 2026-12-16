@@ -1,4 +1,4 @@
-// EXPECT: error an __attribute__ on an enum is not lowered
+// EXPECT: error packed is lowered on the definition of a struct and on a field, after its name; here it is not
 //
 // Apple accepts packed on an enum (sizeof 1). mslc has one size for an enum and says so.
 enum __attribute__((packed)) E { first, second };

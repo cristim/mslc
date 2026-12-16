@@ -68,7 +68,7 @@ uint32_t Parser::parseGnuAlignedList(bool* packed) {
 					strings = SIZE_MAX;
 				}
 			}
-			if (name == "packed" || name == "__packed__") {
+			if (name == "packed") {
 				if (!packed) {
 					throw CompileError("packed is lowered on the definition of a struct and on a field, after its name; "
 						"here it is not");
@@ -103,21 +103,21 @@ uint32_t Parser::parseGnuAlignedList(bool* packed) {
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
 // or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
-Parser::StructHead Parser::parseAlignmentSpecifiers() {
+Parser::StructHead Parser::parseAlignmentSpecifiers(bool allowPacked) {
 	StructHead head;
 	for (;;) {
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-			head.aligned = std::max(head.aligned, parseGnuAlignedList(&head.packed));
+			head.aligned = std::max(head.aligned, parseGnuAlignedList(allowPacked ? &head.packed : nullptr));
 		} else {
 			return head;
 		}
 	}
 }
 
-Parser::StructHead Parser::parseStructHeadAlignment() {
-	const StructHead head = parseAlignmentSpecifiers();
+Parser::StructHead Parser::parseStructHeadAlignment(bool allowPacked) {
+	const StructHead head = parseAlignmentSpecifiers(allowPacked);
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
 			"write alignas(N) there");
@@ -175,7 +175,7 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 StructDecl Parser::parseStructDeclaration() {
 	StructDecl decl;
 
-	const StructHead head = parseStructHeadAlignment();
+	const StructHead head = parseStructHeadAlignment(true);
 	decl.alignment = head.requested.value_or(0);
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a struct name, found " + std::string(tokenKindName(kind())));
@@ -385,7 +385,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	matchIdentifier("__extension__");
 	const bool isUnion = current().text == "union";
 	advance();
-	const StructHead head = parseStructHeadAlignment();
+	const StructHead head = parseStructHeadAlignment(true);
 	const size_t first = decl.fields.size();
 	advance();
 	if (!isUnion && !inUnion) {

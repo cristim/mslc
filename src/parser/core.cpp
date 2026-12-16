@@ -322,7 +322,7 @@ void Parser::parseDeclaration() {
 		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
 		// An alignas or aligned on it has to be repeated on the definition (noteTagDeclaration).
 		advance();
-		const StructHead head = parseStructHeadAlignment();
+		const StructHead head = parseStructHeadAlignment(true);
 		const std::string tag = qualify(std::string(advance().text));
 		if (head.packed) {
 			throw CompileError("packed on the declaration of \"" + tag + "\" without a body is not lowered; write it on the definition");
@@ -370,9 +370,6 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (atKeyword("enum") && lookahead().kind == TokenKind::Identifier && lookahead().text == "__attribute__") {
-		throw CompileError("an __attribute__ on an enum is not lowered (Apple accepts packed and aligned there)");
-	}
 	if (atKeyword("enum")) {
 		bool hadBody = false;
 		parseEnumDeclaration(hadBody);
