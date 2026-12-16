@@ -252,8 +252,8 @@ A `thread` or `threadgroup` pointer local into a one-dimensional local array, a 
 (`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
 Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
 2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
-a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`, a
-pointer local without an address space, an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
+a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
+an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
@@ -1070,8 +1070,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
 
 - `using T = S; T{1,2}`: an alias of a struct, scalar, vector, pointer (`using P = device float*;`) or array
   (`using A = float[4];`) works at file scope and in a function (it ends with its block). Still refused where Apple
-  accepts: a `struct` keyword (`using T = struct S;`, `using F = enum E;`; the enum message reads 'a "enum" keyword'
-  and should read 'an "enum" keyword', not yet fixed), an attribute (`using T [[maybe_unused]] = S;`), a function
+  accepts: an attribute (`using T [[maybe_unused]] = S;`), a function
   alias that hides another declaration of its name, a `const` or address space written beside a pointer alias
   (`const P p`), a pointer or array of an array alias (`A x[2]`, `A*`), and an array alias as a struct member or a
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
@@ -2049,6 +2048,26 @@ mslc is stricter than Apple, each with a loud error:
 - An unknown standard attribute (`struct [[frobnicate]] S`, `float a [[frobnicate]];`): Apple ignores it with a warning.
 - A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
   (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
+- An `alignas` operand, like every constant expression the parser folds, is folded in its own type (int, uint,
+  long), so `alignas(1 << 31)`, `alignas(1u << 31)` and `alignas(1L << 32)` are accepted and ignored as in Apple.
+  Refused where Apple accepts, in an `alignas` and in any other constant expression:
+  - an unsigned result that wraps (`alignas(65536u * 65536u)`, which Apple reads as 0; `1u << 31 << 1`,
+    `4294967295u + 1`, `0u - 1u`, `sizeof(int) - 5`, `-3u`, `~0u`), an unsigned operand beside a negative one
+    (`-1 < 1u`, `-1 == 4294967295u`, `(1 << 31) + 0u`, `0 ? 1u : -1`), a ulong above INT64_MAX (`1UL << 63`) and a
+    decimal literal from 2^63 up (`9223372036854775808`, which Apple wraps to the smallest long): unsigned wrapping
+    is not modelled, so the folder refuses rather than hold a value Apple would not. What does not wrap folds with
+    Apple's value: `1u < 2`, `-1 == 4294967295` (a long, so false), `-1L < 1u`;
+  - a cast other than of a `sizeof` (`alignas(int(1u << 31))`, `alignas(short(-32768))`, `int(X)` of an enumerator);
+  - `sizeof` of an expression (`sizeof(1u << 31)`), an enumerator that needs 64 bits (`enum E { X = 1L << 40 }`,
+    or INT_MIN beside one past INT_MAX), and a shift as a template argument without parentheses (`T<1 << 31>`).
+- `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
+  `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
+  `} __attribute__((aligned(16)));`; Apple accepts all of them.
+- `alignas(sizeof(N))` of a non-type template parameter is taken as depending on it, where clang reads the constant
+  4: `template <int N> struct alignas(16) P; template <int N> struct alignas(sizeof(N)) P; template <int N> struct P
+  {...};` is accepted, and Apple refuses it ("different alignment requirement (4 vs 16)"). An over-accept.
+- A pointer to a specialization that is declared and not yet defined (`template <> struct P<float>;
+  float f(device P<float> *p);`): refused as "declared and not defined"; Apple accepts it.
 - `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
   `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
@@ -2074,6 +2093,29 @@ mslc is stricter than Apple, each with a loud error:
 - `if (device float *p = out)`: a pointer declared in a condition is a pointer value, which mslc does not lower.
 - `S(s).a;` as an expression statement (a functional cast to a struct is not lowered), and a default member
   initialiser, with or without parentheses around the name (`float(a) = 1;` in a struct).
+- `using B = struct Fwd;` works, also before `Fwd` is defined. Still refused: a struct defined in the alias
+  (`using B = struct S {...};`), `class` and `union` there, a member or local alias of a struct that is not defined
+  yet, a tag that shares the name of a function or constant declared before the alias or of a function template, a
+  pointer to the alias before the struct is defined
+  (`float h(device B *p);`), `typedef Fwd D;` of the tag before it is defined, and `using B = struct W<float>;` of
+  a class template that is only declared.
+- A pointer without an address space is refused with Apple's words wherever mslc reads it. A template is kept as
+  tokens until it is instantiated, so in one that never is, only a `*` straight after a builtin type or one of the
+  template's own type parameters is found (`T *p`, `T const *p`, `float *p`, as a field, a parameter, a local, a
+  default argument, in `sizeof` and in an alias template). Not found there, and accepted where Apple refuses at
+  the definition: a pointer to a struct or to a template instance (`F *p`, `Box<T> *p`), the second declarator of
+  `T a, *p;`, and a member template's own parameter (`template <typename U> float h(U *p)` inside a class template).
+  After any other name a `*` cannot be told from a product without reading the body, which needs the parameters
+  bound. An over-accept.
+- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
+- A named `union U u;` local: mslc has no named unions at all. Nor a `class` at file scope
+  (`class C { public: float a; };`), an `enum` declared inside a function, or a class template as a member of a
+  struct (`struct F; struct S { template <typename T> struct F {...}; };`): each is refused by name, and Apple
+  accepts all three.
+- Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
+  (`for (alignas(16) float a : arr)`), with or without `alignas`.
+- A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
+  `float(a) + 1;` as an expression statement (Apple accepts it with an unused-value warning).
 
 Two differences on references predate this work: `float &r = x;` in a function is accepted without the address space
 Apple requires (also as the variable of a range-based `for`), and `alignas(8)` on a reference to a 16-aligned struct
@@ -2084,3 +2126,5 @@ logical addressing has none. It changes `alignof` and `sizeof` and the diagnosti
 
 Apple's own compiler crashes (exit 139) when a kernel uses a struct whose forward declaration had an ignored
 `alignas` (`struct alignas(1 << 30) Fwd; struct alignas(8) Fwd {...};`); the probe for that case has no kernel use.
+It also crashes on a class template declared with `alignas(16)` and again with `alignas(0)` or an ignored value, so
+those orders have no Apple answer; mslc applies the rules for a struct to them.

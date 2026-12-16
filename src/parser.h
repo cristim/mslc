@@ -72,8 +72,10 @@ class Parser {
 	// What the declarations of one tag, struct or class template, asked for: Apple requires an alignas on one
 	// declaration to be on the definition too, and every alignas of a tag to agree.
 	struct TagAlignment {
+		// given, effective and attribute are of the declarations since the last dependent one (noteTagDeclaration).
 		bool given = false; // some declaration had an alignas
 		bool defined = false;
+		bool definitionAligned = false; // the definition has an alignas or an aligned, its own or inherited
 		uint32_t effective = 0; // the alignas value, 0 when ignored or none
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
@@ -465,6 +467,9 @@ private:
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();
 	void parseTemplateHeader(FunctionTemplate& declaration);
+	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
+	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
+	void refuseBarePointers(size_t first, const std::set<std::string>& typeParameters);
 	std::string readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
 		std::pair<size_t, size_t>* explicitArguments = nullptr);
 	void parseExplicitSpecialization(size_t headerStart);
@@ -496,6 +501,7 @@ private:
 
 	// Records a file-scope name, or throws when it is already taken by something
 	// the typedef and enum support has to keep distinct from it.
+	void declareForwardStruct(const std::string& tag);
 	void declareName(const std::string& name, const char* what);
 
 	// [namespace.udecl]: a declaration and a using declaration of one name in one
@@ -643,6 +649,7 @@ private:
 	int64_t namedConstantValue(const Expression& identifier, bool nested, bool attribute) const;
 	const ConstantInt* findConstantInt(const Expression& identifier) const;
 	bool containsUnsigned(const Expression& expression) const;
+	ScalarKind constantKind(const Expression& expression) const;
 	int64_t constantArrayElement(const Expression& index, bool nested, bool attribute) const;
 	void recordConstantArray(const VariableDeclaration& declaration, bool local);
 	// Remembers a const or constexpr integer declaration whose initialiser folds; local is the
@@ -872,7 +879,7 @@ private:
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-		bool isDefinition, bool valueKnown = true);
+		bool isDefinition, bool dependent = false);
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 

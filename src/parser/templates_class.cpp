@@ -111,8 +111,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.name = qualify(declaration.spelled);
 	const auto earlier = _classTemplates.find(declaration.name);
 	if (at(TokenKind::Semicolon)) {
-		// An aligned that depends on a parameter on a declaration is not inherited by the definition, as in Apple.
-		noteTagDeclaration(declaration.name, dependent ? std::nullopt : head.requested, head.aligned, false, !dependent);
+		noteTagDeclaration(declaration.name, head.requested, head.aligned, false, dependent);
 		advance();
 		if (earlier != _classTemplates.end()) {
 			// A declaration of what exists adds nothing, and it cannot add a default.
@@ -129,7 +128,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (!at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + quoted + "; a base list is not lowered");
 	}
-	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, !dependent);
+	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, dependent);
 	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 	skipClosingAttributes(declaration.parameters);
 	if (!at(TokenKind::Semicolon)) {
@@ -302,18 +301,20 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 			"is not more specialized than the template");
 	}
 
-	if (at(TokenKind::Semicolon)) {
-		throw CompileError(what + " of " + quoted + " is declared and not defined here; a declaration without a body "
-			"is not lowered");
-	}
-	if (!at(TokenKind::LBrace)) {
+	// "template <> struct Name<float>;" declares the specialization: an instance it is chosen for has an incomplete
+	// type until its definition is read. Apple compares no alignas between the declarations of a specialization and
+	// its definition inherits no aligned from them, so nothing of the head is kept.
+	const bool declaredOnly = at(TokenKind::Semicolon);
+	if (!declaredOnly && !at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + what + " of " + quoted + "; a base list is not lowered");
 	}
 	const size_t body = _position;
-	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
-	skipClosingAttributes(specialization.parameters);
-	if (!at(TokenKind::Semicolon)) {
-		throw CompileError("a declarator after the body of " + what + " of " + quoted + " is not lowered");
+	if (!declaredOnly) {
+		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+		skipClosingAttributes(specialization.parameters);
+		if (!at(TokenKind::Semicolon)) {
+			throw CompileError("a declarator after the body of " + what + " of " + quoted + " is not lowered");
+		}
 	}
 	advance();
 
@@ -335,10 +336,19 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 		}
 		return text;
 	};
-	for (const auto& earlier: primary->specializations) {
-		if (shape(*earlier) == shape(specialization)) {
+	ClassTemplate updated = *primary;
+	for (auto earlier = updated.specializations.begin(); earlier != updated.specializations.end(); ++earlier) {
+		if (shape(**earlier) != shape(specialization)) {
+			continue;
+		}
+		if (declaredOnly) {
+			return;
+		}
+		if ((*earlier)->defined) {
 			throw CompileError("redefinition of the " + what.substr(what.find(' ') + 1) + " \"" + spell(specialization) + "\"");
 		}
+		updated.specializations.erase(earlier);
+		break;
 	}
 	for (const StructDecl& made: _unit.structs) {
 		if (made.classTemplate == primary->name && specializationMatches(specialization, made.classArguments, nullptr)) {
@@ -350,11 +360,13 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 	}
 	// The definition reads as the primary's does: "struct Name { ... };", the arguments left out.
 	specialization.name = primary->name;
-	specialization.tokens.assign(_tokens.begin() + first, _tokens.begin() + first + specialization.nameOffset + 1);
-	specialization.tokens.insert(specialization.tokens.end(), _tokens.begin() + body, _tokens.begin() + _position);
-	specialization.tokens.emplace_back();
-	describeClassTemplate(specialization);
-	ClassTemplate updated = *primary;
+	specialization.defined = !declaredOnly;
+	if (!declaredOnly) {
+		specialization.tokens.assign(_tokens.begin() + first, _tokens.begin() + first + specialization.nameOffset + 1);
+		specialization.tokens.insert(specialization.tokens.end(), _tokens.begin() + body, _tokens.begin() + _position);
+		specialization.tokens.emplace_back();
+		describeClassTemplate(specialization);
+	}
 	updated.specializations.push_back(std::make_shared<const ClassTemplate>(std::move(specialization)));
 	_classTemplates[primary->name] = std::make_shared<const ClassTemplate>(std::move(updated));
 }
@@ -801,6 +813,10 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	if (!chosen) {
 		throw ClassTemplateError(quoted + " is declared and not defined, and no specialization of it matches \""
 			+ instance + "\"");
+	}
+	if (!chosen->defined) {
+		throw ClassTemplateError("the specialization of " + quoted + " that \"" + instance + "\" names is declared and "
+			"not defined");
 	}
 	const ClassTemplate& definition = *chosen;
 	// clang reads a name from the definition, and a function again by argument-dependent lookup where the

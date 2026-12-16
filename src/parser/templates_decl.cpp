@@ -246,7 +246,57 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 	}
 	declaration.tokens.assign(_tokens.begin() + declaratorStart, _tokens.begin() + _position);
 	declaration.tokens.emplace_back();
+	refuseBarePointers(headerStart, typeParameterNames(declaration.parameters));
 	return name;
+}
+
+std::set<std::string> Parser::typeParameterNames(const std::vector<TemplateParameter>& parameters) {
+	std::set<std::string> names;
+	for (const TemplateParameter& parameter: parameters) {
+		if (parameter.isType && !parameter.name.empty()) {
+			names.insert(parameter.name);
+		}
+	}
+	return names;
+}
+
+// A template is kept as tokens until it is instantiated, and Apple refuses a pointer without an address space where
+// the template is written. So the tokens from first to the cursor are read for the one spelling that is certain to
+// be a pointer declarator: a "*" straight after a builtin type name or a type parameter of the template (and its
+// const or volatile), neither of which can be the left operand of a multiplication. A pointer to any other type
+// (a struct, "Box<T> *") is only found when the template is instantiated.
+void Parser::refuseBarePointers(size_t first, const std::set<std::string>& typeParameters) {
+	const auto word = [&](size_t i) { return _tokens[i].kind == TokenKind::Identifier ? _tokens[i].text : std::string_view(); };
+	for (size_t star = first + 1; star < _position; ++star) {
+		if (_tokens[star].kind != TokenKind::Star) {
+			continue;
+		}
+		size_t name = star - 1;
+		while (name > first && (word(name) == "const" || word(name) == "volatile")) {
+			--name;
+		}
+		if (!isTypeName(word(name)) && !isIntegerSpecifier(word(name)) && !typeParameters.count(std::string(word(name)))) {
+			continue;
+		}
+		// "metal::float4 *" is the builtin type too; any other qualified or member name is left alone.
+		size_t before = name - 1;
+		if (_tokens[before].kind == TokenKind::ColonColon && before > first + 1 && word(before - 1) == kStdlibNamespace) {
+			before -= 2;
+		}
+		const TokenKind joined = _tokens[before].kind;
+		if (joined == TokenKind::ColonColon || joined == TokenKind::Dot || joined == TokenKind::Arrow) {
+			continue;
+		}
+		bool spaced = false;
+		for (; before > first && (addressSpaceFor(word(before)) || isTypeQualifier(word(before))
+			|| isIntegerSpecifier(word(before)) || word(before) == "typename"); --before) {
+			spaced = spaced || addressSpaceFor(word(before)).has_value();
+		}
+		if (!spaced) {
+			_position = star;
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
+	}
 }
 
 // "typedef decltype(entry<args>) name;" after "typedef": the function type of one specialisation of an
@@ -480,7 +530,9 @@ void Parser::parseTemplateDeclaration() {
 		return;
 	}
 	if (lookahead().kind == TokenKind::Greater) {
-		parseExplicitSpecialization(_position);
+		const size_t headerStart = _position;
+		parseExplicitSpecialization(headerStart);
+		refuseBarePointers(headerStart, {});
 		return;
 	}
 
@@ -490,14 +542,18 @@ void Parser::parseTemplateDeclaration() {
 	parseTemplateHeader(declaration);
 
 	if (atKeyword("struct") || atKeyword("class") || atKeyword("union")) {
+		const std::set<std::string> typeParameters = typeParameterNames(declaration.parameters);
 		ClassTemplate classDeclaration;
 		classDeclaration.line = declaration.line;
 		classDeclaration.parameters = std::move(declaration.parameters);
 		parseClassTemplate(classDeclaration);
+		refuseBarePointers(headerStart, typeParameters);
 		return;
 	}
 	if (atKeyword("using")) {
+		const std::set<std::string> typeParameters = typeParameterNames(declaration.parameters);
 		parseAliasTemplate(std::move(declaration.parameters));
+		refuseBarePointers(headerStart, typeParameters);
 		return;
 	}
 	if (atKeyword("template")) {

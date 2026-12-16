@@ -1,4 +1,5 @@
-// EXPECT: error parameter "p" of helper function "f" is a pointer outside the thread, threadgroup, device and constant address spaces
+// EXPECT: error pointer type must have explicit address space qualifier
+// Apple: the same words.
 #include <metal_stdlib>
 using namespace metal;
 float f(float* p) { return p[0]; }

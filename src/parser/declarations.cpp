@@ -603,7 +603,7 @@ void Parser::parseTypedef() {
 		} else if (!tag.empty() && !_unit.findStruct(tag) && lookahead().kind == TokenKind::Semicolon
 			&& current().kind == TokenKind::Identifier) {
 			// "typedef struct Tag Name;" before Tag is defined: both names stay incomplete, so a use is rejected as an unknown type.
-			_forwardStructs.insert(declaredTag);
+			declareForwardStruct(declaredTag);
 			_pendingTypedefs[qualify(std::string(advance().text))] = declaredTag;
 			advance();
 			return;

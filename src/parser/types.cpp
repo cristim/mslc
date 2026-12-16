@@ -237,6 +237,10 @@ void Parser::parseDeclaratorStars(Type& type) {
 		if (type.isPointer) {
 			throw CompileError("a pointer to a pointer is not supported");
 		}
+		// Apple's wording, for every pointer declarator: a parameter, a local, a field, sizeof(float *).
+		if (type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
 		advance();
 		type.isPointer = true;
 
