@@ -416,6 +416,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const bool resourceArgument = named && !localHides && !_declared.count(name) && isResourceTypeName(unqualified);
 	if (isTypeArgument || resourceArgument) {
 		argument.type = parseType(resourceArgument);
+		argument.type.aligned = 0;
 		if (argument.type.isPointer || argument.type.arrayLength || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "

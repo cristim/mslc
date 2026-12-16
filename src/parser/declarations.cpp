@@ -253,7 +253,8 @@ bool Parser::tryParseHelperFunction() {
 				decl.name = parseOperatorName("a free function", false);
 				isOperator = true;
 				isHelper = at(TokenKind::LParen);
-			} else if (!resourceValue && kind() == TokenKind::Identifier) {
+			} else if (!resourceValue && kind() == TokenKind::Identifier && !atKeyword("__attribute__")) {
+				// "constant float __attribute__((aligned(16))) g = 1;" is a variable, not a function of that name.
 				decl.name = std::string(advance().text);
 				isHelper = at(TokenKind::LParen);
 			}
@@ -370,11 +371,12 @@ bool Parser::tryParseHelperFunction() {
 	return true;
 }
 
-void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
+void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, uint32_t leadingAligned) {
 	VariableDeclaration declaration;
 
 	Type base;
 	declaration.type = parseType(true, false, &base);
+	leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 
 	// A sampler is the one resource lowered at file scope, as an embedded sampler.
 	// Apple takes it with or without constexpr, in the constant address space or
@@ -389,12 +391,12 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
 			throw CompileError("only a constant can be declared at file scope, and a "
 				+ std::string(addressSpaceName(declaration.type.addressSpace)) + " sampler is not one");
 		}
-		if (kind() != TokenKind::Identifier) {
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 			throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 		}
-		declaration.name = qualify(std::string(advance().text));
+		declaration.name = qualify(parseDeclaratorName());
 		declareName(declaration.name, "variable");
-		parseVariableAlignment(declaration, leadingAlignment);
+		parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 		parseSamplerLocal(declaration);
 		if (!declaration.sampler) {
 			throw CompileError("the file-scope sampler \"" + declaration.name + "\" is initialised from "
@@ -411,13 +413,13 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
 			+ (declaration.type.isPointer ? " pointer" : " value") + " is not one");
 	}
 
-	if (kind() != TokenKind::Identifier) {
+	if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 	}
 
-	declaration.name = qualify(std::string(advance().text));
+	declaration.name = qualify(parseDeclaratorName());
 	declareName(declaration.name, "variable");
-	parseVariableAlignment(declaration, leadingAlignment);
+	parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 
 	_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
 	recordConstant(_unit.globals.back(), false);
@@ -428,13 +430,14 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
 	while (match(TokenKind::Comma)) {
 		VariableDeclaration another;
 		another.type = base;
+		const uint32_t ownAligned = std::max(leadingAligned, parseGnuAlignedList());
 		parseDeclaratorStars(another.type);
-		if (kind() != TokenKind::Identifier) {
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 			throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 		}
-		another.name = qualify(std::string(advance().text));
+		another.name = qualify(parseDeclaratorName());
 		declareName(another.name, "variable");
-		parseVariableAlignment(another, leadingAlignment);
+		parseVariableAlignment(another, leadingAlignment, ownAligned);
 		_unit.globals.push_back(parseGlobalDeclarator(std::move(another)));
 		recordConstant(_unit.globals.back(), false);
 		recordGlobalAlignment(_unit.globals.back());
@@ -446,8 +449,8 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment) {
 // A file-scope variable's alignas, checked against its type and kept for alignof of its name.
 void Parser::recordGlobalAlignment(const VariableDeclaration& declaration) {
 	checkVariableAlignment(declaration);
-	if (declaration.alignment) {
-		_globalAlignments[declaration.name] = declaration.alignment;
+	if (declaration.declaredAlignment()) {
+		_globalAlignments[declaration.name] = declaration.declaredAlignment();
 	}
 }
 
@@ -459,6 +462,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			throw CompileError("an array of pointers is not lowered yet");
 		}
 		deduceLength = parseArrayDimensions(declaration.type);
+		declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
 	}
 
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
@@ -473,7 +477,9 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			}
 			declaration.functionConstantIndex = *argument;
 		});
-		declaration.alignment = std::max(declaration.alignment, parseAlignasList().value_or(0));
+		const StructHead trailing = parseAlignmentSpecifiers();
+		declaration.alignment = std::max(declaration.alignment, trailing.requested.value_or(0));
+		declaration.gnuAligned = std::max(declaration.gnuAligned, trailing.aligned);
 		const Type& type = declaration.type;
 		if (type.arrayLength || deduceLength) {
 			throw CompileError(what + " is an array, and mslc lowers scalar function constants only");
@@ -563,6 +569,8 @@ void Parser::parseTypedef() {
 	bool isEnum = false;
 	bool anonymousStruct = false;
 	std::optional<StructDecl> definedStruct;
+	// "typedef float __attribute__((aligned(16))) f16;": before the type, after it, or after the name.
+	uint32_t aligned = parseGnuAlignedList();
 
 	if (matchIdentifier("struct")) {
 		const StructHead head = parseStructHeadAlignment();
@@ -613,6 +621,8 @@ void Parser::parseTypedef() {
 			throw CompileError("typedef of the enum \"" + enumTag + "\", which is not declared");
 		}
 		isEnum = true;
+		resolveTypeName(hadBody && enumTag.empty() ? "int" : enumTag, target);
+		target.aligned = hadBody ? _lastEnumAligned : target.aligned;
 	} else if (const auto waiting = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::Identifier
 			&& lookahead(2).kind == TokenKind::Semicolon ? _pendingTypedefs.find(qualify(std::string(current().text)))
 			: _pendingTypedefs.end(); waiting != _pendingTypedefs.end()) {
@@ -637,6 +647,7 @@ void Parser::parseTypedef() {
 		}
 	}
 
+	aligned = std::max(aligned, parseGnuAlignedList());
 	if (kind() != TokenKind::Identifier) {
 		if (at(TokenKind::LParen)) {
 			throw CompileError("a typedef of a function pointer is not supported");
@@ -648,6 +659,15 @@ void Parser::parseTypedef() {
 	}
 
 	const std::string name = qualify(std::string(advance().text));
+	aligned = std::max(aligned, parseGnuAlignedList());
+	if (aligned) {
+		if (definedStruct) {
+			throw CompileError("aligned on the typedef \"" + name + "\" of a struct it defines is not lowered; write it "
+				"after the closing brace of the struct");
+		}
+		checkTypeAligned(aligned, target, "the typedef \"" + name + "\"");
+		target.aligned = aligned;
+	}
 
 	if (at(TokenKind::LBracket)) {
 		throw CompileError("a typedef of an array type is not supported (\"" + name + "\")");
@@ -662,6 +682,7 @@ void Parser::parseTypedef() {
 		declareName(name, "typedef");
 		_enumTypes[name] = name;
 		_enumUnderlying[name] = _lastEnumUnderlying;
+		_enumAligned[name] = target.aligned;
 		return;
 	}
 
@@ -682,6 +703,7 @@ void Parser::parseTypedef() {
 			_declared[name] = "typedef";
 		}
 		_enumTypes[name] = tag;
+		_enumAligned[name] = target.aligned;
 		return;
 	}
 

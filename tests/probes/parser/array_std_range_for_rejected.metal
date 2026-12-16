@@ -1,4 +1,4 @@
-// EXPECT: error needs an initialiser
+// EXPECT: error the range of a range-based for has to be an array
 // Apple's array has no begin() and end() either, so a range-for over it is rejected by both.
 #include <metal_stdlib>
 using namespace metal;

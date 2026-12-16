@@ -105,6 +105,10 @@ struct Type {
 	// integer, but Apple does not convert an integer or another enum to it.
 	std::string enumName;
 
+	// The __attribute__((aligned(N))) of the typedef or the enum the type was spelled with; 0 when none. It is the
+	// alignment of the type and not part of its identity: a template argument drops it, as in Apple.
+	uint32_t aligned = 0;
+
 	bool isPointer = false;
 	bool isConst = false;
 	// "T* const p": the pointer itself is const (isConst is the pointee's).
@@ -524,6 +528,10 @@ struct VariableDeclaration {
 
 	// alignas on the variable; 0 when none.
 	uint32_t alignment = 0;
+	// __attribute__((aligned)) on the variable; 0 when none. Unlike alignas it may be below the type's alignment,
+	// and alignof of the variable is then that.
+	uint32_t gnuAligned = 0;
+	uint32_t declaredAlignment() const { return std::max(alignment, gnuAligned); }
 };
 
 struct Statement {

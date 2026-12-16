@@ -780,8 +780,9 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 	uint64_t alignment = alignofType(*type, _unit);
 	if (operand.kind == ExpressionKind::Identifier && !operand.fileScope) {
 		const auto binding = _bindings.find(operand.name);
-		if (binding != _bindings.end()) {
-			alignment = std::max<uint64_t>(alignment, binding->second.alignment);
+		// An alignas or aligned on the variable is its alignment, whatever its type's is.
+		if (binding != _bindings.end() && binding->second.alignment != 0) {
+			alignment = binding->second.alignment;
 		}
 	} else if (operand.kind == ExpressionKind::Member) {
 		const StructDecl* owner = structOf(*operand.left);
