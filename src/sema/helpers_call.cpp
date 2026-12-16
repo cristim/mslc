@@ -2,22 +2,31 @@
 
 namespace mslc {
 
-// A name, or an element of a local array of scalars: what a reference binds without question.
-bool Emitter::isWholeVariable(const Expression& expression) const {
+// A name, a field of a struct, or an element of an array of scalars or structs that is a local or such a field:
+// what a reference binds without question.
+bool Emitter::isWholeVariable(const Expression& expression) {
+	// A field of a struct is an object of its own, which a swizzle is not.
+	if (expression.kind == ExpressionKind::Member) {
+		return structOf(*expression.left) && isWholeVariable(*expression.left);
+	}
 	const Expression* root = &expression;
 	while (root->kind == ExpressionKind::Index) {
 		root = root->left.get();
 	}
-	if (root->kind != ExpressionKind::Identifier) {
-		return false;
-	}
 	if (root == &expression) {
-		return true;
+		return root->kind == ExpressionKind::Identifier;
 	}
-	const Binding* binding = findBinding(*root);
-	return binding && binding->pointeeMsl.arrayLength
-		&& binding->pointeeMsl.vectorWidth <= 1 && binding->pointeeMsl.matrixColumns == 0
-		&& binding->pointeeMsl.namedType.empty();
+	const Type* array = nullptr;
+	if (root->kind == ExpressionKind::Identifier) {
+		const Binding* binding = findBinding(*root);
+		array = binding ? &binding->pointeeMsl : nullptr;
+	} else if (root->kind == ExpressionKind::Member && isWholeVariable(*root)) {
+		const StructDecl& parent = *structOf(*root->left);
+		std::string declared;
+		const size_t field = fieldIndexOf(parent, root->memberName, declared);
+		array = field < parent.fields.size() ? &parent.fields[field].type : nullptr;
+	}
+	return array && array->arrayLength && array->vectorWidth <= 1 && array->matrixColumns == 0;
 }
 
 // A name, an element or a member of one, with nothing in it that evaluating twice would repeat.
@@ -58,6 +67,18 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		}
 	} else if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
 		argument.pointerLike = true;
+		argument.binding = pointerForm(expression) ? pointerRoot(expression) : nullptr;
+		argument.offsetPointer = argument.binding != nullptr;
+	} else if (expression.kind == ExpressionKind::Binary && pointerForm(expression)) {
+		// a + n and a - n point into what a points at: the same pointer type chooses the overload.
+		// (c ? a : b) + n has the arms' common type, which one root does not give: it stays unranked.
+		const Expression* base = &expression;
+		while (base->kind == ExpressionKind::Binary) {
+			base = pointerForm(*base->left) ? base->left.get() : base->right.get();
+		}
+		argument.pointerLike = true;
+		argument.binding = base->kind == ExpressionKind::Conditional ? nullptr : pointerRoot(expression);
+		argument.offsetPointer = argument.binding != nullptr;
 	} else if (expression.kind == ExpressionKind::Index && expression.isDereference && expression.left
 		&& expression.left->kind == ExpressionKind::Member && !expression.left->isArrow
 		&& expression.left->left) {
@@ -357,8 +378,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 					"null pointer conversion is not lowered yet");
 			}
 			if (argument.pointerLike) {
-				throw CompileError("a pointer argument other than a local array or a whole buffer (&x, a + n "
-					"or a pointer into a buffer) chooses among overloads, which is not lowered yet");
+				throw CompileError("a pointer argument other than a local array, a whole buffer or an offset "
+					"into one (&x of a variable, &s[i].member) chooses among overloads, which is not lowered yet");
 			}
 			return none;
 		}

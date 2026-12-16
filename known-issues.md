@@ -1,5 +1,107 @@
 # Known issues
 
+## simdgroup_matrix: every thread holds the whole matrix, and what is not lowered (#477)
+
+**Status:** lowered 2026-12-15, with the limits below.
+
+`simdgroup_float8x8`, `simdgroup_half8x8`, `simdgroup_matrix<T, 8, 8>`, `simdgroup_matrix<T, 8>`, the diagonal
+constructor, `make_filled_simdgroup_matrix`, `simdgroup_load`, `simdgroup_store`, `simdgroup_multiply`,
+`simdgroup_multiply_accumulate`, `operator*` and `operator*=` are MSL source that `src/simdgroup_matrix.cpp` puts in
+front of a file naming one of the types. Every thread holds all 64 elements and does the whole load, product and
+store itself; there is no subgroup operation and no cooperative matrix. Each `simdgroup_load` and `simdgroup_store` in a kernel
+runs between two barriers, because on Apple a simdgroup's load or store is one step and here the threads run
+apart: without them `load(C); multiply_accumulate; store(C)` applied the product several times, and one thread's
+write just after a store was overwritten by a slower thread's store. The barrier is chosen at run time from the
+`SubgroupSize` builtin: `OpControlBarrier` at Subgroup scope when the subgroup holds at least 32 threads (it then
+orders a whole Apple simdgroup, whatever the other subgroups do), at Workgroup scope otherwise (a narrower
+subgroup holds part of a simdgroup, so the whole threadgroup has to wait). Measured on the Apple GPU and matched bit
+for bit on lavapipe by `tests/diffcheck/kernel/simdgroup_matrix_*.metal`: the load and store layout (stride, origin,
+transpose), the product as `sum = c[r][c]; sum = fma(a[r][k], b[k][c], sum)` for k = 0 to 7, and the working type
+(half only when all four matrices are half, float otherwise, converted to the result's type at the end).
+
+What follows from that lowering:
+
+- A simdgroup does 32 times Apple's arithmetic, and all its threads store the same 64 values to the same
+  addresses. Threads that pass different arguments each get their own matrix, which Apple does not define.
+- Apple needs whole simdgroups: with 8 or 16 threads in a threadgroup its product is partial (measured, wrong
+  values). mslc gives the whole product for any group size.
+- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform in
+  every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
+  have one, and its multiply-add leaves the order and fusing to the driver.
+- `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
+- An all-half product is a chain of half `Fma` instructions, which is what Apple computes (the same bits on an
+  M1 Pro and on the Paravirtual device of the GitHub macOS runner). Whether a Vulkan driver fuses a half `Fma`
+  is its own business: lavapipe on that runner computes it as a half multiply and a half add, and an all-half
+  product then differs from Apple's by one half-precision ULP or more (CI run 49449813836: 0x4b66 for Apple's 0x4b67, which
+  is exactly the unfused value). The float `Fma` was fused on both. `simdgroup_matrix_half_products` therefore
+  compares the all-half forms on small integers, where every step is exact, and the fused half chain is pinned
+  by the `simdgroup_matrix_multiply_half` probe; the same may hold for `fma()` on half operands in any kernel.
+- The guarantee depends on the device's subgroup size.
+  - 32 or more: a load or store needs control flow uniform over the subgroup. That is Apple's rule when the
+    subgroup is exactly 32 threads and follows `thread_index_in_threadgroup`, which Vulkan does not promise
+    (a 64-wide subgroup holds two simdgroups, and a divergent load is then undefined, as it would be under the
+    Workgroup barrier). Only Mesa's KosmicKrisp on the Apple GPU, which reports 32, was measured: kernels whose
+    simdgroups diverge match the Apple GPU there: a
+    load and store in `if (sg == 0)`, a simdgroup that returns before the others load, an in-place accumulate
+    with a simdgroup-dependent trip count, a simdgroup-dependent loop around a load (`sg` being
+    `thread_index_in_threadgroup / 32`). That device runs a simdgroup in step anyway, so the run shows the
+    subgroup barrier is valid and breaks nothing, not that it is needed.
+  - Fewer than 32 (lavapipe: 4): the Workgroup barrier needs control flow uniform over the whole threadgroup.
+    The four shapes above are undefined there: on lavapipe they give wrong values (measured), and another driver
+    may hang. Nothing checks for this at compile time: mslc has no uniformity analysis, for these barriers or for
+    a `threadgroup_barrier` the source writes. Uniform kernels, the in-place ones included, match on lavapipe.
+  - Memory shared between threadgroups is not ordered, as on Apple.
+- In a vertex or fragment function no barrier is emitted (SPIR-V has a control barrier in compute only), so a
+  load or store there is not ordered against the other invocations. Apple compiles it; so does mslc.
+- Cost on lavapipe, measured through diffcheck on an idle machine: 16 products in one kernel 4 s for the whole run
+  (1 product 3 s, most of it the harness), the 8-round in-place kernel 3 s. Each barrier is a load of the builtin, a compare, a
+  branch and the two `OpControlBarrier` instructions: a store-only kernel grew from 3552 to 4044 bytes.
+
+Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix_*_rejected`):
+
+- `m.thread_elements()`. On Apple it is the `vec<T, 64>` one thread holds, of which a 32-thread simdgroup fills
+  components 0 and 1 per thread, in a device order (thread 0 has elements 0 and 1, thread 1 has 2 and 3, thread 2
+  has 8 and 9, thread 8 has 4 and 5). There is no such view when every thread holds the whole matrix.
+- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
+- `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
+  parameter, a named constant): the template-id is resolved from its tokens.
+- `simdgroup_load` and `simdgroup_store` on a kernel's `threadgroup T* [[threadgroup(n)]]` argument: a helper's
+  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works, whole:
+  `simdgroup_load(m, tg + 8, 32)` and `&tg[8]` are refused (an offset into a local array is not a pointer argument
+  for any function). `matrix_origin` reaches the same elements: `simdgroup_load(m, tg, 32, ulong2(8, 0))`.
+- A matrix reached by a computed index, `simdgroup_load(m[i + 1], a)`: the argument would be evaluated twice to
+  choose the overload. `m[i]`, `m[2]`, `s.m`, `s.more[i]` and `ss[1].more[i]` work; an element of an array of
+  vectors does not bind a reference among overloads either.
+- A function of the file's own named like a library one beside `using namespace metal`
+  (`void simdgroup_load(thread simdgroup_float8x8&, device int*)`): the call is ambiguous here, and Apple overloads
+  across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
+  argument-dependent lookup refusal.
+- `using metal::simdgroup_matrix;` and then the unqualified template-id.
+- `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
+  constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
+- `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
+
+- An offset from a conditional pointer, `g((c ? w : r) + 1)`, where `g` is overloaded: Apple ranks it by the arms'
+  common type; mslc ranks `a + n` and `&a[i]` by one buffer and refuses this (the same holds outside simdgroup code).
+- A member function of the file's own named `thread_elements`, called with `.`, in a file that uses the matrix
+  types: the refusal above is made on the name.
+- A file that uses `simdgroup_matrix` or `make_filled_simdgroup_matrix` as a name of its own (anywhere without
+  `<` after it, as a variable's declaration has it) and also as the library's template: the name is then left to
+  the file everywhere. The aliases still work.
+
+mslc accepts what Apple rejects: `threadgroup simdgroup_float8x8 m;` (Apple: the default constructor is deleted
+in threadgroup memory; a threadgroup scalar of any struct with a defaulted constructor is accepted the same
+way), `device simdgroup_float8x8*` as a buffer, and `m.__elements` (Apple's storage
+member is private). `alignof(simdgroup_float8x8)` is 4 here and 256 on Apple; `sizeof` agrees (256, half 128).
+
+## Found while lowering simdgroup_matrix, not fixed (#477)
+
+- A member's constructor is not run when the enclosing struct is default-constructed:
+  `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
+  Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
+- `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
+  parameter. spirv-val accepts the duplicate.
+
 ## determinant: overflow gives NaN where Apple gives an infinity, and the 4x4 cancellation order differs
 
 `determinant` lowers to GLSL.std.450 `Determinant`. When a product overflows (a 2x2 or 3x3 float
@@ -1712,9 +1814,9 @@ access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma exp
 and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
 and `is_uniform_v` are not lowered.
 
-`<metal_array>`, `<metal_numeric>`, `<metal_config>`, `<metal_compute>`, `<metal_simdgroup>` and `<metal_uniform>`
-read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`, `<metal_vertex_value>`, `<metal_pixel>`,
-`<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_simdgroup_matrix>`, `<metal_logging>`,
+`<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
+`<metal_simdgroup>` and `<metal_uniform>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
 

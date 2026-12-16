@@ -225,6 +225,21 @@ bool TranslationUnit::sameClassTemplate(const std::string& caller, const std::st
 	return !first.empty() && first == owner(callee);
 }
 
+bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
+	if (decl.hasConstructors && !decl.trivialDefault) {
+		return false;
+	}
+	return std::all_of(decl.fields.begin(), decl.fields.end(), [this](const StructField& field) {
+		// A const member has no initialiser to take its value from: Apple deletes the default constructor.
+		if (field.type.isConst && !field.type.isPointer) {
+			return false;
+		}
+		const StructDecl* member = field.type.namedType.empty() || field.type.isPointer
+			? nullptr : findStruct(field.type.namedType);
+		return !member || defaultConstructsTrivially(*member);
+	});
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {

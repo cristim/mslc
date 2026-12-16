@@ -665,6 +665,8 @@ struct StructField {
 
 struct StructDecl {
 	bool hasConstructors = false;
+	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
+	bool trivialDefault = false;
 	std::string name;
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
@@ -904,6 +906,9 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
+	// storage needs no constructor call, and S() and S{} are its zero value.
+	bool defaultConstructsTrivially(const StructDecl& decl) const;
 	// Whether both functions are members of instances of one class template, which call each other in any order.
 	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };

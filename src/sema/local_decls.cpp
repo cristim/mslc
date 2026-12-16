@@ -522,7 +522,7 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	// is not lowered: zero-filling would skip it and read a different value.
 	if (!element.namedType.empty()) {
 		const StructDecl* decl = _unit.findStruct(element.namedType);
-		if (decl && decl->hasConstructors) {
+		if (decl && decl->hasConstructors && (threadgroup || !_unit.defaultConstructsTrivially(*decl))) {
 			size_t elements = 1;
 			for (const uint32_t length: type.innerArrayLengths) { elements *= length; }
 			elements *= *type.arrayLength;
