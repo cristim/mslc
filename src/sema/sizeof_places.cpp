@@ -468,8 +468,21 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			arguments[slot].type = value;
 		}
 		for (size_t slot = given; slot < arguments.size(); ++slot) {
-			if (declaration.parameters[slot].isType ? !known[slot] : arguments[slot].unbound) {
-				return std::nullopt;
+			const TemplateParameter& parameter = declaration.parameters[slot];
+			if (parameter.isType ? !known[slot] : arguments[slot].unbound) {
+				// The pattern leaves a constant with a default unknown for deduction; nothing deduces it here, so
+				// it takes its default.
+				if (parameter.isType || !parameter.hasDefault) {
+					return std::nullopt;
+				}
+				try {
+					arguments[slot] = templateDefault(declaration, slot, arguments);
+				} catch (const SubstitutionFailure&) {
+					return std::nullopt;
+				}
+				if (!fitsTemplateConstant(parameter.kind, arguments[slot].value)) {
+					return std::nullopt;
+				}
 			}
 		}
 		try {
