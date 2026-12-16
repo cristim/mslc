@@ -731,6 +731,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		// argument is; any other receiver is evaluated to learn what it is.
 		// Assignment operators sequence the RHS before the LHS, so the receiver is not emitted here.
 		std::string ownerName;
+		const Expression* calledOn = member.left.get();
 		if (texture && !texture->pointeeMsl.namedType.empty()) {
 			ownerName = texture->pointeeMsl.namedType;
 		} else if (isAssignmentOperatorCall(call)) {
@@ -738,13 +739,17 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				ownerName = owner->name;
 			}
 		} else {
-			_pendingObject = emitExpression(*member.left);
+			// o[0].add(x): the object is what the overloaded operator[] refers to, not a copy of it.
+			if (const Expression* place = bindIndexOperatorPlace(*calledOn, IndexPlace::Lowerable)) {
+				calledOn = place;
+			}
+			_pendingObject = emitExpression(*calledOn);
 			if (const std::string* owner = _types.structNameOf(_builder.typeOf(_pendingObject), nullptr)) {
 				ownerName = *owner;
 			}
 		}
 		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
-			receiver = member.left.get();
+			receiver = calledOn;
 			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
 		}
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
@@ -761,13 +766,13 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 					"through an object, which is not lowered; call it as " + ownerName + suffix + "<...>(...)");
 			}
 			// Apple takes a member function on a device or constant object only when it is qualified so.
-			if (const OverloadArgument object = classifyArgument(*member.left);
+			if (const OverloadArgument object = classifyArgument(*calledOn);
 				object.kind == OverloadArgument::Kind::Variable && !object.inThread) {
 				throw CompileError("the member function template \"" + ownerName + suffix + "\" is called on an object "
 					"in device, constant or threadgroup memory, which Apple rejects (a member function is for a "
 					"thread object); copy the object to a local first");
 			}
-			receiver = member.left.get();
+			receiver = calledOn;
 			return resolveOverload(call, {}, templates, {}, prepared, receiver);
 		}
 		if (found != _helpers.end() && !member.templateArguments.empty()) {
@@ -796,7 +801,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				+ " arguments, and it takes " + std::to_string(parameters.size() - 1));
 		}
 
-		receiver = member.left.get();
+		receiver = calledOn;
 		return &found->second;
 	}
 

@@ -243,6 +243,14 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 		if (unit.findFunction(helper.name)) {
 			throw CompileError("\"" + helper.name + "\" names both an entry point and a helper function");
 		}
+		const std::string subscript = "::operator[]";
+		if (helper.name.size() > subscript.size()
+			&& helper.name.compare(helper.name.size() - subscript.size(), subscript.size(), subscript) == 0
+			&& std::any_of(helper.parameters.begin(), helper.parameters.end(),
+				[](const Parameter& parameter) { return parameter.defaultValue != nullptr; })) {
+			throw CompileError("overloaded \"" + helper.name + "\" cannot have a defaulted parameter (Apple "
+				"rejects it before C++2b)");
+		}
 
 		// A call to an overloaded name is resolved by its arguments' types, which only
 		// the emitter has: the by-name checks below skip it (no key is the bare name).

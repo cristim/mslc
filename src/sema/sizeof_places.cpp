@@ -54,6 +54,10 @@ void rejectPlaceThroughConditional(const Expression& target, const char* what) {
 // storage can be passed, since the parameter is a pointer into it.
 Id Emitter::referenceArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress) {
+	// mut(a[1]): what a[1] refers to through an overloaded operator[] is the place the parameter names.
+	if (const Expression* place = bindIndexOperatorPlace(argument, IndexPlace::Reference)) {
+		return referenceArgument(*place, parameter, function, position, copyOuts, InvalidId);
+	}
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + function + "\"";
 	if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 		&& argument.kind != ExpressionKind::Member) {

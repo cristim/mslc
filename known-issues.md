@@ -1763,14 +1763,56 @@ Apple accepts, and mslc refuses (each a loud error):
 - A member and a free operator of one symbol on the same struct (member `operator*(float)` plus free
   `operator*(V, V)`): the member hides the free one, where Apple chooses by the arguments.
 - An operator only declared (a library import) or declared below its use is refused at the use.
-- Writes through a non-const `thread T& operator[](I) thread` on a thread local (`a[1] = 5.0f;`, `a[2] += 2.0f;`, `++a[3];`,
-  `o[1].val = 42.0f;`) are lowered by inlining the callee when its body is statements then one final `return <place>;`.
-  Still refused, each with a diagnostic naming the form (remaining `cristim/mslc#470` work, Apple accepts all of them):
-  a body with a branching, conditional (`return c ? x : y;`) or loop return; the value of `a[i]++` or `++a[i]`; a write on a
-  prvalue receiver (`S{...}[1] = 9.0f`); `thread float& r = a[1];`; passing `a[1]` to a `thread float&` parameter;
-  `&a[1]`; `device T&` and `threadgroup T&` returns; a free function or member function returning a reference as a
-  write target (`ref(x) = 5.0f;`, `(a += b) += c`); `++(++a)`. A Function pointer cannot be returned by an OpFunction
-  or merged by OpPhi under Vulkan 1.3, which is why only the single-terminal-return form can be inlined.
+- A non-const `thread T& operator[](I) thread` whose body is statements then one final `return <place>;` is inlined
+  where what it refers to is used as a place, so the caller's own object is named and not a copy: writes (`a[1] = 5.0f;`,
+  `a[2] += 2.0f;`, `++a[3];`, `o[1].val = 42.0f;`, an element or swizzle of a returned vector, `w[1][3] = x`), the value
+  of `a[i]++` and `++a[i]`, `thread T& r = a[1];` (a const reference too), `a[1]` passed to a `thread T&` parameter, a
+  second `operator[]` (`m[1][0]`), a non-const member function or a user `operator=`/`op=` called on it (`o[0].add(x)`,
+  `o[0] = x`), and a write on a prvalue receiver (`S{...}[1] = 9.0f`, which lands in the temporary, as on Apple).
+  Compared with Apple by value in `tests/diffcheck/kernel/struct_operator_subscript_places.metal`,
+  `struct_operator_subscript_reference_arguments.metal`, `struct_operator_subscript_body_reads.metal` and
+  `struct_operator_subscript_write.metal`, which ctest
+  runs (as `diffcheck/kernel/<name>`) only in a build configured with `-DMSLC_DIFFCHECK=ON`; the probes alone do not
+  compare values. A read that needs no place (`x = a[1]`) still calls the function.
+  Still refused, each with a diagnostic (remaining `cristim/mslc#470` work; Apple accepts all of them):
+  - a body with a branching, conditional (`return c ? x : y;`) or loop return, used as a place. A Function pointer
+    cannot be returned by an OpFunction or merged by OpPhi under Vulkan 1.3, so only the single-terminal-return
+    form is inlined; an `operator[]` that calls itself (`(*this)[i]`) cannot be inlined either;
+  - `&a[1]`, and `thread S* p = &a; (*p)[1] = x` or the read `const thread S* p = &a; (*p)[1]` (a pointer to a
+    struct local is not lowered, with or without `operator[]`); `sizeof(a[1]++)`;
+  - `a[1]` passed by reference (it is copied in and out, like an element): to a function with more than one
+    candidate or to a function template that deduces from it (`gen(a[1])` with `thread T&`); beside another
+    reference argument on the same object, distinct elements included (`f(a[1], a[1])`, `both(a[1], a[2])`,
+    `both(m[1][0], m[1][1])`, `g(a[1], a)`); and beside a by-value argument that calls, on the same variable, a
+    non-const `operator[]` whose body may write the member the copied-in place lies in. The body is read by its
+    shape: an assignment, a step or a library output parameter (`sincos`, `modf`, `frexp`) names the member it
+    writes, through a reference local too; a non-const member function of the struct itself, a function taking
+    a reference or a pointer (a member's member function too), a store through `*this`, or a call that cannot be
+    named may write any; a member's own non-const member function or `operator[]`, or an operator on a struct member, may write that member. So `addTo(a.v[1], a[2])` is lowered
+    when the body only reads (`return in.v[i];`, `v[min(i, 3)]`, a by-value helper, a const member function) or
+    writes another member (a counter, also in an `if`, a loop or a `switch`), and refused when it writes `v` or
+    calls `idx(i)` non-const. An argument that itself goes through `operator[]` (`h(a[1], a[2])`) may lie in any
+    member, so any write in the body refuses it. The test is by member and by shape, so these are refused too,
+    where the base compiled them correctly: a body writing `v[0]` beside a copied `a.v[2]`, or another element of an
+    array member (`a.subs[1].val` beside `a.subs[0][1]` with a writing nested operator); a write in a branch or a
+    `switch` case that is not taken at run time;
+  - a write through `operator[]` on the object a call returns by reference (`same(a)[1] = x`) or on a conditional
+    (`(c ? a : b)[1] = x`);
+  - `device T&` and `threadgroup T&` returns, and `device` or `threadgroup` qualified member functions at all (so
+    `operator[]` on an object in device or threadgroup memory); only `thread` and `constant` ones are lowered;
+  - a named member function returning a reference (`thread float& at(int) thread`, "expected a field name"), and a
+    reference-returning `operator[]` defined outside its struct;
+  - an `operator[]` member template, and the call spelled `a.operator[](i)`;
+  - a free function or member function returning a reference as a write target (`ref(x) = 5.0f;`, `(a += b) += c`);
+    `++(++a)`; `(x = 3.0f) += 2.0f` on any place.
+  Not refused, and different from Apple: a const reference bound to what an `operator[]` that cannot be inlined, or one
+  returning a const reference, refers to is a copy made at the declaration, so it does not see a later store.
+  The same object under two names (`thread S& b = a; f(b[1], a.v[1])`, `addTo(a.v[1], b[2])` with a writing operator)
+  is not noticed, as for any reference argument ("Two names for one object").
+  Refused as Apple does: an `operator[]` (or any function) returning a non-const reference to a vector element, a
+  defaulted `operator[]` parameter, more or fewer than one parameter, a free or static `operator[]`, and a write,
+  step or non-const reference through a by-value or const-reference `operator[]` or on a const object (a const
+  local, member, reference parameter or prvalue with only a non-const `operator[]`; the wording varies with the use). `auto& x = a[1]` is accepted without an address space, as any such reference is.
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
 

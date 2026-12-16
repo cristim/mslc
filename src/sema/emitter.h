@@ -626,8 +626,14 @@ uint32_t descriptorSet() const {
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	void prepareIndexReceiver(const Expression& receiver);
-	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner);
-	bool computedOnlyByIndexOperator(const Expression& expression);
+	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced);
+	bool throughIndexOperator(const Expression& place);
+	const FunctionDecl* indexOperatorPlace(const Expression& index);
+	// Which operator[] call bindIndexOperatorPlace inlines: any (a store needs the place and says why there is
+	// none), one that returns a mutable reference, or only one whose body can be inlined (a value would do).
+	enum class IndexPlace { Required, Reference, Lowerable };
+	const Expression* bindIndexOperatorPlace(const Expression& place, IndexPlace which);
+	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,

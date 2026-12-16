@@ -314,6 +314,10 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 	}
 	const bool place = returned.kind == ExpressionKind::Identifier || returned.kind == ExpressionKind::Member
 		|| returned.kind == ExpressionKind::Index;
+	if (place && !_helper->returnType.isConst && isVectorComponent(returned)) {
+		throw CompileError(quoted + " returns a non-const reference, which cannot bind to a vector element "
+			"(Apple rejects it)");
+	}
 	const std::optional<Type> type = place && !isTemporaryPart(returned) ? placeType(returned) : std::nullopt;
 	if (!type) {
 		throw CompileError(quoted + " returns a reference, which has to be bound to a variable, an element or a "
