@@ -469,7 +469,7 @@ StatementPtr Parser::parseStatement() {
 				if (declaration.type.isAuto) {
 					throw CompileError("an array cannot be declared with auto; write the element type");
 				}
-				deduceLength = parseArrayDimensions(declaration.type);
+				deduceLength = parseArrayDimensions(declaration.type, &declaration.deferredLengths);
 				declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
 				if (deduceLength && !at(TokenKind::Assign) && !at(TokenKind::LBrace)) {
 					throw CompileError("the array \"" + declaration.name + "\" has no size and needs an initialiser list");
@@ -499,9 +499,8 @@ StatementPtr Parser::parseStatement() {
 			if (deduceLength) {
 				deduceArrayLength(declaration);
 			}
-			recordConstant(declaration, true);
 			checkVariableAlignment(declaration);
-			recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
+			recordLocalDeclaration(declaration);
 
 			// "T a, b = 1, c;" declares each name from the type before the first
 			// declarator's stars and brackets, which bind to that name alone.
@@ -598,17 +597,32 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 		if (another.type.isPointer) {
 			throw CompileError("an array of pointers is not lowered yet");
 		}
-		deduceLength = parseArrayDimensions(another.type);
+		deduceLength = parseArrayDimensions(another.type, &another.deferredLengths);
 		another.gnuAligned = std::max(another.gnuAligned, parseGnuAlignedList());
 	}
 	parseLocalInitializer(another);
 	if (deduceLength) {
 		deduceArrayLength(another);
 	}
-	recordConstant(another, true);
 	checkVariableAlignment(another);
-	recordObjectType(another.name, another.type, another.declaredAlignment());
+	recordLocalDeclaration(another);
 	return another;
+}
+
+// What later constant expressions and sizeof read of a local. One whose array length waits for lowering has no
+// length here, so it is left out and a sizeof of it waits too; a constexpr one is folded here and cannot wait.
+void Parser::recordLocalDeclaration(const VariableDeclaration& declaration) {
+	if (declaration.deferredLengths.empty()) {
+		recordConstant(declaration, true);
+		recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
+		return;
+	}
+	// A threadgroup array's storage is reserved before the function is lowered, from the type as parsed.
+	if (declaration.type.isConstexpr || declaration.type.isStatic
+		|| declaration.type.addressSpace == AddressSpace::Threadgroup) {
+		throw CompileError("the length of the constexpr, static or threadgroup array \"" + declaration.name
+			+ "\" is the size of an expression, which is worked out after parsing; write sizeof(<type>)");
+	}
 }
 
 // A sampler declared in the shader: "constexpr sampler s(options);", with a

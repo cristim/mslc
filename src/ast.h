@@ -280,6 +280,9 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
+	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
+	// decays it to a pointer, which sizeof and alignof of the name would have to read.
+	bool arraySuffix = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
@@ -536,6 +539,10 @@ struct VariableDeclaration {
 	// and alignof of the variable is then that.
 	uint32_t gnuAligned = 0;
 	uint32_t declaredAlignment() const { return std::max(alignment, gnuAligned); }
+
+	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
+	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
+	std::vector<ExpressionPtr> deferredLengths;
 };
 
 struct Statement {

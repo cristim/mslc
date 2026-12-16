@@ -521,14 +521,16 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		}
 		if (!vectorComponent) rejectPlaceThroughConditional(place, "binding a reference to");
 		const Id value = emitExpression(place);
-		const Type referenced = declaration.type.isAuto
+		Type referenced = declaration.type.isAuto
 			? deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name) : declaration.type;
+		const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 		requireSameReferent(declaration, referenced, _builder.typeOf(value));
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 		_builder.emit(spirv::OpStore, { variable, value });
 		bindLocal(declaration.name, variable, _builder.typeOf(value), referenced);
+		_bindings[declaration.name].packedUnknown = packedUnknown;
 		return;
 	}
 	if (bindsTemporary(place) && !declaration.type.isConst
@@ -571,8 +573,9 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
-	const Type referenced = declaration.type.isAuto
+	Type referenced = declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
+	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 	requireSameReferent(declaration, referenced, pointee);
 
 	Binding binding;
@@ -585,6 +588,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		? nullptr : _unit.findStruct(referenced.namedType);
 	binding.readOnly = constReference || rootReadOnly;
 	binding.isAddress = true;
+	binding.packedUnknown = packedUnknown;
 	_bindings[declaration.name] = binding;
 }
 

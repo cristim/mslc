@@ -808,15 +808,21 @@ static bool isSixtyFourBit(const Expression& expression) {
 // The index an attribute or an array length takes: a constant that is not
 // negative and fits the 32 bits it is stored in. Apple takes an int or a uint
 // for an attribute and rejects a long, though an array length may be one.
-int64_t Parser::parseConstantIndex(const std::string& context, bool isAttribute) {
+int64_t Parser::parseConstantIndex(const std::string& context, bool isAttribute, ExpressionPtr* waiting) {
 	int64_t value = 0;
+	ExpressionPtr expression;
 	try {
-		const ExpressionPtr expression = parseAssignment();
+		expression = parseAssignment();
 		if (isAttribute && isSixtyFourBit(*expression)) {
 			throw CompileError("a long is not an index; use an int or a uint");
 		}
 		value = evaluateConstant(*expression, false, isAttribute);
 	} catch (const CompileError& error) {
+		// The size of an expression is known only to lowering, which folds the length then (as a static_assert's condition).
+		if (waiting && expression && std::string(error.what()).rfind("the size of an expression", 0) == 0) {
+			*waiting = std::move(expression);
+			return 1;
+		}
 		throw CompileError(context + " needs a constant integer argument (" + error.what() + ")");
 	}
 

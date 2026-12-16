@@ -1985,8 +1985,11 @@ on a struct (prefix, suffix and typedef spellings), a union (including an anonym
 `struct alignas(16)` inside a union), a field, a class template head and its specializations, a local, a for-init
 declaration (also `float(a)`), a file-scope constant (also after `[[function_constant]]`) and a file-scope sampler.
 A forward declaration may carry `alignas` or `aligned`, with Apple's rules (it must be repeated on the definition,
-and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), `&x`, arithmetic
-and a call of a plain function, `__alignof` and `__alignof__`.
+and the values must agree). `alignof` takes a type, a declared name, a member (`t.b`, `p->b`, `T::b`), an address and
+what it points at (`&x`, `&x + 1`, `*&x`, `(&t)->b`), arithmetic, a conditional, a call of a plain function or of a
+function template (`tid(x)`, `tid<float>(1)`), `__alignof` and `__alignof__`; `sizeof` takes the same. A local array
+length may be `sizeof` or `alignof` of any such expression (`float a[alignof(t.b)]`, `float a[sizeof(x)]` with `x`
+auto): it is folded when the local is lowered.
 Several specifiers combine by taking the largest. An `alignas` below the natural alignment is an error, as in Apple;
 `aligned` below it has no effect, `aligned(0)` is refused and `aligned()` is 16;
 `unused`, `used`, `deprecated`, `visibility`, `noreturn` and `const` are dropped, each with only the arguments Apple
@@ -2063,21 +2066,52 @@ mslc is stricter than Apple, each with a loud error:
 - `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
   `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
   `} __attribute__((aligned(16)));`; Apple accepts all of them.
+- A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
+  (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
+- `sizeof`/`alignof` of a call to a function template is typed for one template with no function beside it, whose
+  parameters are concrete or exactly a type parameter by value. Refused with "not lowered" where Apple accepts:
+  several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
+  parameter, a default argument, an `auto` result, an array or pointer argument (it decays), a scalar to a vector
+  parameter (`tid<float4>(x)`), a member template (`m.f(x)`), an enumerator argument (`tid(e1)`), and a template
+  named as anything the library's headers declare in `metal`, enums, enumerators and constants included (`length`,
+  `normalize`, `move`, `vec`, `memory_order`; Apple chooses by
+  overload or calls it ambiguous; the names are generated from the headers by `scripts/gen_stdlib_names.py`, and the
+  `stdlib/names` test checks the file is current where Apple's toolchain is installed). Names of nested namespaces
+  (`metal::raytracing::intersector`) do not compete, in Apple or here.
 - `alignas(sizeof(N))` of a non-type template parameter is taken as depending on it, where clang reads the constant
   4: `template <int N> struct alignas(16) P; template <int N> struct alignas(sizeof(N)) P; template <int N> struct P
   {...};` is accepted, and Apple refuses it ("different alignment requirement (4 vs 16)"). An over-accept.
 - A pointer to a specialization that is declared and not yet defined (`template <> struct P<float>;
   float f(device P<float> *p);`): refused as "declared and not defined"; Apple accepts it.
-- `alignof(f(x))` and `sizeof(f(x))` of a call to a function template (needs the deduced return type), and
-  `sizeof(&x)`: refused with "not lowered"; Apple accepts them.
 - A local `struct F;` (Apple makes it a new incomplete type), a local struct definition, and the compound literal
   `(struct F){...}`.
 - `typedef A B[2];` and any other typedef of an array (`typedef float V[2];`): mslc refuses array typedefs outright.
-- An array length written with `sizeof` or `alignof` of an expression that is not a declared name (`float a[alignof(t.b)]`,
-  `float a[sizeof(x)]` with `x` auto): the length is read before lowering, which Apple does not need.
-- `alignof(*&x)` (a dereference of an address) and a conditional of two different types.
-- `sizeof`/`alignof` of a function-template call with explicit arguments (`sizeof(tid<float>(1))`) and of pointer
-  arithmetic on an address (`alignof(&x + 1)`): refused with "not lowered"; Apple accepts them.
+- An array length written with `sizeof` or `alignof` of an expression waits for lowering only on a local: refused on
+  a `constexpr` or `threadgroup` array, on an array whose first length is deduced (`float a[][sizeof(c)] = {...}`), in
+  `array<T, sizeof(e)>` and in a template argument; Apple accepts them. (An array declared in a for-initialiser is
+  not parsed at all.)
+- Addresses in `sizeof`/`alignof`, refused where Apple accepts: `*&arr`, `(&arr)[0]`, `c ? &arr : &arr` and `*&p` (the
+  pointee is an array or a pointer), `&(c ? x : y)`, `!&x`, `+&x`, `&x == &y`, `c ? &x : nullptr_t()`, an enum variable
+  as the index (`(&x)[e]`), and anything past the first member through an address (`(&u)->t.b`, `(&t)->arr[1]`,
+  `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
+  or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
+  arithmetic on a bool vector.
+- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
+  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
+- `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
+  without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
+  `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
+  member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
+  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
+  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
+  reference to a member of a member function's result (`m.get().p`).
+- Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
+  `thread auto *p = &x;` (Apple accepts the last two).
+- Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
+  value, `float3x3 * packed_float3`, a packed `auto` local bound to a `thread float3&`, `const int n[4] = {...};
+  float b[n[3]];` (an element of a const array as a length), a scoped enumerator passed to a `float` parameter of a
+  plain function (`plain(K::ka)`), and a reference with no address space (`const auto &r = pk;`, `const float &r = x;`;
+  Apple: "reference type must have explicit address space qualifier").
 - `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is

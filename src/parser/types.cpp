@@ -55,9 +55,10 @@ void Parser::deduceArrayLength(VariableDeclaration& declaration) {
 	declaration.type.arrayLength = static_cast<uint32_t>(list->elements.size());
 }
 
-bool Parser::parseArrayDimensions(Type& type) {
+bool Parser::parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting) {
 	bool deduced = false;
 	bool outermost = true;
+	std::vector<ExpressionPtr> lengths;
 	if (type.arrayLength && !type.isStdArray && at(TokenKind::LBracket)) {
 		throw CompileError("an array of an array alias is not supported");
 	}
@@ -68,8 +69,10 @@ bool Parser::parseArrayDimensions(Type& type) {
 				throw CompileError("only the outermost array length may be omitted");
 			}
 			deduced = true;
+			lengths.emplace_back();
 		} else {
-			const int64_t length = parseConstantIndex("an array length");
+			lengths.emplace_back();
+			const int64_t length = parseConstantIndex("an array length", false, waiting ? &lengths.back() : nullptr);
 			if (length <= 0) {
 				throw CompileError("zero-length arrays are not permitted in C++");
 			}
@@ -81,6 +84,13 @@ bool Parser::parseArrayDimensions(Type& type) {
 		}
 		outermost = false;
 		expect(TokenKind::RBracket, "to close an array length");
+	}
+	if (std::any_of(lengths.begin(), lengths.end(), [](const ExpressionPtr& length) { return length != nullptr; })) {
+		if (deduced) {
+			throw CompileError("an array whose first length is deduced has a length that is the size of an expression, "
+				"which is worked out after parsing; write sizeof(<type>)");
+		}
+		*waiting = std::move(lengths);
 	}
 	return deduced;
 }
