@@ -280,13 +280,13 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
-		const std::optional<uint32_t> alignment = parseAlignasList();
+	if ((atKeyword("alignas") && lookahead().kind == TokenKind::LParen) || atAttributedVariable()) {
+		const StructHead leading = parseAlignmentSpecifiers();
 		if (!atFileScopeConstant()) {
-			throw CompileError("alignas at the start of a declaration applies to a variable or a tag type, and a "
-				"file-scope one is a constant; on a struct write it after \"struct\"");
+			throw CompileError("alignas or an attribute at the start of a declaration applies to a variable or a tag "
+				"type, and a file-scope one is a constant; on a struct write it after \"struct\"");
 		}
-		parseGlobalDeclaration(alignment);
+		parseGlobalDeclaration(leading.requested, leading.aligned);
 		return;
 	}
 
@@ -401,6 +401,24 @@ void Parser::parseDeclaration() {
 
 	throw CompileError("unexpected \"" + std::string(current().text) + "\" at top level; "
 		"expected a struct, kernel, vertex, fragment or helper function declaration");
+}
+
+// "__attribute__((aligned(16))) constant float g = 1;": attributes ahead of a declaration that is not a function's,
+// which is told by what its declarator reaches first.
+bool Parser::atAttributedVariable() const {
+	if (!atKeyword("__attribute__")) {
+		return false;
+	}
+	for (size_t i = alignasTokensAhead(0); i != 0; ++i) {
+		const TokenKind next = lookahead(i).kind;
+		if (next == TokenKind::Assign || next == TokenKind::Semicolon || next == TokenKind::LBracket) {
+			return true;
+		}
+		if (next == TokenKind::LParen || next == TokenKind::LBrace || next == TokenKind::EndOfFile) {
+			return false;
+		}
+	}
+	return false;
 }
 
 bool Parser::atFileScopeConstant() {
@@ -1023,6 +1041,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->enumTypes = _enumTypes;
 	names->enumConstants = _enumConstants;
 	names->enumUnderlying = _enumUnderlying;
+	names->enumAligned = _enumAligned;
 	names->declared = _declared;
 	names->declaredBesideTag = _declaredBesideTag;
 	names->namespacePath = _namespacePath;
@@ -1050,6 +1069,7 @@ void Parser::restoreNames(const Names& names) {
 	_enumTypes = names.enumTypes;
 	_enumConstants = names.enumConstants;
 	_enumUnderlying = names.enumUnderlying;
+	_enumAligned = names.enumAligned;
 	_declared = names.declared;
 	_declaredBesideTag = names.declaredBesideTag;
 	_namespacePath = names.namespacePath;

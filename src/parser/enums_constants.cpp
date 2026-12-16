@@ -13,6 +13,8 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas cannot be applied to an enumeration");
 	}
+	// Unlike alignas, __attribute__((aligned(N))) is accepted, here and after the closing brace.
+	uint32_t aligned = parseGnuAlignedList();
 
 	std::string tag;
 	if (kind() == TokenKind::Identifier) {
@@ -50,6 +52,9 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		tag = hadBody ? declared(tag) : resolveName(spelled);
 	}
 	if (!hadBody) {
+		if (aligned) {
+			throw CompileError("aligned on an enum without enumerators is not lowered; write it on the definition");
+		}
 		return tag;
 	}
 
@@ -135,6 +140,16 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	if (!tag.empty()) {
 		_enumUnderlying[tag] = underlying;
 	}
+	aligned = std::max(aligned, parseGnuAlignedList());
+	if (aligned) {
+		Type stored;
+		stored.scalar = underlying;
+		checkTypeAligned(aligned, stored, "the enum \"" + tag + "\"");
+		if (!tag.empty()) {
+			_enumAligned[tag] = aligned;
+		}
+	}
+	_lastEnumAligned = aligned;
 	return tag;
 }
 

@@ -60,6 +60,8 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 		out.isPacked = false;
 		out.namedType.clear();
 		out.enumName = enumType->second;
+		const auto aligned = _enumAligned.find(enumType->first);
+		out.aligned = aligned == _enumAligned.end() ? 0 : aligned->second;
 		return true;
 	}
 
@@ -86,6 +88,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.namedType = alias->second.namedType;
 	out.enumName = alias->second.enumName;
 	out.isAtomic = alias->second.isAtomic;
+	out.aligned = alias->second.aligned;
 	if (alias->second.isPointer) {
 		out.isPointer = true;
 		out.addressSpace = alias->second.addressSpace;

@@ -43,6 +43,26 @@ void Parser::describeClassTemplate(ClassTemplate& declaration) {
 // "template <...> struct Name { ... };" or "template <...> struct Name;" at file scope, the header read and the name
 // the current token. The body is kept as tokens: nothing in it means anything until the parameters are bound, so a
 // template that is never named costs nothing, as in clang.
+// "} __attribute__((aligned(16)));": the attributes after the body of a class template stay in its tokens, and are
+// read as a struct's are, with the parameters bound, when an instance is made. A list that names no parameter is
+// also read here, since Apple checks it (aligned(0), say) in a template that is never instantiated.
+void Parser::skipClosingAttributes(const std::vector<TemplateParameter>& parameters) {
+	const size_t from = _position;
+	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+		advance();
+		skipBalanced(TokenKind::LParen, TokenKind::RParen);
+	}
+	for (size_t i = from; i < _position; ++i) {
+		for (const TemplateParameter& parameter: parameters) {
+			if (_tokens[i].kind == TokenKind::Identifier && !parameter.name.empty() && _tokens[i].text == parameter.name) {
+				return;
+			}
+		}
+	}
+	_position = from;
+	parseGnuAlignedList();
+}
+
 void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (!atKeyword("struct")) {
 		throw CompileError("a class or union template is not lowered; write it as a struct");
@@ -110,6 +130,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	}
 	declaration.inheritedAligned = noteTagDeclaration(declaration.name, head.requested, head.aligned, true, dependent);
 	skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+	skipClosingAttributes(declaration.parameters);
 	if (!at(TokenKind::Semicolon)) {
 		throw CompileError("a declarator after the body of " + quoted + " is not lowered");
 	}
@@ -290,6 +311,7 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 	const size_t body = _position;
 	if (!declaredOnly) {
 		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+		skipClosingAttributes(specialization.parameters);
 		if (!at(TokenKind::Semicolon)) {
 			throw CompileError("a declarator after the body of " + what + " of " + quoted + " is not lowered");
 		}
@@ -738,6 +760,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			argument.isType = parameter.isType;
 			if (parameter.isType) {
 				argument.type = parseType();
+				argument.type.aligned = 0;
 				if (argument.type.isPointer || argument.type.arrayLength || argument.type.resource != ResourceKind::None
 					|| !argument.type.enumName.empty() || argument.type.addressSpace != AddressSpace::None
 					|| argument.type.isVolatile) {
