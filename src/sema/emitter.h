@@ -719,6 +719,8 @@ uint32_t descriptorSet() const {
 	std::vector<const FunctionTemplate*> templatesCalled(const Expression& call) const;
 	const FunctionDecl* templatePattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
 		std::vector<TemplateArgument>& arguments);
+	const FunctionDecl* readPattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
+		std::vector<TemplateArgument>& arguments, bool deferDefaults);
 	struct OverloadArgument;
 	bool deduceTemplateArguments(const FunctionTemplate& declaration, const FunctionDecl& pattern,
 		size_t given, const std::vector<OverloadArgument>& arguments, std::vector<TemplateArgument>& deduced);

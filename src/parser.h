@@ -350,6 +350,8 @@ private:
 	// and vec<T, N> with an unbound length N keeps its parameter marker for deduction.
 	bool _skipDefaults = false;
 	bool _deducingSignature = false;
+	// An instance's signature is being read without its body, to rank it against a call's other candidates.
+	bool _signatureOnly = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one
