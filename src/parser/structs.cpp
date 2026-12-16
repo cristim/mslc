@@ -534,8 +534,14 @@ std::optional<Type> Parser::parseLocalTag() {
 		names[spelled] = key;
 	}
 	// The block may be the body of a member function, whose own struct these describe.
+	const std::string memberStruct = std::move(_memberStruct);
 	const std::set<std::string>* const memberFields = _memberFields;
-	std::map<std::string, bool> memberFunctions = _memberFunctions;
+	std::map<std::string, bool> memberFunctions = std::move(_memberFunctions);
+	std::set<std::string> memberTemplateNames = std::move(_memberTemplateNames);
+	_memberStruct.clear();
+	_memberFields = nullptr;
+	_memberFunctions.clear();
+	_memberTemplateNames.clear();
 	parseStructBody(decl, head.aligned);
 	if (!_pendingMemberTemplates.empty()) {
 		throw CompileError("templates cannot be declared inside of a local class (\"" + spelled + "\")");
@@ -548,8 +554,10 @@ std::optional<Type> Parser::parseLocalTag() {
 	// struct): each calls what the other can. The orders its members took are given back.
 	finishStructFunctions(_unit.structs.back(), orderBefore ? orderBefore - 1 : 0);
 	_functionOrder = orderBefore;
+	_memberStruct = std::move(memberStruct);
 	_memberFields = memberFields;
 	_memberFunctions = std::move(memberFunctions);
+	_memberTemplateNames = std::move(memberTemplateNames);
 	if (match(TokenKind::Semicolon)) {
 		return std::nullopt;
 	}

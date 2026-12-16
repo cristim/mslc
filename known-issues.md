@@ -2035,8 +2035,8 @@ mslc is stricter than Apple, each with a loud error:
 - `aligned` where mslc does not read it: on a parameter, between an address space and the type
   (`constant __attribute__((aligned(16))) float g`), ahead of `typedef`, in a `using` alias, on a typedef in a function
   body, on an enum without enumerators, on the name of a typedef that defines a struct, and ahead of the `union`
-  keyword of an anonymous union. Apple accepts each. An anonymous struct outside a union, a union with a declarator
-  and a local struct are not lowered at all, with or without it.
+  keyword of an anonymous union. Apple accepts each. An anonymous struct outside a union and a union with a declarator
+  are not lowered at all, with or without it.
 - `alignof` of an enumerator of an aligned enum is its integer type's, 4 (Apple: the enum's), and so is `alignof` of
   an `auto` variable initialised from a value of an aligned typedef (Apple: the typedef's).
 - Every GNU attribute but `aligned` and the six dropped names is refused, wherever a list is read. That includes a
@@ -2065,11 +2065,6 @@ mslc is stricter than Apple, each with a loud error:
   - a cast other than of a `sizeof` (`alignas(int(1u << 31))`, `alignas(short(-32768))`, `int(X)` of an enumerator);
   - `sizeof` of an expression (`sizeof(1u << 31)`), an enumerator that needs 64 bits (`enum E { X = 1L << 40 }`,
     or INT_MIN beside one past INT_MAX), and a shift as a template argument without parentheses (`T<1 << 31>`).
-- `aligned` on a variable, a local, a typedef or an enum (`typedef float __attribute__((aligned(16))) f16;`,
-  `enum __attribute__((aligned(16))) E`) and on an anonymous union or struct, on a class template's closing
-  `} __attribute__((aligned(16)));`; Apple accepts all of them.
-- A class template whose `alignas` depends on a parameter: two declarations of it are not compared with each other
-  (a constant one is). Explicit and partial specializations of a forward-declared template are not tracked.
 - `sizeof`/`alignof` of a call to a function template is typed for one template with no function beside it, whose
   parameters are concrete or exactly a type parameter by value. Refused with "not lowered" where Apple accepts:
   several templates of the name or a function beside it, a reference, pointer, `vec<T, N>` or class template instance
@@ -2134,11 +2129,9 @@ mslc is stricter than Apple, each with a loud error:
   float b[n[3]];` (an element of a const array as a length), a scoped enumerator passed to a `float` parameter of a
   plain function (`plain(K::ka)`), and a reference with no address space (`const auto &r = pk;`, `const float &r = x;`;
   Apple: "reference type must have explicit address space qualifier").
-- `using B = struct Fwd;` (a `struct` keyword in an alias).
 - Template forward declarations in odd orders: a constant `alignas(16)` forward, then a dependent `alignas(N)` forward,
   then a plain definition is refused (Apple accepts); a plain definition followed by a dependent-`alignas` forward is
   accepted (Apple refuses it with "'alignas' must be specified on definition").
-- `struct F *p` as a local or parameter without an address space is accepted; Apple refuses it.
 - A union value: a named union (#504) is lowered where an anonymous one is, through a buffer pointer, member by
   member, also as a field (or an array field) of a struct in a buffer, at any depth. A local `union U u;`, a local of a struct
   that has a union field, a copy of just the union field or of a sub-struct that contains one
@@ -2174,14 +2167,9 @@ mslc is stricter than Apple, each with a loud error:
   `T a, *p;`, and a member template's own parameter (`template <typename U> float h(U *p)` inside a class template).
   After any other name a `*` cannot be told from a product without reading the body, which needs the parameters
   bound. An over-accept.
-- Any other `__attribute__` on a struct or field (Apple accepts an unknown one with a warning).
 - A `class` at file scope (`class C { public: float a; };`), an `enum` declared inside a function, or a class template
   as a member of a struct (`struct F; struct S { template <typename T> struct F {...}; };`): each is refused by name,
   and Apple accepts all three.
-- Declarations in conditions (`if`/`while`/`switch (T x = e)`, C++17 `if (init; cond)`) and range-for
-  (`for (alignas(16) float a : arr)`), with or without `alignas`.
-- A parenthesised declarator (`float(a)`) outside a local or a for initialiser (a struct field, file scope), and
-  `float(a) + 1;` as an expression statement (Apple accepts it with an unused-value warning).
 
 Two differences on references predate this work: `float &r = x;` in a function is accepted without the address space
 Apple requires (also as the variable of a range-based `for`), and `alignas(8)` on a reference to a 16-aligned struct
