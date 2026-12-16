@@ -1,4 +1,4 @@
-// EXPECT: error dual-source blending allows indices 0 and 1
+// EXPECT: error 'index' attribute parameter is out of bounds: must be between 0 and 1
 struct Out {
 	float4 primary [[color(0), index(2)]];
 };

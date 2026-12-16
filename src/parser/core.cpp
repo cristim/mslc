@@ -280,13 +280,13 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
-	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
-		const std::optional<uint32_t> alignment = parseAlignasList();
+	if ((atKeyword("alignas") && lookahead().kind == TokenKind::LParen) || atAttributedVariable()) {
+		const StructHead leading = parseAlignmentSpecifiers();
 		if (!atFileScopeConstant()) {
-			throw CompileError("alignas at the start of a declaration applies to a variable or a tag type, and a "
-				"file-scope one is a constant; on a struct write it after \"struct\"");
+			throw CompileError("alignas or an attribute at the start of a declaration applies to a variable or a tag "
+				"type, and a file-scope one is a constant; on a struct write it after \"struct\"");
 		}
-		parseGlobalDeclaration(alignment);
+		parseGlobalDeclaration(leading.requested, leading.aligned);
 		return;
 	}
 
@@ -325,7 +325,7 @@ void Parser::parseDeclaration() {
 		const StructHead head = parseStructHeadAlignment();
 		const std::string tag = qualify(std::string(advance().text));
 		noteTagDeclaration(tag, head.requested, head.aligned, false);
-		_forwardStructs.insert(tag);
+		declareForwardStruct(tag);
 		advance();
 		return;
 	}
@@ -403,6 +403,24 @@ void Parser::parseDeclaration() {
 		"expected a struct, kernel, vertex, fragment or helper function declaration");
 }
 
+// "__attribute__((aligned(16))) constant float g = 1;": attributes ahead of a declaration that is not a function's,
+// which is told by what its declarator reaches first.
+bool Parser::atAttributedVariable() const {
+	if (!atKeyword("__attribute__")) {
+		return false;
+	}
+	for (size_t i = alignasTokensAhead(0); i != 0; ++i) {
+		const TokenKind next = lookahead(i).kind;
+		if (next == TokenKind::Assign || next == TokenKind::Semicolon || next == TokenKind::LBracket) {
+			return true;
+		}
+		if (next == TokenKind::LParen || next == TokenKind::LBrace || next == TokenKind::EndOfFile) {
+			return false;
+		}
+	}
+	return false;
+}
+
 bool Parser::atFileScopeConstant() {
 	return libraryResourcePrefixTokens() || (at(TokenKind::Identifier)
 		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text)
@@ -473,6 +491,10 @@ void Parser::parseNamespace(bool isInline) {
 					+ namespacePrefix(_namespacePath.size()) + "::" + std::string(current().text) + "\"");
 			}
 			const std::string path = qualify(std::string(current().text));
+			if (_forwardStructs.count(path)) {
+				throw CompileError("redefinition of \"" + path + "\" as different kind of symbol: declared as struct "
+					"and again as namespace");
+			}
 			if (isInline) {
 				if (lookahead().kind == TokenKind::ColonColon) {
 					throw CompileError("a nested namespace definition cannot be inline");
@@ -559,9 +581,6 @@ void Parser::parseNamespaceAlias() {
 
 // The type a "using N = type;" names, up to the ";".
 Type Parser::parseAliasTarget() {
-	if (atKeyword("struct") || atKeyword("enum")) {
-		throw CompileError("a \"" + std::string(current().text) + "\" keyword in a type alias is not supported");
-	}
 	const Type target = parseType();
 	if (target.isPointer && target.arrayLength) {
 		throw CompileError("a type alias of an array of pointers is not supported");
@@ -651,6 +670,23 @@ void Parser::parseUsing() {
 			const bool declaredOnly = _forwardStructs.count(waitingOn) && !_unit.findStruct(waitingOn);
 			if (pending != _pendingTypedefs.end() || declaredOnly) {
 				_pendingTypedefs[qualify(spelled)] = pending != _pendingTypedefs.end() ? pending->second : waitingOn;
+				advance();
+				advance();
+				return;
+			}
+		}
+		// "using B = struct Tag;" before Tag is defined, as "typedef struct Tag B;": both names stay incomplete.
+		if (_blocks.empty() && atKeyword("struct") && lookahead().kind == TokenKind::Identifier
+			&& lookahead(2).kind == TokenKind::Semicolon) {
+			QualifiedName tag;
+			tag.parts = {std::string(lookahead().text)};
+			// A name declared as something else (an enum, a typedef) is left to the elaborated-type check.
+			if (const std::string resolved = resolveName(tag);
+				!_unit.findStruct(resolved) && (!_declared.count(resolved) || _forwardStructs.count(resolved))) {
+				const std::string declaredTag = _forwardStructs.count(resolved) ? resolved : qualify(tag.parts.front());
+				declareForwardStruct(declaredTag);
+				_pendingTypedefs[qualify(spelled)] = declaredTag;
+				advance();
 				advance();
 				advance();
 				return;
@@ -779,7 +815,7 @@ bool isResourcePointer(const Type& type) {
 }
 
 void rejectUnloweredReturn(const Type& returned, const std::string& quoted, bool allowStdArray) {
-	if (isResourcePointer(returned)) {
+	if (isResourcePointer(returned) || returned.widthNotDeduced() || returned.isUnloweredVector()) {
 		return;
 	}
 	if (returned.isPointer || (returned.arrayLength && !(allowStdArray && returned.isStdArray))
@@ -1005,6 +1041,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->enumTypes = _enumTypes;
 	names->enumConstants = _enumConstants;
 	names->enumUnderlying = _enumUnderlying;
+	names->enumAligned = _enumAligned;
 	names->declared = _declared;
 	names->declaredBesideTag = _declaredBesideTag;
 	names->namespacePath = _namespacePath;
@@ -1032,6 +1069,7 @@ void Parser::restoreNames(const Names& names) {
 	_enumTypes = names.enumTypes;
 	_enumConstants = names.enumConstants;
 	_enumUnderlying = names.enumUnderlying;
+	_enumAligned = names.enumAligned;
 	_declared = names.declared;
 	_declaredBesideTag = names.declaredBesideTag;
 	_namespacePath = names.namespacePath;

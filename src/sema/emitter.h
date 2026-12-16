@@ -626,8 +626,14 @@ uint32_t descriptorSet() const {
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	void prepareIndexReceiver(const Expression& receiver);
-	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner);
-	bool computedOnlyByIndexOperator(const Expression& expression);
+	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced);
+	bool throughIndexOperator(const Expression& place);
+	const FunctionDecl* indexOperatorPlace(const Expression& index);
+	// Which operator[] call bindIndexOperatorPlace inlines: any (a store needs the place and says why there is
+	// none), one that returns a mutable reference, or only one whose body can be inlined (a value would do).
+	enum class IndexPlace { Required, Reference, Lowerable };
+	const Expression* bindIndexOperatorPlace(const Expression& place, IndexPlace which);
+	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
@@ -725,6 +731,8 @@ uint32_t descriptorSet() const {
 	std::vector<const FunctionTemplate*> templatesCalled(const Expression& call) const;
 	const FunctionDecl* templatePattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
 		std::vector<TemplateArgument>& arguments);
+	const FunctionDecl* readPattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
+		std::vector<TemplateArgument>& arguments, bool deferDefaults);
 	struct OverloadArgument;
 	bool deduceTemplateArguments(const FunctionTemplate& declaration, const FunctionDecl& pattern,
 		size_t given, const std::vector<OverloadArgument>& arguments, std::vector<TemplateArgument>& deduced);
@@ -763,7 +771,7 @@ uint32_t descriptorSet() const {
 	}
 	void noteCall(const FunctionDecl& callee);
 	bool isPlainVariable(const Expression& expression) const;
-	bool isWholeVariable(const Expression& expression) const;
+	bool isWholeVariable(const Expression& expression);
 	struct PointerFit {
 		Type element;
 		Type wanted;
@@ -790,12 +798,14 @@ uint32_t descriptorSet() const {
 		bool inConstant = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
+		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
+		bool offsetPointer = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
 		// parameter of the calling helper.
 		bool buffer() const {
-			return kind == Kind::Variable && !expression->fileScope && binding && binding->isPointer
+			return (kind == Kind::Variable || offsetPointer) && !expression->fileScope && binding && binding->isPointer
 				&& ((binding->isBuffer && binding->bufferPointeeType != InvalidId) || binding->elementPointer);
 		}
 	};

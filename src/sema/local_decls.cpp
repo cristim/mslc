@@ -522,7 +522,7 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	// is not lowered: zero-filling would skip it and read a different value.
 	if (!element.namedType.empty()) {
 		const StructDecl* decl = _unit.findStruct(element.namedType);
-		if (decl && decl->hasConstructors) {
+		if (decl && decl->hasConstructors && (threadgroup || !_unit.defaultConstructsTrivially(*decl))) {
 			size_t elements = 1;
 			for (const uint32_t length: type.innerArrayLengths) { elements *= length; }
 			elements *= *type.arrayLength;
@@ -742,8 +742,8 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		const VariableDeclaration& declaration;
 		~KeepAlignment() {
 			const auto binding = emitter._bindings.find(declaration.name);
-			if (declaration.alignment != 0 && binding != emitter._bindings.end() && std::uncaught_exceptions() == 0) {
-				binding->second.alignment = declaration.alignment;
+			if (declaration.declaredAlignment() != 0 && binding != emitter._bindings.end() && std::uncaught_exceptions() == 0) {
+				binding->second.alignment = declaration.declaredAlignment();
 			}
 		}
 	} keepAlignment { *this, declaration };

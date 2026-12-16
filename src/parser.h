@@ -81,8 +81,10 @@ class Parser {
 	// What the declarations of one tag, struct or class template, asked for: Apple requires an alignas on one
 	// declaration to be on the definition too, and every alignas of a tag to agree.
 	struct TagAlignment {
+		// given, effective and attribute are of the declarations since the last dependent one (noteTagDeclaration).
 		bool given = false; // some declaration had an alignas
 		bool defined = false;
+		bool definitionAligned = false; // the definition has an alignas or an aligned, its own or inherited
 		uint32_t effective = 0; // the alignas value, 0 when ignored or none
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
@@ -117,6 +119,9 @@ class Parser {
 	const StructDecl* _structBody = nullptr;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;
+	// The __attribute__((aligned)) of each enum declared with one, by tag or typedef name, and of the last enum read.
+	std::map<std::string, uint32_t> _enumAligned;
+	uint32_t _lastEnumAligned = 0;
 
 	// Every file-scope name and what it names, so a typedef or an enum constant
 	// that collides with another declaration is reported, as it is in Apple's
@@ -249,7 +254,7 @@ private:
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
-	void finishStructFunctions(const StructDecl& decl);
+	void finishStructFunctions(StructDecl& decl);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).
@@ -285,6 +290,7 @@ private:
 		std::map<std::string, std::string> enumTypes;
 		std::map<std::string, EnumConstant> enumConstants;
 		std::map<std::string, ScalarKind> enumUnderlying;
+		std::map<std::string, uint32_t> enumAligned;
 		std::map<std::string, std::string> declared;
 		std::map<std::string, std::string> declaredBesideTag;
 		std::vector<std::string> namespacePath;
@@ -355,6 +361,8 @@ private:
 	// and vec<T, N> with an unbound length N keeps its parameter marker for deduction.
 	bool _skipDefaults = false;
 	bool _deducingSignature = false;
+	// An instance's signature is being read without its body, to rank it against a call's other candidates.
+	bool _signatureOnly = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one
@@ -468,6 +476,9 @@ private:
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();
 	void parseTemplateHeader(FunctionTemplate& declaration);
+	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
+	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
+	void refuseBarePointers(size_t first, const std::set<std::string>& typeParameters);
 	std::string readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
 		std::pair<size_t, size_t>* explicitArguments = nullptr);
 	void parseExplicitSpecialization(size_t headerStart);
@@ -499,6 +510,7 @@ private:
 
 	// Records a file-scope name, or throws when it is already taken by something
 	// the typedef and enum support has to keep distinct from it.
+	void declareForwardStruct(const std::string& tag);
 	void declareName(const std::string& name, const char* what);
 
 	// [namespace.udecl]: a declaration and a using declaration of one name in one
@@ -646,6 +658,7 @@ private:
 	int64_t namedConstantValue(const Expression& identifier, bool nested, bool attribute) const;
 	const ConstantInt* findConstantInt(const Expression& identifier) const;
 	bool containsUnsigned(const Expression& expression) const;
+	ScalarKind constantKind(const Expression& expression) const;
 	int64_t constantArrayElement(const Expression& index, bool nested, bool attribute) const;
 	void recordConstantArray(const VariableDeclaration& declaration, bool local);
 	// Remembers a const or constexpr integer declaration whose initialiser folds; local is the
@@ -727,7 +740,7 @@ private:
 	bool _inEnableIf = false;
 	bool _dependentCondition = false;
 	size_t _functionOrder = 0;
-	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt);
+	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();
 	void recordGlobalAlignment(const VariableDeclaration& declaration);
@@ -753,7 +766,8 @@ private:
 	bool parseQualifier(Type& type, bool afterPointer);
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
-	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment);
+	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
+		uint32_t leadingAligned);
 	void parseSamplerLocal(VariableDeclaration& declaration);
 	bool parensDeclareFunction();
 	void rejectParameterListInitializer(const VariableDeclaration& declaration);
@@ -796,6 +810,17 @@ private:
 	StatementPtr parseCompoundStatement(bool sharesEnclosingScope = false);
 	StatementPtr parseIfStatement();
 	StatementPtr parseForStatement();
+	// Declarations in the header of an if, a switch, a while or a for, and the range-based for (stmt_control.cpp).
+	class StandIn;
+	size_t headerEnd(TokenKind closer) const;
+	bool headerDeclares(size_t end) const;
+	bool headerOpensScope() const;
+	void parseHeaderInit(std::vector<StatementPtr>& prefix);
+	ExpressionPtr parseCondition(TokenKind closer, const char* where, std::vector<StatementPtr>& declared);
+	size_t rangeForColon() const;
+	StatementPtr parseRangeFor(StatementPtr statement, size_t colon);
+	StatementPtr bodyThenIncrement(StatementPtr body, ExpressionPtr increment);
+	size_t _rangeForCount = 0;
 	StatementPtr parseWhileStatement();
 	StatementPtr parseDoWhileStatement();
 	StatementPtr parseSwitchStatement();
@@ -841,8 +866,10 @@ private:
 	size_t alignasTokensAhead(size_t offset) const;
 	// Rejects an alignas that asks for less than the natural alignment of what it is on.
 	void checkMinimumAlignment(uint32_t requested, uint64_t natural, const std::string& what) const;
-	// The alignment of a variable: the one before its type, if any, raised by the alignas after its name.
-	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading);
+	// Rejects an aligned on a typedef or an enum that is below the alignment of the type it names.
+	void checkTypeAligned(uint32_t aligned, Type target, const std::string& what) const;
+	// The alignment of a variable: the alignas and aligned before its name, if any, raised by the ones after it.
+	void parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading, uint32_t leadingAligned);
 	// A variable's alignas against the natural alignment of its type, which a reference has as a pointer.
 	void checkVariableAlignment(const VariableDeclaration& declaration);
 	// What follows "struct" ahead of its name: alignas and __attribute__((aligned)) in any order. The alignas part
@@ -852,13 +879,18 @@ private:
 		uint32_t aligned = 0;
 	};
 	StructHead parseStructHeadAlignment();
+	// The same specifiers where a variable declaration starts.
+	StructHead parseAlignmentSpecifiers();
+	bool atAttributedVariable() const;
+	bool castExpressionAhead();
+	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
-	// Any other attribute is refused, not dropped.
+	// A few names Apple accepts with no effect are dropped; any other attribute is refused.
 	uint32_t parseGnuAlignedList();
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,
-		bool isDefinition, bool valueKnown = true);
+		bool isDefinition, bool dependent = false);
 	ExpressionPtr parsePostfix();
 	ExpressionPtr parsePrimary();
 

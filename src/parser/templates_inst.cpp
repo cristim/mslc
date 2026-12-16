@@ -79,6 +79,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		return argument.unbound || (argument.isType && isDeductionMarker(argument.type));
 	});
 	_deducingSignature = deducing;
+	_signatureOnly = !withBody;
 	const size_t returnTypeStart = _position;
 	bool dependentReturn = false;
 	if (declaration.constructorMember) {
@@ -164,6 +165,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		_skipDefaults = false;
 	}
 	_deducingSignature = false;
+	_signatureOnly = false;
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{
 		size_t index = 0;
@@ -206,7 +208,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		bound.insert(argument.type.namedType);
 	}
 	const auto declared = [&](const Type& type) {
-		if (!type.namedType.empty() && !_unit.findStruct(type.namedType) && !bound.count(type.namedType)
+		if (!type.namedType.empty() && !type.isUnloweredVector() && !_unit.findStruct(type.namedType)
+			&& !bound.count(type.namedType)
 			&& !_dependentInstances.count(type.namedType)) {
 			throw CompileError("unknown type name \"" + type.namedType + "\" in the declaration of " + quoted);
 		}
@@ -416,6 +419,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const bool resourceArgument = named && !localHides && !_declared.count(name) && isResourceTypeName(unqualified);
 	if (isTypeArgument || resourceArgument) {
 		argument.type = parseType(resourceArgument);
+		argument.type.aligned = 0;
 		if (argument.type.isPointer || argument.type.arrayLength || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "

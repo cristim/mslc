@@ -733,12 +733,12 @@ bool callsFunction(const Statement& statement, const std::function<bool(const st
 
 bool callsBarrier(const Expression& expression) {
 	return callsFunction(expression, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
 }
 
 bool callsBarrier(const Statement& statement) {
 	return callsFunction(statement, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier"; });
+		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
 }
 
 // The identifiers a body names where no parameter or local of that name is in

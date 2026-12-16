@@ -314,13 +314,16 @@ Id Emitter::emitConditionalIndex(const Expression& expression, bool allowVoid) {
 		: InvalidId;
 }
 
-// Whether the only computed parts of a place are overloaded operator[] calls, whose result may be a place.
-bool Emitter::computedOnlyByIndexOperator(const Expression& expression) {
-	if (expression.kind == ExpressionKind::Member
-		|| (expression.kind == ExpressionKind::Index && indexOperatorOwner(expression))) {
-		return computedOnlyByIndexOperator(*expression.left);
+// Whether a place chain goes through an overloaded operator[] call: what that returns decides whether the
+// chain is a place, whatever the call's own receiver is.
+bool Emitter::throughIndexOperator(const Expression& place) {
+	for (const Expression* node = &place; node->kind == ExpressionKind::Member || node->kind == ExpressionKind::Index;
+		node = node->left.get()) {
+		if (indexOperatorOwner(*node)) {
+			return true;
+		}
 	}
-	return !isComputedValue(expression);
+	return false;
 }
 
 static bool containsReturn(const Statement& s) {
@@ -333,11 +336,108 @@ static bool containsReturn(const Statement& s) {
 		|| std::any_of(s.switchCases.begin(), s.switchCases.end(), [&](const SwitchCase& c) { return any(c.body); });
 }
 
+// Why a reference-returning operator[] cannot be inlined as a place; empty when it can.
+static std::string indexOperatorUnlowered(const FunctionDecl& definition) {
+	const Statement* body = definition.body.get();
+	if (definition.parameters.size() != 2 || definition.parameters[1].isReference
+		|| definition.parameters[1].type.isPointer || definition.parameters[1].type.resource != ResourceKind::None) {
+		return "this index parameter is a reference, a pointer or a resource";
+	}
+	if (!body || body->kind != StatementKind::Compound || body->children.empty()
+		|| body->children.back()->kind != StatementKind::Return || !body->children.back()->expression) {
+		return "this body does not end in a return";
+	}
+	for (size_t i = 0; i + 1 < body->children.size(); ++i) {
+		if (containsReturn(*body->children[i])) {
+			return "this body returns before its last statement";
+		}
+	}
+	const ExpressionKind returned = body->children.back()->expression->kind;
+	if (returned != ExpressionKind::Identifier && returned != ExpressionKind::Member
+		&& returned != ExpressionKind::Index) {
+		return "this return is not a plain place (a conditional or a call)";
+	}
+	return {};
+}
+
+// The operator[] an index expression calls, when that returns a reference a store can go through.
+const FunctionDecl* Emitter::indexOperatorPlace(const Expression& index) {
+	const StructDecl* owner = indexOperatorOwner(index);
+	std::vector<Id> prepared;
+	const HelperFunction* op = owner ? resolveIndexOverload(index, *owner, prepared, true) : nullptr;
+	return op && op->definition->returnsReference && !op->definition->returnType.isConst ? op->definition : nullptr;
+}
+
+// The place a chain names once the operator[] call nearest its head is inlined: the address that call
+// returns is bound to a hidden reference and the chain is rewritten to start at it (o[1].val becomes ref.val).
+// Null when the chain has no such call, or has one that "which" leaves as a call. The rewritten chain lives as
+// long as the emitter, like a pointer temporary: expressions are remembered by address.
+const Expression* Emitter::bindIndexOperatorPlace(const Expression& place, IndexPlace which) {
+	const Expression* call = &place;
+	size_t depth = 0;
+	while ((call->kind == ExpressionKind::Member || call->kind == ExpressionKind::Index) && !indexOperatorOwner(*call)) {
+		call = call->left.get();
+		++depth;
+	}
+	if (call->kind != ExpressionKind::Index || !indexOperatorOwner(*call)) {
+		return nullptr;
+	}
+	if (which != IndexPlace::Required) {
+		const FunctionDecl* op = indexOperatorPlace(*call);
+		if (!op || (which == IndexPlace::Lowerable && !indexOperatorUnlowered(*op).empty())) {
+			return nullptr;
+		}
+	}
+	Type referenced;
+	const Id address = emitIndexOperatorAddress(*call, *indexOperatorOwner(*call), referenced);
+	auto name = std::make_unique<Expression>();
+	name->kind = ExpressionKind::Identifier;
+	name->name = "%operator_index_result" + std::to_string(address);
+	name->line = place.line;
+	Binding binding;
+	binding.id = address;
+	binding.isPointer = true;
+	binding.pointeeType = valueTypeAt(address);
+	binding.pointeeMsl = referenced;
+	binding.structType = referenced.namedType.empty() ? nullptr : _unit.findStruct(referenced.namedType);
+	binding.isAddress = true;
+	_bindings[name->name] = binding;
+	if (depth == 0) {
+		_pointerTemps.push_back(std::move(*name));
+		return &_pointerTemps.back();
+	}
+	_pointerTemps.push_back(std::move(*cloneExpression(place)));
+	Expression* parent = &_pointerTemps.back();
+	for (size_t i = 1; i < depth; ++i) {
+		parent = parent->left.get();
+	}
+	parent->left = std::move(name);
+	return &_pointerTemps.back();
+}
+
+// A copy of an index, member or step expression with another expression as its object, kept like the above.
+const Expression& Emitter::withObject(const Expression& expression, const Expression& object) {
+	_pointerTemps.emplace_back();
+	Expression& copy = _pointerTemps.back();
+	copy.kind = expression.kind;
+	copy.unaryOperator = expression.unaryOperator;
+	copy.line = expression.line;
+	copy.left = cloneExpression(object);
+	for (const ExpressionPtr& argument: expression.arguments) {
+		copy.arguments.push_back(cloneExpression(*argument));
+	}
+	return copy;
+}
+
 // A write through a non-const "thread T& operator[](I) thread" (cristim/mslc#470). A Function pointer cannot be
 // returned from an OpFunction or merged by OpPhi, so the callee is inlined: "this" is bound to the caller's own
 // object (no copy), the statements before its one terminal "return <place>;" are emitted here, and the address
-// of that place is the result, which the caller then stores through.
-Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner) {
+// of that place is the result, which the caller then stores through. A receiver that is itself such a call is
+// bound first; one that is a value (S{...}[1] = x) is a temporary the write lands in, as on Apple.
+Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced) {
+	if (const Expression* object = bindIndexOperatorPlace(*expression.left, IndexPlace::Lowerable)) {
+		return emitIndexOperatorAddress(withObject(expression, *object), owner, referenced);
+	}
 	const Id savedObject = std::exchange(_pendingObject, InvalidId);
 	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 	std::vector<Id> prepared;
@@ -352,30 +452,25 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 		return CompileError("writing through " + quoted + " is lowered only when its body is statements then one "
 			"final \"return <place>;\" and its index is taken by value; " + why + " (cristim/mslc#470)");
 	};
-	const Parameter& index = definition.parameters.at(1);
+	if (const std::string why = indexOperatorUnlowered(definition); !why.empty()) {
+		throw unsupported(why);
+	}
+	const Parameter& index = definition.parameters[1];
 	const Statement* body = definition.body.get();
-	if (definition.parameters.size() != 2 || index.isReference || index.type.isPointer
-		|| index.type.resource != ResourceKind::None) {
-		throw unsupported("this index parameter is a reference, a pointer or a resource");
-	}
-	if (!body || body->kind != StatementKind::Compound || body->children.empty()
-		|| body->children.back()->kind != StatementKind::Return || !body->children.back()->expression) {
-		throw unsupported("this body does not end in a return");
-	}
 	const Expression& returned = *body->children.back()->expression;
-	for (size_t i = 0; i + 1 < body->children.size(); ++i) {
-		if (containsReturn(*body->children[i])) {
-			throw unsupported("this body returns before its last statement");
-		}
-	}
-	if (returned.kind != ExpressionKind::Identifier && returned.kind != ExpressionKind::Member
-		&& returned.kind != ExpressionKind::Index) {
-		throw unsupported("this return is not a plain place (a conditional or a call)");
-	}
+	referenced = returnTypeOf(definition);
 	if (std::find(_inlining.begin(), _inlining.end(), &definition) != _inlining.end()) {
 		throw CompileError("recursive call: " + quoted + " calls itself; SPIR-V for Vulkan forbids recursion");
 	}
 	const Expression& receiver = *expression.left;
+	// With one candidate nothing ranked "this", so a const object is refused here, as Apple refuses it.
+	std::optional<bool> constValue;
+	const OverloadArgument called = classifyReceiver(receiver, constValue, false);
+	if (called.kind == OverloadArgument::Kind::Variable ? called.inThread && !called.changeable
+		: constValue.value_or(false)) {
+		throw CompileError("no viable overloaded operator[]: " + quoted + " is not const, and the object it is "
+			"called on is const");
+	}
 	if (!validMemberReceiver(definition, receiver)) {
 		throw CompileError("the member function \"operator[]\" is called on an object in device, constant or "
 			"threadgroup memory, which Apple rejects");
@@ -383,8 +478,20 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	const Id indexValue = convertImplicit(prepared.empty() ? emitExpression(*expression.arguments[0]) : prepared[0],
 		declaredTypeOf(index.type));
 	Id thisAddress = std::exchange(_pendingAddress, InvalidId);
-	_pendingObject = InvalidId;
-	if (thisAddress == InvalidId) {
+	const Id object = std::exchange(_pendingObject, InvalidId);
+	if (thisAddress == InvalidId && isComputedValue(receiver) && object != InvalidId) {
+		const Expression* tail = &receiver;
+		while (tail->kind == ExpressionKind::Comma) {
+			tail = tail->right.get();
+		}
+		if (_referenceCalls.count(operatorCall(*tail) ? operatorCall(*tail) : tail)) {
+			throw unsupported("the object is what a call returns by reference, which mslc reads as a copy");
+		}
+		thisAddress = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(object)),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { thisAddress, object });
+	} else if (thisAddress == InvalidId) {
 		thisAddress = emitPlaceAddress(receiver);
 	}
 	noteCall(definition);
@@ -448,7 +555,16 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			throw CompileError("expected exactly one index, found " + std::to_string(expression.arguments.size()));
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
-		if (asAddress) return emitIndexOperatorAddress(expression, *owner);
+		if (asAddress) return emitPlaceAddress(expression);
+		// m[1][0]: the receiver is the object the first call refers to, not a copy of it.
+		if (const Expression* object = bindIndexOperatorPlace(*expression.left, IndexPlace::Lowerable)) {
+			const Expression& call = withObject(expression, *object);
+			const Id value = emitIndex(call, false, allowVoid);
+			if (_referenceCalls.count(&call)) {
+				_referenceCalls.insert(&expression);
+			}
+			return value;
+		}
 		const Expression* target = expression.left.get();
 		while (target->kind == ExpressionKind::Comma) {
 			target = target->right.get();
