@@ -475,9 +475,8 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which a "
 				"vertex function's [[stage_in]] struct cannot carry");
 		}
-		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex
-			|| field.attributes.blendIndex) {
-			throw CompileError(what + " has an interpolation, colour or blend-index attribute, which is not "
+		if (field.attributes.interpolation != Interpolation::None || field.attributes.colorIndex) {
+			throw CompileError(what + " has an interpolation or colour attribute, which is not "
 				"valid on a vertex attribute; an interpolation attribute belongs on a field "
 				"that crosses to the fragment stage");
 		}
@@ -522,6 +521,7 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 	constexpr uint32_t maxColorAttachments = 8;
 	std::vector<StageVariable> variables;
 	std::set<std::pair<uint32_t, uint32_t>> used;
+	std::map<uint32_t, const StructField*> sources;
 	bool hasDepth = false;
 	bool hasSampleMask = false;
 	bool hasStencil = false;
@@ -534,7 +534,7 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 		}
 		if (field.attributes.stencil) {
 			// The stencil reference value, which Vulkan exports with SPV_EXT_shader_stencil_export.
-			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+			if (field.attributes.colorIndex || field.attributes.position
 				|| field.attributes.pointSize || field.attributes.sampleMask || field.attributes.depthMode) {
 				throw CompileError(what + " has an incompatible stencil attribute combination");
 			}
@@ -566,7 +566,7 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			continue;
 		}
 		if (field.attributes.depthMode) {
-			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+			if (field.attributes.colorIndex || field.attributes.position
 				|| field.attributes.pointSize || field.attributes.sampleMask) {
 				throw CompileError(what + " has an incompatible depth attribute combination");
 			}
@@ -592,7 +592,7 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			continue;
 		}
 		if (field.attributes.sampleMask) {
-			if (field.attributes.colorIndex || field.attributes.blendIndex || field.attributes.position
+			if (field.attributes.colorIndex || field.attributes.position
 				|| field.attributes.pointSize) {
 				throw CompileError(what + " has an incompatible sample_mask attribute combination");
 			}
@@ -640,10 +640,6 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which is "
 				"only valid on a vertex output");
 		}
-		if (field.attributes.blendIndex && !field.attributes.colorIndex) {
-			throw CompileError(what + " has [[index(n)]] without [[color(m)]]; [[index(n)]] is only valid "
-				"on a [[color(m)]] fragment output");
-		}
 		if (!field.attributes.colorIndex) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "
 				"fragment function's returned struct needs one");
@@ -655,16 +651,23 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 				"compiler allows indices 0 to 7");
 		}
 		const uint32_t blendIndex = field.attributes.blendIndex.value_or(0);
-		if (blendIndex > 1) {
-			throw CompileError(what + " is [[index(" + std::to_string(blendIndex)
-				+ ")]], and dual-source blending allows indices 0 and 1");
-		}
 		if (!used.insert({ index, blendIndex }).second) {
 			if (field.attributes.blendIndex) {
 				throw CompileError(what + " reuses [[color(" + std::to_string(index)
 					+ "), index(" + std::to_string(blendIndex) + ")]]");
 			}
 			throw CompileError(what + " reuses [[color(" + std::to_string(index) + ")]]");
+		}
+		// The two blend sources of a colour are one attachment's, and Apple refuses a pair of different
+		// types unless a function constant gates one of them.
+		if (field.attributes.functionConstant.empty()) {
+			const auto [paired, first] = sources.emplace(index, &field);
+			if (!first && (paired->second->type.scalar != field.type.scalar
+				|| paired->second->type.vectorWidth != field.type.vectorWidth)) {
+				throw CompileError(what + " has inconsistent type " + typeName(field.type) + " for 'color("
+					+ std::to_string(index) + ")', which field \"" + paired->second->name + "\" declares as "
+					+ typeName(paired->second->type));
+			}
 		}
 
 		Type carried = field.type;

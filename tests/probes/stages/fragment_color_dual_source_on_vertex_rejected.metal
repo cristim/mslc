@@ -1,7 +1,7 @@
-// EXPECT: error only valid on a fragment output
+// EXPECT: error has [[index(n)]], which is only valid on a fragment output
 struct VertexOut {
 	float4 position [[position]];
-	float4 data [[index(0)]];
+	float4 data [[color(0), index(1)]];
 };
 
 vertex VertexOut fragment_color_dual_source_on_vertex_rejected() {

@@ -526,6 +526,48 @@ What it does not cover:
 - A mismatched input and output type at one index is refused with Apple's wording, but only
   against the return type of the same function.
 
+## Dual-source blending ([[index(n)]]) limits (#498)
+
+mslc lowers `[[color(0), index(1)]]` on a fragment output field to `Location 0` plus `Index 1`, and
+follows Apple's rules (metalfe-32023.864): the index is 0 or 1, needs `[[color]]`, is non-zero only
+on `color(0)`, the two sources of a colour have one type, and a fetched `[[color(0)]]` input is
+compared with the output at either source. Like Apple, the last two skip a field gated by
+`[[function_constant(name)]]`. What it does not cover:
+
+- The values are checked by a scratch read-back on lavapipe (`SRC1_COLOR` and `SRC1_ALPHA` factors,
+  with negative controls), not by `tools/diffcheck`, whose hosts set no blend state. Nothing in the
+  suite runs a dual-source pipeline, and no module was compared against Metal on a GPU.
+- A consumer has to enable `dualSrcBlend` and pick the `SRC1` factors itself. The reflection JSON
+  lists bindings only, so it does not say that an entry point writes a second source.
+- The checks on the attribute run where a field is parsed. A class template nobody instantiates is
+  not parsed, so `template <typename T> struct S { T a [[index(1)]]; };` is accepted where Apple
+  reports `attribute 'index' requires attribute 'color'`.
+- Apple's wording is kept for the attribute errors, except that Apple prints `'color(1)'` for any
+  non-zero colour (`[[color(7), index(1)]]` included) and mslc prints the colour that was written.
+  A pair of different types and a duplicated pair are refused in mslc's own words; Apple reports
+  `invalid return type 'Out' for fragment function` with a note per field.
+- `[[index(n)]]` on a parameter is refused as `unsupported attribute "index"`, where Apple says
+  `'index' attribute only applies to non-static data members`.
+- Refused although Apple accepts them, none of them specific to the index: an interpolation
+  attribute or `[[attribute(n)]]` on a colour output (`[[color(0), index(1), flat]]`),
+  `[[raster_order_group(n)]]`, a colour output inside a nested struct, and an attribute list before
+  the field's type.
+- Also refused although Apple accepts them, and already so before `[[index(n)]]` was lowered: a
+  fragment parameter of a struct type whose fields carry `[[color(n)]]` and that has no
+  `[[stage_in]]` (`fragment Out f(In i)`), for which mslc reports the misleading `pointer parameter
+  needs an explicit address space`; `[[id(n)]]` or `[[user(name)]]` alone on a field of the
+  returned struct; and a struct declared with the `class` keyword. A `float`, `float2` or `float3`
+  colour input is the #118 policy above.
+- Accepted although Apple refuses them at the declaration, in a struct no stage uses:
+  `[[color(8)]]`, a `bool4` colour field, and an array member with a colour attribute after its
+  bounds (`float4 a[2] [[color(1), index(0)]];`, Apple: `'color' attribute cannot be applied to
+  types`). A fragment function that returns such a struct is refused.
+- A source gated by `[[function_constant(name)]]` is declared whatever the constant is, as any
+  gated colour output is; its values were not read back. Two fields of one colour and one index
+  are refused even when a function constant gates one of them
+  (`float4 a [[color(0)]]; float4 b [[color(0), function_constant(c)]];`), which Apple accepts.
+  That holds without `[[index(n)]]` too.
+
 ## half `fwidth` narrows each derivative to half before the sum (#173)
 
 `fwidth` on a `half`/`half2`/`half3`/`half4` argument widens the operand to

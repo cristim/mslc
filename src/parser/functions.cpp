@@ -437,6 +437,20 @@ FieldAttributes Parser::parseFieldAttributes() {
 		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]] or [[sample_mask]] "
 			"field only");
 	}
+	// Apple checks a blend source index where the field is declared, in a struct no stage uses too.
+	if (attributes.blendIndex) {
+		if (!attributes.colorIndex) {
+			throw CompileError("attribute 'index' requires attribute 'color'");
+		}
+		if (*attributes.blendIndex > 1) {
+			throw CompileError("'index' attribute parameter is out of bounds: must be between 0 and 1");
+		}
+		if (*attributes.blendIndex != 0 && *attributes.colorIndex != 0) {
+			throw CompileError("'index(1)' attribute cannot be specified with 'color("
+				+ std::to_string(*attributes.colorIndex) + ")' attribute; a non-zero blend source index "
+				"is allowed only for 'color(0)'");
+		}
+	}
 
 	return attributes;
 }
