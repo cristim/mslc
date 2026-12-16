@@ -385,7 +385,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	matchIdentifier("__extension__");
 	const bool isUnion = current().text == "union";
 	advance();
-	const StructHead head = parseStructHeadAlignment(true);
+	const StructHead head = parseStructHeadAlignment();
 	const size_t first = decl.fields.size();
 	advance();
 	if (!isUnion && !inUnion) {

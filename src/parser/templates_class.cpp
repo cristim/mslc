@@ -117,7 +117,7 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	declaration.spelled = std::string(advance().text);
 	const std::string quoted = "the class template \"" + declaration.spelled + "\"";
 	if (at(TokenKind::Less)) {
-		parseClassSpecialization(declaration, first);
+		parseClassSpecialization(declaration, first, head.packed || packedGiven);
 		return;
 	}
 	if (declaration.parameters.empty()) {
@@ -227,7 +227,7 @@ bool Parser::mentionsChar(const TemplateArgument& argument) const {
 // template of its own, kept in its primary template: an instance reads the one whose arguments it matches, and the
 // most specialized of those that do (selectDefinition). A pattern argument is a concrete argument, or one parameter of
 // the specialization standing alone; an argument built from a parameter ("T*", "Box<T>", "N + 1") is not lowered.
-void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t first) {
+void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t first, bool packedHead) {
 	const bool partial = !specialization.parameters.empty();
 	const std::string what = partial ? "a partial specialization" : "an explicit specialization";
 	const std::string quoted = "the class template \"" + specialization.spelled + "\"";
@@ -324,6 +324,9 @@ void Parser::parseClassSpecialization(ClassTemplate& specialization, size_t firs
 	// type until its definition is read. Apple compares no alignas between the declarations of a specialization and
 	// its definition inherits no aligned from them, so nothing of the head is kept.
 	const bool declaredOnly = at(TokenKind::Semicolon);
+	if (declaredOnly && packedHead) {
+		throw CompileError("packed on the declaration of \"" + specialization.spelled + "\" without a body; it goes on the definition");
+	}
 	if (!declaredOnly && !at(TokenKind::LBrace)) {
 		throw CompileError("expected the body of " + what + " of " + quoted + "; a base list is not lowered");
 	}

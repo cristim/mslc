@@ -451,7 +451,7 @@ private:
 	void parseClassTemplate(ClassTemplate& declaration);
 	void describeClassTemplate(ClassTemplate& declaration);
 	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
-	void parseClassSpecialization(ClassTemplate& specialization, size_t first);
+	void parseClassSpecialization(ClassTemplate& specialization, size_t first, bool packedHead);
 	// "Name<arguments>" and the qualified name of the instance over these arguments.
 	std::pair<std::string, std::string> instanceName(const TemplateText& declaration,
 		const std::vector<TemplateArgument>& arguments) const;
