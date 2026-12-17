@@ -59,6 +59,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		: isCubeKind(kind) ? "gradientcube" : "gradient2d";
 
 	Id lod = InvalidId, bias = InvalidId, minLod = InvalidId, gradientX = InvalidId, gradientY = InvalidId, offset = InvalidId;
+	Id variableOffset = InvalidId;  // an offset that is not a literal, on a 2D texture
 	int stage = 0;  // the option, then min_lod_clamp, then the offset, in this order
 	for (size_t i = fixed; i < arguments.size(); ++i) {
 		const Expression& option = *arguments[i];
@@ -106,7 +107,14 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			stage = 3;
 			const uint32_t offsetWidth = kind == ResourceKind::Texture3D ? 3 : 2;
 			offset = literalOffset(option, offsetWidth);
-			if (offset == InvalidId) {
+			if (offset == InvalidId && kind == ResourceKind::Texture2D) {
+				// Vulkan takes a constant texel offset only, so an offset that is computed (a loop variable, say) moves the
+				// coordinate instead, below.
+				variableOffset = emitExpression(option);
+				if (_builder.typeOf(variableOffset) != _types.vector(ScalarKind::Int, 2)) {
+					throw CompileError("the offset of sample has to be an int2");
+				}
+			} else if (offset == InvalidId) {
 				throw CompileError("the offset of sample has to be written as an int" + std::to_string(offsetWidth)
 					+ " of integer literals: Vulkan takes a constant texel offset");
 			}
@@ -118,7 +126,8 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		throw CompileError("sample_compare through a coord::pixel sampler is not lowered: Vulkan allows no depth "
 			"comparison on an unnormalized sampler");
 	}
-	if (sampler.unnormalizedSampler && (bias != InvalidId || minLod != InvalidId || gradientX != InvalidId || offset != InvalidId)) {
+	if (sampler.unnormalizedSampler && (bias != InvalidId || minLod != InvalidId || gradientX != InvalidId || offset != InvalidId
+		|| variableOffset != InvalidId)) {
 		throw CompileError("a coord::pixel sampler takes level(lod) or no option only: Vulkan fixes Lod 0 on it");
 	}
 	if (minLod != InvalidId && lod != InvalidId) {
@@ -152,6 +161,23 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	}
 
 	const Id image = loadFrom(texture.id, texture.pointeeType);
+	Id sampleCoordinate = coordinate;
+	if (variableOffset != InvalidId) {
+		// The offset is in texels of the level that is read: the size of the level named, or of level 0 when the level
+		// comes from the derivatives, a bias or gradients (exact for a texture of one level; a coarser level is sampled
+		// with an offset that is too wide by the ratio of the two sizes).
+		if (!_imageQueryDeclared) {
+			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
+			_imageQueryDeclared = true;
+		}
+		const Id level = lod != InvalidId ? convert(lod, floatType, _uintType) : constantU32(0);
+		const Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2), { image, level });
+		const Id float2 = _types.vector(ScalarKind::Float, 2);
+		const Id sizeAsFloat = _builder.emitTyped(spirv::OpConvertUToF, float2, { size });
+		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
+		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
+		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
+	}
 	const Id loadedSampler = loadFrom(sampler.id, sampler.pointeeType);
 	const Id combined = _builder.emitTyped(spirv::OpSampledImage,
 		_types.sampledImage(texture.pointeeMsl.resource, textureSampledKind(texture.pointeeMsl.scalar), texture.pointeeMsl.isDepth, false),
@@ -173,7 +199,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		lod = _builder.emitDeclTyped(spirv::OpConstant, floatType, { 0u });
 	}
 	uint32_t mask = 0;
-	std::vector<uint32_t> words { combined, coordinate };
+	std::vector<uint32_t> words { combined, sampleCoordinate };
 	if (compare) {
 		words.push_back(reference);
 	}
