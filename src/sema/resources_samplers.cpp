@@ -176,6 +176,9 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, 0, atomic);
+		Binding& declared = _bindings[entry.parameter->name];
+		declared.hasMetalIndex = true;
+		declared.metalIndex = entry.metalIndex;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -205,6 +208,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");
 	}
 
+	declareTextureFlags(resources);
 	declareArgumentBufferResources();
 }
 

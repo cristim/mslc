@@ -1,6 +1,6 @@
 // EXPECT: valid
 // texture.fence() lowers to OpMemoryBarrier with Device scope and AcquireRelease | ImageMemory semantics.
-// DISASM-MATCH: OpMemoryBarrier %uint_1 %uint_2056
+// DISASM-MATCH: OpMemoryBarrier %uint_1(_[0-9]+)? %uint_2056(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 void flushTex(texture2d<float, access::read_write> t) { return t.fence(); }
