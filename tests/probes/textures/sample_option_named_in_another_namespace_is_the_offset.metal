@@ -1,6 +1,7 @@
-// EXPECT: error the offset of sample has to be written as an int2 of integer literals
+// EXPECT: valid
+// DISASM-MATCH: OpImageQuerySizeLod
 // A function that merely shares an option's name in a namespace of the file is not the option: only
-// metal::bias is, so ns::bias is read as the offset operand, which has to be integer literals.
+// metal::bias is, so ns::bias is read as the offset operand, an int2 that is computed.
 #include <metal_stdlib>
 namespace ns {
 int2 bias(float x) { return int2(1, 1); }

@@ -403,6 +403,7 @@ std::string Emitter::run() {
 		// the previous function's. Nothing reads it while _bufferMembers is
 		// empty today, so this is not a fix for an observable case.
 		_addressBlock = {};
+		_textureFlags = {};
 		_outputs.clear();
 		_stageIn = nullptr;
 		_threadsPerThreadgroup = nullptr;
@@ -441,6 +442,7 @@ std::string Emitter::run() {
 		if (!functionConstants.empty()) {
 			document += "\t\t\t\"function_constants\": [" + functionConstants + "\n\t\t\t],\n";
 		}
+		document += textureFlagsJson();
 		document += "\t\t\t\"bindings\": [\n";
 		document += _reflection;
 		document += "\t\t\t],\n";

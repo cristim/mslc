@@ -527,6 +527,9 @@ Id Emitter::emitCall(const Expression& expression) {
 	if (name == "__metal_is_function_constant_defined") {
 		return emitIsFunctionConstantDefined(expression);
 	}
+	if (name == "is_null_texture") {
+		return emitIsNullTexture(expression);
+	}
 	if (name == "get_num_samples") {
 		return emitNumSamples(expression);
 	}

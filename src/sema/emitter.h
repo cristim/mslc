@@ -112,6 +112,12 @@ class Emitter {
 	std::map<uint32_t, Id> _bufferMatrixTypes;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
+	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
+	struct TextureFlags {
+		Id variable = InvalidId;
+		uint32_t offset = 0;
+	};
+	TextureFlags _textureFlags;
 	std::map<uint32_t, Id> _bufferBases;
 	// Addresses of a packed vector in a buffer. The pointee is the same SPIR-V
 	// vector as a float3's, so the address is what remembers that it is only as
@@ -368,6 +374,11 @@ uint32_t descriptorSet() const {
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
 	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex, bool reflect = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
+	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
+	std::string textureFlagsJson() const;
+	Id textureFlagBit(uint32_t metalIndex, bool srgbVector);
+	Id emitIsNullTexture(const Expression& call);
+	Id encodeSrgbWrite(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
 	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0, bool atomic = false);
 	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0);

@@ -260,6 +260,9 @@ struct FoldedConstant {
 
 struct Binding {
 	Id id = InvalidId;
+	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
+	bool hasMetalIndex = false;
+	uint32_t metalIndex = 0;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;

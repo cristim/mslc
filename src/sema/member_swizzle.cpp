@@ -317,6 +317,14 @@ void requireLanesWithin(const std::string& name, const std::vector<uint32_t>& la
 // the order named, from one of the two letter sets Metal allows.
 Id Emitter::emitSwizzle(const Expression& expression) {
 	const std::string& name = expression.memberName;
+	// m.columns is the array of the columns of a matrix, and m.columns[i] is m[i]; the matrix value stands for the
+	// array here, because the index that follows takes a column out of it.
+	if (name == "columns" && !expression.isArrow) {
+		const Id value = emitExpression(*expression.left);
+		if (_types.matrixInfo(_builder.typeOf(value))) {
+			return value;
+		}
+	}
 	std::vector<uint32_t> indices;
 	try {
 		indices = swizzleLanes(name);
