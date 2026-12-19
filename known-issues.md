@@ -2186,3 +2186,7 @@ Apple's own compiler crashes (exit 139) when a kernel uses a struct whose forwar
 `alignas` (`struct alignas(1 << 30) Fwd; struct alignas(8) Fwd {...};`); the probe for that case has no kernel use.
 It also crashes on a class template declared with `alignas(16)` and again with `alignas(0)` or an ignored value, so
 those orders have no Apple answer; mslc applies the rules for a struct to them.
+
+A block-scope struct that was forward-declared and used through a pointer before its definition (`struct F; device F *p = (device F *)o; struct F { ... };`) is refused with `undeclared type "F"`, although F is declared. The refusal is loud and the fix is to define F before the pointer is used; the message is misleading, not the lowering.
+
+In a block, a struct named like an earlier typedef of the same block (`typedef float S; struct S { int a; };`) is refused with the file-scope text "redefinition of S: declared as typedef and again as struct".

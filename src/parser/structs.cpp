@@ -506,6 +506,9 @@ std::optional<Type> Parser::parseLocalTag() {
 	const std::string key = "<local " + std::to_string(++_localTags) + ">::" + spelled;
 	std::map<std::string, std::string>& names = _blocks.back().names;
 	const auto bound = names.find(spelled);
+	if (bound != names.end() && _typedefs.count(bound->second)) {
+		throw CompileError("redefinition of \"" + spelled + "\": declared as typedef and again as struct");
+	}
 	if (bound != names.end() && !bound->second.empty()) {
 		noteTagKind(bound->second, isUnion);
 	}
