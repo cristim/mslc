@@ -67,6 +67,9 @@ void Emitter::emitTextureWrite(const Expression& call, const Binding& texture) {
 		texel = broadcast(convert(value, valueType, _types.scalar(element)), texelType);
 	}
 	const Id image = loadFrom(texture.id, texture.pointeeType);
+	if (kind != ResourceKind::TextureBuffer && !texture.pointeeMsl.isDepth && sampled == ScalarKind::Float) {
+		texel = encodeSrgbWrite(texel, texture);
+	}
 	_builder.emit(spirv::OpImageWrite, { image, coordinate, texel });
 }
 
