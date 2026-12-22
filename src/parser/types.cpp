@@ -426,7 +426,8 @@ bool Parser::atLibraryVec(size_t& nameTokens) const {
 		return false;
 	}
 	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
-	if (first.kind != TokenKind::Identifier || (first.text != "vec" && first.text != "metal")) {
+	if (first.kind != TokenKind::Identifier
+		|| (first.text != "vec" && first.text != "metal" && !findPixelFormat(first.text))) {
 		return false;
 	}
 	// A local or a member of the enclosing struct of the name hides the library's, unless qualified.
