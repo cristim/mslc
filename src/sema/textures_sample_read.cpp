@@ -347,11 +347,14 @@ Id Emitter::emitClampedRead(const Expression& call, const Binding& texture, cons
 	const uint32_t width = storageCoordinateWidth(kind);
 	const uint32_t total = width + (layers ? 1 : 0);
 	Id coordinate = emitExpression(*arguments[1]);
-	if (_builder.typeOf(coordinate) != _types.vector(ScalarKind::Int, width)) {
+	const Id given = _builder.typeOf(coordinate);
+	// A scalar converts to the int the signature names, so a uint one is taken too (1D and texture_buffer).
+	const bool scalar = width == 1 && _types.vectorWidth(given) == 1 && !_types.isFloat(given) && _types.bitWidth(given) >= 16;
+	if (!scalar && given != _types.vector(ScalarKind::Int, width)) {
 		throw CompileError("the coordinate of read with a sampler has to be an int"
 			+ (width == 1 ? std::string() : std::to_string(width)));
 	}
-	coordinate = convert(coordinate, _types.vector(ScalarKind::Int, width), _types.vector(ScalarKind::UInt, width));
+	coordinate = convert(coordinate, given, _types.vector(ScalarKind::UInt, width));
 	coordinate = appendLayers(coordinate, faces ? kind : layers ? ResourceKind::Texture2DArray : ResourceKind::Texture2D,
 		arguments, 2, "read");
 	const Id intVector = _types.vector(ScalarKind::Int, total);

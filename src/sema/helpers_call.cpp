@@ -1061,6 +1061,21 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		if (parameter.type.resource != ResourceKind::None) {
 			Binding named;
 			const Id variable = resourceArgument(*call.arguments[i], parameter, definition.name, named);
+			const bool atomicCopy = first + i < helper.atomicImages.size() && helper.atomicImages[first + i];
+			// An imported helper's signature is fixed, so it is given an image of no other format.
+			if (!parameter.type.arrayLength && named.atomicImage != atomicCopy) {
+				throw CompileError("the argument for parameter \"" + parameter.name + "\" of \"" + definition.name
+					+ "\" is a texture an atomic is run on, whose image has a format that parameter's has not");
+			}
+			if (!parameter.type.arrayLength && parameter.type.isTexture() && !named.atomicImage
+				&& needsAtomicImage(imageFormatKey(definition, first + i))) {
+				if (named.formatKey.empty()) {
+					throw CompileError("\"" + definition.name + "\" runs an atomic on parameter \"" + parameter.name
+						+ "\", and a texture reached through an argument buffer, an array element or an exported "
+						"helper's parameter cannot have the format that needs");
+				}
+				noteAtomicImageNeed(named.formatKey);
+			}
 			if (std::count(helper.flagParameters.begin(), helper.flagParameters.end(), first + i)) {
 				const bool testsNull = _textureFlagNeeds.at(textureParameterKey(definition, first + i));
 				noteTextureFlagNeed(named, testsNull);
@@ -1683,10 +1698,9 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			any = true;
 			continue;
 		}
-		// Only a name: resolving an element of an array would evaluate its index a second time.
-		if (parameter.type.isTexture() && definition.body && call.arguments[i]->kind == ExpressionKind::Identifier) {
-			const std::optional<ResolvedResource> resolved = resourceOf(*call.arguments[i]);
-			if (resolved && resolved->binding.atomicImage && sameResourceType(resolved->binding.pointeeMsl, parameter.type)) {
+		if (parameter.type.isTexture() && !parameter.type.arrayLength && definition.body) {
+			const std::optional<ResolvedResource> resolved = peekResource(*call.arguments[i]);
+			if (resolved && resolved->binding.atomicImage) {
 				atomicImages[first + i] = true;
 				anyAtomicImage = any = true;
 			}
@@ -1763,12 +1777,11 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	if (anyAtomicImage) {
 		key.insert(key.end(), atomicImages.begin(), atomicImages.end());
 	}
-	const auto slot = _pointerSpecialisations.emplace(std::make_pair(generic.definition, key), generic);
+	const auto slot = _pointerSpecialisations.try_emplace(std::make_pair(generic.definition, key));
 	if (slot.second) {
-		// The copy of a generic helper already called is another function, with its own type and ids.
-		slot.first->second.type = InvalidId;
-		slot.first->second.ids.clear();
-		slot.first->second.parameterTypes.clear();
+		// A function of its own: nothing of what the generic one was typed with carries over.
+		slot.first->second.definition = generic.definition;
+		slot.first->second.firstOrder = generic.firstOrder;
 		if (anyAtomicImage) {
 			slot.first->second.atomicImages = atomicImages;
 		}

@@ -85,6 +85,10 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bound.pointeeMsl.arrayLength.reset();
 			bound.pointeeMsl.isStdArray = false;
 			bound.resourcePointer = parameter.type.isPointer;
+			// An exported helper's signature is fixed, so no call chooses its format.
+			if (parameter.type.isTexture() && !parameter.type.arrayLength && !isExported(definition)) {
+				bound.formatKey = imageFormatKey(definition, i);
+			}
 			if (parameter.type.isTexture()) {
 				bound.textureParameter = textureParameterKey(definition, i);
 				bound.metalIndexPassed = textureIndices[i] != InvalidId;

@@ -495,7 +495,8 @@ std::string Emitter::run() {
 namespace {
 
 // Emits into a copy of the builder until no helper parameter is newly found to need a Metal index (most modules
-// need none, and are emitted once), and keeps the last copy. Returns the reflection document.
+// need none, and are emitted once), nor a texture to need the image format of an atomic, and keeps the last copy. Returns
+// the reflection document.
 std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
 	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options, TextureFlagNeeds& needs,
 	bool lowerDeadCode = false, bool* sawDeadCode = nullptr) {
