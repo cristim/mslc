@@ -1190,9 +1190,9 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
-  differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
-  anywhere else either.
+- Approximated: an argument that may be a packed vector but whose type is not read from the declarations (a
+  member function's result, for one) deduces the unpacked type, so `sizeof(T)` there can be 16 where Apple's
+  is 12.
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
   default function arguments, enum-typed non-type parameters.
@@ -1669,6 +1669,8 @@ Apple accepts, and mslc refuses (each a loud error):
 - A lambda in a function template's parameter default or a constructor template's initialiser list.
 - A file-scope sampler named in a generic lambda, or in a lambda in a function template: pass it as an argument
   or capture a local one.
+- Apple accepts, and gives the value shown: a `device auto &` parameter given `o[1]` (5 after `x += 1`), an
+  `auto... xs` pack with a fold (6 for `1u, 2u, 3u`) and a lambda in a default argument (8 for `h(4u)`).
 - `decltype(x) y` for anything but a local or parameter declared with a value type, and `sizeof` of a lambda's
   call that gives a 3-component vector.
 - Two captured members of one mutable lambda passed by reference to a lambda inside it ("may overlap").
@@ -2008,7 +2010,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
+  mslc takes the argument's packing for a plain `T` only and deduces `float3` here.
   The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
   accepted, where Apple finds no match.
 

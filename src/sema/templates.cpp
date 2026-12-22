@@ -408,6 +408,10 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 						"deduces an address-space-qualified type");
 				}
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
+				// The value does not say whether it is packed. A vec<T, N> takes no packedness from its argument.
+				if (argument.expression && !parameter.type.isVector() && parameter.type.vectorWidthParam.empty()) {
+					readWrittenPacking(value, *argument.expression);
+				}
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
 					if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
