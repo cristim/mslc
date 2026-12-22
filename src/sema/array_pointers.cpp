@@ -450,6 +450,11 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 					if (pointer.pointerOffset.empty()) {
 						rejectSinglePointerStep(expression.left->name);
 					}
+					// Its value is the pointer, and the int assignment below would give the offset.
+					if (!discarded) {
+						throw CompileError("the pointer \"" + expression.left->name + "\" is used as a value, which is "
+							"not lowered for an assignment to it; assign it in a statement of its own");
+					}
 					if (pointer.pointerConst) {
 						throw CompileError("cannot assign to the pointer \"" + expression.left->name
 							+ "\", which is const");
