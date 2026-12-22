@@ -686,19 +686,11 @@ struct StructDecl {
 	std::vector<TemplateArgument> classArguments;
 };
 
-// The refusal of a call that needs a default argument of a function template that only another declaration gives.
-inline std::string lostDefaultMessage(const std::string& name) {
-	return "a default argument of the function template \"" + name + "\" given on a declaration and not on the "
-		"definition is not lowered; write it on the definition";
-}
-
 // A template parameter: a type, or an integer constant of the given type.
 struct TemplateParameter {
 	std::string name;
 	bool isType = true;
 	ScalarKind kind = ScalarKind::Int; // the type of a non-type parameter
-	// Another declaration of the function template gives it a default, which this one does not carry.
-	bool lostDefault = false;
 	// The tokens after "=" (ending in an end-of-file token), or none when it has no default.
 	bool hasDefault = false;
 	std::vector<Token> defaultTokens;
@@ -735,8 +727,14 @@ struct FunctionTemplate {
 	// arguments, inline and a top-level const. Two declarations with the same one are one template; C++ takes
 	// some more pairs for one.
 	std::string signature;
-	// Which function parameters have a default argument on any of its declarations.
-	std::vector<bool> parameterDefaults;
+	// Where each function parameter of tokens is, for a default argument of another declaration to be put
+	// there: the index of the "=" of its own, or zero, and of the "," or ")" after it.
+	struct ParameterSpan {
+		std::string name;
+		size_t assign = 0;
+		size_t end = 0;
+	};
+	std::vector<ParameterSpan> parameterSpans;
 	size_t line = 0;
 	// Where the template is first declared, which is where a call can first use it, and where its
 	// body is: they differ when a prototype comes first. The instances take the second, and

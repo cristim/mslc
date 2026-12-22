@@ -449,9 +449,6 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 		if (parameter.isType ? known[j] : !deduced[j].unbound) {
 			continue;
 		}
-		if (parameter.lostDefault) {
-			throw CompileError(lostDefaultMessage(declaration.name));
-		}
 		if (!parameter.hasDefault) {
 			return false;
 		}

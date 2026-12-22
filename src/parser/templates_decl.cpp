@@ -105,7 +105,7 @@ namespace {
 
 // One parameter's tokens, its default left out, without its name and a top-level const or volatile. nested
 // marks the tokens inside brackets and template arguments, which are kept as they are.
-std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> words) {
+std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> words, std::string& name) {
 	const auto top = [&](size_t i, std::string_view text) { return !words[i].second && words[i].first == text; };
 	// Where a const is part of the type: before the last "*", and anywhere with a reference or an array.
 	size_t kept = 0;
@@ -140,6 +140,7 @@ std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> wo
 			&& before != "struct" && before != "enum" && !isTypeQualifier(before) && !addressSpaceFor(before)
 			&& !(isIntegerSpecifier(before) && (isTypeName(word) || isIntegerSpecifier(word))));
 		if (identifier(word) && !words[i].second && (pointed || typed) && after == "[") {
+			name = word;
 			words.erase(words.begin() + i);
 			break;
 		}
@@ -152,10 +153,10 @@ std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> wo
 }
 
 // What two declarations of one function template share, from the declarator's tokens [first, end), whose
-// parameter list is between open and close. Template parameters are written by position. defaults takes
-// which function parameters have a default argument.
+// parameter list is between open and close. Template parameters are written by position. spans takes where
+// the function parameters are, counted from first.
 std::string canonicalSignature(const std::vector<Token>& tokens, const std::vector<TemplateParameter>& parameters,
-	size_t first, size_t open, size_t close, size_t end, std::vector<bool>& defaults) {
+	size_t first, size_t open, size_t close, size_t end, std::vector<FunctionTemplate::ParameterSpan>& spans) {
 	std::string result;
 	std::deque<std::string> positions;
 	for (const TemplateParameter& parameter: parameters) {
@@ -165,7 +166,7 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 	std::vector<std::pair<std::string_view, bool>> words;
 	int depth = 0;
 	size_t angleEnd = 0;
-	bool defaulted = false;
+	size_t assign = 0;
 	for (size_t i = first; i < end; ++i) {
 		const TokenKind kind = tokens[i].kind;
 		std::string_view text = tokens[i].text;
@@ -179,17 +180,18 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 		if (i <= open || i > close) {
 			result += std::string(text) + " ";
 		} else if (i == close || (depth == 0 && i > angleEnd && kind == TokenKind::Comma)) {
-			if (const std::string parameter = canonicalParameter(std::move(words)); !parameter.empty()) {
+			FunctionTemplate::ParameterSpan span { {}, assign, i - first };
+			if (const std::string parameter = canonicalParameter(std::move(words), span.name); !parameter.empty()) {
 				result += parameter + ",";
-				defaults.push_back(defaulted);
+				spans.push_back(std::move(span));
 			}
 			words.clear();
-			defaulted = false;
+			assign = 0;
 		} else {
 			depth -= kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace ? 1 : 0;
 			const bool nested = depth > 0 || (angleEnd && i <= angleEnd);
-			defaulted = defaulted || (!nested && kind == TokenKind::Assign);
-			if (!defaulted) {
+			assign = !assign && !nested && kind == TokenKind::Assign ? i - first : assign;
+			if (!assign) {
 				words.emplace_back(text, nested);
 			}
 			if (kind == TokenKind::Less && tokens[i - 1].kind == TokenKind::Identifier) {
@@ -201,15 +203,60 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 	return result;
 }
 
-// Records on the declaration that is kept the default arguments that only the dropped one has.
-void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped) {
-	for (size_t i = 0; i < kept.parameters.size(); ++i) {
-		TemplateParameter& parameter = kept.parameters[i];
-		parameter.lostDefault = !parameter.hasDefault
-			&& (parameter.lostDefault || dropped.parameters[i].hasDefault || dropped.parameters[i].lostDefault);
+// A default argument of the dropped declaration as the kept one spells it: its template parameters by the
+// kept one's names, which spellings holds. A name the kept one would take for a parameter of its own is refused.
+std::vector<Token> carriedDefault(std::vector<Token> tokens, FunctionTemplate& kept, const FunctionTemplate& dropped,
+	std::deque<std::string>& spellings) {
+	for (size_t i = 0; i < tokens.size(); ++i) {
+		if (tokens[i].kind != TokenKind::Identifier || (i && (tokens[i - 1].kind == TokenKind::ColonColon
+				|| tokens[i - 1].kind == TokenKind::Dot || tokens[i - 1].kind == TokenKind::Arrow))) {
+			continue;
+		}
+		const std::string_view text = tokens[i].text;
+		const auto named = [&](const auto& parameter) { return parameter.name == text; };
+		const auto own = std::find_if(dropped.parameters.begin(), dropped.parameters.end(), named);
+		if (own != dropped.parameters.end()) {
+			TemplateParameter& parameter = kept.parameters[own - dropped.parameters.begin()];
+			// One the kept declaration leaves unnamed takes a name no source can spell.
+			if (parameter.name.empty()) {
+				parameter.name = "#" + std::to_string(own - dropped.parameters.begin());
+			}
+			tokens[i].text = spellings.emplace_back(parameter.name);
+		} else if (std::none_of(dropped.parameterSpans.begin(), dropped.parameterSpans.end(), named)
+			&& (std::any_of(kept.parameters.begin(), kept.parameters.end(), named)
+				|| std::any_of(kept.parameterSpans.begin(), kept.parameterSpans.end(), named))) {
+			throw CompileError("a default argument of the function template \"" + kept.name + "\" names \""
+				+ std::string(text) + "\", which another of its declarations gives to a parameter; that is not "
+				"lowered: rename the parameter");
+		}
 	}
-	for (size_t i = 0; i < kept.parameterDefaults.size(); ++i) {
-		kept.parameterDefaults[i] = kept.parameterDefaults[i] || dropped.parameterDefaults[i];
+	return tokens;
+}
+
+// Gives the declaration that is kept the default arguments that only the dropped one has.
+void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped, std::deque<std::string>& spellings) {
+	for (size_t i = 0; i < kept.parameters.size(); ++i) {
+		if (!kept.parameters[i].hasDefault && dropped.parameters[i].hasDefault) {
+			kept.parameters[i].defaultTokens = carriedDefault(dropped.parameters[i].defaultTokens, kept, dropped, spellings);
+			kept.parameters[i].hasDefault = true;
+		}
+	}
+	// From the last, so the indices of those before stay good.
+	for (size_t i = kept.parameterSpans.size(); i-- > 0;) {
+		FunctionTemplate::ParameterSpan& span = kept.parameterSpans[i];
+		const FunctionTemplate::ParameterSpan& other = dropped.parameterSpans[i];
+		if (span.assign || !other.assign) {
+			continue;
+		}
+		const std::vector<Token> added = carriedDefault({ dropped.tokens.begin() + other.assign,
+			dropped.tokens.begin() + other.end }, kept, dropped, spellings);
+		kept.tokens.insert(kept.tokens.begin() + span.end, added.begin(), added.end());
+		span.assign = span.end;
+		span.end += added.size();
+		for (size_t j = i + 1; j < kept.parameterSpans.size(); ++j) {
+			kept.parameterSpans[j].assign += kept.parameterSpans[j].assign ? added.size() : 0;
+			kept.parameterSpans[j].end += added.size();
+		}
 	}
 }
 
@@ -358,7 +405,7 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 	}
 
 	declaration.signature = canonicalSignature(_tokens, declaration.parameters, declaratorStart, open, close,
-		signatureEnd, declaration.parameterDefaults);
+		signatureEnd, declaration.parameterSpans);
 	declaration.tokens.assign(_tokens.begin() + declaratorStart, _tokens.begin() + _position);
 	declaration.tokens.emplace_back();
 	refuseBarePointers(headerStart, typeParameterNames(declaration.parameters));
@@ -708,11 +755,13 @@ void Parser::parseTemplateDeclaration() {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
 		}
 		if (declaration.hasBody) {
-			mergeDefaults(declaration, earlier);
+			mergeDefaults(declaration, earlier, *_spellings);
 			declaration.order = earlier.order;
 			earlier = std::move(declaration);
+			earlier.spellings = _spellings;
 		} else {
-			mergeDefaults(earlier, declaration);
+			mergeDefaults(earlier, declaration, *_spellings);
+			earlier.spellings = _spellings;
 		}
 		return;
 	}

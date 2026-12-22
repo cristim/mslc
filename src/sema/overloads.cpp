@@ -331,14 +331,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			continue;
 		}
 		templateList += (templateList.empty() ? "" : ", ") + describeTemplate(*declaration, *candidate.pattern);
-		const size_t count = call.arguments.size() + objects;
-		const std::vector<bool>& defaults = declaration->parameterDefaults;
-		if (!acceptsArgumentCount(candidate.pattern->parameters, count)) {
-			// C++ would take it with a default of another declaration, and might prefer it to any other.
-			if (count < defaults.size() && std::all_of(defaults.begin() + count, defaults.end(), [](bool has) { return has; })) {
-				throw CompileError(lostDefaultMessage(declaration->name));
-			}
-		} else {
+		if (acceptsArgumentCount(candidate.pattern->parameters, call.arguments.size() + objects)) {
 			patterns.push_back(std::move(candidate));
 		}
 	}
