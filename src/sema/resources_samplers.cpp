@@ -607,7 +607,7 @@ Binding Emitter::textureReceiver(const Expression& call) {
 	return resolved->binding;
 }
 
-// The same, for a look at an argument that is emitted later: nothing is evaluated.
+// resourceOf for an argument that is emitted later: nothing is evaluated.
 std::optional<Emitter::ResolvedResource> Emitter::peekResource(const Expression& expression) {
 	struct Peek {
 		bool& flag;
