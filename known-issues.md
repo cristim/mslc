@@ -2680,7 +2680,7 @@ which C++ accepts.
 `auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array, a
 vector (by component) or a `metal::array` (into its one member, the C array), in a block, in the init statement
 of `if`, `switch` and `for`, and in a range-based `for`. A copy of a C array that is const or in constant memory has
-const elements, as in C++ (not measured on Apple). A reference form names an address space, as measured on
+const elements, as in C++; Apple refuses the copy of one in constant memory (`auto [a, b] = kTable`, measured). A reference form names an address space, as measured on
 Apple; `thread auto&& [a, b] = p` refers to `p`, there too. A plain reference
 local (`auto& r = p`) is still accepted without one.
 
