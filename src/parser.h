@@ -503,6 +503,8 @@ private:
 	// The elements of the braced list that starts here, as a constructor's arguments.
 	std::vector<ExpressionPtr> parseBracedArguments();
 	void parseDeducedInitializer(VariableDeclaration& declaration);
+	// Refuses "Name(parameters) -> Name<arguments>;" for a class template.
+	void rejectDeductionGuide() const;
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.

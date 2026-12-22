@@ -321,4 +321,22 @@ void Parser::parseDeducedInitializer(VariableDeclaration& declaration) {
 	declaration.type.namedType = made.namedType;
 }
 
+void Parser::rejectDeductionGuide() const {
+	const size_t name = atKeyword("explicit") ? 1 : 0;
+	if (lookahead(name).kind != TokenKind::Identifier || lookahead(name + 1).kind != TokenKind::LParen
+		|| !_classTemplates.count(qualify(std::string(lookahead(name).text)))) {
+		return;
+	}
+	int depth = 0;
+	for (size_t i = name + 1; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		depth += lookahead(i).kind == TokenKind::LParen ? 1 : lookahead(i).kind == TokenKind::RParen ? -1 : 0;
+		if (depth == 0) {
+			if (lookahead(i + 1).kind == TokenKind::Arrow) {
+				throw CompileError("a deduction guide is not lowered");
+			}
+			return;
+		}
+	}
+}
+
 } // namespace mslc

@@ -387,6 +387,7 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	rejectDeductionGuide();
 	if (tryParseHelperFunction()) {
 		return;
 	}

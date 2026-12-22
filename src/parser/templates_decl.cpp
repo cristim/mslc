@@ -560,6 +560,7 @@ void Parser::parseTemplateDeclaration() {
 	if (atKeyword("template")) {
 		throw CompileError("a template template declaration is not lowered");
 	}
+	rejectDeductionGuide();
 	if (variableTemplateDeclarator()) {
 		const std::set<std::string> typeParameters = typeParameterNames(declaration.parameters);
 		ClassTemplate variable;
