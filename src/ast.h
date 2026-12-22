@@ -347,6 +347,8 @@ enum class UnaryOperator {
 	AddressOf,
 };
 
+struct FunctionDecl;
+
 struct Expression {
 	ExpressionKind kind;
 
@@ -361,6 +363,10 @@ struct Expression {
 	double floatValue = 0.0;
 	// An enumerator: the tag of the enum it belongs to, on the literal it became.
 	std::string enumName;
+	// A Call's enum as the chosen function returns it (Emitter::enumDeducedByCall), and the function being
+	// emitted when it was read: a resolution emits the arguments, so nested calls must not repeat it. Not copied.
+	mutable const FunctionDecl* enumResultIn = nullptr;
+	mutable std::optional<std::string> enumResult;
 	// Written with an `h` suffix: the literal is a half, not a float.
 	bool floatIsHalf = false;
 	bool boolValue = false;

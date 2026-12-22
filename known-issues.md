@@ -1199,9 +1199,10 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   anywhere else either.
 - A trait of a type parameter inside `conditional_t` inside `enable_if_t` in a return type
   (`enable_if_t<true, conditional_t<!is_enum_v<T>, T, int>>`) is refused for every `T`.
-- Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused. An
-  overloaded call to a template that returns its own `T`, with an enum for `T`, is refused where its enum is
-  asked for before the arguments are evaluated (an argument of another overloaded call, an assignment to an enum).
+- Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused.
+- A call used where its type is needed before its arguments are evaluated (an argument of another overloaded
+  call) is refused when the functions of that name write different return types, a template's `T` beside a
+  concrete type included.
 - Overload resolution refuses an unscoped enum whose underlying type is not int (a value past INT_MAX) when a
   parameter is arithmetic.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return

@@ -319,6 +319,19 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 // conditional_t of it), so the call is resolved, and what it emits dropped, to read the chosen function.
 // Nothing for a call that names no template or passes no enum.
 std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
+	// A file-scope initialiser is in no function, so it has no caller to resolve a call from.
+	const FunctionDecl* caller = _helper ? _helper : _entryPoint;
+	if (!caller) {
+		return std::nullopt;
+	}
+	if (call.enumResultIn == caller) {
+		return call.enumResult;
+	}
+	const auto keep = [&](std::optional<std::string> tag) {
+		call.enumResultIn = caller;
+		call.enumResult = tag;
+		return tag;
+	};
 	bool templated = false;
 	if (call.left->kind == ExpressionKind::Identifier) {
 		templated = !templatesCalled(call).empty();
@@ -330,7 +343,7 @@ std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
 			const auto tag = enumOf(*argument);
 			return tag && !tag->empty();
 		})) {
-		return std::nullopt;
+		return keep(std::nullopt);
 	}
 	const Id savedPending = std::exchange(_pendingObject, InvalidId);
 	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
@@ -343,11 +356,11 @@ std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
 	_pendingObject = savedPending;
 	_pendingAddress = savedAddress;
 	if (!chosen) {
-		return std::nullopt;
+		return keep(std::nullopt);
 	}
 	const Type& returned = returnTypeOf(*chosen->definition);
-	return returned.isAuto || returned.isPointer || returned.arrayLength
-		? std::nullopt : std::optional<std::string>(returned.enumName);
+	return keep(returned.isAuto || returned.isPointer || returned.arrayLength
+		? std::nullopt : std::optional<std::string>(returned.enumName));
 }
 
 std::string Emitter::scopedEnumOf(const Expression& expression) {
