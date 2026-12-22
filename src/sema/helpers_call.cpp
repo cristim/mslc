@@ -618,10 +618,12 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id functionId;
 		spirv::Section section;
 		Id builderFunction;
+		// Its body's statements clear this, and the caller's expression still holds pointers bound in it.
+		std::map<const Expression*, const Expression*> pointerTempOf;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
 		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _callerOrderOverride,
-		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
+		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction(), _pointerTempOf };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
@@ -642,6 +644,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_pendingObject = saved.pending;
 		_pendingAddress = saved.pendingAddress;
 		_functionId = saved.functionId;
+		_pointerTempOf = std::move(saved.pointerTempOf);
 		_builder.setSection(saved.section);
 		_builder.setCurrentFunction(saved.builderFunction);
 		--_nestedHelpers;
@@ -1412,6 +1415,10 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 }
 
 Binding Emitter::pointeeBinding(const Type& target) {
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
+		throw CompileError("a pointer to \"" + target.namedType + "\", which is not a complete struct, "
+			"cannot be used");
+	}
 	Binding bound;
 	bound.pointeeType = bufferParamTypes(target).first;
 	bound.isPointer = true;
@@ -1486,8 +1493,8 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
 	if (argument.kind == ExpressionKind::Conditional) {
-		// Both arms are evaluated and one is selected as a 64-bit address, which
-		// is how a pointer is chosen without a variable pointer.
+		// A pointer is chosen as a 64-bit address, without a variable pointer: by a
+		// select when both arms can be evaluated, and by a branch and a phi otherwise.
 		const std::function<bool(const Expression&)> pure = [&](const Expression& written) {
 			const Expression& arm = withoutReference(written);
 			switch (arm.kind) {
@@ -1506,11 +1513,28 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 				default: return false;
 			}
 		};
-		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
-			throw CompileError(what + " is a conditional whose arms have side effects or can trap; "
-				"mslc evaluates both arms of a pointer conditional, so it is not lowered");
-		}
 		const Id condition = emitCondition(*argument.left);
+		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
+			// Only the chosen arm runs, as in p ? p->l : p->r: a load or a step in the other must not happen.
+			const Id u64 = _types.scalar(ScalarKind::ULong);
+			const Id labels[] = { _builder.nextId(), _builder.nextId() };
+			const Id mergeLabel = _builder.nextId();
+			_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+			terminate(spirv::OpBranchConditional, { condition, labels[0], labels[1] });
+			std::vector<uint32_t> incoming;
+			Id pointerType = InvalidId;
+			for (size_t arm = 0; arm < 2; ++arm) {
+				beginBlock(labels[arm]);
+				const Id value = bufferPointerArgument(*argument.arguments[arm], parameter, what);
+				pointerType = _builder.typeOf(value);
+				incoming.push_back(_builder.emitTyped(spirv::OpConvertPtrToU, u64, { value }));
+				incoming.push_back(_currentBlock);
+				terminate(spirv::OpBranch, { mergeLabel });
+			}
+			beginBlock(mergeLabel);
+			return _builder.emitTyped(spirv::OpConvertUToPtr, pointerType,
+				{ _builder.emitTyped(spirv::OpPhi, u64, incoming) });
+		}
 		const Id first = bufferPointerArgument(*argument.arguments[0], parameter, what);
 		const Id second = bufferPointerArgument(*argument.arguments[1], parameter, what);
 		const Id u64 = _types.scalar(ScalarKind::ULong);
@@ -2354,6 +2378,7 @@ void Emitter::assignPointerMember(const Expression& left, const Expression& righ
 	if (type.isPointerConst) {
 		throw CompileError("cannot assign to " + quoted + ", which is const");
 	}
+	requireStorable(left);
 	// The pointer is part of its struct, so the struct says whether it can be written, not the pointee.
 	if (readOnlyRoot(storeRoot(*left.left))) {
 		throw CompileError("cannot assign to " + quoted + " of a struct in the constant address space or "
