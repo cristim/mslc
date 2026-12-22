@@ -913,29 +913,16 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 	if (!found || found->name != type) {
 		return nullptr;
 	}
-	// A prvalue of the class is the object itself: C++17 runs no copy constructor for it.
-	const bool prvalue = argument.kind == ExpressionKind::InitList || argument.kind == ExpressionKind::Binary
-		|| (argument.kind == ExpressionKind::Call && (argument.constructorCall
-			|| (argument.left->kind == ExpressionKind::Identifier && [&] {
-				const std::vector<HelperFunction*> called = helpersCalled(argument);
-				return std::none_of(called.begin(), called.end(),
-					[](const HelperFunction* entry) { return entry->definition->returnsReference; });
-			}())));
-	if (prvalue) {
-		return &argument;
-	}
 	const auto isDeclaredCopy = [](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); };
 	const std::vector<HelperFunction*> declared = helpersCalled(call);
-	if (std::any_of(declared.begin(), declared.end(), isDeclaredCopy)) {
-		return nullptr;
-	}
+	const bool declaredCopy = std::any_of(declared.begin(), declared.end(), isDeclaredCopy);
 	// The implicit copy wins against a template that takes U or const U&, and loses to one that takes U&.
+	bool templateWins = false;
 	for (const FunctionTemplate* declaration: templatesCalled(call)) {
 		std::vector<TemplateArgument> given;
 		const FunctionDecl* pattern = templatePattern(*declaration, {}, given);
-		if (pattern && !pattern->parameters.empty() && pattern->parameters.front().isMutableReference()) {
-			return nullptr;
-		}
+		templateWins = templateWins || (pattern && !pattern->parameters.empty()
+			&& pattern->parameters.front().isMutableReference());
 	}
 	// The implicit copy copies each member by its own copy constructor, which is not run yet (#559).
 	const auto memberDeclaresCopy = [&](const auto& self, const std::string& owner) -> bool {
@@ -951,11 +938,73 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 			return std::any_of(own.begin(), own.end(), isDeclaredCopy) || self(self, name);
 		});
 	};
-	if (memberDeclaresCopy(memberDeclaresCopy, type)) {
-		throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
-			"lowered yet");
+	const bool memberCopy = !declaredCopy && memberDeclaresCopy(memberDeclaresCopy, type);
+	// With no constructor to run, a copy and the object itself hold the same value.
+	if (!declaredCopy && !templateWins && !memberCopy) {
+		return &argument;
 	}
-	return &argument;
+	// A prvalue of the class is the object itself: C++17 runs no copy constructor for it.
+	const std::optional<bool> prvalue = isPrvalue(argument);
+	if (!prvalue) {
+		throw CompileError("a copy of \"" + type + "\" from an expression that may or may not be a temporary "
+			"is not lowered yet");
+	}
+	if (*prvalue) {
+		return &argument;
+	}
+	if (declaredCopy || templateWins) {
+		return nullptr;
+	}
+	throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
+		"lowered yet");
+}
+
+// Whether an expression of class type is a prvalue; nothing where that is not known.
+std::optional<bool> Emitter::isPrvalue(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::InitList: return true;
+		// A member of a temporary is an xvalue, which is copied like an lvalue.
+		case ExpressionKind::Identifier:
+		case ExpressionKind::Member: return false;
+		case ExpressionKind::Comma: return isPrvalue(*expression.right);
+		case ExpressionKind::Conditional: {
+			const std::optional<bool> first = isPrvalue(*expression.arguments[0]);
+			const std::optional<bool> second = isPrvalue(*expression.arguments[1]);
+			return first == second ? first : std::nullopt;
+		}
+		case ExpressionKind::Index: {
+			const StructDecl* owner = indexOperatorOwner(expression);
+			if (!owner) {
+				return false;
+			}
+			const HelperFunction* chosen = nullptr;
+			discardLifted([&] {
+				std::vector<Id> prepared;
+				chosen = resolveIndexOverload(expression, *owner, prepared, true);
+			});
+			return chosen ? std::optional<bool>(!chosen->definition->returnsReference) : std::nullopt;
+		}
+		case ExpressionKind::Call:
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign: {
+			if (expression.constructorCall) {
+				return true;
+			}
+			const Expression* overload = operatorCall(expression);
+			// A built-in operator that yields a class names an object: "*p", "a = b".
+			if (!overload && expression.kind != ExpressionKind::Call) {
+				return false;
+			}
+			const Id savedObject = std::exchange(_pendingObject, InvalidId);
+			const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+			discardLifted([&] { emitExpression(expression); });
+			_pendingObject = savedObject;
+			_pendingAddress = savedAddress;
+			return !_referenceCalls.count(&expression) && !(overload && _referenceCalls.count(overload));
+		}
+		default: return std::nullopt;
+	}
 }
 
 // A function a call selects has to have a body here, or be one the unit imports.

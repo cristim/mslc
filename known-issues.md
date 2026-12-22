@@ -101,16 +101,23 @@ A struct's constructors are one overload set, ranked as overloaded functions are
 - A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
   an array element or member `{a, b}`), and one with a nested bare list.
 - A delegating constructor template, and `member{...}` in an initialiser list.
+- `S<T>(..)` and `S<T>{..}` as a delegating initialiser in a class template; write `S(..)` or `S{..}`.
+- `sizeof(S(1u))` of a struct with several constructors; write `sizeof(S)`.
 - A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
-  it, where `S` or a member has a default constructor that runs.
+  it, where `S` or a member has a default constructor that runs. Master compiled `threadgroup B t;`, where only
+  a member of `B` has one, and ran nothing.
 - Default initialisation of a struct with a union beside a member that has such a constructor.
 - `S s{..}` of an aggregate whose only constructors are `= default` and `= delete`: a deleted one can be chosen
   for the braces, which C++ does not do.
-- A file-scope constant built by a constructor.
+- A file-scope constant or constant array of a struct that, or a member of which, has a constructor that does
+  anything, however the initialiser is written. Master filled a braced one member by member, which was right
+  only where the constructor did the same, as `S(uint x) : a(x) {}` does.
 - In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
   constructor there.
 - A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a
-  constructor template taking `U &` would win.
+  constructor template taking `U &` would win. Master compiled `H(V q) : v(q)` with a member of `V` declaring one.
+- A copy of a struct with a declared copy constructor from a conditional with one temporary arm and one that
+  is not. Master compiled it and ran the copy constructor for either arm.
 
 Still wrong: `T b = a;`, an argument, a return and a member copy do not run a declared copy constructor, of the
 struct or of a member (#559).

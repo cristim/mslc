@@ -760,6 +760,7 @@ uint32_t descriptorSet() const {
 	HelperFunction* definedHelper(HelperFunction* entry);
 	// The argument of a constructor call that is the implicit copy constructor, or null.
 	const Expression* impliedCopy(const Expression& call);
+	std::optional<bool> isPrvalue(const Expression& expression);
 	// Whether the struct an expression gives, if adlStructOf finds none, is known only by emitting it.
 	bool typedOnlyByEmission(const Expression& expression);
 	// The value of an object with no initialiser: what its default constructor gives, or else each member and
