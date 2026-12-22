@@ -726,7 +726,16 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	}
 
 	size_t depth = 0;
+	bool initialisers = false;
 	while (!at(TokenKind::EndOfFile)) {
+		initialisers = initialisers || (depth == 0 && at(TokenKind::Colon));
+		const TokenKind before = _tokens[_position - 1].kind;
+		if (initialisers && depth == 0 && at(TokenKind::LBrace)
+				&& (before == TokenKind::Identifier || before == TokenKind::Greater)) {
+			// "member{value}" in the initialiser list; the body follows a ")" or a "}".
+			skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+			continue;
+		}
 		if (at(TokenKind::LParen)) {
 			++depth;
 		} else if (at(TokenKind::RParen) && depth > 0) {
