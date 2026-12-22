@@ -779,10 +779,10 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 	}
 
 	_memberStruct = decl.name;
-	std::set<std::string> fields;
+	std::map<std::string, Type> fields;
 	std::vector<std::string> fieldOrder;
 	for (const StructField& field: decl.fields) {
-		fields.insert(field.name);
+		fields.emplace(field.name, field.type);
 		fieldOrder.push_back(field.name);
 	}
 
@@ -1020,28 +1020,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 					throw CompileError("the member \"" + field + "\" is initialised twice in " + quoted);
 				}
 			}
-			if (!match(TokenKind::LParen)) {
-				throw CompileError("only \"member(value)\" is lowered in the initialiser list of " + quoted);
-			}
-			const auto member = std::find_if(decl.fields.begin(), decl.fields.end(),
-				[&](const StructField& candidate) { return candidate.name == field; });
-			const Type& type = member->type;
-			ExpressionPtr value;
-			// A member of a struct with constructors is direct-initialised by one of them.
-			if (!type.isPointer && !type.arrayLength && _constructors.count(type.namedType)) {
-				const size_t atLine = line();
-				std::vector<ExpressionPtr> arguments = parseArgumentList("to close a member initialiser");
-				value = constructWithConstructor(type, arguments, atLine);
-				if (!value) {
-					value = std::make_unique<Expression>();
-					value->kind = ExpressionKind::InitList;
-					value->line = atLine;
-					value->constructType = type;
-				}
-			} else {
-				value = parseAssignment();
-				expect(TokenKind::RParen, "to close a member initialiser");
-			}
+			ExpressionPtr value = parseMemberInitialiser(_memberFields->at(field), quoted);
 			initialisers.emplace_back(field, std::move(value));
 		} while (match(TokenKind::Comma));
 	}
@@ -1214,6 +1193,36 @@ ExpressionPtr Parser::constructWithConstructor(const Type& type, std::vector<Exp
 	call->constructType = type;
 	measure(*call);
 	return call;
+}
+
+// Braces initialise a member as they initialise a variable of its type, and parentheses construct it.
+ExpressionPtr Parser::parseMemberInitialiser(const Type& type, const std::string& quoted) {
+	if (at(TokenKind::LBrace)) {
+		ExpressionPtr value = constructFromList(type, parseInitializerList(), false);
+		if (value->kind == ExpressionKind::InitList) {
+			value->constructType = type;
+		}
+		return value;
+	}
+	if (!match(TokenKind::LParen)) {
+		throw CompileError("expected '(' or '{' after a member name in the initialiser list of " + quoted);
+	}
+	// A member of a struct with constructors is direct-initialised by one of them.
+	if (!type.isPointer && !type.arrayLength && _constructors.count(type.namedType)) {
+		const size_t atLine = line();
+		std::vector<ExpressionPtr> arguments = parseArgumentList("to close a member initialiser");
+		ExpressionPtr value = constructWithConstructor(type, arguments, atLine);
+		if (!value) {
+			value = std::make_unique<Expression>();
+			value->kind = ExpressionKind::InitList;
+			value->line = atLine;
+			value->constructType = type;
+		}
+		return value;
+	}
+	ExpressionPtr value = parseAssignment();
+	expect(TokenKind::RParen, "to close a member initialiser");
+	return value;
 }
 
 ExpressionPtr Parser::constructFromList(const Type& type, ExpressionPtr list, bool copyList) {

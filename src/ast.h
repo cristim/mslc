@@ -764,7 +764,7 @@ struct FunctionTemplate {
 	bool staticMember = false;
 	bool constructorMember = false;
 	std::vector<std::string> memberFieldOrder;
-	std::set<std::string> memberFields;
+	std::map<std::string, Type> memberFields;
 	std::map<std::string, bool> memberFunctions;
 	std::shared_ptr<const ClassTemplate> ownerTemplate;
 	std::vector<TemplateArgument> ownerArguments;
