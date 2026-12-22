@@ -26,7 +26,7 @@ static_assert(scaled<uint> == 3 && scaled<int, 7> == 7, "a default");
 static_assert(dflt<> == 4 && dflt<9> == 9, "all defaults");
 static_assert(bytes<float4> == 16 && bytes<half> == 2, "sizeof the argument");
 static_assert(math::ten<int> - 11 == -1, "in a namespace");
-static_assert(sizeof(Buf<two<uint>>) == 8 && sizeof(Buf<square<3>>) == 36, "a template argument");
+static_assert(sizeof(Buf<two<uint>>) == 8 && sizeof(Buf<square<3> >) == 36, "a template argument");
 static_assert(sizeof(Holder<uint>) == 8, "a class template");
 
 kernel void variable_template_values(device uint *out [[buffer(0)]], device float *f [[buffer(1)]]) {

@@ -319,7 +319,8 @@ ExpressionPtr Parser::constructDeduced(const ClassTemplate& primary, std::vector
 
 std::vector<ExpressionPtr> Parser::parseBracedArguments() {
 	std::vector<ExpressionPtr> arguments;
-	for (InitializerElement& element: parseInitializerList()->elements) {
+	const ExpressionPtr list = parseInitializerList();
+	for (InitializerElement& element: list->elements) {
 		if (!element.fieldName.empty()) {
 			throw CompileError("a designated initialiser does not deduce the arguments of a class template");
 		}
