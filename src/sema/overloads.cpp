@@ -455,7 +455,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				+ "\" is an element or member that a mutable reference could bind, which is not lowered "
 				"when choosing among overloads (a vector component cannot be bound); name a local instead");
 		}
-		argument.value = emitExpression(*argument.expression);
+		argument.value = emitNamed(*argument.expression);
 		anyEvaluated = true;
 	}
 	_pendingObject = pendingObject;

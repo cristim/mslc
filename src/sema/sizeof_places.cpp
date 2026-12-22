@@ -53,11 +53,10 @@ void rejectPlaceThroughConditional(const Expression& target, const char* what) {
 // store in the helper is a store to it. Only a place in the thread's own
 // storage can be passed, since the parameter is a pointer into it.
 Id Emitter::referenceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress,
-	bool copyIn) {
+	const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress) {
 	// mut(a[1]): what a[1] refers to through an overloaded operator[] is the place the parameter names.
 	if (const Expression* place = bindIndexOperatorPlace(argument, IndexPlace::Reference)) {
-		return referenceArgument(*place, parameter, function, position, copyOuts, InvalidId, copyIn);
+		return referenceArgument(*place, parameter, function, position, copyOuts, InvalidId);
 	}
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + function + "\"";
 	if (argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
@@ -103,7 +102,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 
 	// A function parameter has to be a pointer to a variable, which an element
 	// or a member of one is not, so those go through a temporary copied back
-	// after the call.
+	// after the call. The caller copies in, once every argument has run.
 	if (const Binding* named = findBinding(argument); named && !named->isAddress) {
 		return address;
 	}
@@ -112,10 +111,6 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, type),
 		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	// The caller copies in itself when a later argument may write the place.
-	if (copyIn) {
-		_builder.emit(spirv::OpStore, { temporary, loadFrom(address, type) });
-	}
 	copyOuts.emplace_back(address, temporary);
 	return temporary;
 }

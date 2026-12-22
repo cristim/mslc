@@ -858,15 +858,14 @@ reference-argument lowering, `referenceArgument`). A `const` member function sti
 Compared with Apple by value (diffcheck) for a local, a member, an element with a dynamic index, a call chain
 through "this" and a class template instance. What is not lowered:
 
-- The copy made for a reference or for a const object is taken after every argument when a later one may write
-  (`a[0].add(a[0].bump(1))`, `c.get(c.bump(1))`, #550). Refused there: an object chosen by a conditional, and one
-  named by an expression with a side effect that has already run. With a call of a named function that writes,
-  beside an element or member passed by reference, the call is still refused as before.
+- An object and a reference operand are found before the arguments run and loaded right before the call
+  (`c.get(c.bump(1))`, #550). Not there: a conditional whose arms have a side effect, or a member or element of a
+  conditional, is still read where it stands, so an argument that writes one of its arms is not seen.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
-- A receiver whose expression has a side effect (`a[next(i)].add(1.0f)`) is refused, because the receiver is named
-  twice by the lowering; Apple accepts it.
+- A receiver whose expression has a side effect is evaluated once when it is an element of a thread array
+  (`a[j++].add(1.0f)`); otherwise it is refused, where Apple accepts it.
 - A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
 - The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root
   through a pointer, or writes it, is refused).
