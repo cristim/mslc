@@ -284,8 +284,7 @@ members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullp
 a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
 behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
 buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
-refused, and so is a buffer struct that nests one or holds an array of them. Passing an atomic
-pointer member to a helper needs the atomic pointer parameters of #517. Values are checked by disassembly only, since
+refused, and so is a buffer struct that nests one or holds an array of them. Values are checked by disassembly only, since
 diffcheck cannot put a buffer's address in memory.
 
 ## Casts to device and constant pointers (#483)
