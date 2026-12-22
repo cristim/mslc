@@ -614,10 +614,7 @@ Binding Emitter::textureReceiver(const Expression& call) {
 	return resolved->binding;
 }
 
-// The descriptor an expression names, resolved while compiling, as a texture local is: a texture or sampler
-// name, *p (p[0]) for a pointer to one, &t, and a call to a helper that returns a texture or sampler pointer
-// or reference, resolved from its return. Nothing for any other expression; an expression that is about a
-// texture but cannot be resolved this way is refused, so that no descriptor is chosen at run time.
+// resourceOf for an argument that is emitted later: nothing is evaluated.
 std::optional<Emitter::ResolvedResource> Emitter::peekResource(const Expression& expression) {
 	struct Peek {
 		bool& flag;
@@ -628,6 +625,10 @@ std::optional<Emitter::ResolvedResource> Emitter::peekResource(const Expression&
 	return resourceOf(expression);
 }
 
+// The descriptor an expression names, resolved while compiling, as a texture local is: a texture or sampler
+// name, *p (p[0]) for a pointer to one, &t, and a call to a helper that returns a texture or sampler pointer
+// or reference, resolved from its return. Nothing for any other expression; an expression that is about a
+// texture but cannot be resolved this way is refused, so that no descriptor is chosen at run time.
 std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& expression, unsigned depth) {
 	if (depth > 16) {
 		throw CompileError("a texture or sampler is reached through calls nested more than 16 deep");
