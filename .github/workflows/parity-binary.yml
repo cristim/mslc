@@ -3,7 +3,7 @@ name: parity-binary
 
 on:
   push:
-    branches: ['ci/parity-**']
+    branches: ['ci-proof/**']
 
 permissions:
   contents: read
