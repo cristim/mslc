@@ -1,0 +1,5 @@
+// EXPECT: error type 'uint2' is not valid for attribute 'vertex_id'
+// Apple: type 'uint2' is not valid for attribute 'vertex_id'.
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 v(uint2 i [[vertex_id]]) { return float4(float4(i).x, 0.0f, 0.0f, 1.0f); }
