@@ -459,6 +459,10 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 	}
 
+	if (kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon) {
+		throw CompileError("a qualified name (\"" + std::string(current().text) + "::\") in a declaration, such as the "
+			"definition of a static data member outside its class, is not lowered; give the value in the class");
+	}
 	declaration.name = qualify(parseDeclaratorName());
 	declareName(declaration.name, "variable");
 	parseVariableAlignment(declaration, leadingAlignment, leadingAligned);

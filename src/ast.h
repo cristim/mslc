@@ -569,6 +569,9 @@ struct VariableDeclaration {
 	// T& name = lvalue; : a name for the place the initialiser denotes.
 	bool isReference = false;
 
+	// A static data member of a struct: a file-scope constant named "Struct::member".
+	bool isStaticMember = false;
+
 	// A sampler local: the state its options spell.
 	std::optional<SamplerState> sampler;
 
@@ -763,6 +766,9 @@ struct ClassInstanceSeed {
 	size_t notBefore = 0;
 };
 
+struct StructMember;
+using StructMembers = std::map<std::string, StructMember>;
+
 // A function template, kept as tokens and the parser's name state where it was declared, so
 // that each instantiation re-parses it with its arguments bound (see instantiateTemplate).
 struct FunctionTemplate {
@@ -811,6 +817,8 @@ struct FunctionTemplate {
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+	// The member constants and types of every struct the file makes, which "T::name" in an instance reads.
+	std::shared_ptr<StructMembers> members;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R

@@ -2,6 +2,18 @@
 
 namespace mslc {
 
+// The parser reads "s.k" as the static member k where it knows the type of s; here it did not.
+static CompileError noMember(const TranslationUnit& unit, const std::string& structName, const std::string& member) {
+	const std::string name = structName + "::" + member;
+	for (const VariableDeclaration& global: unit.globals) {
+		if (global.isStaticMember && global.name == name) {
+			return CompileError("the static member \"" + name + "\" is not lowered through this object expression; "
+				"write " + name);
+		}
+	}
+	return CompileError("struct \"" + structName + "\" has no member \"" + member + "\"");
+}
+
 size_t fieldIndexOf(const StructDecl& decl, const std::string& member, std::string& outDeclName) {
 	for (size_t i = 0; i < decl.fields.size(); ++i) {
 		if (decl.fields[i].name == member) {
@@ -473,8 +485,7 @@ Id Emitter::emitMember(const Expression& expression) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*decl, expression.memberName, declName);
 		if (field == decl->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ expression.memberName + "\"");
+			throw noMember(_unit, declName, expression.memberName);
 		}
 		const Id value = emitExpression(*expression.left);
 		const Type& fieldType = decl->fields[field].type;
@@ -489,8 +500,7 @@ Id Emitter::emitMember(const Expression& expression) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*constant->structType, expression.memberName, declName);
 		if (field == constant->structType->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ expression.memberName + "\"");
+			throw noMember(_unit, declName, expression.memberName);
 		}
 
 		// A file-scope constant is a value rather than a place, so there is no
@@ -642,8 +652,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*decl, step.memberName, declName);
 		if (field == decl->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ step.memberName + "\"");
+			throw noMember(_unit, declName, step.memberName);
 		}
 
 		if (decl->fields[field].unionId != 0) {

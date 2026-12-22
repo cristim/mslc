@@ -21,11 +21,13 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 	if (operand.kind != ExpressionKind::Member) {
 		return declaredObjectType(operand);
 	}
-	const std::optional<Type> owner = declaredPartType(*operand.left);
-	if (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow) {
+	// A field of "this" has no recorded object type to start from.
+	const bool ofThis = _memberFields && operand.left->kind == ExpressionKind::Identifier && operand.left->name == "this";
+	const std::optional<Type> owner = ofThis ? std::nullopt : declaredPartType(*operand.left);
+	if (!ofThis && (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow)) {
 		return std::nullopt;
 	}
-	const StructDecl* decl = _unit.findStruct(owner->namedType);
+	const StructDecl* decl = _unit.findStruct(ofThis ? _memberStruct : owner->namedType);
 	if (!decl) {
 		return std::nullopt;
 	}
@@ -35,6 +37,74 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 		}
 	}
 	return std::nullopt;
+}
+
+// Whether an expression only names a place, so that leaving it unevaluated changes nothing.
+static bool onlyNames(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Identifier:
+		case ExpressionKind::IntLiteral:
+			return true;
+		case ExpressionKind::Member:
+			return onlyNames(*expression.left);
+		case ExpressionKind::Index:
+			return onlyNames(*expression.left) && std::all_of(expression.arguments.begin(), expression.arguments.end(),
+				[](const ExpressionPtr& argument) { return onlyNames(*argument); });
+		default:
+			return false;
+	}
+}
+
+ExpressionPtr Parser::staticMemberAccess(Expression& member) {
+	// ++, --, an assignment and a comma have the type of one of their operands.
+	Expression* object = member.left.get();
+	for (;;) {
+		if (object->kind == ExpressionKind::Unary && (object->unaryOperator == UnaryOperator::PreIncrement
+			|| object->unaryOperator == UnaryOperator::PreDecrement || object->unaryOperator == UnaryOperator::PostIncrement
+			|| object->unaryOperator == UnaryOperator::PostDecrement)) {
+			object = object->left.get();
+		} else if (object->kind == ExpressionKind::Assign) {
+			object = object->left.get();
+		} else if (object->kind == ExpressionKind::Comma) {
+			object = object->right.get();
+		} else {
+			break;
+		}
+	}
+	std::string owner;
+	if (_memberFields && object->kind == ExpressionKind::Identifier && object->name == "this") {
+		owner = _memberStruct;
+	} else if ((object->kind == ExpressionKind::Construct || object->kind == ExpressionKind::InitList)
+		&& object->constructType && !member.isArrow) {
+		owner = object->constructType->namedType;
+	} else {
+		Expression* root = object;
+		while ((root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) && root->left) {
+			root = root->left.get();
+		}
+		// In an instance the parameter's type is the bound one.
+		const RestoreFlag bound(root->templateDependent, false);
+		const std::optional<Type> type = declaredPartType(*object);
+		if (!type || type->arrayLength || type->isPointer != member.isArrow) {
+			return nullptr;
+		}
+		owner = type->namedType;
+	}
+	const std::string name = owner + "::" + member.memberName;
+	if (owner.empty() || !findDependentMember(name) || !isStaticMember(name)) {
+		return nullptr;
+	}
+	ExpressionPtr constant = makeIdentifier(name, member.line);
+	if (onlyNames(*member.left)) {
+		return constant;
+	}
+	auto comma = std::make_unique<Expression>();
+	comma->kind = ExpressionKind::Comma;
+	comma->line = member.line;
+	comma->left = std::move(member.left);
+	comma->right = std::move(constant);
+	measure(*comma);
+	return comma;
 }
 
 ExpressionPtr Parser::foldStdArrayCall(ExpressionPtr& receiver) {
@@ -133,6 +203,11 @@ ExpressionPtr Parser::parsePostfix() {
 			parseMemberTemplateArguments(*member, keyword);
 			measure(*member);
 			expression = std::move(member);
+			if (!at(TokenKind::LParen)) {
+				if (ExpressionPtr constant = staticMemberAccess(*expression)) {
+					expression = std::move(constant);
+				}
+			}
 			continue;
 		}
 
