@@ -192,8 +192,12 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			gradientX = _builder.emitTyped(spirv::OpDPdx, float2, { coordinate });
 			gradientY = _builder.emitTyped(spirv::OpDPdy, float2, { coordinate });
 			if (bias != InvalidId) {
+				// Exp2 of a huge bias is infinite, and infinity times a zero derivative is NaN.
 				constexpr uint32_t kExp2 = 29;
-				const Id scale = glslInstruction(kExp2, floatType, { bias });
+				constexpr uint32_t kFClamp = 43;
+				const Id bounded = glslInstruction(kFClamp, floatType,
+					{ bias, packFloatConstant(floatType, -32.0f), packFloatConstant(floatType, 32.0f) });
+				const Id scale = glslInstruction(kExp2, floatType, { bounded });
 				gradientX = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientX, scale });
 				gradientY = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientY, scale });
 				bias = InvalidId;

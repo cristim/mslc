@@ -2170,5 +2170,6 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 - A linear mip filter blends two levels with different sizes; only the nearer one gets the right offset.
 - A sampler's `lod_clamp` is not applied to `level`, `gradient2d` or `bias`, nor is a sampler's `mip_filter::none`, unless it is an embedded sampler named directly (one passed to a helper is not recognised).
 - A gradient's lod is the implementation's approximation, which anisotropic filtering lowers.
+- With a `bias` and an anisotropic sampler the scaled gradients also spread the taps by 2^bias, unlike an implicit sample.
 
 Members of an array of vectors, vector `&`, `<<` and `/`, and swizzles of a constant are not folded, so such an offset is treated as computed.
