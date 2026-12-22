@@ -858,6 +858,10 @@ reference-argument lowering, `referenceArgument`). A `const` member function sti
 Compared with Apple by value (diffcheck) for a local, a member, an element with a dynamic index, a call chain
 through "this" and a class template instance. What is not lowered:
 
+- The copy made for a reference or for a const object is taken after every argument when a later one may write
+  (`a[0].add(a[0].bump(1))`, `c.get(c.bump(1))`, #550). Refused there: an object chosen by a conditional, and one
+  named by an expression with a side effect that has already run. With a call of a named function that writes,
+  beside an element or member passed by reference, the call is still refused as before.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
