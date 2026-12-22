@@ -205,7 +205,12 @@ std::vector<FoldedConstant> Emitter::foldVectorConstructor(const Expression& exp
 			}
 		} else {
 			requireEnumValue("", *argument, "an argument of " + typeName(type));
-			pieces.push_back(convertScalarForConstruct(foldExpression(*argument), type.scalar));
+			const FoldedConstant piece = foldExpression(*argument);
+			if (type.scalar == ScalarKind::BFloat && isRefusedBFloatConversion(piece.scalar, type.scalar)) {
+				throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+					"only by a cast");
+			}
+			pieces.push_back(convertScalarForConstruct(piece, type.scalar));
 		}
 	}
 

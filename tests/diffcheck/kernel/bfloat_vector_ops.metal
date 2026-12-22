@@ -23,8 +23,8 @@ kernel void k(device ushort* sums [[buffer(0)]], device ushort* products [[buffe
 	};
 	// offset is read so the compiler cannot fold the conversions; it is multiplied away.
 	uint at = i + offset[i] * 0u;
-	bfloat3 x = bfloat3(as_type<float>(table[at % 16u]), as_type<float>(table[(at + 5u) % 16u]),
-		as_type<float>(table[(at + 11u) % 16u]));
+	bfloat3 x = bfloat3(bfloat(as_type<float>(table[at % 16u])), bfloat(as_type<float>(table[(at + 5u) % 16u])),
+		bfloat(as_type<float>(table[(at + 11u) % 16u])));
 	bfloat3 y = bfloat3(float3(as_type<float>(table[(at + at / 16u + 1u) % 16u]),
 		as_type<float>(table[(at + 2u) % 16u]), as_type<float>(table[(at + 7u) % 16u])));
 	uint lane = at % 3u;

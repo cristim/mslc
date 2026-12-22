@@ -16,11 +16,11 @@ float total(float3 x) { return x.x + x.y + x.z; }
 kernel void k(device float4* o [[buffer(0)]], device const float4* f [[buffer(1)]], device const int4* n [[buffer(2)]],
     uint g [[thread_position_in_grid]]) {
     bfloat2 a = bfloat2(1.5bf, bfloat(f[g].x));
-    bfloat3 b = bfloat3(a, 2.0f);
+    bfloat3 b = bfloat3(a, bfloat(2.0f));
     bfloat4 c = bfloat4(f[g]);
     bfloat4 d = bfloat4(n[g]);
     bfloat4 e = bfloat4(a, a);
-    bfloat3 s = bfloat3(f[g].y);
+    bfloat3 s = bfloat3(bfloat(f[g].y));
     bfloat3 t = (bfloat3)c;
     vec<bfloat, 3> u = bfloat3();
     b.xy = a.yx;

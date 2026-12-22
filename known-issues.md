@@ -2472,20 +2472,29 @@ so `a * b + c` is not a fused `fma`. A float operation on bfloat subnormals is a
 which a driver may flush to zero (the loads, stores and conversions work on bits and keep them).
 
 A `bfloat` converts implicitly to `float`, and to `floatN` by replication; a `bfloatN` converts to nothing without a
-constructor, such as `float3(x)` (MSL 2.24).
+constructor, such as `float3(x)` (MSL 2.24). A `bfloatN` constructor of several arguments takes no float or half
+component, and a float or half does not splat into a `bfloatN`. Measured with Apple's compiler (Metal 4.0):
+`bfloat3(float, float, float)`, `bfloat3(f)` with a float and `bfloat3 v = { f, f, f }` are refused, while
+`bfloat3(int)`, `bfloat3(int, int, int)` and `bfloat3(bfloat2(float2), bfloat(float))` are accepted. Half components
+and the half splat are refused by 2.24 and were not measured, nor were `bfloat3(float3)` and `(bfloat3)f`.
 
 The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
 and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
-6.6 say half or float), so they are refused until a Mac probe shows what Apple's headers declare; convert with
-`float(x)` or `float3(x)`. That probe is open.
+6.6 say half or float). Measured with Apple's compiler (language version 3.1): `floor`, `sqrt`, `sign` and `exp` of a scalar
+`bfloat` give a float, and mslc lowers them so; `max`, `abs` and `clamp` of a scalar are ambiguous, and `max`, `abs`,
+`clamp`, `floor`, `sqrt`, `sign` and `exp` of a `bfloat4` have no matching function, both of which mslc refuses with
+its own message. The other math and common functions were not measured and are refused; convert with `float(x)` or
+`float3(x)`.
 
 Refused, each with a diagnostic:
 
 - bfloat matrices.
-- Every common, math, geometric, SIMD-group and quad-group function given a bfloat, `abs`, `min`, `clamp`, `sqrt` and
-  `dot` among them; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
+- Every common, math, geometric, SIMD-group and quad-group function given a bfloat, `abs`, `min`, `clamp` and `dot`
+  among them, but for `floor`, `sqrt`, `sign` and `exp` of a scalar; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
 - A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
   bfloat vector.
+- Not refused, though the call itself is: `sizeof` of such a call or constructor, as `sizeof(max(b, b))`,
+  `sizeof(floor(b3))` or `sizeof(bfloat3(f))`.
 - A `bfloatN` with a float or half scalar in an operator or in `sizeof`, since neither converts to `bfloat`.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
