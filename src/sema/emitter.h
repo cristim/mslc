@@ -83,10 +83,8 @@ class Emitter {
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
-	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() or simd_is_helper_thread() in a
-	// fragment stage, kept the same way.
+	// The functions whose emitted code calls get_num_samples() in a fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
-	std::set<const FunctionDecl*> _helperInvocationReaders;
 	// The file-scope samplers, by name, and the ones the entry point being
 	// emitted names, which are looked up after its own parameters and locals.
 	std::map<std::string, const VariableDeclaration*> _fileScopeSamplers;
@@ -178,6 +176,7 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
+	bool _demoteExtensionDeclared = false;
 	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
@@ -211,8 +210,7 @@ class Emitter {
 	Id _globalInvocationVariable = InvalidId;
 	std::map<uint32_t, Id> _subgroupBuiltins;
 	bool _masksGridSize = false;
-	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
-	Id _helperInvocation = InvalidId;
+	// get_num_samples()'s sample count, one for the module.
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
 	// Framebuffer fetch: a [[color(n)]] parameter and the value it is read into.
@@ -904,7 +902,7 @@ uint32_t descriptorSet() const {
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void declareSubgroupLaneInputs();
-	Id helperInvocationInput();
+	void requireDemoteToHelper();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

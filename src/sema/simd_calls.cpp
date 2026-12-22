@@ -179,8 +179,10 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		if (_entryPoint->stage != Stage::Fragment) {
 			return _builder.emitDeclTyped(spirv::OpConstantFalse, _boolType, {});
 		}
-		_helperInvocationReaders.insert(_helper ? _helper : _entryPoint);
-		return _builder.emitTyped(spirv::OpLoad, _boolType, { helperInvocationInput() });
+		// Not the HelperInvocation input, which does not change when discard_fragment() demotes the invocation.
+		// Read this way whether or not anything discards: a helper compiled before a discard cannot tell.
+		requireDemoteToHelper();
+		return _builder.emitTyped(spirv::OpIsHelperInvocationEXT, _boolType, {});
 	}
 
 	_types.requireCapability(spirv::Capability::GroupNonUniform);
@@ -489,19 +491,15 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 	return variable;
 }
 
-// The fragment's HelperInvocation input, declared once for the module on first use.
-Id Emitter::helperInvocationInput() {
-	if (_helperInvocation == InvalidId) {
-		const spirv::Section section = _builder.section();
-		_builder.setSection(spirv::Section::TypesGlobals);
-		_helperInvocation = _builder.emitDeclTyped(spirv::OpVariable,
-			_types.pointer(spirv::StorageClass::Input, _boolType), { static_cast<uint32_t>(spirv::StorageClass::Input) });
-		_builder.setSection(spirv::Section::Annotations);
-		_builder.emit(spirv::OpDecorate, { _helperInvocation, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
-			static_cast<uint32_t>(spirv::BuiltIn::HelperInvocation) });
-		_builder.setSection(section);
+// SPIR-V 1.5, which mslc emits, has demotion and the helper query from an extension.
+void Emitter::requireDemoteToHelper() {
+	_types.requireCapability(spirv::Capability::DemoteToHelperInvocation);
+	if (!_demoteExtensionDeclared) {
+		std::vector<uint32_t> extension;
+		spirv::Builder::appendString(extension, "SPV_EXT_demote_to_helper_invocation");
+		_builder.emit(spirv::OpExtension, extension);
+		_demoteExtensionDeclared = true;
 	}
-	return _helperInvocation;
 }
 
 // The functions that read the thread's lane in its simdgroup or the simdgroup's size need those builtins in the

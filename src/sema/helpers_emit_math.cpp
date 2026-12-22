@@ -132,7 +132,16 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 	// left open by a structured if whose branches all return is dead, and this
 	// terminates that too.
 	if (!_terminated) {
-		terminate(returnsVoid(definition) ? spirv::OpReturn : spirv::OpUnreachable, { });
+		if (returnsVoid(definition)) {
+			terminate(spirv::OpReturn, { });
+		} else if (_entryPoint->stage == Stage::Fragment) {
+			// A fragment reaches this after discard_fragment(), which it runs past, so it must not be
+			// undefined behaviour: the caller goes on with an undefined value.
+			terminate(spirv::OpReturnValue, { _builder.emitTyped(spirv::OpUndef,
+				declaredTypeOf(returnTypeOf(definition)), { }) });
+		} else {
+			terminate(spirv::OpUnreachable, { });
+		}
 	}
 	_builder.emit(spirv::OpFunctionEnd, { });
 
