@@ -684,6 +684,8 @@ private:
 	// What constant evaluation has spent of its step limit, over the whole file.
 	std::shared_ptr<uint32_t> _constantSteps = std::make_shared<uint32_t>(0);
 	std::vector<const FunctionDecl*> functionsNamed(const std::string& name) const;
+	// Whether a function or a function template of this unqualified name is declared under a name not listed.
+	bool declaresElsewhere(const std::string& name, const std::vector<std::string>& listed) const;
 	// The function template instances constant evaluation has read, by template and arguments.
 	mutable std::map<std::string, std::shared_ptr<const FunctionDecl>> _evaluatorInstances;
 	// Whether an expression calls a function the file declares, which only the constexpr evaluator folds.

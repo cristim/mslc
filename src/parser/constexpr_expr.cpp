@@ -10,8 +10,18 @@ Parser::ScalarValue Parser::ConstexprEvaluator::run(const Expression& expression
 	return value;
 }
 
+Parser::ScalarValue Parser::ConstexprEvaluator::implicit(const ScalarValue& value, ScalarKind to, const std::string& enumName) const {
+	if (value.enumName != enumName && (!enumName.empty() || scopedEnum(value.enumName))) {
+		throw notConstant("a value is converted to or from an enum without a cast");
+	}
+	ScalarValue converted = convert(value, to);
+	converted.enumName = enumName;
+	return converted;
+}
+
 Parser::ScalarValue Parser::ConstexprEvaluator::initial(const Expression& initializer, ScalarKind kind, const std::string& enumName) {
 	const Expression* expression = &initializer;
+	bool braced = false;
 	while (expression->kind == ExpressionKind::InitList && !expression->constructType) {
 		if (expression->elements.empty()) {
 			return {kind, 0, 0.0, enumName};
@@ -19,51 +29,62 @@ Parser::ScalarValue Parser::ConstexprEvaluator::initial(const Expression& initia
 		if (expression->elements.size() != 1 || !expression->elements.front().fieldName.empty()) {
 			throw unsupported("a braced list of several values is not evaluated");
 		}
+		braced = true;
 		expression = expression->elements.front().value.get();
 	}
-	ScalarValue value = convert(eval(*expression), kind);
-	value.enumName = enumName;
-	return value;
+	const ScalarValue value = eval(*expression);
+	if (braced) {
+		const FoldedConstant constant = folded(value);
+		try {
+			requireNotNarrowing(constant, kind);
+		} catch (const CompileError& error) {
+			throw notConstant(error.what());
+		}
+	}
+	return implicit(value, kind, enumName);
 }
 
-std::optional<ScalarKind> Parser::ConstexprEvaluator::kindOf(const Expression& expression) {
+std::optional<Parser::ScalarValue> Parser::ConstexprEvaluator::kindOf(const Expression& expression) {
 	const Guard guard(*this);
+	const auto of = [](ScalarKind kind, const std::string& enumName = {}) {
+		return std::optional(ScalarValue{kind, 0, 0.0, enumName});
+	};
 	switch (expression.kind) {
-		case ExpressionKind::IntLiteral: return expression.isSizeof ? ScalarKind::ULong : expression.intKind;
-		case ExpressionKind::FloatLiteral: return expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float;
-		case ExpressionKind::BoolLiteral: return ScalarKind::Bool;
-		case ExpressionKind::Identifier:
+		case ExpressionKind::IntLiteral:
+			return of(expression.isSizeof ? ScalarKind::ULong : expression.intKind, expression.enumName);
+		case ExpressionKind::FloatLiteral: return of(expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
+		case ExpressionKind::BoolLiteral: return of(ScalarKind::Bool);
+		case ExpressionKind::Identifier: {
 			if (const Local* local = findLocal(expression)) {
-				return local->kind;
+				return of(local->kind, local->enumName);
 			}
 			try {
-				return global(expression).kind;
+				return global(expression);
 			} catch (const EvalError&) {
 				return std::nullopt;
 			}
+		}
 		case ExpressionKind::Assign: return kindOf(*expression.left);
 		case ExpressionKind::Comma: return kindOf(*expression.right);
 		case ExpressionKind::Unary: {
 			if (expression.unaryOperator == UnaryOperator::Not) {
-				return ScalarKind::Bool;
+				return of(ScalarKind::Bool);
 			}
 			const auto operand = kindOf(*expression.left);
 			const bool step = expression.unaryOperator != UnaryOperator::Negate
 				&& expression.unaryOperator != UnaryOperator::Plus && expression.unaryOperator != UnaryOperator::BitNot;
-			return !operand || step || isFloatKind(*operand) ? operand
-				: std::optional(*operand == ScalarKind::Bool ? ScalarKind::Int : promotedKind(*operand));
+			return !operand || step || isFloatKind(operand->kind) ? operand
+				: of(operand->kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(operand->kind));
 		}
 		case ExpressionKind::Binary: {
 			const BinaryOperator op = expression.binaryOperator;
 			if (isComparisonOperator(op) || op == BinaryOperator::LogicalAnd || op == BinaryOperator::LogicalOr) {
-				return ScalarKind::Bool;
+				return of(ScalarKind::Bool);
 			}
 			const auto left = kindOf(*expression.left);
-			if (op == BinaryOperator::ShiftLeft || op == BinaryOperator::ShiftRight) {
-				return left ? std::optional(arithmeticKind(*left, *left)) : left;
-			}
-			const auto right = kindOf(*expression.right);
-			return left && right ? std::optional(arithmeticKind(*left, *right)) : std::nullopt;
+			const auto right = op == BinaryOperator::ShiftLeft || op == BinaryOperator::ShiftRight
+				? left : kindOf(*expression.right);
+			return left && right ? of(arithmeticKind(left->kind, right->kind)) : std::nullopt;
 		}
 		case ExpressionKind::Conditional: {
 			const auto first = kindOf(*expression.arguments[0]);
@@ -71,29 +92,30 @@ std::optional<ScalarKind> Parser::ConstexprEvaluator::kindOf(const Expression& e
 			if (!first || !second) {
 				return std::nullopt;
 			}
-			return *first == *second ? *first : arithmeticKind(*first, *second);
+			return first->kind == second->kind && first->enumName == second->enumName
+				? first : of(arithmeticKind(first->kind, second->kind));
 		}
 		case ExpressionKind::Construct:
 		case ExpressionKind::InitList:
 			return expression.constructType && isScalarValueType(*expression.constructType)
-				? std::optional(expression.constructType->scalar) : std::nullopt;
+				? of(expression.constructType->scalar, expression.constructType->enumName) : std::nullopt;
 		case ExpressionKind::Index:
 			if (const ConstantIntArray* array = findArray(expression)) {
-				return array->kind;
+				return of(array->kind);
 			}
 			return std::nullopt;
 		case ExpressionKind::Call: {
 			std::vector<ScalarValue> arguments;
 			for (const ExpressionPtr& argument: expression.arguments) {
-				const auto kind = kindOf(*argument);
-				if (!kind) {
+				const auto type = kindOf(*argument);
+				if (!type) {
 					return std::nullopt;
 				}
-				arguments.push_back({*kind, 0, 0.0, {}});
+				arguments.push_back(*type);
 			}
 			try {
 				const Type& type = resolve(expression, arguments).definition->returnType;
-				return isScalarValueType(type) && !type.isAuto ? std::optional(type.scalar) : std::nullopt;
+				return isScalarValueType(type) && !type.isAuto ? of(type.scalar, type.enumName) : std::nullopt;
 			} catch (const EvalError&) {
 				return std::nullopt;
 			}
@@ -237,10 +259,13 @@ Parser::ScalarValue Parser::ConstexprEvaluator::eval(const Expression& expressio
 			const bool taken = truth(eval(*expression.left));
 			ScalarValue value = eval(*expression.arguments[taken ? 0 : 1]);
 			const auto other = kindOf(*expression.arguments[taken ? 1 : 0]);
-			if (!other || *other == value.kind || value.kind == ScalarKind::Void) {
+			if (!other) {
+				throw unsupported("the type of the arm not taken of a conditional is not known here");
+			}
+			if (value.kind == ScalarKind::Void || (other->kind == value.kind && other->enumName == value.enumName)) {
 				return value;
 			}
-			return convert(value, arithmeticKind(value.kind, *other));
+			return convert(value, arithmeticKind(value.kind, other->kind));
 		}
 		case ExpressionKind::Construct:
 		case ExpressionKind::InitList: return construct(expression);
@@ -280,6 +305,14 @@ Parser::ScalarValue Parser::ConstexprEvaluator::construct(const Expression& expr
 	if (!type.enumName.empty() && isFloatKind(operand.kind)) {
 		throw unsupported("a float converted to an enum is not evaluated in a function");
 	}
+	if (expression.kind == ExpressionKind::InitList) {
+		const FoldedConstant constant = folded(operand);
+		try {
+			requireNotNarrowing(constant, type.scalar);
+		} catch (const CompileError& error) {
+			throw notConstant(error.what());
+		}
+	}
 	ScalarValue value = convert(operand, type.scalar);
 	value.enumName = type.enumName;
 	return value;
@@ -302,10 +335,8 @@ Parser::ScalarValue Parser::ConstexprEvaluator::initialOfTarget(const Expression
 }
 
 Parser::ScalarValue Parser::ConstexprEvaluator::store(Local& target, const ScalarValue& value) {
-	ScalarValue stored = convert(value, target.kind);
-	stored.enumName = target.enumName;
-	target.value = stored;
-	return stored;
+	target.value = implicit(value, target.kind, target.enumName);
+	return *target.value;
 }
 
 Parser::ScalarValue Parser::ConstexprEvaluator::unary(const Expression& expression) {

@@ -50,8 +50,8 @@ public:
 	// The value an initialiser gives an object of a scalar type.
 	ScalarValue initial(const Expression& initializer, ScalarKind kind, const std::string& enumName);
 
-	// The type an expression has, or nothing when this does not work it out.
-	std::optional<ScalarKind> kindOf(const Expression& expression);
+	// The type an expression has, as a value with none, or nothing when this does not work it out.
+	std::optional<ScalarValue> kindOf(const Expression& expression);
 
 private:
 	struct Local {
@@ -59,10 +59,12 @@ private:
 		std::string enumName;
 		std::optional<ScalarValue> value;
 	};
-	// One active call: its scopes, innermost last, and the declaration order its body can call up to.
+	// One active call: its scopes, innermost last, the declaration order its
+	// body can call up to, and the type it returns.
 	struct Frame {
 		std::vector<std::map<std::string, Local>> scopes;
 		size_t order = SIZE_MAX;
+		const Type* result = nullptr;
 	};
 	struct Resolved {
 		const FunctionDecl* definition = nullptr;
@@ -139,6 +141,9 @@ private:
 
 	bool scopedEnum(const std::string& name) const { return !name.empty() && parser._unit.scopedEnums.count(name) != 0; }
 
+	// An implicit conversion, which takes no scoped enum out of its type and nothing into an enum.
+	ScalarValue implicit(const ScalarValue& value, ScalarKind to, const std::string& enumName) const;
+
 	ScalarValue binary(BinaryOperator op, const ScalarValue& left, const ScalarValue& right) const;
 
 	Local* findLocal(const Expression& identifier);
@@ -157,7 +162,7 @@ private:
 
 	ScalarValue initialOfTarget(const Expression& assignment);
 
-	static ScalarValue store(Local& target, const ScalarValue& value);
+	ScalarValue store(Local& target, const ScalarValue& value);
 
 	ScalarValue unary(const Expression& expression);
 
@@ -170,6 +175,10 @@ private:
 	// How an argument converts to a parameter, lower being better: exact, promotion, conversion, splat.
 	std::optional<int> rank(const ScalarValue& argument, const Type& parameter) const;
 
+	// The library's overloads compete with a function where its names are visible beside it, as lowering checks.
+	static void requireNoLibraryRival(const Expression& callee, const FunctionDecl& chosen,
+		const std::vector<ScalarValue>& arguments);
+
 	// Overload resolution of a call over the functions declared where it is made.
 	Resolved resolve(const Expression& expression, const std::vector<ScalarValue>& arguments) const;
 
@@ -177,14 +186,11 @@ private:
 
 	ScalarValue invoke(const Resolved& resolved, std::vector<ScalarValue> arguments);
 
-	void declare(const VariableDeclaration& declaration, bool initialise);
+	void declare(const VariableDeclaration& declaration);
 
 	Flow scoped(const Statement& statement);
 
 	Flow exec(const Statement& statement);
-
-	// "return {x};" and "return {};"; the value is converted to the return type by the caller.
-	ScalarValue braceReturn(const Expression& list);
 
 	Flow execSwitch(const Statement& statement);
 };

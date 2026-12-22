@@ -30,6 +30,20 @@ std::vector<const FunctionDecl*> Parser::functionsNamed(const std::string& name)
 	return found;
 }
 
+bool Parser::declaresElsewhere(const std::string& name, const std::vector<std::string>& listed) const {
+	const auto unqualified = [](const std::string& full) {
+		const size_t colon = full.rfind("::");
+		return colon == std::string::npos ? full : full.substr(colon + 2);
+	};
+	const std::string base = unqualified(name);
+	const auto other = [&](const std::string& full) {
+		return unqualified(full) == base && std::find(listed.begin(), listed.end(), full) == listed.end();
+	};
+	return std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& f) { return other(f.name); })
+		|| std::any_of(_carriedHelpers.begin(), _carriedHelpers.end(), [&](const auto& f) { return other(f->name); })
+		|| std::any_of(_unit.functionTemplates.begin(), _unit.functionTemplates.end(), other);
+}
+
 bool Parser::mentionsCall(const Expression& expression) const {
 	if (expression.kind == ExpressionKind::Call && expression.left
 		&& expression.left->kind == ExpressionKind::Identifier) {
@@ -74,7 +88,7 @@ int64_t Parser::evaluateCall(const Expression& expression, bool attribute) const
 
 ScalarKind Parser::callKind(const Expression& expression) const {
 	const auto kind = ConstexprEvaluator(*this).kindOf(expression);
-	return !kind || *kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(*kind);
+	return !kind || kind->kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind->kind);
 }
 
 void Parser::annotateConstant(Expression& expression, Demand demand) {

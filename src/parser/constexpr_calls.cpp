@@ -74,6 +74,27 @@ std::optional<int> Parser::ConstexprEvaluator::rank(const ScalarValue& argument,
 	return promotes || (argument.kind == ScalarKind::Bool && parameter.scalar == ScalarKind::Int) ? 1 : 2;
 }
 
+void Parser::ConstexprEvaluator::requireNoLibraryRival(const Expression& callee, const FunctionDecl& chosen,
+	const std::vector<ScalarValue>& arguments) {
+	std::set<std::string> beside = callee.stdlibBeside;
+	if (chosen.name.compare(0, stdlibPrefix.size(), stdlibPrefix) == 0) {
+		beside.insert(chosen.name.substr(stdlibPrefix.size()));
+	}
+	std::vector<std::optional<StdlibOperand>> parameters;
+	std::vector<std::optional<StdlibOperand>> operands;
+	for (const Parameter& parameter: chosen.parameters) {
+		parameters.push_back(stdlibOperand(parameter));
+	}
+	for (const ScalarValue& argument: arguments) {
+		operands.push_back(StdlibOperand{argument.kind, 1});
+	}
+	for (const std::string& name: beside) {
+		if (isStdlibSignature(name, parameters) || isStdlibSignature(name, operands)) {
+			throw unsupported("\"" + chosen.name + "\" also matches the standard library's \"" + name + "\"");
+		}
+	}
+}
+
 Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const Expression& expression, const std::vector<ScalarValue>& arguments) const {
 	const Expression& callee = *expression.left;
 	const std::vector<std::string> names = calleeNames(callee);
@@ -82,6 +103,19 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 	};
 	const size_t order = frames.empty() ? SIZE_MAX : frames.back().order;
 	const std::string quoted = "\"" + callee.name + "\"";
+
+	// Overload resolution here ranks plain functions, or templates whose arguments are all written. What needs
+	// more than that (deduction, or argument-dependent lookup of an enum's namespace) is not guessed at.
+	const bool isTemplate = !callee.hasTemplateArguments && std::any_of(names.begin(), names.end(),
+		[&](const std::string& name) { return parser._unit.functionTemplates.count(name) != 0; });
+	if (isTemplate) {
+		throw unsupported("template arguments of " + quoted + " are not deduced in a constant; write them");
+	}
+	const bool enumArgument = std::any_of(arguments.begin(), arguments.end(),
+		[](const ScalarValue& argument) { return !argument.enumName.empty(); });
+	if (callee.unqualifiedCall && enumArgument && parser.declaresElsewhere(callee.name, names)) {
+		throw unsupported("argument-dependent lookup of " + quoted + " is not evaluated in a constant");
+	}
 
 	std::vector<const FunctionDecl*> visible;
 	std::vector<const FunctionDecl*> all;
@@ -147,11 +181,6 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 		}
 	}
 	if (candidates.empty()) {
-		const bool isTemplate = !callee.hasTemplateArguments && std::any_of(names.begin(), names.end(),
-			[&](const std::string& name) { return parser._unit.functionTemplates.count(name) != 0; });
-		if (isTemplate) {
-			throw unsupported("template arguments of " + quoted + " are not deduced in a constant; write them");
-		}
 		if (!all.empty()) {
 			throw notConstant("no function " + quoted + " declared before this takes these arguments");
 		}
@@ -173,10 +202,17 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 			return better;
 		});
 		if (best) {
+			// Among overloads only an exact match is taken, so that no ranking of conversions can differ from the
+			// one the call at run time is lowered with.
+			const bool exact = std::all_of(candidate.ranks.begin(), candidate.ranks.end(), [](int r) { return r == 0; });
+			if (candidates.size() > 1 && !exact) {
+				break;
+			}
+			requireNoLibraryRival(callee, *candidate.resolved.definition, arguments);
 			return candidate.resolved;
 		}
 	}
-	throw notConstant("the call of " + quoted + " is ambiguous");
+	throw unsupported("no overload of " + quoted + " matches these arguments exactly");
 }
 
 Parser::ScalarValue Parser::ConstexprEvaluator::call(const Expression& expression) {
@@ -224,7 +260,7 @@ Parser::ScalarValue Parser::ConstexprEvaluator::invoke(const Resolved& resolved,
 		arguments.push_back(eval(*function.parameters[i].defaultValue));
 		frames.pop_back();
 	}
-	Frame frame{{{}}, function.order};
+	Frame frame{{{}}, function.order, &result};
 	for (size_t i = 0; i < function.parameters.size(); ++i) {
 		const Parameter& parameter = function.parameters[i];
 		if (!isScalarValueType(parameter.type) || parameter.isMutableReference()) {
@@ -247,12 +283,7 @@ Parser::ScalarValue Parser::ConstexprEvaluator::invoke(const Resolved& resolved,
 	if (flow != Flow::Return || returned.kind == ScalarKind::Void) {
 		throw notConstant("it ends without returning a value");
 	}
-	if (result.isAuto) {
-		return returned;
-	}
-	ScalarValue value = convert(returned, result.scalar);
-	value.enumName = result.enumName;
-	return value;
+	return returned;
 }
 
 } // namespace mslc
