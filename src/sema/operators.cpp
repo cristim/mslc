@@ -412,8 +412,11 @@ Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
 			throw CompileError("== and != after " + pixel->name + " take another " + pixel->name
 				+ "; write a value of its ALU type before it");
 		}
-		const Id lanes = emitBinaryOperation(op, pixelValue(left), pixelValue(right));
-		return pixel->pixel->channels == 1 ? lanes : _builder.emitTyped(
+		// Apple compares the stored bits: snorm8 -128 and -127 are both -1.0 and not equal.
+		const uint32_t n = pixel->pixel->bits ? pixel->pixel->channels : 1;
+		const Id lanes = _builder.emitTyped(op == BinaryOperator::Equal ? spirv::OpIEqual : spirv::OpINotEqual,
+			_types.vector(ScalarKind::Bool, n), { pixelBits(left, *pixel), pixelBits(right, *pixel) });
+		return n == 1 ? lanes : _builder.emitTyped(
 			op == BinaryOperator::Equal ? spirv::OpAll : spirv::OpAny, _boolType, { lanes });
 	}
 	left = pixelValue(left);

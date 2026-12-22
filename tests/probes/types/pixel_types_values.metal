@@ -3,6 +3,7 @@
 // DISASM: OpFNegate
 // DISASM: OpAny
 // DISASM: OpAll
+// DISASM: OpINotEqual
 //
 // Apple: wherever a value of T is expected a pixel data type converts to T (arithmetic, unary, builtins,
 // constructors, returns, arguments, ?:, ordering), and two of one kind compare to one bool.

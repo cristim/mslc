@@ -970,6 +970,7 @@ uint32_t descriptorSet() const {
 	// stored bits and back. pixelValue is the ALU value of a pixel data type and any other value as it is.
 	const StructDecl* pixelOf(Id type);
 	Id pixelAluType(const StructDecl& decl);
+	Id pixelBits(Id pixel, const StructDecl& decl);
 	Id pixelLoad(Id pixel, const StructDecl& decl);
 	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
 	Id pixelValue(Id value);

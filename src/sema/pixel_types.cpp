@@ -47,9 +47,10 @@ Id Emitter::srgbToLinear(Id bytes) {
 	return _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::Float, 4), lanes);
 }
 
-Id Emitter::pixelLoad(Id pixel, const StructDecl& decl) {
+// The stored bits of a pixel data type: one uint, or a uint per channel.
+Id Emitter::pixelBits(Id pixel, const StructDecl& decl) {
 	const PixelFormat& format = *decl.pixel;
-	const uint32_t n = format.channels;
+	const uint32_t n = format.bits ? format.channels : 1;
 	TypeTable::StructForm form;
 	_types.structForm(_builder.typeOf(pixel), form);
 	Id stored = _builder.emitTyped(spirv::OpCompositeExtract, form.declared[0], { pixel, 0 });
@@ -61,17 +62,23 @@ Id Emitter::pixelLoad(Id pixel, const StructDecl& decl) {
 		}
 		stored = _builder.emitTyped(spirv::OpCompositeConstruct, form.value[0], lanes);
 	}
+	return convert(stored, form.value[0], _types.vector(ScalarKind::UInt, n));
+}
 
+Id Emitter::pixelLoad(Id pixel, const StructDecl& decl) {
+	const PixelFormat& format = *decl.pixel;
+	const uint32_t n = format.channels;
+	const Id stored = pixelBits(pixel, decl);
 	const Id floatVector = _types.vector(ScalarKind::Float, n);
 	Id floats = InvalidId;
 	switch (format.encoding) {
 		case PixelEncoding::Unorm:
 		case PixelEncoding::Snorm:
-			floats = unpackNormalized(convert(stored, form.value[0], _types.vector(ScalarKind::UInt, n)),
+			floats = unpackNormalized(stored,
 				format.encoding == PixelEncoding::Unorm ? PackEncoding::Unorm : PackEncoding::Snorm, format.bits, n);
 			break;
 		case PixelEncoding::Srgb:
-			floats = srgbToLinear(convert(stored, form.value[0], _types.vector(ScalarKind::UInt, n)));
+			floats = srgbToLinear(stored);
 			break;
 		case PixelEncoding::Rgb10a2:
 			floats = unpackFields(*findFieldPackBuiltin("unpack_unorm10a2_to_float"), stored);

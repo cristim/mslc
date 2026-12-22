@@ -881,10 +881,9 @@ Id Emitter::roundProduct(Id f, uint32_t max, uint32_t n) {
 	constexpr uint32_t kFloor = 8;
 	const Id floatVector = _types.vector(ScalarKind::Float, n);
 	const Id boolVector = _types.vector(ScalarKind::Bool, n);
+	// Exact because spirv.cpp decorates every OpFMul, OpFAdd and OpFSub with NoContraction.
 	const auto exactly = [&](spirv::Opcode opcode, Id a, Id b) {
-		const Id result = _builder.emitTyped(opcode, floatVector, { a, b });
-		_builder.emit(spirv::OpDecorate, { result, static_cast<uint32_t>(spirv::Decoration::NoContraction) });
-		return result;
+		return _builder.emitTyped(opcode, floatVector, { a, b });
 	};
 	const auto compare = [&](spirv::Opcode opcode, Id a, Id b) {
 		return _builder.emitTyped(opcode, boolVector, { a, b });

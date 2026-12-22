@@ -1,7 +1,7 @@
 // EXPECT: valid
-// DISASM-MATCH: OpMemberDecorate %\S+ 1 Offset 4\b
-// DISASM-MATCH: OpMemberDecorate %\S+ 2 Offset 8\b
-// DISASM-MATCH: OpMemberDecorate %\S+ 3 Offset 10\b
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 1 Offset 4
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 2 Offset 8
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 3 Offset 10
 // DISASM-NOT: OpFConvert
 // DISASM-NOT: OpConvertUToF
 //

@@ -2184,5 +2184,5 @@ Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8
 and deducing T from a `device rgba8unorm<T> *` parameter.
 
 The values of loads and stores match Apple's for the inputs measured. `srgba8unorm` decodes through a table of
-multiples of 1/4095, fitted to 12 of its 256 bytes. `==` between two pixel data types compares the converted
-values; Apple's answer for two bit patterns of one value (snorm -128 and -127) is not measured.
+multiples of 1/4095, as measured for all 256 bytes. `==` between two pixel data types compares the stored bits, so
+snorm8 -128 and -127 are not equal, as on Apple.
