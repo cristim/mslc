@@ -55,19 +55,23 @@ bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl)
 	});
 }
 
-// The struct of a helper's "constant S&" parameter that holds textures or samplers, or that is nested in an
-// argument buffer and holds pointers or [[id]] members, or null. Such a parameter is
-// not a value: each call names a part of an argument buffer, and the helper is emitted once per set of descriptors
-// it is given.
-const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
+// The struct of a helper's "constant S&" parameter, or null for any other parameter.
+const StructDecl* constantReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
 	const Type& type = parameter.type;
 	if (!parameter.isReference || type.isPointer || type.arrayLength || type.namedType.empty()
 		|| type.addressSpace != AddressSpace::Constant) {
 		return nullptr;
 	}
-	const StructDecl* decl = unit.findStruct(type.namedType);
+	return unit.findStruct(type.namedType);
+}
+
+// The same where the struct holds textures or samplers, or is nested in an argument buffer and holds pointers. Such a
+// parameter is not a value: each call names a part of an argument buffer, and the helper is emitted once per set of
+// descriptors it is given. A struct of plain data has a value, with [[id]] members too.
+const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
+	const StructDecl* decl = constantReferenceStruct(unit, parameter);
 	return decl && (structHolds(unit, *decl, kHoldsDescriptors)
-		|| (structHolds(unit, *decl, kHoldsPointers | kHoldsIds) && nestedInArgumentBuffer(unit, *decl)))
+		|| (structHolds(unit, *decl, kHoldsPointers) && nestedInArgumentBuffer(unit, *decl)))
 		? decl : nullptr;
 }
 
@@ -1172,12 +1176,15 @@ void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, 
 	}
 }
 
-// The helpers that take an argument buffer struct by reference and have one definition.
+// The helpers that take an argument buffer struct by reference, or one of data with [[id]] members, and have one
+// definition.
 ArgumentCallees findArgumentCallees(const TranslationUnit& unit) {
 	ArgumentCallees callees;
 	for (const FunctionDecl& helper: unit.helpers) {
 		for (size_t i = 0; !isMemberFunction(helper) && i < helper.parameters.size(); ++i) {
-			if (argumentReferenceStruct(unit, helper.parameters[i]) && !isOverloaded(unit, helper)) {
+			const StructDecl* decl = constantReferenceStruct(unit, helper.parameters[i]);
+			if (decl && (argumentReferenceStruct(unit, helper.parameters[i]) || structHolds(unit, *decl, kHoldsIds))
+				&& !isOverloaded(unit, helper)) {
 				callees[helper.name][i] = &helper.parameters[i];
 			}
 		}
