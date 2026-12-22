@@ -5,7 +5,7 @@
 // DISASM-MATCH: OpIsInf %v3bool
 // DISASM-MATCH: OpFOrdGreaterThanEqual %v3bool
 // DISASM-MATCH: OpBitwiseAnd %v3uint
-// DISASM-MATCH: OpConstant %float 0x1p-126
+// DISASM-MATCH: OpConstant %float 1\.17549435e-38
 // A vector condition chooses lane by lane, a bool the whole array, which OpSelect takes since SPIR-V 1.4.
 // DISASM-MATCH: OpSelect %_struct_[0-9]+
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpAny %bool
