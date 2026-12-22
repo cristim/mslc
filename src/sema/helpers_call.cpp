@@ -368,7 +368,8 @@ bool Emitter::isAtomicPlace(const OverloadArgument& argument) {
 	if (argument.kind != OverloadArgument::Kind::Variable) {
 		return false;
 	}
-	if (place.kind == ExpressionKind::Index) {
+	// An element behind a pointer member, s.n[i], has no binding at its root; its place type says what it is.
+	if (place.kind == ExpressionKind::Index && !isBufferPointerMember(storeRoot(place))) {
 		const Binding* root = findBinding(storeRoot(place));
 		return root && root->pointeeMsl.isAtomic;
 	}
@@ -1506,7 +1507,9 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 				case ExpressionKind::Member:
 					return !arm.isArrow && arm.left->kind == ExpressionKind::Identifier;
 				case ExpressionKind::Unary:
-					return !isStep(arm.unaryOperator) && pure(*arm.left->left)
+					// Only &x[i] can be looked into. Any other & is left to the branch, which lowers or refuses it.
+					return arm.unaryOperator == UnaryOperator::AddressOf && arm.left->kind == ExpressionKind::Index
+						&& arm.left->arguments.size() == 1 && pure(*arm.left->left)
 						&& isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
 				case ExpressionKind::Binary:
 					return pointerForm(*arm.left) ? pure(*arm.left) && isSafeToEvaluateUnchosen(*arm.right)
