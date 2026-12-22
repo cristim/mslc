@@ -159,24 +159,11 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		lod = _builder.emitDeclTyped(spirv::OpConstant, floatType, { 0u });
 	}
 
+	const bool noOption = lod == InvalidId && bias == InvalidId && gradientX == InvalidId;
+	const bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
+		|| bias != InvalidId || (minLod != InvalidId && gradientX == InvalidId);
+
 	const Id image = loadFrom(texture.id, texture.pointeeType);
-	Id sampleCoordinate = coordinate;
-	if (variableOffset != InvalidId) {
-		// The offset is in texels of the level that is read: the size of the level named, or of level 0 when the level
-		// comes from the derivatives, a bias or gradients (exact for a texture of one level; a coarser level is sampled
-		// with an offset that is too wide by the ratio of the two sizes).
-		if (!_imageQueryDeclared) {
-			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
-			_imageQueryDeclared = true;
-		}
-		const Id level = lod != InvalidId ? convert(lod, floatType, _uintType) : constantU32(0);
-		const Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2), { image, level });
-		const Id float2 = _types.vector(ScalarKind::Float, 2);
-		const Id sizeAsFloat = _builder.emitTyped(spirv::OpConvertUToF, float2, { size });
-		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
-		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
-		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
-	}
 	const Id loadedSampler = loadFrom(sampler.id, sampler.pointeeType);
 	const Id combined = _builder.emitTyped(spirv::OpSampledImage,
 		_types.sampledImage(texture.pointeeMsl.resource, textureSampledKind(texture.pointeeMsl.scalar), texture.pointeeMsl.isDepth, false),
@@ -184,16 +171,24 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	if (_nonUniformIds.count(image) || _nonUniformIds.count(loadedSampler)) {
 		markNonUniform(combined);
 	}
+	Id sampleCoordinate = coordinate;
+	if (variableOffset != InvalidId) {
+		// The offset is in texels of the level that is read, so it is divided by that level's size.
+		const Id level = offsetMipLevel(sampler, image, combined, coordinate, lod, bias, minLod, gradientX, gradientY, implicit);
+		const Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2), { image, level });
+		const Id float2 = _types.vector(ScalarKind::Float, 2);
+		const Id sizeAsFloat = _builder.emitTyped(spirv::OpConvertUToF, float2, { size });
+		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
+		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
+		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
+	}
 
 	const Id float4 = _types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4);
-	const bool noOption = lod == InvalidId && bias == InvalidId && gradientX == InvalidId;
 	if (noOption && minLod == InvalidId && library && !sampler.unnormalizedSampler) {
 		throw StageError("a sample with no explicit level in a library helper: whether it is implicit "
 			"depends on the stage of the entry point that calls it, which a library does not know; "
 			"pass level(...)");
 	}
-	const bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
-		|| bias != InvalidId || (minLod != InvalidId && gradientX == InvalidId);
 	if (noOption && !implicit) {
 		lod = _builder.emitDeclTyped(spirv::OpConstant, floatType, { 0u });
 	}
@@ -241,6 +236,64 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	const Id sampled = _builder.emitTyped(implicit ? spirv::OpImageSampleImplicitLod : spirv::OpImageSampleExplicitLod,
 		float4, words);
 	return textureTexel(texture, sampled);
+}
+
+// The mip level a sample reads, as the uint OpImageQuerySizeLod takes, to scale a computed offset by. It is
+// the nearest level to the lod, clamped to the image's levels: exact for a nearest mip filter, while a linear one
+// blends two levels and gets the offset of the nearer. The lod_clamp of a sampler is applied only by
+// OpImageQueryLod, that is, to implicit derivatives without a bias.
+Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
+	Id gradientX, Id gradientY, bool implicit) {
+	// An embedded sampler with no mip filter reads level 0, whatever the lod.
+	const bool noMips = std::any_of(_embeddedSamplers.begin(), _embeddedSamplers.end(), [&](const EmbeddedSampler& other) {
+		return other.variable == sampler.id && other.state.mipFilter == SamplerMipFilter::None;
+	});
+	if (!_imageQueryDeclared) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
+		_imageQueryDeclared = true;
+	}
+	if (noMips || (!implicit && lod == InvalidId && gradientX == InvalidId)) {
+		return constantU32(0);
+	}
+
+	constexpr uint32_t kCeil = 9;
+	constexpr uint32_t kLog2 = 30;
+	constexpr uint32_t kFMax = 40;
+	constexpr uint32_t kFClamp = 43;
+	constexpr uint32_t kLength = 66;
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	const Id float2 = _types.vector(ScalarKind::Float, 2);
+	Id lambda = lod;
+	if (gradientX != InvalidId) {
+		// log2 of the longer of the two gradients in texels of level 0.
+		const Id base = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2),
+			{ image, constantU32(0) });
+		const Id texels = _builder.emitTyped(spirv::OpConvertUToF, float2, { base });
+		const auto length = [&](Id gradient) {
+			return glslInstruction(kLength, floatType, { _builder.emitTyped(spirv::OpFMul, float2, { gradient, texels }) });
+		};
+		lambda = glslInstruction(kLog2, floatType,
+			{ glslInstruction(kFMax, floatType, { length(gradientX), length(gradientY) }) });
+	} else if (implicit) {
+		// x is the level that is accessed, y the lod before any clamp, which a bias is added to.
+		const Id query = _builder.emitTyped(spirv::OpImageQueryLod, float2, { combined, coordinate });
+		lambda = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { query, bias != InvalidId ? 1u : 0u });
+		if (bias != InvalidId) {
+			lambda = _builder.emitTyped(spirv::OpFAdd, floatType, { lambda, bias });
+		}
+	}
+	if (minLod != InvalidId) {
+		lambda = glslInstruction(kFMax, floatType, { lambda, minLod });
+	}
+
+	const Id levels = _builder.emitTyped(spirv::OpImageQueryLevels, _uintType, { image });
+	const Id top = _builder.emitTyped(spirv::OpConvertUToF, floatType,
+		{ _builder.emitTyped(spirv::OpISub, _uintType, { levels, constantU32(1) }) });
+	const Id clamped = glslInstruction(kFClamp, floatType, { lambda, packFloatConstant(floatType, 0.0f), top });
+	// Ceil of the lod less a half rounds to the nearest level, halves down, as Vulkan's nearest mip mode does.
+	const Id nearest = glslInstruction(kCeil, floatType,
+		{ _builder.emitTyped(spirv::OpFSub, floatType, { clamped, packFloatConstant(floatType, 0.5f) }) });
+	return _builder.emitTyped(spirv::OpConvertFToU, _uintType, { nearest });
 }
 
 // read(uint2 coordinate [, lod]), a uint3 coordinate on a texture3d, or a uint2
