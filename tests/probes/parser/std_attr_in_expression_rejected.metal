@@ -1,4 +1,4 @@
-// EXPECT: error the attribute [[maybe_unused]] does not apply here
+// EXPECT: error unexpected [ "[" in an expression
 // No attribute stands on an expression.
 #include <metal_stdlib>
 using namespace metal;

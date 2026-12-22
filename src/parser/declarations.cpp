@@ -285,8 +285,11 @@ bool Parser::tryParseHelperFunction() {
 		skipStandardAttributes(AttributeTarget::Declaration);
 		if (matchIdentifier("typedef")) {
 			parseTypedef();
-		} else if (atFileScopeConstant()) {
-			parseGlobalDeclaration();
+			return true;
+		}
+		const StructHead leading = parseAlignmentSpecifiers();
+		if (atFileScopeConstant()) {
+			parseGlobalDeclaration(leading.requested, leading.aligned);
 		} else {
 			throw CompileError("an attribute at file or namespace scope goes ahead of a function, a constant or a "
 				"typedef; a struct or an enum takes it after its keyword");
@@ -486,6 +489,8 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
+	// What is left is a function constant's list.
+	skipStandardAttributes(AttributeTarget::Declaration, true);
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		const std::string what = "the function constant \"" + declaration.name + "\"";
 		std::set<std::string> seen;

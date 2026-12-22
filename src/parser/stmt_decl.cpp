@@ -382,14 +382,33 @@ StatementPtr Parser::parseStatement() {
 		return statement;
 	}
 
-	// "[[maybe_unused]] uint x;": only a declaration takes an attribute here.
-	std::string attributed;
+	// [[likely]], [[unroll]] and their like are hints on a statement, which Apple takes: read and dropped.
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		attributed = std::string(lookahead(2).text);
-		skipStandardAttributes(AttributeTarget::Declaration);
-		if (atKeyword("typedef")) {
-			return parseStatement();
+		std::vector<std::pair<size_t, size_t>> items;
+		const size_t end = attributeItems(_position, items);
+		std::string hint;
+		for (size_t i = items.size() == 1 ? items[0].first : end; i < end && i < items[0].second
+			&& _tokens[i].kind != TokenKind::LParen; ++i) {
+			hint += std::string(_tokens[i].text);
 		}
+		const bool unroll = hint == "unroll" || hint == "clang::loop_unroll";
+		if (unroll || hint == "likely" || hint == "unlikely") {
+			_position = end;
+			const bool loop = atKeyword("for") || atKeyword("while") || atKeyword("do");
+			StatementPtr hinted = parseStatement();
+			if (hinted->kind == StatementKind::DeclarationStatement || (unroll && !loop)) {
+				throw CompileError("the attribute [[" + hint + "]] applies to a " + (unroll ? "loop" : "statement"));
+			}
+			return hinted;
+		}
+	}
+
+	// "[[maybe_unused]] uint x;": only a declaration takes an attribute here.
+	const bool lists = at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket;
+	const std::string attributed = skipDeclarationAttributes();
+	// A local typedef is read above, and "[[]]" says nothing about what follows it.
+	if (lists && (attributed.empty() || atKeyword("typedef"))) {
+		return parseStatement();
 	}
 
 	// A declaration statement starts with a type. Distinguish it from an

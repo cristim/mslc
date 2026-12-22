@@ -806,6 +806,11 @@ private:
 	// Every [[...]] list at the current token where no Metal attribute can stand: anything but a standard
 	// attribute the target takes is refused. With leaveOthers, a list naming anything else is left unread.
 	void skipStandardAttributes(AttributeTarget target, bool leaveOthers = false);
+	// The items of the list whose first "[" is token "open", as [first, end) token indices; returns where it ends.
+	size_t attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const;
+	bool isStandardItem(const std::pair<size_t, size_t>& item) const;
+	// The lists ahead of a declaration in a body: the first attribute's name, or "" when they name none.
+	std::string skipDeclarationAttributes();
 
 	// Statements
 	StatementPtr parseStatement();
@@ -886,8 +891,8 @@ private:
 		uint32_t aligned = 0;
 	};
 	StructHead parseStructHeadAlignment();
-	// The same specifiers where a variable declaration starts.
-	StructHead parseAlignmentSpecifiers();
+	// The same specifiers where a variable declaration starts, and the standard attributes among them.
+	StructHead parseAlignmentSpecifiers(AttributeTarget target = AttributeTarget::Declaration);
 	bool atAttributedVariable() const;
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);

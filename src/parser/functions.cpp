@@ -278,6 +278,7 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			wrong = name;
 		}
 	});
+	skipStandardAttributes(AttributeTarget::Declaration, true);
 	if (!wrong.empty()) {
 		_position = start;
 		const std::string message = what + "has an attribute, [[" + wrong + "]], that its type " + typeName(type)
@@ -479,6 +480,10 @@ FieldAttributes Parser::parseFieldAttributes() {
 	return attributes;
 }
 
+static bool isStandardAttribute(std::string_view name) {
+	return name == "maybe_unused" || name == "nodiscard" || name == "deprecated";
+}
+
 void Parser::parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
 	std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target) {
 	expect(TokenKind::LBracket, "to open an attribute list");
@@ -496,7 +501,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 		const std::string name(advance().text);
 		if (dropStandardAttribute(name, target)) {
-			match(TokenKind::Comma);
+			if (!match(TokenKind::Comma) && !at(TokenKind::RBracket)) {
+				throw CompileError("expected , or ] after the attribute [[" + name + "]]");
+			}
 			continue;
 		}
 
@@ -545,14 +552,13 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 		visit(name, argument, identifier);
 
-		match(TokenKind::Comma);
+		// Two Metal attributes without a comma are still taken (known-issues.md).
+		if (!match(TokenKind::Comma) && kind() == TokenKind::Identifier && isStandardAttribute(current().text)) {
+			throw CompileError("expected , or ] ahead of the attribute [[" + std::string(current().text) + "]]");
+		}
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
-}
-
-static bool isStandardAttribute(std::string_view name) {
-	return name == "maybe_unused" || name == "nodiscard" || name == "deprecated";
 }
 
 // C++17 [dcl.attr]: these change nothing mslc emits, so the name and the message of deprecated are read and dropped.
@@ -578,26 +584,70 @@ bool Parser::dropStandardAttribute(const std::string& name, AttributeTarget targ
 	return true;
 }
 
+size_t Parser::attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const {
+	size_t i = open + 2;
+	size_t first = i;
+	for (int depth = 0; _tokens[i].kind != TokenKind::EndOfFile; ++i) {
+		const TokenKind token = _tokens[i].kind;
+		if (depth == 0 && (token == TokenKind::Comma || token == TokenKind::RBracket)) {
+			if (i > first) {
+				items.emplace_back(first, i);
+			}
+			first = i + 1;
+			if (token == TokenKind::RBracket) {
+				return std::min(i + 2, _tokens.size());
+			}
+			continue;
+		}
+		depth += token == TokenKind::LParen || token == TokenKind::LBracket || token == TokenKind::LBrace ? 1
+			: token == TokenKind::RParen || token == TokenKind::RBracket || token == TokenKind::RBrace ? -1 : 0;
+	}
+	return i;
+}
+
+bool Parser::isStandardItem(const std::pair<size_t, size_t>& item) const {
+	return _tokens[item.first].kind == TokenKind::Identifier && isStandardAttribute(_tokens[item.first].text)
+		&& (item.first + 1 == item.second || _tokens[item.first + 1].kind != TokenKind::ColonColon);
+}
+
 void Parser::skipStandardAttributes(AttributeTarget target, bool leaveOthers) {
 	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		if (leaveOthers) {
-			int depth = 0;
-			for (size_t i = 2; lookahead(i).kind != TokenKind::EndOfFile
-				&& !(depth == 0 && lookahead(i).kind == TokenKind::RBracket); ++i) {
-				if (depth == 0 && lookahead(i).kind == TokenKind::Identifier
-					&& (i == 2 || lookahead(i - 1).kind == TokenKind::Comma) && !isStandardAttribute(lookahead(i).text)) {
-					return;
-				}
-				depth += lookahead(i).kind == TokenKind::LParen ? 1 : lookahead(i).kind == TokenKind::RParen ? -1 : 0;
+		std::vector<std::pair<size_t, size_t>> items;
+		attributeItems(_position, items);
+		for (const auto& item: items) {
+			if (isStandardItem(item)) {
+				continue;
 			}
+			if (leaveOthers) {
+				return;
+			}
+			// The name as written, with its scope. Its arguments are not read: they may name what is not known here.
+			std::string name;
+			for (size_t i = item.first; i < item.second && (_tokens[i].kind == TokenKind::ColonColon
+				|| (_tokens[i].kind == TokenKind::Identifier
+					&& (i == item.first || _tokens[i - 1].kind == TokenKind::ColonColon))); ++i) {
+				name += std::string(_tokens[i].text);
+			}
+			throw CompileError("the attribute \"" + name
+				+ "\" cannot be written here; only [[maybe_unused]], [[nodiscard]] and [[deprecated]] are dropped");
 		}
 		std::set<std::string> seen;
-		parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t>, const std::string&) {
-			throw CompileError("the attribute \"" + name
-				+ (at(TokenKind::ColonColon) ? "::" + std::string(lookahead().text) : std::string())
-				+ "\" cannot be written here; only [[maybe_unused]], [[nodiscard]] and [[deprecated]] are dropped");
-		}, target);
+		parseAttributeList(seen, [](const std::string&, std::optional<uint32_t>, const std::string&) {}, target);
 	}
+}
+
+std::string Parser::skipDeclarationAttributes() {
+	std::string name;
+	for (size_t open = _position; _tokens[open].kind == TokenKind::LBracket
+		&& _tokens[open + 1].kind == TokenKind::LBracket;) {
+		std::vector<std::pair<size_t, size_t>> items;
+		open = attributeItems(open, items);
+		if (name.empty() && !items.empty()) {
+			name = std::string(_tokens[items.front().first].text);
+		}
+	}
+	skipStandardAttributes(AttributeTarget::Declaration);
+	return name;
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -647,6 +697,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 	}
 
 	decl.name = std::string(advance().text);
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	if (std::find(_namespacePath.begin(), _namespacePath.end(), kAnonymousNamespace) != _namespacePath.end()) {
 		throw CompileError(std::string(stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment") + " function cannot be declared in anonymous namespace");
 	}

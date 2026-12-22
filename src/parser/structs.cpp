@@ -96,9 +96,10 @@ uint32_t Parser::parseGnuAlignedList() {
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
 // or nothing.
-Parser::StructHead Parser::parseAlignmentSpecifiers() {
+Parser::StructHead Parser::parseAlignmentSpecifiers(AttributeTarget target) {
 	StructHead head;
 	for (;;) {
+		skipStandardAttributes(target, true);
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -110,8 +111,7 @@ Parser::StructHead Parser::parseAlignmentSpecifiers() {
 }
 
 Parser::StructHead Parser::parseStructHeadAlignment() {
-	skipStandardAttributes(AttributeTarget::FunctionOrType);
-	const StructHead head = parseAlignmentSpecifiers();
+	const StructHead head = parseAlignmentSpecifiers(AttributeTarget::FunctionOrType);
 	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	return head;
 }
@@ -225,6 +225,17 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
 // memberScope holds the bare names of the member types, once there is one, so the fields after it can spell them.
 void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope) {
+	// "[[maybe_unused]] alignas(16) uint a;", "... typedef" and "... union {...};": ahead of a member that is no function.
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		size_t lists = 0;
+		while (const size_t list = attributeTokensAhead(lists)) {
+			lists += list;
+		}
+		const std::string_view next = lookahead(lists).text;
+		if (next == "alignas" || next == "typedef" || next == "union") {
+			skipStandardAttributes(next == "union" ? AttributeTarget::FunctionOrType : AttributeTarget::Declaration);
+		}
+	}
 	// A leading alignas applies to every declarator of a field declaration, and to nothing else.
 	const std::optional<uint32_t> leading = parseAlignasList();
 	const std::string misplaced = "alignas on something that is not a data member of \"" + decl.name + "\"";

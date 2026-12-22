@@ -1,4 +1,4 @@
-// EXPECT: error the attribute [[maybe_unused]] does not apply here
+// EXPECT: error unexpected [ "[" in an expression
 // C++17 [dcl.attr.grammar]/7: two [ open an attribute only.
 #include <metal_stdlib>
 using namespace metal;

@@ -464,11 +464,7 @@ StatementPtr Parser::parseForStatement() {
 	std::vector<StatementPtr> extraDeclarators;
 	{
 		// Read ahead of the type test, as in parseStatement, so "alignas(16) return;" is refused, not misread.
-		std::string attributed;
-		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-			attributed = std::string(lookahead(2).text);
-			skipStandardAttributes(AttributeTarget::Declaration);
-		}
+		const std::string attributed = skipDeclarationAttributes();
 		const StructHead leading = parseAlignmentSpecifiers();
 		const std::optional<uint32_t> leadingAlignment = leading.requested;
 		uint32_t leadingAligned = leading.aligned;
