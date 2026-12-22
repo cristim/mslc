@@ -1052,6 +1052,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
+		if (named) {
+			rejectUnreadablePlace(*call.arguments[i], value, call, definition.name);
+		}
 		try {
 			const Id converted = convertImplicit(value, helper.parameterTypes[first + i]);
 			if (const auto place = _readPlaces.find(value); named && place != _readPlaces.end()) {
@@ -1164,6 +1167,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			const Id preAddress = std::exchange(_pendingAddress, InvalidId);
 			if (object == InvalidId && preAddress == InvalidId) {
 				object = emitNamed(*receiver);
+			}
+			if (preAddress == InvalidId) {
+				rejectUnreadablePlace(*receiver, object, call, definition.name);
 			}
 			std::optional<ReadPlace> place;
 			if (preAddress != InvalidId) {
@@ -1733,17 +1739,29 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 }
 
 std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand) {
-	if (operand.kind == ExpressionKind::Conditional) {
+	const Expression& root = storeRoot(operand);
+	if (root.kind == ExpressionKind::Conditional) {
 		if (hasSideEffects(operand)) {
 			return std::nullopt;
 		}
-		const auto whenTrue = stablePlace(*operand.arguments[0]);
-		const auto whenFalse = stablePlace(*operand.arguments[1]);
+		// (c ? a : b).m names a.m or b.m.
+		const auto arm = [&](size_t i) {
+			ExpressionPtr copy = cloneExpression(operand);
+			ExpressionPtr* node = &copy;
+			while ((*node)->kind != ExpressionKind::Conditional) {
+				node = &(*node)->left;
+			}
+			ExpressionPtr chosen = std::move((*node)->arguments[i]);
+			*node = std::move(chosen);
+			return stablePlace(*copy);
+		};
+		const auto whenTrue = arm(0);
+		const auto whenFalse = arm(1);
 		// A vector picks between vectors by component, which is not a choice of place.
 		if (!whenTrue || !whenFalse || whenTrue->type != whenFalse->type || _types.vectorWidth(whenTrue->type) > 1) {
 			return std::nullopt;
 		}
-		return ReadPlace { whenTrue->type, InvalidId, emitCondition(*operand.left), { *whenTrue, *whenFalse } };
+		return ReadPlace { whenTrue->type, InvalidId, emitCondition(*root.left), { *whenTrue, *whenFalse } };
 	}
 	if ((operand.kind != ExpressionKind::Identifier && operand.kind != ExpressionKind::Index
 			&& operand.kind != ExpressionKind::Member) || isComputedValue(operand) || bindsTemporary(operand)
@@ -1751,10 +1769,6 @@ std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand
 		return std::nullopt;
 	}
 	if (operand.kind == ExpressionKind::Member && pointerMemberType(operand)) {
-		return std::nullopt;
-	}
-	const Expression& root = storeRoot(operand);
-	if (&root != &operand && root.kind == ExpressionKind::Conditional) {
 		return std::nullopt;
 	}
 	if (root.kind == ExpressionKind::Identifier) {
@@ -1769,6 +1783,53 @@ std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand
 	}
 	const Id address = emitPlaceAddress(operand);
 	return ReadPlace { valueTypeAt(address), address, InvalidId, {} };
+}
+
+bool Emitter::onlyReads(const Expression& expression) {
+	if (hasSideEffects(expression) || operatorCall(expression)) {
+		return false;
+	}
+	if (expression.kind == ExpressionKind::Call && expression.left->kind == ExpressionKind::Identifier) {
+		const std::string library = builtinCalleeName(expression.left->name);
+		if (library == "sincos" || library == "modf" || library == "frexp") {
+			return false;
+		}
+	}
+	if (expression.kind == ExpressionKind::Construct) {
+		if (const StructDecl* built = structOf(expression); built && built->hasConstructors) {
+			return false;
+		}
+	}
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child && !onlyReads(*child)) {
+			return false;
+		}
+	}
+	return std::all_of(expression.arguments.begin(), expression.arguments.end(),
+			[&](const ExpressionPtr& a) { return onlyReads(*a); })
+		&& std::all_of(expression.elements.begin(), expression.elements.end(),
+			[&](const InitializerElement& e) { return onlyReads(*e.value); });
+}
+
+void Emitter::rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call,
+	const std::string& function) {
+	const Expression* place = &operand;
+	while (place->kind == ExpressionKind::Comma) {
+		place = place->right.get();
+	}
+	const Expression& root = storeRoot(*place);
+	if (root.kind != ExpressionKind::Conditional || isComputedValue(*place) || _readPlaces.count(value)) {
+		return;
+	}
+	// Nothing an argument does reaches an object outside thread storage.
+	if (!classifyArgument(*root.arguments[0]).inThread && !classifyArgument(*root.arguments[1]).inThread) {
+		return;
+	}
+	if (!std::all_of(call.arguments.begin(), call.arguments.end(),
+			[&](const ExpressionPtr& a) { return onlyReads(*a); })) {
+		throw CompileError("the call to \"" + function + "\" has an argument that may write the object a conditional "
+			"expression names here, and that is not lowered; name the object with a reference or a local first");
+	}
 }
 
 Id Emitter::loadPlace(const ReadPlace& place) {
