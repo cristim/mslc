@@ -1164,12 +1164,16 @@ measured with `xcrun metal` and `mslc` on the same source.
   (`enable_if_t<B, int> f(T)`), as it is then evaluated before the type is deduced. Elsewhere such a default is
   evaluated after deduction (#499).
 - A function template's prototype and definition are one template when they differ only in names, `class` or
-  `typename`, a top-level `const` and `inline`. Refused: a default argument given on one of them and not on the
-  definition, which C++ uses. Accepted where C++ rejects (no wrong value): a function default first given by the
-  definition. Still taken for two templates, so a call is ambiguous: another spelling of one type (`unsigned int`
-  and `uint`, `metal::float4` and `float4`), `T a[4]` and `T *a`, attributes written on only one of them,
-  `const T &` and `T const &`, `const` in another place in the return type, and a parameter named in a later
-  condition.
+  `typename`, a top-level `const`, `inline` and the order of the qualifiers before a `*` or `&`. A default argument
+  that only a declaration gives is not carried over: a call that needs it is refused, also where another overload
+  could take it (`f(6u)` beside `uint f(uint)`, where C++ takes the function). Accepted where C++ rejects (no wrong
+  value): a function default first given by the definition. Refused as a redefinition where C++ has two templates:
+  `namespace N { template <typename T> uint f(T, S) {...} struct S; template <typename T> uint f(T, S) {...} }`
+  with a `struct S` outside `N` too. Still taken for two templates, so a call is ambiguous: another spelling of one
+  type (`unsigned int` and `uint`, `metal::float4` and `float4`, a typedef name), `T a[4]` and `T *a` or
+  `T a[2 * 2]`, `static` or an attribute written on only one of them, a name after `__restrict`, an integer
+  parameter named like a builtin type (`int uint2`), `const` in another place in the return type, and a parameter
+  named in a later condition.
 - Not diagnosed (mslc is more lenient than Apple, no wrong value): a default repeated on a redeclaration
   (Apple: "template parameter redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
   instantiated, and an enable_if whose condition does not name a template parameter and is false

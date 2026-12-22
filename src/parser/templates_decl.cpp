@@ -112,26 +112,34 @@ std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> wo
 	for (size_t i = 0; i < words.size(); ++i) {
 		// "[[" opens an attribute and no array.
 		const bool array = top(i, "[") && i + 1 < words.size() && words[i + 1].first != "[";
-		kept = top(i, "&") || top(i, "&&") || top(i, "(") || array ? words.size() : top(i, "*") ? std::max(kept, i) : kept;
+		kept = top(i, "&") || top(i, "&&") || array ? words.size() : top(i, "*") ? std::max(kept, i) : kept;
 	}
 	for (size_t i = words.size(); i-- > kept;) {
 		if (top(i, "const") || top(i, "volatile")) {
 			words.erase(words.begin() + i);
 		}
 	}
-	// The name follows a type, "*" or "&", and ends the parameter or comes before its "[" or ")".
+	// The qualifiers of the type pointed or referred to are written in one order, before it.
+	const auto end = std::find_if(words.begin(), words.end(), [](const auto& word) {
+		return !word.second && (word.first == "*" || word.first == "&");
+	});
+	std::sort(words.begin(), std::stable_partition(words.begin(), end, [](const auto& word) {
+		return !word.second && (word.first == "const" || word.first == "volatile" || addressSpaceFor(word.first));
+	}));
+	// The name follows a type, "*" or "&", and ends the parameter or comes before its "[".
+	const auto identifier = [](std::string_view word) {
+		return std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_';
+	};
 	for (size_t i = 1; i < words.size(); ++i) {
 		const std::string_view word = words[i].first;
 		const std::string_view before = words[i - 1].first;
 		const std::string_view after = i + 1 < words.size() ? words[i + 1].first : std::string_view("[");
 		const bool pointed = before == "*" || before == "&" || before == "&&";
-		// "const S" and "unsigned int" are types, and so is what follows "::" or "struct".
-		const bool typed = before == ">" || (before != "::" && before != "struct" && before != "enum"
-			&& !isTypeQualifier(before) && !addressSpaceFor(before)
+		// "const S" and "unsigned int" are types, and so is what follows "::", "struct" or a leading attribute.
+		const bool typed = before == ">" || before == "> >" || ((identifier(before) || before[0] == '#')
+			&& before != "struct" && before != "enum" && !isTypeQualifier(before) && !addressSpaceFor(before)
 			&& !(isIntegerSpecifier(before) && (isTypeName(word) || isIntegerSpecifier(word))));
-		const bool identifier = std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_';
-		const bool grouped = pointed && after == ")" && i >= 2 && words[i - 2].first == "(";
-		if (identifier && ((!words[i].second && (pointed || typed) && after == "[") || grouped)) {
+		if (identifier(word) && !words[i].second && (pointed || typed) && after == "[") {
 			words.erase(words.begin() + i);
 			break;
 		}
@@ -193,19 +201,16 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 	return result;
 }
 
-// Whether a declaration that is dropped for another one has a default argument the other lacks.
-bool losesDefaults(const FunctionTemplate& dropped, const FunctionTemplate& kept) {
-	for (size_t i = 0; i < dropped.parameters.size(); ++i) {
-		if (dropped.parameters[i].hasDefault && !kept.parameters[i].hasDefault) {
-			return true;
-		}
+// Records on the declaration that is kept the default arguments that only the dropped one has.
+void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped) {
+	for (size_t i = 0; i < kept.parameters.size(); ++i) {
+		TemplateParameter& parameter = kept.parameters[i];
+		parameter.lostDefault = !parameter.hasDefault
+			&& (parameter.lostDefault || dropped.parameters[i].hasDefault || dropped.parameters[i].lostDefault);
 	}
-	for (size_t i = 0; i < dropped.parameterDefaults.size(); ++i) {
-		if (dropped.parameterDefaults[i] && !kept.parameterDefaults[i]) {
-			return true;
-		}
+	for (size_t i = 0; i < kept.parameterDefaults.size(); ++i) {
+		kept.parameterDefaults[i] = kept.parameterDefaults[i] || dropped.parameterDefaults[i];
 	}
-	return false;
 }
 
 } // namespace
@@ -702,13 +707,12 @@ void Parser::parseTemplateDeclaration() {
 		if (earlier.hasBody && declaration.hasBody) {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
 		}
-		if (declaration.hasBody ? losesDefaults(earlier, declaration) : losesDefaults(declaration, earlier)) {
-			throw CompileError("a default argument of the function template \"" + qualified + "\" given on a "
-				"declaration and not on the definition is not lowered; write it on the definition");
-		}
 		if (declaration.hasBody) {
+			mergeDefaults(declaration, earlier);
 			declaration.order = earlier.order;
 			earlier = std::move(declaration);
+		} else {
+			mergeDefaults(earlier, declaration);
 		}
 		return;
 	}
