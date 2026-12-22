@@ -50,7 +50,7 @@ Id Emitter::emitLocalArrayIndex(const Expression& expression, bool asAddress) {
 			throw CompileError("the index " + std::to_string(*literal) + " is outside the array \""
 				+ name + "\" of " + std::to_string(*msl.arrayLength));
 		}
-		operands.push_back(stepIndex(*index, "array element"));
+		operands.push_back(stepIndex(*index, "array element", *msl.arrayLength));
 		msl.dropOuterDimension();
 		type = _types.arrayElement(type);
 	}
@@ -664,7 +664,8 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 	}
 
 	const Id index = stepIndex(*expression.arguments[0],
-		binding.bufferPointeeType != InvalidId ? "buffer element" : "matrix column");
+		binding.bufferPointeeType != InvalidId ? "buffer element" : "matrix column",
+		binding.bufferPointeeType == InvalidId ? binding.pointeeMsl.arrayLength.value_or(0) : 0);
 
 	// A buffer is reached through its address rather than a descriptor, so
 	// the access chain starts from the loaded pointer. The result is a
@@ -814,8 +815,16 @@ Id Emitter::wordIndex(Id index, const char* what) {
 	return _types.bitWidth(type) == 32 ? index : convert(index, type, _uintType);
 }
 
-Id Emitter::stepIndex(const Expression& expression, const char* what) {
-	const Id index = wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
+Id Emitter::stepIndex(const Expression& expression, const char* what, uint32_t length) {
+	Id index = wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
+	// A computed constant is evaluated whether or not a condition of the source guards its index, so one outside
+	// the file-scope array it indexes, a negative one included, becomes the last element's.
+	if (_computingConstant && length > 0) {
+		const Id type = _builder.typeOf(index);
+		const Id inside = _builder.emitTyped(spirv::OpULessThan, _boolType, { index, constantU32(length) });
+		index = _builder.emitTyped(spirv::OpSelect, type,
+			{ inside, index, _builder.emitDeclTyped(spirv::OpConstant, type, { length - 1 }) });
+	}
 	_builder.setType(index, _uintType);
 	return index;
 }

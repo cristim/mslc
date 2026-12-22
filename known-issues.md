@@ -2176,11 +2176,13 @@ reports a function that reads a vector one as unusable until it sets each listed
 A float, half or vector constant derived from function constants is computed at run time, once at the start of
 each function that reads it, so it cannot gate or size an array. Its initialiser takes operators, conversions,
 constructors and `as_type`, not calls. In it an integer division or remainder by zero divides by one instead
-(an ordinary run-time division is not guarded, and `INT_MIN / -1` is not here either).
+(an ordinary run-time division is not guarded, and `INT_MIN / -1` is not here either), and a run-time index
+outside a file-scope array reads its last element.
 A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` and is still refused when its
 initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Also refused: binding
 a function constant or a constant derived from one to a `constant T &` parameter, and packed vector function
-constants and derived constants. Function constants as binding indices and gates on `[[stage_in]]` members are
+constants and derived constants, `constant int i = is_function_constant_defined(c);` (only a bool, float, half
+or vector holds it), and binding a constant to a local reference (`constant int& r = n;`). Function constants as binding indices and gates on `[[stage_in]]` members are
 not lowered. A gate on a parameter of a helper or function template is accepted and dropped, like that
 parameter's other attributes, whatever constant it names. A computed constant's values were not compared with Apple's GPU: the diffcheck hosts set no
 function constants.
