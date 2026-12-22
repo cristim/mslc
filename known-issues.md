@@ -2096,8 +2096,6 @@ mslc is stricter than Apple, each with a loud error:
   `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
-- An array suffix on an entry point's texture or sampler parameter (`texture2d<float> t[] [[texture(0)]]`) is
-  accepted and ignored, so `t` is one texture. Apple's behaviour is not measured.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
   without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
   `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
@@ -2166,3 +2164,11 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+
+## Array parameters of entry points (#545)
+
+`T v[]` and `T v[4]` are lowered as `T *v`, so `sizeof(v)` is 8. That follows from C++17 [dcl.fct]/5 and a 64-bit
+pointer; Apple's value is being asked for (MS-18/suffix_sizeof) and is not measured yet. Refused: a named parameter
+whose type is itself an array (`float4[4] v`, or through an alias), an array of textures or samplers, and an unnamed
+`constant float []` in an explicit instantiation, which C++ accepts.

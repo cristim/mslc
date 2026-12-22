@@ -206,22 +206,33 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			"yet; mslc takes a texture or sampler by value");
 	}
 
-	// "float values[]" is "float *values" (C++17 [dcl.fct]/5). It and "[[buffer(0)]]" both start with a
-	// bracket, so the second one has to be told apart before the first is consumed. A texture or sampler
-	// keeps its type.
+	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
+	if (!unnamed && param.type.arrayLength) {
+		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
+			"lowered; write a pointer to the element");
+	}
+
+	// "float values[]" and "float values[4]" are "float *values" (C++17 [dcl.fct]/5). The suffix and
+	// "[[buffer(0)]]" both start with a bracket, so the second one has to be told apart first.
 	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
-		expect(TokenKind::RBracket, "to close an array parameter");
-		if (param.type.resource == ResourceKind::None) {
-			if (param.type.isPointer || param.isReference) {
-				throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
-					"which is not lowered");
-			}
-			if (param.type.addressSpace == AddressSpace::None) {
-				throw CompileError("pointer type must have explicit address space qualifier");
-			}
-			param.type.isPointer = true;
+		if (param.type.resource != ResourceKind::None) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of textures or samplers, which is "
+				"not lowered");
 		}
+		if (param.type.isPointer || param.isReference) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
+				"which is not lowered");
+		}
+		if (param.type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
+		// The size is dropped with the array.
+		if (!at(TokenKind::RBracket) && parseConstantIndex("an array length") <= 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
+		expect(TokenKind::RBracket, "to close an array parameter");
+		param.type.isPointer = true;
 	}
 
 	if (at(TokenKind::LBracket)) {
