@@ -13,6 +13,11 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		frame.base = _blocks.size() - 1;
 		frame.info = declaration.lambda.get();
 		_lambdaFrame = &frame;
+		_definedNames = declaration.lambdaDefinedNames.get();
+		if (!declaration.memberFields.empty() || !declaration.memberFunctions.empty()) {
+			_lambdaMemberFields = &declaration.memberFields;
+			_lambdaMemberFunctions = declaration.memberFunctions;
+		}
 	}
 	const LocalScope templateScope(*this);
 	_inInstance = true;
@@ -296,6 +301,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		} while (match(TokenKind::Comma));
 	}
 	const size_t structsBefore = _unit.structs.size();
+	_inInstanceBody = true;
 	decl.body = parseCompoundStatement(true);
 	for (size_t i = structsBefore; i < _unit.structs.size(); ++i) {
 		if (_unit.structs[i].lambda) {

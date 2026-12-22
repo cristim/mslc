@@ -1,5 +1,7 @@
 #include "parser/internal.h"
 
+#include <utility>
+
 namespace mslc {
 
 // The alignment the fields from "from" on need as they are written: each type's, raised by the alignas on a field,
@@ -784,6 +786,7 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 
 	const size_t resume = _position;
 	const size_t helpersBefore = _unit.helpers.size();
+	const size_t templatesBefore = _unit.templates.size();
 	_memberFields = &fields;
 	std::optional<LocalScope> memberScope;
 	if (_memberTypeNames.count(decl.name)) {
@@ -804,6 +807,13 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 					parameter.defaultOrder = structOrder;
 				}
 			}
+		}
+	}
+	// So is a generic lambda of a member function, whose operator() is a template.
+	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
+		FunctionTemplate& call = _unit.templates[i];
+		if (call.lambda && !call.instanceStamped) {
+			call.order = call.bodyOrder = structOrder;
 		}
 	}
 	// A member template is read where the struct ends, with every member it can name in hand.
@@ -986,8 +996,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		return;
 	}
 
-	_bodyOrder = fn.order;
+	// Put back: a class template instance is read in the middle of the body that first names it.
+	const size_t outerBodyOrder = std::exchange(_bodyOrder, fn.order);
 	fn.body = parseCompoundStatement(true);
+	_bodyOrder = outerBodyOrder;
 	fn.isLocal = true;
 	if (!isConstructor) {
 		_unit.helpers.push_back(std::move(fn));

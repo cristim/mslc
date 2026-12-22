@@ -194,9 +194,9 @@ FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::
 		if (here == TokenKind::Identifier && before != TokenKind::Dot && before != TokenKind::Arrow
 			&& before != TokenKind::ColonColon && lookahead().kind != TokenKind::ColonColon) {
 			const std::string used(current().text);
-			// Without a default only "this" and a member are looked for, which the instance's reader cannot see: a
-			// local that is not captured is refused there.
-			if (!parameterNames.count(used) && (used == "this" || frame.byDefault || !blockName(used))) {
+			// Only what is captured: the instance's reader, which knows the body's own locals, refuses a member
+			// and a local that is not captured.
+			if (!parameterNames.count(used) && (used == "this" || (frame.byDefault && blockName(used)))) {
 				useInLambda(used);
 			}
 		}
@@ -207,6 +207,10 @@ FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::
 		}
 	}
 	synthesize(TokenKind::EndOfFile, "");
+	if (_lambdaMemberFields) {
+		declaration.memberFields = *_lambdaMemberFields;
+		declaration.memberFunctions = _lambdaMemberFunctions;
+	}
 	return declaration;
 }
 
@@ -217,6 +221,11 @@ ExpressionPtr Parser::parseLambda() {
 	// A frozen parser that reads no instance reads a template's default argument, whose structs go nowhere.
 	if (_frozenClasses && !_inInstance) {
 		throw CompileError("a lambda in a template's default argument is not lowered");
+	}
+	// An instance hands its body's closures to the emitter, and no others.
+	if (_inInstance && !_inInstanceBody) {
+		throw CompileError("a lambda in a function template outside its body (a parameter's default argument or "
+			"a constructor's initialiser list) is not lowered");
 	}
 	if (_blocks.empty()) {
 		throw CompileError("a lambda outside a function body is not lowered");
@@ -381,8 +390,12 @@ ExpressionPtr Parser::parseLambda() {
 		genericCall.lambda = info;
 		genericCall.lambdaBlocks = std::make_shared<const std::vector<BlockScope>>(std::move(enclosing));
 		genericCall.names = captureNames();
-		// A class template instance its body asks for is made after the text that asks.
-		genericCall.endAt = _frozenAt ? _frozenAt : _position;
+		// A class template instance its body asks for is made where this parser's own would be: a function
+		// template's end, or else the first place its arguments are declared, ahead of the lambda.
+		genericCall.endAt = _frozenAt;
+		if (_definedNames) {
+			genericCall.lambdaDefinedNames = std::make_shared<const std::set<std::string>>(*_definedNames);
+		}
 		_unit.templates.push_back(std::move(genericCall));
 	} else {
 		_unit.helpers.push_back(std::move(call));

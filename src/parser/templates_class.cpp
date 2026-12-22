@@ -930,7 +930,8 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
 		// A generic lambda in a member function is declared where that function is.
-		if (member.lambda) {
+		if (member.lambda && !member.instanceStamped) {
+			member.instanceStamped = true;
 			member.order = member.bodyOrder = instanceOrder;
 			member.globalsBefore = definition.globalsBefore;
 		} else if (member.memberOf == instance) {

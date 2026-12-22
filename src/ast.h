@@ -782,6 +782,10 @@ struct FunctionTemplate {
 	// scopes it is written in, which an instance is read in.
 	std::shared_ptr<LambdaInfo> lambda;
 	std::shared_ptr<const void> lambdaBlocks;
+	// In a class template, the names its definition saw, which an instance of the generic lambda keeps to.
+	std::shared_ptr<const std::set<std::string>> lambdaDefinedNames;
+	// Ordered as a member of the class template instance it was read in.
+	bool instanceStamped = false;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R

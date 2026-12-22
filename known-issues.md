@@ -1666,6 +1666,9 @@ Apple accepts, and mslc refuses (each a loud error):
 - A reference into device memory captured by reference, `this`, an init-capture by reference.
 - `constexpr` or `noexcept`, a lambda at program scope (Apple declares one there and cannot
   call it) or in a template's default argument, and conversion to a function pointer.
+- A lambda in a function template's parameter default or a constructor template's initialiser list.
+- A file-scope sampler named in a generic lambda, or in a lambda in a function template: pass it as an argument
+  or capture a local one.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 

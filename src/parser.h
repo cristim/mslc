@@ -764,6 +764,7 @@ private:
 	// An instance being read: what tells its lambdas from those of another, and the globals above its template.
 	std::string _lambdaTag;
 	size_t _instanceGlobals = 0;
+	bool _inInstanceBody = false;
 	// The order of the function whose body is being read, which a lambda in it takes.
 	size_t _bodyOrder = 0;
 	LambdaFrame* _lambdaFrame = nullptr;
