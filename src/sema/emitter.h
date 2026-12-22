@@ -280,6 +280,8 @@ class Emitter {
 	// right when they write nothing.
 	bool onlyReads(const Expression& expression);
 	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
+	bool canSaveEffects(const Expression& place);
+	void saveEffects(ExpressionPtr& node, std::vector<std::string>& saved);
 	// The value of an operand, remembering in _readPlaces where an object it names is.
 	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;

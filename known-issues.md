@@ -859,8 +859,10 @@ Compared with Apple by value (diffcheck) for a local, a member, an element with 
 through "this" and a class template instance. What is not lowered:
 
 - An object and a reference operand are found before the arguments run and loaded right before the call
-  (`c.get(c.bump(1))`, #550). A conditional with a side effect (`(c ? a[i++] : b).get(..)`) has no
-  place to load again, so a call with an argument that does more than read is refused there.
+  (`c.get(c.bump(1))`, #550). A conditional's condition and indices are
+  evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
+  with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
+  where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
