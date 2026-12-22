@@ -2,8 +2,8 @@
 
 namespace mslc {
 
-// A struct of thread pointers to textures and samplers, and of such structs (ANGLE's TextureEnv and the struct
-// of them it passes to every function). It is not a value, since mslc has no run-time texture values: a local of
+// A struct of textures and samplers by value (MSL 2.12.2), or of thread pointers to them, and of such structs
+// (ANGLE's TextureEnv and the struct of them it passes to every function). It is not a value, since mslc has no run-time texture values: a local of
 // it is a set of names for descriptors, each field bound by an assignment, and a function taking it is emitted
 // once per set of descriptors it is given. Null for any other type; a struct that mixes such a field with
 // others is refused.
@@ -14,6 +14,9 @@ const StructDecl* Emitter::resourceStructOf(const Type& type, unsigned depth) {
 	const StructDecl* decl = _unit.findStruct(type.namedType);
 	if (!decl || decl->fields.empty() || depth > 16) {
 		return nullptr;
+	}
+	if (isValueResourceStruct(_unit, *decl)) {
+		return decl;
 	}
 	bool resource = false;
 	bool other = false;
@@ -141,16 +144,17 @@ bool Emitter::assignResourceField(const Expression& left, const Expression& righ
 			"sampler pointers once");
 	}
 	const std::optional<ResolvedResource> resolved = resourceOf(right);
-	if (!resolved || !resolved->pointer || !sameResourceType(resolved->binding.pointeeMsl, field->type)) {
-		throw CompileError(what + " is a " + typeName(field->type) + " pointer, and is assigned something that "
-			"is not the address of one");
+	const bool pointer = field->type.isPointer;
+	if (!resolved || resolved->pointer != pointer || !sameResourceType(resolved->binding.pointeeMsl, field->type)) {
+		throw CompileError(what + " is a " + typeName(field->type) + (pointer ? " pointer" : "")
+			+ ", and is assigned something that is not " + (pointer ? "the address of one" : "one"));
 	}
-	if (resolved->binding.embeddedSampler && !field->type.isConst) {
+	if (resolved->binding.embeddedSampler && pointer && !field->type.isConst) {
 		throw CompileError(what + " is assigned the address of a constexpr sampler, which is const; the member "
 			"has to be a pointer to const");
 	}
 	Binding leaf = resolved->binding;
-	leaf.resourcePointer = true;
+	leaf.resourcePointer = pointer;
 	(*aggregate->resourceFields)[field->name] = leaf;
 	return true;
 }

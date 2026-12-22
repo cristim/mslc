@@ -1512,7 +1512,24 @@ the declaration), assigned twice, or read before it is assigned; passing a struc
 assigned; assigning a member of a parameter's struct; passing a struct built from a helper's own texture
 parameters to another function; assigning a whole struct (`a = b;`); a struct that mixes texture or sampler
 pointers with other members; and a constant reference parameter of such a struct. A texture or sampler member
-that is not a pointer makes the struct an argument buffer (next section).
+that is not a pointer makes the struct an argument buffer when it is taken by reference (next section) and a
+struct of resources when it is taken by value (below).
+
+## Structs of resources passed by value (MSL 2.12.2, #510)
+
+An entry point's by-value parameter that is a struct, or nested struct, of device and constant pointers, textures
+and samplers is one parameter per member, in declaration order, with the member's `[[buffer]]`, `[[texture]]` or
+`[[sampler]]`. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected name is
+its dotted path (`s.a`). A helper takes a struct of textures and samplers only, emitted once per set of
+descriptors, as a struct of texture pointers is. Tests: `tests/probes/struct_params/`,
+`tests/equivalence/struct_of_resources_*`.
+
+Apple accepts, and mslc refuses (each a loud error): a struct with a buffer member used as a whole (copied, or
+passed to a helper; pass its members), an array of textures or samplers as a member, a member of a local struct
+assigned twice or under a condition, and assigning a member of a by-value struct parameter. A member's
+`[[buffer]]`, `[[texture]]` or `[[sampler]]` in a struct taken by reference as an argument buffer is refused. In a
+buffer struct of pointers it is ignored. A struct with `[[id]]` is not expanded. Visible and stitchable functions
+taking such a struct are not lowered.
 
 ## Argument buffers (#450)
 
@@ -1525,7 +1542,7 @@ specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argum
 
 Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
 buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
-Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
+Tier 2 indexing), passing or copying it as a whole, shadowing its name with a local, and an
 C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N

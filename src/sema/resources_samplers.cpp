@@ -627,7 +627,7 @@ std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& e
 		case ExpressionKind::Call:
 			return resourceCall(expression, depth);
 		case ExpressionKind::Member: {
-			// A member of a struct of texture and sampler pointers: the descriptor its assignment named.
+			// A member of a struct of textures and samplers, or of pointers to them: the descriptor it names.
 			const Binding* aggregate = expression.isArrow || !expression.left ? nullptr
 				: resourceAggregate(*expression.left);
 			if (!aggregate) {
@@ -646,7 +646,7 @@ std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& e
 			if (found->second.resourceStruct) {
 				return std::nullopt;
 			}
-			return ResolvedResource{ found->second, true };
+			return ResolvedResource{ found->second, found->second.resourcePointer };
 		}
 		default:
 			return std::nullopt;
