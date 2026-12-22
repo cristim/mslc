@@ -290,6 +290,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	const auto commonKind = [](ScalarKind left, ScalarKind right) {
 		const bool leftFloat = isFloatKind(left);
 		const bool rightFloat = isFloatKind(right);
+		if (left == ScalarKind::BFloat || right == ScalarKind::BFloat) {
+			return left == ScalarKind::Float || right == ScalarKind::Float ? ScalarKind::Float : ScalarKind::BFloat;
+		}
 		if (leftFloat || rightFloat) {
 			return leftFloat && rightFloat ? (left == ScalarKind::Float || right == ScalarKind::Float
 				? ScalarKind::Float : ScalarKind::Half) : leftFloat ? left : right;
@@ -496,7 +499,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral: return scalarOf(expression.intKind);
-		case ExpressionKind::FloatLiteral: return scalarOf(expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
+		case ExpressionKind::FloatLiteral: return scalarOf(expression.floatIsBFloat ? ScalarKind::BFloat
+			: expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
 		case ExpressionKind::BoolLiteral: return scalarOf(ScalarKind::Bool);
 		case ExpressionKind::Sizeof: return scalarOf(ScalarKind::ULong);
 		case ExpressionKind::Construct: return expression.constructType;

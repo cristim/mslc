@@ -1001,7 +1001,7 @@ ExpressionPtr Parser::tryParseNumericLimit() {
 	expect(TokenKind::RParen, ("to close \"numeric_limits<...>::" + member + "(\"").c_str());
 	if (type.isPointer || type.arrayLength || type.resource != ResourceKind::None || type.isAtomic
 		|| !type.namedType.empty() || !type.enumName.empty() || type.isMatrix() || type.vectorWidth > 0
-		|| type.scalar == ScalarKind::Void) {
+		|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::BFloat) {
 		throw CompileError("numeric_limits of " + typeName(type) + " is not lowered; mslc takes a scalar "
 			"integer, bool or floating-point type");
 	}
@@ -1231,7 +1231,7 @@ static void changeSignedness(bool toSigned, const Type& operand, Type& result) {
 				throw CompileError("make_signed of bool has no type");
 			}
 			break;
-		case ScalarKind::Half: case ScalarKind::Float: case ScalarKind::Double:
+		case ScalarKind::Half: case ScalarKind::Float: case ScalarKind::Double: case ScalarKind::BFloat:
 			if (!toSigned) {
 				throw CompileError("make_unsigned of the floating-point type " + typeName(operand) + " has no type");
 			}

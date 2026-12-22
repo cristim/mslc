@@ -27,7 +27,7 @@ Id Emitter::emitConstant(const FoldedConstant& folded) {
 std::vector<uint32_t> Emitter::constantWords(const FoldedConstant& folded) {
 	const ScalarKind kind = folded.scalar;
 
-	if (kind == ScalarKind::Double) {
+	if (kind == ScalarKind::Double || kind == ScalarKind::BFloat) {
 		throw CompileError("a constant of " + std::string(scalarKindName(kind))
 			+ " is not lowered yet");
 	}
@@ -103,6 +103,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 			return folded;
 
 		case ExpressionKind::FloatLiteral:
+			if (expression.floatIsBFloat) {
+				throw CompileError("a bfloat in a constant expression is not lowered yet");
+			}
 			if (expression.floatIsHalf) {
 				folded.scalar = ScalarKind::Half;
 				folded.number = roundedToKind(ScalarKind::Half, expression.floatValue);

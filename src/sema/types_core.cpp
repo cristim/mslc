@@ -17,6 +17,13 @@ Id TypeTable::scalar(ScalarKind kind) {
 		return cached->second;
 	}
 
+	// Not a float or an integer type: SPIR-V's 16-bit ones are taken by half, short and ushort.
+	if (kind == ScalarKind::BFloat) {
+		const Id id = _builder.emitDecl(spirv::OpTypeStruct, { scalar(ScalarKind::UShort) });
+		_scalars.emplace(static_cast<uint32_t>(kind), id);
+		return id;
+	}
+
 	const ScalarMapping mapping = mappingFor(kind);
 	if (!mapping.supported) {
 		throw CompileError(std::string("type ") + scalarKindName(kind) + " has no SPIR-V mapping");
@@ -62,6 +69,9 @@ Id TypeTable::vector(ScalarKind kind, uint32_t width) {
 		return cached->second;
 	}
 
+	if (kind == ScalarKind::BFloat) {
+		throw CompileError("bfloat vectors and matrices are not lowered yet");
+	}
 	const Id component = scalar(kind);
 
 
@@ -119,6 +129,10 @@ Id TypeTable::packedStorage(ScalarKind kind, uint32_t width) {
 // that Apple leaves alone. A load compares each byte with zero and a store writes
 // 0 or 1 (see Emitter::boolFromStorage and boolToStorage).
 spirv::Id TypeTable::boolStorage(spirv::Id boolType) {
+	// A bfloat is held the same way, as its bits: the value struct has no layout either.
+	if (isBFloat(boolType)) {
+		return scalar(ScalarKind::UShort);
+	}
 	if (!_storage8Declared) {
 		_builder.emit(spirv::OpCapability,
 			{ static_cast<uint32_t>(spirv::Capability::StorageBuffer8BitAccess) });
@@ -162,7 +176,7 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 			types[i] = arrayElementStruct(field.namedType);
 		} else if (field.isPacked) {
 			types[i] = packedStorage(field.scalar, field.vectorWidth);
-		} else if (field.scalar == ScalarKind::Bool && !field.isPointer && field.namedType.empty()) {
+		} else if ((field.scalar == ScalarKind::Bool || field.scalar == ScalarKind::BFloat) && field.namedType.empty()) {
 			types[i] = boolStorage(types[i]);
 		}
 	}
@@ -209,9 +223,12 @@ spirv::Id TypeTable::blockStructFor(spirv::Id elementType, bool packed) {
 	uint32_t stride = 4;
 	if (const auto it = _widthOfScalar.find(elementType); it != _widthOfScalar.end()) {
 		stride = (it->second + 7) / 8;
-		if (isBool(elementType)) {
+		if (hasStorageForm(elementType)) {
 			storedType = boolStorage(elementType);
 		}
+	} else if (isBFloat(elementType)) {
+		stride = 2;
+		storedType = boolStorage(elementType);
 	} else if (const auto it = _widthOfVector.find(elementType); it != _widthOfVector.end()) {
 		// The component's own size, from the scalar the vector was built from, so
 		// a vector of half strides 8 and one of ulong strides 32 rather than both
@@ -322,7 +339,8 @@ std::optional<spirv::StorageClassValue> TypeTable::storageClassOf(Id pointerType
 bool TypeTable::isFloat(spirv::Id type) const {
 	for (const auto& [kind, id]: _scalars) {
 		if (id == type) {
-			return isFloatKind(static_cast<ScalarKind>(kind));
+			// A bfloat is no operand of a float instruction.
+			return isFloatKind(static_cast<ScalarKind>(kind)) && !isBFloat(type);
 		}
 	}
 
@@ -476,6 +494,9 @@ spirv::Id TypeTable::arrayOfLengthId(spirv::Id element, spirv::Id lengthId) {
 // stride, which SPIR-V needs on a buffer's array and forbids on a Workgroup
 // one, so the value form and this are two types.
 spirv::Id TypeTable::laidOutArray(spirv::Id element, uint32_t length, uint32_t stride) {
+	if (isBFloat(element)) {
+		throw CompileError("a bfloat array in a struct in a buffer is not lowered yet");
+	}
 	const auto key = std::make_tuple(element, length, stride);
 	const auto cached = _laidOutArrays.find(key);
 	if (cached != _laidOutArrays.end()) {

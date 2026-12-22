@@ -62,7 +62,7 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
 - `m.thread_elements()`. On Apple it is the `vec<T, 64>` one thread holds, of which a 32-thread simdgroup fills
   components 0 and 1 per thread, in a device order (thread 0 has elements 0 and 1, thread 1 has 2 and 3, thread 2
   has 8 and 9, thread 8 has 4 and 5). There is no such view when every thread holds the whole matrix.
-- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
+- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat matrix.
 - `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
   parameter, a named constant): the template-id is resolved from its tokens.
 - `simdgroup_load` and `simdgroup_store` take a threadgroup local array or a `[[threadgroup(n)]]` argument, whole or
@@ -2319,3 +2319,20 @@ vector holds it), and binding a constant to a local reference (`constant int& r 
 binding indices and gates on `[[stage_in]]` members are not lowered. A gate on a parameter of a helper or function
 template is accepted and dropped, like that parameter's other attributes, whatever constant it names. A computed
 constant's values were not compared with Apple's GPU: the diffcheck hosts set no function constants.
+## bfloat is a scalar only, and part of it is refused (#521)
+
+A `bfloat` is lowered as a struct of one `ushort`, so it needs no `SPV_KHR_bfloat16` and no float instruction
+takes it by mistake. Arithmetic is done in float and rounded to nearest even, which is correctly rounded for one
+`+ - * /`. It does not follow that a chain is: each operator rounds, so `a * b + c` is not a fused `fma`. A float
+operation on bfloat subnormals is a float operation on float subnormals, which a driver may flush to zero (the
+loads, stores and conversions work on bits and keep them). An integer above 2^24 converted to bfloat rounds twice,
+through float.
+
+Refused, each with a diagnostic:
+
+- `bfloat2`-`4`, `packed_bfloat2`-`4` and `vec<bfloat, N>`, and bfloat matrices.
+- Math, relational, `select`, SIMD-group and quad-group functions given a bfloat.
+- A bfloat in a constant expression: a `constant` or `constexpr` bfloat, a function constant, `numeric_limits<bfloat>`
+  and a template constant parameter of the type.
+- A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
+  an anonymous union, a bfloat in stage input or output, texture element types and atomics.

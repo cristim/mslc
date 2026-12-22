@@ -714,10 +714,13 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	// and has no buffer of its own, but its fields are laid out the same way.
 	const bool inBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	const bool packed = inBuffer && current.isPacked && !current.isPointer;
-	const bool bytes = inBuffer && _types.isBool(outFieldType);
+	const bool bytes = inBuffer && _types.hasStorageForm(outFieldType);
 	if (unionOffset) {
 		if (!inBuffer) {
 			throw CompileError("a member of an anonymous union is lowered only in a buffer");
+		}
+		if (_types.isBFloat(outFieldType)) {
+			throw CompileError("a bfloat member of an anonymous union is not lowered yet");
 		}
 		// The union is a byte array; the member is read where it starts in it, through a pointer of its own type.
 		operands.push_back(constantU32(static_cast<uint32_t>(*unionOffset)));

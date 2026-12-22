@@ -19,6 +19,10 @@ Id Emitter::emitUnary(const Expression& expression) {
 	const Id operand = emitExpression(*expression.left);
 	const Id type = _builder.typeOf(operand);
 
+	if (_types.isBFloat(type)) {
+		return emitBFloatUnary(expression.unaryOperator, operand);
+	}
+
 	// Apple rejects every unary operator on a matrix, unary plus included, and
 	// OpFNegate takes no matrix.
 	if (_types.matrixInfo(type)) {
@@ -84,6 +88,13 @@ Emitter::ArithmeticConversion Emitter::usualArithmeticConversion(Id leftOperandT
 	// and an int would compare as uchars.
 	Id leftType = leftOperandType;
 	Id rightType = rightOperandType;
+
+	if (_types.isBFloat(leftType) || _types.isBFloat(rightType)) {
+		rejectHalfBesideBFloat(leftType, rightType);
+		const Id common = _types.isFloat(leftType) ? leftType : _types.isFloat(rightType) ? rightType
+			: _types.scalar(ScalarKind::BFloat);
+		return { common, false };
+	}
 
 	// The integer promotions come before the usual arithmetic conversions,
 	// not after them, and skipping them loses a sign. Anything narrower than
@@ -398,6 +409,11 @@ Id Emitter::emitBinary(const Expression& expression) {
 
 Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
 	const Id leftType = _builder.typeOf(left);
+
+	if (op != BinaryOperator::LogicalAnd && op != BinaryOperator::LogicalOr
+		&& (_types.isBFloat(leftType) || _types.isBFloat(_builder.typeOf(right)))) {
+		return emitBFloatOperation(op, left, right);
+	}
 
 	if (_types.matrixInfo(leftType) || _types.matrixInfo(_builder.typeOf(right))) {
 		return emitMatrixProduct(op, left, right);
@@ -748,6 +764,12 @@ Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	}
 	const Id valueType = _builder.typeOf(value);
 	const std::string spelled = std::string(binaryOperatorSpelling(op)) + "=";
+
+	// "b += i" stores a bfloat and "f += b" a float; "b += 1.0f" would narrow a float implicitly.
+	if (_types.isBFloat(targetType) || _types.isBFloat(valueType)) {
+		const Id result = emitBinaryOperation(op, current, value);
+		return convert(result, _builder.typeOf(result), targetType);
+	}
 
 	// A bool operand, scalar or vector, follows the binary operator's own rules (a scalar is promoted to
 	// int, a bool vector takes & | ^), and the store converts the result back to the target's type.

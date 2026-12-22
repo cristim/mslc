@@ -45,6 +45,7 @@ const std::unordered_map<std::string_view, ScalarKind>& scalarTypeNames() {
 		{ "ulong", ScalarKind::ULong },
 		{ "long", ScalarKind::Long },
 		{ "half", ScalarKind::Half },
+		{ "bfloat", ScalarKind::BFloat },
 		{ "float", ScalarKind::Float },
 		{ "double", ScalarKind::Double },
 

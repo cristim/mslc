@@ -52,6 +52,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/texture_flags.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/common.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/construct_init.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/bfloat.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/convert.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/fold_matrix.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/fold_scalar.cpp

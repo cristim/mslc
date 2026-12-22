@@ -36,6 +36,7 @@ std::optional<ScalarKind> integerKind(uint32_t bits, bool isSigned);
 std::optional<spirv::CapabilityValue> capabilityFor(ScalarMapping mapping);
 bool isFloatKind(ScalarKind kind);
 uint32_t halfBitsOf(double value);
+uint32_t bfloatBitsOf(double value);
 double halfValueOf(uint32_t bits);
 bool isIntegerKind(ScalarKind kind);
 uint64_t normalizeInteger(ScalarKind kind, uint64_t bits);
