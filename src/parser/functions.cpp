@@ -77,7 +77,12 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	Parameter param;
 	const bool helper = !helperName.empty();
 
-	param.type = parseType(true);
+	{
+		const bool enclosing = _resourceArrayParameter;
+		struct Restore { bool& flag; bool value; ~Restore() { flag = value; } } restore { _resourceArrayParameter, enclosing };
+		_resourceArrayParameter = true;
+		param.type = parseType(true);
+	}
 
 	if (param.type.isStatic || param.type.isConstexpr) {
 		throw CompileError(std::string("a parameter cannot be ") + (param.type.isStatic ? "static" : "constexpr"));
@@ -193,13 +198,15 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		return param;
 	}
 
-	if (param.type.isStdArray) {
+	if (param.type.isStdArray && param.type.resource == ResourceKind::None) {
 		throw CompileError("parameter \"" + param.name + "\" is an array<T, N> of an entry point, which is not "
 			"lowered; put the array in a struct, which a buffer holds");
 	}
 
+	// array<T, N> of textures or samplers is the one array a parameter takes, by value.
 	if (param.type.resource != ResourceKind::None
-		&& (param.type.isPointer || param.type.arrayLength
+		&& (param.type.isPointer || (param.type.arrayLength && !param.type.isStdArray)
+			|| (param.type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket)
 			|| (param.type.addressSpace != AddressSpace::None && param.type.addressSpace != AddressSpace::Thread))) {
 		throw CompileError("parameter \"" + param.name + "\" is a pointer to or an array of "
 			+ typeName(param.type) + " or has an address space other than thread, which is not lowered "
@@ -262,8 +269,9 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 		const bool fits = name == "buffer" ? place && !resource
 				&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Constant)
 			: name == "threadgroup" ? place && !resource && type.addressSpace == AddressSpace::Threadgroup
-			: name == "texture" ? type.isTexture() && !type.isPointer && !type.arrayLength
-			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer && !type.arrayLength
+			: name == "texture" ? type.isTexture() && !type.isPointer && (!type.arrayLength || type.isStdArray)
+			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer
+				&& (!type.arrayLength || type.isStdArray)
 			: name == "position" ? !place && !resource && type.namedType.empty() && type.scalar == ScalarKind::Float
 				&& type.vectorWidth == 4 && !type.isMatrix() && !type.arrayLength
 			: name == "base_vertex" || name == "base_instance" ? integerScalarType
@@ -645,9 +653,17 @@ void Parser::checkUniqueResourceSlots(const FunctionDecl& decl) const {
 			{ "sampler", parameter.attributes.samplerIndex },
 		};
 		for (const auto& [kindName, index]: taken) {
-			if (index && !slots.emplace(kindName, *index).second) {
-				throw CompileError("the " + std::string(kindName) + " index " + std::to_string(*index)
-					+ " is used by more than one parameter of \"" + decl.name + "\"");
+			if (!index) {
+				continue;
+			}
+			// An array of textures or samplers takes one index for each element. Past 128 none is valid.
+			const uint32_t length = parameter.type.resource == ResourceKind::None
+				? 1u : std::min(parameter.type.arrayLength.value_or(1), 128u);
+			for (uint32_t element = 0; element < length; ++element) {
+				if (!slots.emplace(kindName, *index + element).second) {
+					throw CompileError("the " + std::string(kindName) + " index " + std::to_string(*index + element)
+						+ " is used by more than one parameter of \"" + decl.name + "\"");
+				}
 			}
 		}
 	}

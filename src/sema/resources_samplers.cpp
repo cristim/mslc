@@ -133,13 +133,36 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 	// An unattributed parameter takes the smallest index of its kind that no
 	// attribute anywhere in the list claims and no earlier parameter took.
 	std::set<uint32_t> taken[2];
+	// An array of textures or samplers takes as many indices as it has elements, all inside the table.
+	const auto lengthOf = [](const Parameter& parameter) { return parameter.type.arrayLength.value_or(1); };
+	const auto limitOf = [](const Parameter& parameter) { return parameter.type.isTexture() ? 127u : 15u; };
+	const auto unavailable = [&](const Parameter& parameter) {
+		const bool isTexture = parameter.type.isTexture();
+		if (parameter.type.arrayLength) {
+			return CompileError("parameter \"" + parameter.name + "\", an array of " + std::to_string(*parameter.type.arrayLength)
+				+ ", does not fit: the " + (isTexture ? "texture" : "sampler") + " indices up to "
+				+ std::to_string(limitOf(parameter)) + " have no free run that long");
+		}
+		return CompileError(std::string("no '") + (isTexture ? "texture" : "sampler")
+			+ "' resource location is available for parameter \"" + parameter.name
+			+ "\": every index up to " + std::to_string(limitOf(parameter)) + " is taken");
+	};
 	for (const auto& [index, parameter]: resources) {
 		(void)index;
 		const bool isTexture = parameter->type.isTexture();
 		const auto& declared = isTexture ? parameter->attributes.textureIndex
 			: parameter->attributes.samplerIndex;
-		if (declared) {
-			taken[isTexture ? 0 : 1].insert(*declared);
+		if (!declared) {
+			continue;
+		}
+		const uint64_t end = uint64_t(*declared) + lengthOf(*parameter);
+		if (parameter->type.arrayLength && end > uint64_t(limitOf(*parameter)) + 1) {
+			throw CompileError("parameter \"" + parameter->name + "\" takes the "
+				+ (isTexture ? "texture" : "sampler") + " indices " + std::to_string(*declared) + " to "
+				+ std::to_string(end - 1) + ", and the last index is " + std::to_string(limitOf(*parameter)));
+		}
+		for (uint32_t element = 0; element < lengthOf(*parameter); ++element) {
+			taken[isTexture ? 0 : 1].insert(*declared + element);
 		}
 	}
 
@@ -151,17 +174,26 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		if (declared) {
 			metalIndex = *declared;
 		} else {
+			// The first run of free indices long enough for the parameter.
 			std::set<uint32_t>& claimed = taken[isTexture ? 0 : 1];
-			while (claimed.count(metalIndex)) {
-				++metalIndex;
+			const uint32_t length = lengthOf(*parameter);
+			if (length > limitOf(*parameter) + 1) {
+				throw unavailable(*parameter);
 			}
-			const uint32_t limit = isTexture ? 127 : 15;
-			if (metalIndex > limit) {
-				throw CompileError(std::string("no '") + (isTexture ? "texture" : "sampler")
-					+ "' resource location is available for parameter \"" + parameter->name
-					+ "\": every index up to " + std::to_string(limit) + " is taken");
+			for (uint32_t element = 0; element < length; ) {
+				if (claimed.count(metalIndex + element)) {
+					metalIndex += element + 1;
+					element = 0;
+				} else {
+					++element;
+				}
+				if (uint64_t(metalIndex) + length > uint64_t(limitOf(*parameter)) + 1) {
+					throw unavailable(*parameter);
+				}
 			}
-			claimed.insert(metalIndex);
+			for (uint32_t element = 0; element < length; ++element) {
+				claimed.insert(metalIndex + element);
+			}
 		}
 		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
 	}
@@ -175,15 +207,23 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			&& textureType.textureAccess == TextureAccess::ReadWrite
 			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
-		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, 0, atomic);
+		const uint32_t length = textureType.arrayLength.value_or(0);
+		// The image of an atomic has a format of its own, which is chosen by the parameter's name only.
+		if (length && atomicReceivers.count(entry.parameter->name) != 0) {
+			throw CompileError("an atomic on an element of \"" + entry.parameter->name + "\", an array of textures, "
+				"is not lowered");
+		}
+		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, length, atomic);
 		Binding& declared = _bindings[entry.parameter->name];
 		declared.hasMetalIndex = true;
 		declared.metalIndex = entry.metalIndex;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
+		// An array has a kind of its own, so that a host that binds one descriptor per entry refuses it.
 		addReflectionEntry(std::string("{ \"kind\": \"") + (texelBuffer ? "TextureBuffer" : "Texture")
-			+ "\", \"metal_index\": "
+			+ (length ? "Array\", \"array_length\": " + std::to_string(length) : std::string("\""))
+			+ ", \"metal_index\": "
 			+ std::to_string(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ (atomic ? std::string(", \"storage_format\": \"") + (textureType.scalar == ScalarKind::Int ? "R32i" : "R32ui") + "\"" : std::string())
@@ -199,9 +239,12 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 
 	for (const Entry& entry: samplers) {
 		const uint32_t binding = _nextBinding++;
-		declareSamplerVariable(entry.parameter->type, entry.parameter->name, binding);
+		const uint32_t length = entry.parameter->type.arrayLength.value_or(0);
+		declareSamplerVariable(entry.parameter->type, entry.parameter->name, binding, length);
 
-		addReflectionEntry("{ \"kind\": \"Sampler\", \"metal_index\": "
+		addReflectionEntry("{ \"kind\": \"Sampler"
+			+ (length ? "Array\", \"array_length\": " + std::to_string(length) : std::string("\""))
+			+ ", \"metal_index\": "
 			+ std::to_string(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ ", \"param_index\": " + std::to_string(entry.index)
@@ -759,7 +802,16 @@ void Emitter::markNonUniform(Id id) {
 // it carry NonUniform, and the module declares the capabilities Vulkan's descriptor indexing features cover.
 Binding Emitter::resourceArrayElement(const Expression& indexExpression, const Binding& array) {
 	const std::string what = typeName(array.pointeeMsl) + " array";
-	const std::optional<int64_t> literal = literalIndex(indexExpression);
+	std::optional<int64_t> literal = literalIndex(indexExpression);
+	// A constant that is not written as a literal is checked against the length too, and needs no dynamic indexing.
+	if (!literal && provenByFolding(indexExpression, {})) {
+		const FoldedConstant folded = foldExpression(indexExpression);
+		if (!folded.isComposite && !isFloatKind(folded.scalar)) {
+			literal = folded.scalar == ScalarKind::Bool ? int64_t(folded.boolean)
+				: isSignedInteger(folded.scalar) ? static_cast<int64_t>(folded.integer)
+				: static_cast<int64_t>(std::min<uint64_t>(folded.integer, INT64_MAX));
+		}
+	}
 	Id index = InvalidId;
 	if (literal) {
 		if (*literal < 0 || *literal >= static_cast<int64_t>(array.resourceArrayLength)) {
@@ -788,6 +840,11 @@ Binding Emitter::resourceArrayElement(const Expression& indexExpression, const B
 	}
 	Binding element = array;
 	element.resourceArrayLength = 0;
+	if (literal) {
+		element.metalIndex += static_cast<uint32_t>(*literal);
+	} else {
+		element.metalIndexOffset = index;
+	}
 	element.id = _builder.emitTyped(spirv::OpAccessChain,
 		_types.pointer(spirv::StorageClass::UniformConstant, array.pointeeType), { array.id, index });
 	if (!literal) {
