@@ -1,8 +1,8 @@
 // EXPECT: valid
-// DISASM-MATCH: OpConstant %uint 12
-// DISASM-MATCH: OpConstant %uint 6
-// DISASM-NOT: OpConstant %uint 16
-// DISASM-NOT: OpConstant %uint 8
+// DISASM-MATCH: OpConstant %ulong 12
+// DISASM-MATCH: OpConstant %ulong 6
+// DISASM-NOT: OpConstant %ulong 16
+// DISASM-NOT: OpConstant %ulong 8
 //
 // T deduced from a packed vector is the packed type, by value and by thread reference.
 #include <metal_stdlib>

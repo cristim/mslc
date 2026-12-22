@@ -1,6 +1,6 @@
 // EXPECT: valid
-// DISASM-MATCH: OpConstant %uint 12
-// DISASM-NOT: OpConstant %uint 16
+// DISASM-MATCH: OpConstant %ulong 12
+// DISASM-NOT: OpConstant %ulong 16
 //
 // auto taken by value from a packed vector is the packed type: sizeof is 12, as on Apple, for a buffer
 // element, a struct member and a thread local.
