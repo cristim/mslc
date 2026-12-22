@@ -117,6 +117,10 @@ Id Emitter::emitStorageMipCount(const Binding& texture) {
 			"on a texture parameter of the entry point itself, not on one handed to a helper function or reached "
 			"through an argument buffer");
 	}
+	if (texture.metalIndexOffset != InvalidId) {
+		throw CompileError("get_num_mip_levels with storage mip counts is lowered on an element of a texture array "
+			"picked by a constant index, not by one known only at run time");
+	}
 	auto found = _textureFlags.mipCounts.find(texture.metalIndex);
 	if (found == _textureFlags.mipCounts.end()) {
 		const uint32_t capacity = mipCountCapacity(_entryPoint->stage);
