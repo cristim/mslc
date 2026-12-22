@@ -1195,14 +1195,15 @@ ExpressionPtr Parser::constructWithConstructor(const Type& type, std::vector<Exp
 	return call;
 }
 
-// The values a braced list holds, those of its nested lists included.
+// The values a braced list holds, those of its nested lists included. An empty nested list counts as one, as it
+// may run a constructor, and a designator as one more, for the members before it.
 static size_t listedValues(const Expression& value) {
-	if (value.kind != ExpressionKind::InitList) {
+	if (value.kind != ExpressionKind::InitList || value.elements.empty()) {
 		return 1;
 	}
 	size_t count = 0;
 	for (const InitializerElement& element: value.elements) {
-		count += listedValues(*element.value);
+		count += listedValues(*element.value) + (element.fieldName.empty() ? 0 : 1);
 	}
 	return count;
 }
