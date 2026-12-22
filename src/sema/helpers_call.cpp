@@ -762,6 +762,49 @@ Type boundArray(const Type& parameter, uint32_t length) {
 	return array;
 }
 
+// A "const thread T &" parameter, or the object of a const member function, is a copy unless another parameter
+// can write a thread T, which may then be the same object (cristim/mslc#574). Only the declaration decides, so
+// every caller and library agrees.
+bool Emitter::isConstReferenceByPointer(const FunctionDecl& function, size_t index) {
+	const auto inThread = [](const Type& type) {
+		return type.addressSpace == AddressSpace::Thread || type.addressSpace == AddressSpace::None;
+	};
+	const auto idOf = [&](const Type& type) { return type.arrayLength ? arrayTypeOf(type) : declaredTypeOf(type); };
+	const Parameter& parameter = function.parameters[index];
+	if ((!parameter.isReference && parameter.name != "this") || !parameter.type.isConst || parameter.type.isPointer
+		|| parameter.type.resource != ResourceKind::None || !inThread(parameter.type)) {
+		return false;
+	}
+	for (const Parameter& other: function.parameters) {
+		const bool pointer = other.type.isPointer && !other.type.isConst && other.type.addressSpace == AddressSpace::Thread;
+		if (!pointer && !(other.isMutableReference() && inThread(other.type))) {
+			continue;
+		}
+		Type written = other.type;
+		written.isPointer = false;
+		// A pointer may write the elements of an array.
+		for (Type part = parameter.type;; part.dropOuterDimension()) {
+			if (idOf(part) == idOf(written)) {
+				return true;
+			}
+			if (!pointer || !part.arrayLength) {
+				break;
+			}
+		}
+	}
+	return false;
+}
+
+// The variable of this function that an argument names whole, which is passed itself; otherwise InvalidId.
+Id Emitter::wholeVariable(const Expression& argument, Id type) {
+	const Binding* binding = argument.kind == ExpressionKind::Identifier ? findBinding(argument) : nullptr;
+	if (!binding || !binding->isPointer || binding->isAddress || binding->isElement
+		|| binding->storageClass != spirv::StorageClass::Function || valueTypeAt(binding->id) != type) {
+		return InvalidId;
+	}
+	return binding->id;
+}
+
 // The id the function is called by in the scope being emitted, with its type
 // declared and its body queued the first time. A function this unit only
 // declares is one id for the whole module, so it is declared once.
@@ -812,6 +855,9 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					? _types.pointer(spirv::StorageClass::Function, declaredTypeOf(parameter.type))
 					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
 						+ definition.name + "\""), helperParameterType(parameter.type)));
+				if (isConstReferenceByPointer(definition, i)) {
+					helper.parameterTypes.back() = _types.pointer(spirv::StorageClass::Function, helper.parameterTypes.back());
+				}
 			}
 			signature.push_back(helper.parameterTypes.back());
 		}
@@ -1010,6 +1056,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
 	std::map<uint32_t, ReadPlace> late; // operands to load again right before the call
+	std::vector<Referred> copied; // operands that stay as a returned reference was copied
 	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
 		const Parameter& parameter = definition.parameters[first + i];
 		std::optional<CallerOrderGuard> orderGuard;
@@ -1047,6 +1094,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		requireEnumValue(parameter.type.enumName, *call.arguments[i],
 			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
 		const bool named = parameter.isReference && parameter.type.isConst;
+		const bool byPointer = isConstReferenceByPointer(definition, first + i);
+		const Id valueType = byPointer ? declaredTypeOf(parameter.type) : helper.parameterTypes[first + i];
+		if (const Id variable = byPointer ? wholeVariable(*call.arguments[i], valueType) : InvalidId;
+			variable != InvalidId) {
+			argumentOperands[i] = stdlibArgumentOperand(valueType);
+			return variable;
+		}
 		const Id value = !prepared.empty() ? prepared[i]
 			: named ? emitNamed(*call.arguments[i]) : emitExpression(*call.arguments[i]);
 		if (parameter.type.enumName.empty()) {
@@ -1056,9 +1110,14 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			rejectUnreadablePlace(*call.arguments[i], value, call, definition.name);
 		}
 		try {
-			const Id converted = convertImplicit(value, helper.parameterTypes[first + i]);
+			const Id converted = convertImplicit(value, valueType);
 			if (const auto place = _readPlaces.find(value); named && place != _readPlaces.end()) {
 				late[converted] = place->second;
+			}
+			// A conversion makes a temporary in C++ too.
+			if (const auto copy = _referenceCopies.find(value);
+				named && converted == value && copy != _referenceCopies.end()) {
+				copied.push_back(copy->second);
 			}
 			return converted;
 		} catch (const CompileError& error) {
@@ -1165,24 +1224,33 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		} else {
 			Id object = std::exchange(_pendingObject, InvalidId);
 			const Id preAddress = std::exchange(_pendingAddress, InvalidId);
-			if (object == InvalidId && preAddress == InvalidId) {
-				object = emitNamed(*receiver);
-			}
-			if (preAddress == InvalidId) {
-				rejectUnreadablePlace(*receiver, object, call, definition.name);
-			}
-			std::optional<ReadPlace> place;
-			if (preAddress != InvalidId) {
-				place = ReadPlace { valueTypeAt(preAddress), preAddress, InvalidId, {} };
-				if (object == InvalidId) {
-					object = loadPlace(*place);
+			const bool byPointer = isConstReferenceByPointer(definition, 0);
+			const Id valueType = byPointer ? declaredTypeOf(definition.parameters[0].type) : helper.parameterTypes[0];
+			if (const Id variable = byPointer ? wholeVariable(*receiver, valueType) : InvalidId; variable != InvalidId) {
+				operands.push_back(variable);
+			} else {
+				if (object == InvalidId && preAddress == InvalidId) {
+					object = emitNamed(*receiver);
 				}
-			} else if (const auto found = _readPlaces.find(object); found != _readPlaces.end()) {
-				place = found->second;
-			}
-			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
-			if (place) {
-				late[operands.back()] = *place;
+				if (preAddress == InvalidId) {
+					rejectUnreadablePlace(*receiver, object, call, definition.name);
+				}
+				std::optional<ReadPlace> place;
+				if (preAddress != InvalidId) {
+					place = ReadPlace { valueTypeAt(preAddress), preAddress, InvalidId, {} };
+					if (object == InvalidId) {
+						object = loadPlace(*place);
+					}
+				} else if (const auto found = _readPlaces.find(object); found != _readPlaces.end()) {
+					place = found->second;
+				}
+				if (const auto copy = _referenceCopies.find(object); !place && copy != _referenceCopies.end()) {
+					copied.push_back(copy->second);
+				}
+				operands.push_back(convertImplicit(object, valueType));
+				if (place) {
+					late[operands.back()] = *place;
+				}
 			}
 		}
 	}
@@ -1237,10 +1305,38 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			operands[i] = convertImplicit(loadPlace(place->second), _builder.typeOf(operands[i]));
 		}
 	}
+	// What is not a whole variable goes to such a parameter in a temporary, which takes its value last.
+	for (size_t i = 0, slot = 1; i < helper.parameterTypes.size(); ++i) {
+		if (helper.parameterTypes[i] == InvalidId) {
+			continue;
+		}
+		Id& operand = operands[slot++];
+		if (isConstReferenceByPointer(definition, i) && _builder.typeOf(operand) != helper.parameterTypes[i]) {
+			const Id temporary = _builder.emitDeclTyped(spirv::OpVariable, helper.parameterTypes[i],
+				{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+			_builder.emit(spirv::OpStore, { temporary, operand });
+			operand = temporary;
+		}
+	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
 		_builder.emit(spirv::OpStore, { place, loadFrom(temporary, type) });
+	}
+	for (const Referred& referred: copied) {
+		_referenceChecks.push_back({ result, referred,
+			"the call to \"" + definition.name + "\" on line " + std::to_string(written.line) });
+	}
+	if (definition.returnsReference) {
+		Referred referred;
+		for (size_t i = 0; i < definition.parameters.size(); ++i) {
+			const Parameter& parameter = definition.parameters[i];
+			if (i < first || parameter.isReference || parameter.type.isPointer) {
+				referredRoots(i < first ? *receiver : *call.arguments[i - first], referred);
+			}
+		}
+		referred.calls.push_back(result);
+		_referenceRoots[&written] = std::move(referred);
 	}
 	return result;
 }
@@ -1780,7 +1876,10 @@ std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand
 		}
 	}
 	// Device and constant objects cannot be written by what a call here can pass.
-	if (!classifyArgument(operand).inThread) {
+	if (const OverloadArgument argument = classifyArgument(operand); !argument.inThread
+		&& !(argument.kind == OverloadArgument::Kind::Array
+			&& argument.binding->storageClass == spirv::StorageClass::Function
+			&& argument.binding->pointeeMsl.isStdArray)) {
 		return std::nullopt;
 	}
 	const Id address = emitPlaceAddress(operand);
@@ -1926,12 +2025,216 @@ Id Emitter::emitNamed(const Expression& operand) {
 	if (place) {
 		_readPlaces[value] = *place;
 	}
+	if (Referred referred; !place && referredRoots(*last, referred) && !referred.variables.empty()) {
+		_referenceCopies[value] = std::move(referred);
+	}
 	for (const std::string& name: saved) {
 		_bindings.erase(name);
 	}
 	return value;
 }
 
+// Adds the variables an expression may name, and says whether it names them through a returned reference.
+bool Emitter::referredRoots(const Expression& expression, Referred& referred) {
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return referredRoots(*expression.right, referred);
+		case ExpressionKind::Member: return referredRoots(*expression.left, referred);
+		case ExpressionKind::Index:
+			if (!indexOperatorOwner(expression)) {
+				return referredRoots(*expression.left, referred);
+			}
+			break;
+		case ExpressionKind::Identifier:
+			if (const Binding* binding = findBinding(expression); binding && binding->isPointer) {
+				// A thread pointer local names the array it points into.
+				const auto base = _bindings.find(binding->pointerBase);
+				referred.variables.insert(base != _bindings.end() ? base->second.id : binding->id);
+			}
+			return false;
+		case ExpressionKind::Conditional:
+			if (!operatorCall(expression)) {
+				const bool whenTrue = referredRoots(*expression.arguments[0], referred);
+				const bool whenFalse = referredRoots(*expression.arguments[1], referred);
+				return (whenTrue || whenFalse) && !isTemporaryChoice(expression);
+			}
+			break;
+		default: break;
+	}
+	const Expression* call = operatorCall(expression);
+	if (const auto found = _referenceRoots.find(call ? call : &expression); found != _referenceRoots.end()) {
+		const Referred& returned = found->second;
+		referred.variables.insert(returned.variables.begin(), returned.variables.end());
+		referred.calls.insert(referred.calls.end(), returned.calls.begin(), returned.calls.end());
+		return true;
+	}
+	// The built-in forms that are lvalues: &x, ++x, x = y.
+	if (!call && (expression.kind == ExpressionKind::Assign || (expression.kind == ExpressionKind::Unary
+			&& (expression.unaryOperator == UnaryOperator::AddressOf
+				|| expression.unaryOperator == UnaryOperator::PreIncrement
+				|| expression.unaryOperator == UnaryOperator::PreDecrement)))) {
+		return referredRoots(*expression.left, referred);
+	}
+	return false;
+}
+
+void Emitter::copyReferred(const Expression& to, const Expression& from) {
+	if (const auto found = _referenceRoots.find(&from); found != _referenceRoots.end()) {
+		Referred& referred = _referenceRoots[&to];
+		referred.variables.insert(found->second.variables.begin(), found->second.variables.end());
+		referred.calls.insert(referred.calls.end(), found->second.calls.begin(), found->second.calls.end());
+	}
+}
+
+// Refuses a copy taken through a returned reference when the code between the copy and its use stores to what
+// it may refer to, or passes that to a helper that does. Read off the emitted functions, so that it sees every
+// form of write in the version of a helper that is called.
+void Emitter::checkReferenceWrites() {
+	if (_referenceChecks.empty()) {
+		return;
+	}
+	std::vector<spirv::Instruction> code = _builder.takeFunctionsFrom(0);
+	std::map<Id, Id> bases, loaded;
+	std::set<Id> parameters;
+	std::map<Id, size_t> begins, results;
+	for (size_t i = 0; i < code.size(); ++i) {
+		const uint16_t opcode = code[i].opcode;
+		const std::vector<uint32_t>& words = code[i].words;
+		if (opcode == spirv::OpStore || opcode == spirv::OpCopyMemory || opcode == spirv::OpBranchConditional
+			|| opcode == spirv::OpSelectionMerge || opcode == spirv::OpLoopMerge || opcode == spirv::OpSwitch
+			|| words.size() < 2) {
+			continue;
+		}
+		results[words[1]] = i;
+		if (opcode == spirv::OpFunction) {
+			begins[words[1]] = i;
+		} else if (opcode == spirv::OpFunctionParameter) {
+			parameters.insert(words[1]);
+		} else if (opcode == spirv::OpLoad) {
+			loaded[words[1]] = words[2];
+		} else if (opcode == spirv::OpAccessChain || opcode == spirv::OpInBoundsAccessChain
+			|| opcode == spirv::OpPtrAccessChain) {
+			bases[words[1]] = words[2];
+		}
+	}
+	const auto root = [&](Id id) {
+		if (const auto place = _copyPlaces.find(id); place != _copyPlaces.end()) {
+			id = place->second;
+		}
+		for (auto base = bases.find(id); base != bases.end(); base = bases.find(id)) {
+			id = base->second;
+		}
+		return id;
+	};
+	std::map<std::pair<Id, size_t>, bool> memo;
+	std::function<bool(Id, size_t)> writesParameter;
+	// Whether the instructions from "from" up to "to" write a pointer "is" says yes to.
+	const auto writes = [&](size_t from, size_t to, const std::function<bool(Id)>& is) {
+		for (size_t i = from; i < to; ++i) {
+			const uint16_t opcode = code[i].opcode;
+			const std::vector<uint32_t>& words = code[i].words;
+			if (opcode == spirv::OpStore || opcode == spirv::OpCopyMemory || opcode == spirv::OpAtomicStore) {
+				// Filling a temporary writes nothing, and a copy back writes only if the call it was passed to did.
+				if (_copyPlaces.count(words[0])) {
+					continue;
+				}
+				const auto value = opcode == spirv::OpStore ? loaded.find(words[1]) : loaded.end();
+				if ((value == loaded.end() || !_copyPlaces.count(value->second)) && is(words[0])) {
+					return true;
+				}
+			} else if (opcode >= spirv::OpAtomicExchange && opcode <= spirv::OpAtomicXor) {
+				if (is(words[2])) {
+					return true;
+				}
+			} else if (opcode == spirv::OpExtInst || opcode == spirv::OpFunctionCall) {
+				for (size_t j = opcode == spirv::OpExtInst ? 4 : 3; j < words.size(); ++j) {
+					if (_types.storageClassOf(_builder.typeOf(words[j])) && is(words[j])
+						&& (opcode == spirv::OpExtInst || writesParameter(words[2], j - 3))) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	};
+	writesParameter = [&](Id function, size_t index) {
+		const auto [known, fresh] = memo.emplace(std::make_pair(function, index), false);
+		if (!fresh) {
+			return known->second;
+		}
+		const auto begin = begins.find(function);
+		if (begin == begins.end()) {
+			return known->second = true;
+		}
+		size_t end = begin->second;
+		Id parameter = InvalidId;
+		bool hasBody = false;
+		for (size_t seen = 0; end < code.size() && code[end].opcode != spirv::OpFunctionEnd; ++end) {
+			if (code[end].opcode == spirv::OpFunctionParameter && seen++ == index) {
+				parameter = code[end].words[1];
+			}
+			hasBody = hasBody || code[end].opcode == spirv::OpLabel;
+		}
+		// A function another library defines may write whatever it is given.
+		const bool written = !hasBody || parameter == InvalidId
+			|| writes(begin->second, end, [&](Id pointer) { return root(pointer) == parameter; });
+		return memo[{ function, index }] = written;
+	};
+	// Any two reference parameters may name one variable: of different types too, where one is a member of the
+	// other. A const reference passed by pointer was a copy before (cristim/mslc#574), so where the returned
+	// reference is to one, only a thread parameter of its type, or an element pointer, counts.
+	const auto elementOf = [&](Id parameter) {
+		Id type = _types.pointeeOf(_builder.typeOf(parameter));
+		for (Id inner = _types.arrayElement(type); inner != InvalidId; inner = _types.arrayElement(inner)) {
+			type = inner;
+		}
+		return type;
+	};
+	const auto mayBeOne = [&](Id stored, Id referred) {
+		if (!parameters.count(stored) || !parameters.count(referred)) {
+			return false;
+		}
+		return !_pointerConstReferences.count(referred)
+			|| (_types.storageClassOf(_builder.typeOf(stored)) == spirv::StorageClass::Function
+				&& elementOf(stored) == elementOf(referred));
+	};
+	std::string refused;
+	for (const ReferenceCheck& check: _referenceChecks) {
+		const auto consumer = results.find(check.consumer);
+		if (consumer == results.end()) {
+			continue; // emitted only to learn a type, and discarded
+		}
+		size_t from = consumer->second;
+		while (from > 0 && code[from].opcode != spirv::OpFunction) {
+			--from;
+		}
+		// From the earliest of the calls that copied, when it is known.
+		size_t first = consumer->second;
+		for (const Id call: check.referred.calls) {
+			if (const auto at = results.find(call); at != results.end() && at->second > from) {
+				first = std::min(first, at->second);
+			}
+		}
+		if (first < consumer->second) {
+			from = first;
+		}
+		const bool conflict = writes(from + 1, consumer->second + 1, [&](Id pointer) {
+			const Id stored = root(pointer);
+			return std::any_of(check.referred.variables.begin(), check.referred.variables.end(), [&](Id variable) {
+				const Id referred = root(variable);
+				return stored == referred || mayBeOne(stored, referred);
+			});
+		});
+		if (conflict) {
+			refused = check.what;
+			break;
+		}
+	}
+	_builder.appendFunctions(std::move(code));
+	if (!refused.empty()) {
+		throw CompileError(refused + " may write the object that a returned reference refers to after it was "
+			"copied, which is not lowered; copy the result to a local first, or name the object itself");
+	}
+}
 // Whether a place is a variable, or elements, members and conditionals of variables.
 bool Emitter::canSaveEffects(const Expression& place) {
 	switch (place.kind) {
