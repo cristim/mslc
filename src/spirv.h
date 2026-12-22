@@ -136,6 +136,9 @@ public:
 	size_t localsMark() const;
 	void truncateLocals(size_t mark);
 
+	// The value of each OpConstant of the module by its id, for comparing indices.
+	std::map<Id, uint64_t> constantValues() const;
+
 	// The recorded type of a value, or InvalidId when the id is unknown.
 	Id typeOf(Id value) const;
 

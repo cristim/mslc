@@ -250,6 +250,19 @@ void Builder::appendFunctions(std::vector<Instruction> instructions) {
 		std::make_move_iterator(instructions.end()));
 }
 
+std::map<Id, uint64_t> Builder::constantValues() const {
+	std::map<Id, uint64_t> values;
+	for (const auto& [section, instructions]: _sections) {
+		for (const Instruction& instruction: instructions) {
+			if (instruction.opcode == OpConstant && instruction.words.size() >= 3) {
+				const uint64_t high = instruction.words.size() > 3 ? instruction.words[3] : 0;
+				values[instruction.words[1]] = instruction.words[2] | high << 32;
+			}
+		}
+	}
+	return values;
+}
+
 Id Builder::typeOf(Id value) const {
 	auto it = _valueTypes.find(value);
 	return it == _valueTypes.end() ? InvalidId : it->second;
