@@ -2166,3 +2166,23 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Structured bindings (#537): what is not lowered
+
+`auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array or a
+`metal::array`, in a block, in the init statement of `if`, `switch` and `for`, and in a range-based `for`. Each
+name is a reference to a member or element of a hidden copy of `e`, or of `e` itself for a reference.
+
+Refused:
+
+- A vector, matrix or scalar source (not decomposable in C++17), and tuple-like types of the program.
+- A struct with an anonymous union, or with a pointer, texture or sampler member.
+- By reference, an array in device or constant memory (a member or an element) that is not a one-dimensional array
+  of scalars, vectors or matrices. A by-value binding of the same struct is taken.
+- A binding at program scope, a `static` or `constexpr` one, and a braced list as the source.
+- `auto&` to a temporary.
+- A C array that is a member of a temporary, by value (`auto [a, b] = make().arr;`): put the temporary in a local.
+- A range-based for over a binding whose source's type the declarations do not give (the result of a call).
+- An array binding is passed to a helper's pointer parameter no more than the member it names is.
+- A binding of a `metal::array` member or element cannot be taken apart again by value.
+- `decltype` of a binding is not looked at; it may name the type of the member as a reference local's would.
