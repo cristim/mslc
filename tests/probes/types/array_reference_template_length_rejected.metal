@@ -1,4 +1,4 @@
-// EXPECT: error is not an array of 3 elements
+// EXPECT: error candidates: template h(thread uint (&)[3])
 // MSL 2.8: an explicit template argument fixes the length.
 #include <metal_stdlib>
 using namespace metal;

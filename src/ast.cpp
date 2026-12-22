@@ -353,6 +353,9 @@ std::string parameterSignature(const Parameter& parameter) {
 	if (!type.enumName.empty()) {
 		type.namedType = type.enumName;
 	}
+	if (parameter.referencedLength) {
+		type.isPointer = false;
+	}
 	std::string name = typeName(type);
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;

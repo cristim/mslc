@@ -2,8 +2,8 @@
 // MSL 2.8, C++ [over.match]: functions that differ only in the referenced array's length overload, and the argument's
 // length chooses (Apple stores 3 for a uint[3]).
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpFunction %uint None
-// DISASM: OpConstant %uint 33
-// DISASM-NOT: OpConstant %uint 22
+// DISASM: OpConstant %int 33
+// DISASM-NOT: OpConstant %int 22
 #include <metal_stdlib>
 using namespace metal;
 static uint h(thread uint (&a)[2]) { return 22; }
