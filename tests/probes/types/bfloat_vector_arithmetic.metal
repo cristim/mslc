@@ -11,8 +11,8 @@
 using namespace metal;
 kernel void k(device float4* o [[buffer(0)]], device const float4* f [[buffer(1)]], device const int* n [[buffer(2)]],
     uint g [[thread_position_in_grid]]) {
-    bfloat3 a = bfloat3(f[g]);
-    bfloat3 b = bfloat3(f[g + 1]);
+    bfloat3 a = bfloat3(f[g].xyz);
+    bfloat3 b = bfloat3(f[g + 1].xyz);
     bfloat s = 2.5bf;
     bfloat3 c = a + b * s - a / n[g];
     c += b; c -= n[g]; c *= s; c /= a; ++c; c--;
