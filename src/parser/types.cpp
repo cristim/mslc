@@ -297,11 +297,11 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	}
 	expect(TokenKind::Comma, "between the element type and the length of array");
 	const ExpressionPtr length = parseAdditive();
-	if (!at(TokenKind::Greater)) {
+	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this array length is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
-	advance();
+	closeAngle("to close the template arguments of array");
 	const int64_t count = length->kind == ExpressionKind::BoolLiteral ? (length->boolValue ? 1 : 0)
 		: evaluateConstant(*length, false);
 	if (count <= 0 || count > UINT32_MAX) {

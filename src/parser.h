@@ -553,6 +553,7 @@ private:
 
 	// A name as it is declared in the namespace the parser is in.
 	std::string qualify(const std::string& name) const;
+	static void refuseMain(const std::string& qualified);
 	std::string namespacePrefix(size_t depth) const;
 	enum class NamespaceLookup { Qualifier, NamespaceOnly };
 	struct NamespaceTier {
