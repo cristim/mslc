@@ -1,4 +1,4 @@
-#include "sema/emitter.h"
+#include "sema/emitted_functions.h"
 
 namespace mslc {
 
@@ -2017,92 +2017,18 @@ void Emitter::checkReferenceWrites() {
 	if (_referenceChecks.empty()) {
 		return;
 	}
-	std::vector<spirv::Instruction> code = _builder.takeFunctionsFrom(0);
-	std::map<Id, Id> bases, loaded;
-	std::set<Id> parameters;
-	std::map<Id, size_t> begins, results;
-	for (size_t i = 0; i < code.size(); ++i) {
-		const uint16_t opcode = code[i].opcode;
-		const std::vector<uint32_t>& words = code[i].words;
-		if (opcode == spirv::OpStore || opcode == spirv::OpCopyMemory || opcode == spirv::OpBranchConditional
-			|| opcode == spirv::OpSelectionMerge || opcode == spirv::OpLoopMerge || opcode == spirv::OpSwitch
-			|| words.size() < 2) {
-			continue;
-		}
-		results[words[1]] = i;
-		if (opcode == spirv::OpFunction) {
-			begins[words[1]] = i;
-		} else if (opcode == spirv::OpFunctionParameter) {
-			parameters.insert(words[1]);
-		} else if (opcode == spirv::OpLoad) {
-			loaded[words[1]] = words[2];
-		} else if (opcode == spirv::OpAccessChain || opcode == spirv::OpInBoundsAccessChain
-			|| opcode == spirv::OpPtrAccessChain) {
-			bases[words[1]] = words[2];
-		}
-	}
-	const auto root = [&](Id id) {
-		if (const auto place = _copyPlaces.find(id); place != _copyPlaces.end()) {
-			id = place->second;
-		}
-		for (auto base = bases.find(id); base != bases.end(); base = bases.find(id)) {
-			id = base->second;
-		}
-		return id;
-	};
-	std::map<std::pair<Id, size_t>, bool> memo;
-	std::function<bool(Id, size_t)> writesParameter;
+	EmittedFunctions functions(_builder, _types, _copyPlaces);
+	const std::vector<spirv::Instruction>& code = functions.code;
+	const std::map<Id, size_t>& results = functions.results;
+	const std::set<Id>& parameters = functions.parameters;
+	const auto root = [&](Id id) { return functions.place(id).root; };
 	// Whether the instructions from "from" up to "to" write a pointer "is" says yes to.
 	const auto writes = [&](size_t from, size_t to, const std::function<bool(Id)>& is) {
-		for (size_t i = from; i < to; ++i) {
-			const uint16_t opcode = code[i].opcode;
-			const std::vector<uint32_t>& words = code[i].words;
-			if (opcode == spirv::OpStore || opcode == spirv::OpCopyMemory || opcode == spirv::OpAtomicStore) {
-				// Filling a temporary writes nothing, and a copy back writes only if the call it was passed to did.
-				if (_copyPlaces.count(words[0])) {
-					continue;
-				}
-				const auto value = opcode == spirv::OpStore ? loaded.find(words[1]) : loaded.end();
-				if ((value == loaded.end() || !_copyPlaces.count(value->second)) && is(words[0])) {
-					return true;
-				}
-			} else if (opcode >= spirv::OpAtomicExchange && opcode <= spirv::OpAtomicXor) {
-				if (is(words[2])) {
-					return true;
-				}
-			} else if (opcode == spirv::OpExtInst || opcode == spirv::OpFunctionCall) {
-				for (size_t j = opcode == spirv::OpExtInst ? 4 : 3; j < words.size(); ++j) {
-					if (_types.storageClassOf(_builder.typeOf(words[j])) && is(words[j])
-						&& (opcode == spirv::OpExtInst || writesParameter(words[2], j - 3))) {
-						return true;
-					}
-				}
-			}
+		bool found = false;
+		for (size_t i = from; i < to && !found; ++i) {
+			functions.forWrites(i, [&](Id pointer, const EmittedFunctions::Path&) { found = found || is(pointer); });
 		}
-		return false;
-	};
-	writesParameter = [&](Id function, size_t index) {
-		const auto [known, fresh] = memo.emplace(std::make_pair(function, index), false);
-		if (!fresh) {
-			return known->second;
-		}
-		const auto begin = begins.find(function);
-		if (begin == begins.end()) {
-			return known->second = true;
-		}
-		size_t end = begin->second;
-		Id parameter = InvalidId;
-		bool hasBody = false;
-		for (size_t seen = 0; end < code.size() && code[end].opcode != spirv::OpFunctionEnd; ++end) {
-			if (code[end].opcode == spirv::OpFunctionParameter && seen++ == index) {
-				parameter = code[end].words[1];
-			}
-			hasBody = hasBody || code[end].opcode == spirv::OpLabel;
-		}
-		// A function another library defines may write whatever it is given.
-		const bool written = !hasBody || parameter == InvalidId
-			|| writes(begin->second, end, [&](Id pointer) { return root(pointer) == parameter; });
-		return memo[{ function, index }] = written;
+		return found;
 	};
 	std::string refused;
 	for (const ReferenceCheck& check: _referenceChecks) {
@@ -2137,7 +2063,6 @@ void Emitter::checkReferenceWrites() {
 			break;
 		}
 	}
-	_builder.appendFunctions(std::move(code));
 	if (!refused.empty()) {
 		throw CompileError(refused + " may write the object that a returned reference refers to after it was "
 			"copied, which is not lowered; copy the result to a local first, or name the object itself");
