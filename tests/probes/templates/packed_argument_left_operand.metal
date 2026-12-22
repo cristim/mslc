@@ -6,9 +6,10 @@
 using namespace metal;
 template <typename T, int N> static int g(vec<T, N> v) { return 1111; }
 template <typename T, int N> static int g(packed_vec<T, N> v) { return 2222; }
-struct V { packed_float3 p; packed_float3 n; float3 nn() const device { return float3(n); } };
+struct V { packed_float3 p; packed_float3 n; float3 nn() const { return float3(n); } };
 kernel void k(device int* o [[buffer(0)]], device V* v [[buffer(1)]]) {
   o[0] = g(v->p + normalize(v->n)) + g(v->p / length(v->p)) + g(v->p * dot(v->p, v->n));
-  auto a = v->p + v->nn();
+  V w = v[0];
+  auto a = v->p + w.nn();
   o[1] = g(a) + g(v->p - dot(v->p, v->n) * v->n);
 }
