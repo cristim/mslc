@@ -51,7 +51,8 @@ class Emitter {
 	// The pointer to the atomic a place names, which a reference to it binds.
 	const Expression& atomicPointerTo(const Expression& place);
 	const Binding* arrayPointerBinding(const Expression& expression) const;
-	bool mentionsArrayPointer(const Expression& expression) const;
+	bool mentionsArrayPointer(const Expression& expression);
+	bool keepsPointerArgument(const Expression& call, const Expression& argument);
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
 	void requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
 		const std::string& what);
@@ -825,6 +826,8 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// An atomic lvalue that an overload takes by reference: not read, and it reaches no value parameter.
+		bool atomicPlace = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
@@ -835,6 +838,7 @@ uint32_t descriptorSet() const {
 		}
 	};
 	OverloadArgument classifyArgument(const Expression& argument);
+	bool isAtomicPlace(const OverloadArgument& argument);
 	bool hasConstMember(const Expression& expression);
 	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
 	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
@@ -853,6 +857,7 @@ uint32_t descriptorSet() const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}
 	Id helperFunctionId(HelperFunction& helper);
+	Id helperFunctionType(const HelperFunction& helper);
 	std::pair<Stage, const FunctionDecl*> helperScope(const HelperFunction& helper) const;
 	void emitLibraryHelpers();
 	void emitImports();

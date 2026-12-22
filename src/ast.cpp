@@ -356,7 +356,8 @@ std::string parameterSignature(const Parameter& parameter) {
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
 	}
-	return parameter.isReference ? name + "&" : name;
+	// "device atomic_uint&" is passed as a pointer and stays a different signature from "device atomic_uint*".
+	return parameter.isReference || parameter.atomicReference ? name + "&" : name;
 }
 
 std::string parameterSignature(const FunctionDecl& function) {

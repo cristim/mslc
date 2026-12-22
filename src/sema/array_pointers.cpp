@@ -89,6 +89,7 @@ bool Emitter::isSingleVariable(const Binding& binding) const {
 		&& (binding.storageClass == spirv::StorageClass::Function
 			|| binding.storageClass == spirv::StorageClass::Workgroup)
 		&& !binding.pointeeMsl.arrayLength && !binding.pointeeMsl.isPointer && !binding.resourceStruct
+		&& binding.pointeeMsl.addressSpace != AddressSpace::Constant
 		&& binding.pointeeMsl.resource == ResourceKind::None;
 }
 
@@ -134,14 +135,24 @@ const Binding* Emitter::arrayPointerBinding(const Expression& expression) const 
 	}
 }
 
-bool Emitter::mentionsArrayPointer(const Expression& expression) const {
+// A pointer argument of a helper or atomic call stays as written: the callee reads its array and offset
+// itself. The rewrite and the scan that starts it have to agree, or emitExpression re-enters forever.
+bool Emitter::keepsPointerArgument(const Expression& call, const Expression& argument) {
+	return call.kind == ExpressionKind::Call && call.left->kind == ExpressionKind::Identifier
+		&& (isAtomicFunction(builtinCalleeName(call.left->name)) || !helpersCalled(call).empty())
+		&& arrayPointerValue(argument, true).has_value();
+}
+
+bool Emitter::mentionsArrayPointer(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 		const auto found = _bindings.find(expression.name);
 		return found != _bindings.end() && !found->second.pointerBase.empty();
 	}
 	if (expression.left && mentionsArrayPointer(*expression.left)) return true;
 	if (expression.right && mentionsArrayPointer(*expression.right)) return true;
-	for (const ExpressionPtr& arg: expression.arguments) if (mentionsArrayPointer(*arg)) return true;
+	for (const ExpressionPtr& arg: expression.arguments) {
+		if (mentionsArrayPointer(*arg) && !keepsPointerArgument(expression, *arg)) return true;
+	}
 	for (const InitializerElement& el: expression.elements) if (mentionsArrayPointer(*el.value)) return true;
 	return false;
 }
@@ -443,15 +454,11 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 		default:
 			break;
 	}
-	// A helper or an atomic function takes a pointer as it is: it reads the array and the offset itself.
-	const bool takesPointers = expression.kind == ExpressionKind::Call
-		&& expression.left->kind == ExpressionKind::Identifier
-		&& (isAtomicFunction(builtinCalleeName(expression.left->name)) || !helpersCalled(expression).empty());
 	ExpressionPtr copy = cloneExpression(expression);
 	if (expression.left) copy->left = rewriteArrayPointers(*expression.left, false);
 	if (expression.right) copy->right = rewriteArrayPointers(*expression.right, false);
 	for (size_t i = 0; i < expression.arguments.size(); ++i) {
-		if (takesPointers && arrayPointerValue(*expression.arguments[i], true)) continue;
+		if (keepsPointerArgument(expression, *expression.arguments[i])) continue;
 		copy->arguments[i] = rewriteArrayPointers(*expression.arguments[i], false);
 	}
 	for (size_t i = 0; i < expression.elements.size(); ++i)

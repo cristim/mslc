@@ -1,4 +1,4 @@
-// EXPECT: error to a non-device atomic
+// EXPECT: error to a thread or constant atomic
 #include <metal_stdlib>
 using namespace metal;
 void f(constant atomic_uint* a) { }

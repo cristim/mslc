@@ -198,7 +198,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (at(TokenKind::LBracket)) {
 			checkHelperParameterAttributes(param, what);
 		}
-		recordObjectType(param.name, param.type);
+		Type declared = param.type;
+		declared.isPointer = declared.isPointer && !param.atomicReference;  // sizeof is the atomic's.
+		recordObjectType(param.name, declared);
 		return param;
 	}
 

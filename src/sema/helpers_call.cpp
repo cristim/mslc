@@ -343,6 +343,29 @@ Emitter::ConversionCost Emitter::receiverCost(const OverloadArgument& object, bo
 	return ConversionCost { kExact, 1 };
 }
 
+// An atomic lvalue: an atomic reference, a threadgroup atomic variable, or an atomic element or member.
+bool Emitter::isAtomicPlace(const OverloadArgument& argument) {
+	const Expression& place = *argument.expression;
+	if (place.kind == ExpressionKind::Identifier) {
+		const Binding* named = findBinding(place);
+		if (named && named->atomicReference) {
+			return true;
+		}
+		if (!named || named->isBuffer || named->elementPointer || !named->pointerBase.empty()) {
+			return false;
+		}
+	}
+	if (argument.kind != OverloadArgument::Kind::Variable) {
+		return false;
+	}
+	if (place.kind == ExpressionKind::Index) {
+		const Binding* root = findBinding(storeRoot(place));
+		return root && root->pointeeMsl.isAtomic;
+	}
+	const std::optional<Type> type = placeType(place);
+	return type && type->isAtomic && !type->isPointer && !type->arrayLength;
+}
+
 // How an argument of one type reaches a parameter, per the ranks above. A vector, a matrix or a
 // struct converts to nothing else; an enum is an int that converts to no enum but its own.
 Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument, const Parameter& parameter) {
@@ -350,6 +373,18 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
 	const ConversionCost none;
 	if (type.isUnloweredVector()) {
+		return none;
+	}
+	// A reference to an atomic takes the place's address, so it ranks as the pointer it is.
+	if (parameter.atomicReference) {
+		if (!argument.atomicPlace) {
+			return none;
+		}
+		Parameter pointer = parameter;
+		pointer.atomicReference = false;
+		return conversionCost(classifyArgument(atomicPointerTo(*argument.expression)), pointer);
+	}
+	if (argument.atomicPlace) {
 		return none;
 	}
 
@@ -615,14 +650,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 
 	// The function was emitted returning void; its header takes the deduced type now.
 	helper.returnType = returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
-	std::vector<Id> signature { helper.returnType };
-	signature.insert(signature.end(), helper.parameterTypes.begin(), helper.parameterTypes.end());
-	signature.erase(std::remove(signature.begin() + 1, signature.end(), InvalidId), signature.end());
-	const auto slot = _functionTypes.emplace(signature, InvalidId);
-	if (slot.second) {
-		slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
-	}
-	helper.type = slot.first->second;
+	helper.type = helperFunctionType(helper);
 	if (body.empty() || body.front().opcode != spirv::OpFunction) {
 		throw CompileError("internal: the function emitted to deduce the return type of \"" + definition.name
 			+ "\" does not start with its header");
@@ -770,6 +798,28 @@ Type boundArray(const Type& parameter, uint32_t length) {
 	return array;
 }
 
+// The OpTypeFunction of a helper: its return type, the parameters it has, and an int per offset.
+Id Emitter::helperFunctionType(const HelperFunction& helper) {
+	std::vector<Id> signature { helper.returnType };
+	for (const Id parameter: helper.parameterTypes) {
+		if (parameter != InvalidId) {
+			signature.push_back(parameter);
+		}
+	}
+	for (const bool offset: helper.offsetParameters) {
+		if (offset) {
+			signature.push_back(_types.scalar(ScalarKind::Int));
+		}
+	}
+
+	// One OpTypeFunction per distinct signature: a duplicate fails validation.
+	const auto slot = _functionTypes.emplace(signature, InvalidId);
+	if (slot.second) {
+		slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
+	}
+	return slot.first->second;
+}
+
 // The id the function is called by in the scope being emitted, with its type
 // declared and its body queued the first time. A function this unit only
 // declares is one id for the whole module, so it is declared once.
@@ -790,7 +840,6 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			rejectAtomicStructCopy(returnTypeOf(definition), "the return type of \"" + definition.name + "\"");
 		}
 		helper.returnType = deduce || returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
-		std::vector<Id> signature { helper.returnType };
 		for (size_t i = 0; i < definition.parameters.size(); ++i) {
 			const Parameter& parameter = definition.parameters[i];
 			if ((i < helper.threadgroupVariables.size() && helper.threadgroupVariables[i] != InvalidId)
@@ -821,21 +870,8 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
 						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
-			signature.push_back(helper.parameterTypes.back());
 		}
-		for (const bool offset: helper.offsetParameters) {
-			if (offset) {
-				signature.push_back(_types.scalar(ScalarKind::Int));
-			}
-		}
-
-		// One OpTypeFunction per distinct signature: a duplicate fails validation.
-		const auto slot = _functionTypes.emplace(signature, InvalidId);
-		if (slot.second) {
-			slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
-		}
-
-		helper.type = slot.first->second;
+		helper.type = helperFunctionType(helper);
 	}
 
 	const auto slot = helper.ids.emplace(helperScope(helper), InvalidId);
@@ -1023,6 +1059,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	const size_t first = receiver ? 1 : 0;
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
+	std::vector<size_t> memberAddresses;
 	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
 		const Parameter& parameter = definition.parameters[first + i];
 		std::optional<CallerOrderGuard> orderGuard;
@@ -1034,6 +1071,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 		if (parameter.type.resource != ResourceKind::None) {
 			return resourceArgument(*call.arguments[i], parameter, definition.name);
+		}
+		if (isThreadMemberAddress(parameter, *call.arguments[i])) {
+			memberAddresses.push_back(i);
+			return InvalidId;  // A placeholder, replaced below.
 		}
 		if (parameter.type.isPointer) {
 			return helper.parameterTypes[first + i] != InvalidId
@@ -1193,6 +1234,16 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 
+	// &s.m is a temporary: copied in only now, after the arguments that may write s.
+	auto deferred = memberAddresses.begin();
+	for (uint32_t& operand: operands) {
+		if (operand == InvalidId) {
+			const size_t i = *deferred++;
+			operand = referenceArgument(*call.arguments[i]->left, definition.parameters[first + i], definition.name,
+				i + 1, copyOuts);
+		}
+	}
+
 	// The standard library's overloads compete with this function where its names are
 	// visible beside it. Where its parameters are one of theirs, Apple never calls it
 	// alone (ambiguous, or another library overload wins); where the arguments are exactly
@@ -1232,6 +1283,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 // bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
 // step p + n or p - n, or a conditional of two of those.
 bool Emitter::pointerForm(const Expression& expression) {
+	if (&withoutReference(expression) != &expression) {
+		return true;  // &r of an atomic reference.
+	}
 	if (expression.kind == ExpressionKind::Identifier) {
 		if (expression.fileScope) {
 			return false;
@@ -1277,6 +1331,9 @@ bool Emitter::pointerForm(const Expression& expression) {
 
 // The buffer or pointer binding a pointer expression starts from.
 const Binding* Emitter::pointerRoot(const Expression& expression) {
+	if (const Expression& bare = withoutReference(expression); &bare != &expression) {
+		return pointerRoot(bare);
+	}
 	switch (expression.kind) {
 		case ExpressionKind::Identifier: {
 			const auto binding = _bindings.find(expression.name);
@@ -1386,7 +1443,8 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	if (argument.kind == ExpressionKind::Conditional) {
 		// Both arms are evaluated and one is selected as a 64-bit address, which
 		// is how a pointer is chosen without a variable pointer.
-		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
+		const std::function<bool(const Expression&)> pure = [&](const Expression& written) {
+			const Expression& arm = withoutReference(written);
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
 				case ExpressionKind::Unary:
@@ -1439,7 +1497,8 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	Id base = InvalidId;
 	bool negate = false;
 	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(expression); };
-	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
+	std::function<void(const Expression&)> resolve = [&](const Expression& written) {
+		const Expression& expression = withoutReference(written);
 		if (expression.kind == ExpressionKind::Identifier) {
 			if (expression.fileScope) {
 				// A file-scope object is a constant, a sampler or a struct, never a
@@ -1687,8 +1746,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
 		if (isThreadMemberAddress(parameter, argument)) {
-			arrays[first + i] = referenceArgument(*argument.left, parameter, definition.name, i + 1, copyOuts);
-			continue;
+			continue;  // emitHelperCall copies it in once the other arguments are evaluated.
 		}
 		const Binding* binding = findBinding(argument);
 		std::optional<ArrayPointerValue> value;

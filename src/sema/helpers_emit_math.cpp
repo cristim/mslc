@@ -19,6 +19,15 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 	_builder.emitDeclTypedAt(spirv::OpFunction, helper.returnType, function,
 		{ kFunctionControlNone, helper.type });
 
+	// Two Function memory objects a function declares are assumed distinct unless decorated Aliased, and one
+	// variable or array can reach a thread pointer and a second pointer or reference parameter.
+	size_t threadObjects = 0;
+	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
+		const Parameter& parameter = definition.parameters[i];
+		threadObjects += helper.parameterTypes[i] != InvalidId && (parameter.isMutableReference()
+			|| (parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread));
+	}
+
 	std::vector<Id> values;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
 		if (helper.parameterTypes[i] == InvalidId) {
@@ -33,7 +42,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		const Parameter& parameter = definition.parameters[i];
 		if (parameter.type.isPointer
 			&& (parameter.type.addressSpace == AddressSpace::Device
-				|| parameter.type.addressSpace == AddressSpace::Constant)) {
+				|| parameter.type.addressSpace == AddressSpace::Constant
+				|| (parameter.type.addressSpace == AddressSpace::Thread && threadObjects > 1
+					&& parameter.type.resource == ResourceKind::None))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}

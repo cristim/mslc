@@ -503,11 +503,17 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		_bindings[declaration.name].atomicReference = true;
 		return;
 	}
+	// T& r = *p through a pointer local names the array element or variable p points at.
+	if (!declaration.type.isConst) {
+		requireStorableThroughPointer(*declaration.initializer);
+	}
+	const Expression* lowered = lowerArrayPointers(*declaration.initializer);
+	const Expression& initializer = lowered ? *lowered : *declaration.initializer;
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
-	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,
+	const Expression* referred = bindIndexOperatorPlace(initializer,
 		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
-	const Expression& place = referred ? *referred : *declaration.initializer;
+	const Expression& place = referred ? *referred : initializer;
 	if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
