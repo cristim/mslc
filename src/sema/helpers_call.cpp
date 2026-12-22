@@ -1059,8 +1059,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 		requireEnumValue(parameter.type.enumName, *call.arguments[i],
 			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
-		// Overload resolution leaves an array unevaluated.
-		const bool evaluated = !prepared.empty() && prepared[i] != InvalidId;
+		// Overload resolution reads an array for a parameter by value only: a reference sees what the other arguments did.
+		const bool evaluated = !prepared.empty() && prepared[i] != InvalidId
+			&& !(parameter.isReference && parameter.type.isStdArray);
 		const Id value = evaluated ? prepared[i] : emitExpression(*call.arguments[i]);
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
