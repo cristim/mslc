@@ -255,8 +255,9 @@ parameter is copied in and out, and refused where another argument reaches `s` o
 A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
 Among overloads, an atomic member passed to an atomic reference parameter (`f(c->n)`, `f(c->lanes[i])`) is
 refused.
-A `const thread T&` parameter is passed by value, so it does not see a write the helper makes to the same
-variable through another parameter (`f(&x, x)`, as `f(x, x)` with `T&` first).
+A `const thread T&` parameter beside one that can write a `thread T` is a pointer (#574), but a member or an element
+given to it is still copied, so it does not see a write made through the other parameter (`f(c.n, &c.n)` gives 1,
+C++ 2).
 Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
 2D row kept in a local, `&s.m` of a threadgroup struct as a helper argument, a thread pointer local given to a member
 function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
