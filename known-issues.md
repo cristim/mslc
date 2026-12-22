@@ -1009,11 +1009,16 @@ reference-argument lowering, `referenceArgument`). A `const` member function sti
 Compared with Apple by value (diffcheck) for a local, a member, an element with a dynamic index, a call chain
 through "this" and a class template instance. What is not lowered:
 
+- An object and a reference operand are found before the arguments run and loaded right before the call
+  (`c.get(c.bump(1))`, #550). A conditional's condition and indices are
+  evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
+  with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
+  where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
-- A receiver whose expression has a side effect (`a[next(i)].add(1.0f)`) is refused, because the receiver is named
-  twice by the lowering; Apple accepts it.
+- A receiver whose expression has a side effect is evaluated once when it is an element of a thread array
+  (`a[j++].add(1.0f)`); otherwise it is refused, where Apple accepts it.
 - A non-const member function template (`template <typename T> T g(T)`) is still refused as "is not const".
 - A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
 - The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root

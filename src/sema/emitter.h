@@ -324,6 +324,25 @@ class Emitter {
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
 	Id _pendingAddress = InvalidId;
+	// An object or const reference operand names its object, so it is loaded again right before the call, from
+	// the place found before the arguments ran (c.get(c.bump(1))). A conditional one holds its arms' places.
+	struct ReadPlace {
+		Id type = InvalidId;
+		Id address = InvalidId;
+		Id condition = InvalidId;
+		std::vector<ReadPlace> arms;
+	};
+	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
+	std::optional<ReadPlace> stablePlace(const Expression& operand);
+	Id loadPlace(const ReadPlace& place);
+	// A conditional operand with no place to read again is evaluated before the arguments, which is only
+	// right when they write nothing.
+	bool onlyReads(const Expression& expression);
+	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
+	bool canSaveEffects(const Expression& place);
+	void saveEffects(ExpressionPtr& node, std::vector<std::string>& saved);
+	// The value of an operand, remembering in _readPlaces where an object it names is.
+	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -1021,8 +1040,7 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
-		Id preAddress = InvalidId);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function, Binding& named);
 	Id resourcePointee(const Type& type, bool atomic = false);

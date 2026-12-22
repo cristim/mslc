@@ -102,7 +102,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 
 	// A function parameter has to be a pointer to a variable, which an element
 	// or a member of one is not, so those go through a temporary copied back
-	// after the call.
+	// after the call. The caller copies in, once every argument has run.
 	if (const Binding* named = findBinding(argument); named && !named->isAddress) {
 		return address;
 	}
@@ -111,7 +111,6 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, type),
 		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	_builder.emit(spirv::OpStore, { temporary, loadFrom(address, type) });
 	copyOuts.emplace_back(address, temporary);
 	return temporary;
 }
