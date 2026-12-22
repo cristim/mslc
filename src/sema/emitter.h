@@ -918,6 +918,7 @@ uint32_t descriptorSet() const {
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
+	Id emitInterleaveBuiltin(const std::string& name, const std::vector<ExpressionPtr>& arguments);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
