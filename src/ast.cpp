@@ -346,7 +346,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 
 std::string parameterSignature(const Parameter& parameter) {
 	Type type = parameter.type;
-	const bool pointer = type.isPointer || type.arrayLength.has_value();
+	const bool arrayClass = type.isStdArray && type.arrayLength && !type.isPointer;
+	const bool pointer = !arrayClass && (type.isPointer || type.arrayLength.has_value());
 	if (pointer) {
 		type.arrayLength.reset();
 		type.isPointer = true;
@@ -361,7 +362,20 @@ std::string parameterSignature(const Parameter& parameter) {
 	if (arrayReference) {
 		type.isPointer = false;
 	}
-	std::string name = typeName(type);
+	std::string name;
+	if (arrayClass) {
+		Type element = type;
+		element.arrayLength.reset();
+		element.innerArrayLengths.clear();
+		element.isConst = false;
+		name = typeName(element);
+		for (auto length = type.innerArrayLengths.rbegin(); length != type.innerArrayLengths.rend(); ++length) {
+			name = "array<" + name + ", " + std::to_string(*length) + ">";
+		}
+		name = (type.isConst ? "const array<" : "array<") + name + ", " + std::to_string(*type.arrayLength) + ">";
+	} else {
+		name = typeName(type);
+	}
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
 	}
