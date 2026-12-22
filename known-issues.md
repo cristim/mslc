@@ -2184,7 +2184,7 @@ and the half splat are refused by 2.24 and were not measured, nor were `bfloat3(
 
 The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
 and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
-6.6 say half or float). Measured with Apple's compiler (Metal 4.0): `floor`, `sqrt`, `sign` and `exp` of a scalar
+6.6 say half or float). Measured with Apple's compiler (language version 3.1): `floor`, `sqrt`, `sign` and `exp` of a scalar
 `bfloat` give a float, and mslc lowers them so; `max`, `abs` and `clamp` of a scalar are ambiguous, and `max`, `abs`,
 `clamp`, `floor`, `sqrt`, `sign` and `exp` of a `bfloat4` have no matching function, both of which mslc refuses with
 its own message. The other math and common functions were not measured and are refused; convert with `float(x)` or
@@ -2197,6 +2197,8 @@ Refused, each with a diagnostic:
   among them, but for `floor`, `sqrt`, `sign` and `exp` of a scalar; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
 - A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
   bfloat vector.
+- Not refused, though the call itself is: `sizeof` of such a call or constructor, as `sizeof(max(b, b))`,
+  `sizeof(floor(b3))` or `sizeof(bfloat3(f))`.
 - A `bfloatN` with a float or half scalar in an operator or in `sizeof`, since neither converts to `bfloat`.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
