@@ -595,8 +595,14 @@ void Emitter::declareParameters() {
 			}
 			_builder.setSection(spirv::Section::TypesGlobals);
 			const Id pointerType = _types.pointer(spirv::StorageClass::Input, typeId);
-			const Id id = _builder.emitDeclTyped(spirv::OpVariable, pointerType,
-				{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+			// The variable of a subgroup builtin is the stage's one (subgroupBuiltin).
+			const bool sharedBuiltin = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
+				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
+				|| spvBuiltin == spirv::BuiltIn::NumSubgroups || spvBuiltin == spirv::BuiltIn::LocalInvocationIndex;
+			const std::pair<Stage, uint32_t> sharedKey { _entryPoint->stage, static_cast<uint32_t>(spvBuiltin) };
+			const bool declared = sharedBuiltin && _subgroupBuiltins.count(sharedKey);
+			const Id id = declared ? _subgroupBuiltins.at(sharedKey) : _builder.emitDeclTyped(spirv::OpVariable,
+				pointerType, { static_cast<uint32_t>(spirv::StorageClass::Input) });
 
 			// Vulkan fixes which execution models each builtin is legal in, and
 			// an integer Input on a fragment entry point additionally has to be
@@ -723,20 +729,22 @@ void Emitter::declareParameters() {
 				}
 			}
 
-			_builder.setSection(spirv::Section::Annotations);
-			_builder.emit(spirv::OpDecorate, { id,
-				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
-				static_cast<uint32_t>(spvBuiltin) });
-
-			// An integer Input on a fragment entry point has to be Flat:
-			// there is no sensible way to interpolate an integer, and
-			// VUID-StandaloneSpirv-Flat-04744 rejects the module without it.
-			// A compute or vertex entry point has no interpolation at all, so
-			// the decoration would be meaningless there.
-			if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord
-				&& spvBuiltin != spirv::BuiltIn::FrontFacing) {
+			if (!declared) {
+				_builder.setSection(spirv::Section::Annotations);
 				_builder.emit(spirv::OpDecorate, { id,
-					static_cast<uint32_t>(spirv::Decoration::Flat) });
+					static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+					static_cast<uint32_t>(spvBuiltin) });
+
+				// An integer Input on a fragment entry point has to be Flat:
+				// there is no sensible way to interpolate an integer, and
+				// VUID-StandaloneSpirv-Flat-04744 rejects the module without it.
+				// A compute or vertex entry point has no interpolation at all, so
+				// the decoration would be meaningless there.
+				if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord
+					&& spvBuiltin != spirv::BuiltIn::FrontFacing) {
+					_builder.emit(spirv::OpDecorate, { id,
+						static_cast<uint32_t>(spirv::Decoration::Flat) });
+				}
 			}
 
 			Binding binding;
@@ -753,8 +761,8 @@ void Emitter::declareParameters() {
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
-			if (subgroupParameter || spvBuiltin == spirv::BuiltIn::LocalInvocationIndex) {
-				_subgroupBuiltins[static_cast<uint32_t>(spvBuiltin)] = id;
+			if (sharedBuiltin) {
+				_subgroupBuiltins[sharedKey] = id;
 			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;

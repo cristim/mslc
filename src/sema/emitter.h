@@ -209,7 +209,8 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
-	std::map<uint32_t, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
+	std::map<const FunctionDecl*, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
 	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
 	Id _helperInvocation = InvalidId;
@@ -903,7 +904,7 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
-	void declareSubgroupLaneInputs();
+	void appendSubgroupBuiltins();
 	Id helperInvocationInput();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);

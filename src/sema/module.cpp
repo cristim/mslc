@@ -8,7 +8,6 @@ namespace mslc {
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
 	declareParameters();
-	declareSubgroupLaneInputs();
 	declareStageOutputs();
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
@@ -168,6 +167,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		emitHelper(*_helperQueue[i]);
 	}
 	_helperQueue.clear();
+	appendSubgroupBuiltins();
 
 	if (_entryPoint->stage == Stage::Fragment && _helperInvocation != InvalidId) {
 		const std::set<const FunctionDecl*> reached = reachedFunctions();
@@ -409,7 +409,6 @@ std::string Emitter::run() {
 		_threadsPerThreadgroup = nullptr;
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
-		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();
 		_attachmentParameters.clear();
