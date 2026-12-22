@@ -365,7 +365,8 @@ does, one ULP away from the correctly rounded quotient that most unpack function
 to -1. A NaN packs as the most negative value, -511 or -1 in the 2-bit field, as measured on an Apple GPU (from a
 buffer and from a constant table, in safe and fast math; the specification gives no rule for it), where the 4x8, 2x16
 and unorm10a2 packs give 0. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146 gives
-0x3e924924); the half result is converted from that float and has no separate measurement.
+0x3e924924); the half result is converted from that float and agrees where measured (146 gives 0x3492, -500 gives
+0xbbd4), though every half would be the same with a division.
 
 Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
 exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
