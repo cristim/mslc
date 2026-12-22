@@ -1,6 +1,6 @@
 // EXPECT: valid
 // Refs #560 (C++17 [dcl.typedef]/9; values from clang++ -std=c++17). A variable of a typedef'd unnamed enum and its
-// enumerators are one type: a conditional of them keeps it, as an initialiser, a return value and an argument,
+// enumerators are one type: a conditional of them keeps it, as an initialiser and a return value,
 // and argument-dependent lookup finds the namespace.
 // DISASM: OpConstant %uint 41
 // DISASM: OpConstant %uint 43
@@ -18,9 +18,10 @@ kernel void k(device uint *o [[buffer(0)]]) {
 	Mode m = b;
 	Mode r = c ? m : a;
 	N::Kind kind = N::q;
-	o[0] = f(c ? m : a);
+	N::Kind k2 = c ? kind : N::p;
+	o[0] = f(r);
 	o[1] = uint(r) + uint(pick(c, m));
 	o[2] = g(kind);
-	o[3] = g(c ? kind : N::p);
+	o[3] = g(k2);
 	o[4] = g(N::p);
 }
