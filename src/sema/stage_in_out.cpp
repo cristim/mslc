@@ -517,6 +517,19 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 	return variables;
 }
 
+std::optional<uint32_t> fragmentColorIndex(const StructDecl& decl, const StructField& field) {
+	const auto isColor = [](const StructField& member) {
+		return !member.attributes.depthMode && !member.attributes.sampleMask && !member.attributes.stencil;
+	};
+	if (field.attributes.colorIndex || !isColor(field)) {
+		return field.attributes.colorIndex;
+	}
+	if (std::count_if(decl.fields.begin(), decl.fields.end(), isColor) == 1) {
+		return 0;
+	}
+	return std::nullopt;
+}
+
 std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& decl) {
 	constexpr uint32_t maxColorAttachments = 8;
 	std::vector<StageVariable> variables;
@@ -640,12 +653,13 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which is "
 				"only valid on a vertex output");
 		}
-		if (!field.attributes.colorIndex) {
+		const std::optional<uint32_t> color = fragmentColorIndex(decl, field);
+		if (!color) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "
 				"fragment function's returned struct needs one");
 		}
 
-		const uint32_t index = *field.attributes.colorIndex;
+		const uint32_t index = *color;
 		if (index >= maxColorAttachments) {
 			throw CompileError(what + " is [[color(" + std::to_string(index) + ")]], and Apple's "
 				"compiler allows indices 0 to 7");

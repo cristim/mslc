@@ -512,5 +512,8 @@ bool literalInteger(const Expression& expression, int32_t& value);
 Type boundArray(const Type& parameter, uint32_t length);
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl);
 std::string stageFieldTypeName(Type type);
+// The attachment a field of a returned fragment struct writes: its [[color(n)]], or 0 for the struct's only
+// colour field, where the attribute is optional (MSL 5.2.3.5). Nothing for any other field.
+std::optional<uint32_t> fragmentColorIndex(const StructDecl& decl, const StructField& field);
 
 } // namespace mslc
