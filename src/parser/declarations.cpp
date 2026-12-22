@@ -367,6 +367,7 @@ bool Parser::tryParseHelperFunction() {
 		return true;
 	}
 
+	_bodyOrder = decl.order;
 	decl.body = parseCompoundStatement(true);
 	_unit.helpers.push_back(std::move(decl));
 	return true;

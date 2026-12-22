@@ -612,6 +612,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 
 	// parseCompoundStatement consumes the opening brace itself, so consuming it
 	// here as well would make it look for a second one.
+	_bodyOrder = decl.order;
 	decl.body = parseCompoundStatement(true);
 
 	return decl;

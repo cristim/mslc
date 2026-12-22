@@ -743,6 +743,17 @@ private:
 
 	// "-> T" after the parameters of a function declared auto ([dcl.fct]/2).
 	void parseTrailingReturnType(FunctionDecl& decl, const std::string& quoted, bool allowStdArray, bool checkLowered = true);
+	// A lambda expression, at its "[": an instance of a struct of its own, whose call operator is a helper.
+	ExpressionPtr parseLambda();
+	// Refuses a name a lambda's body cannot see: a local or a member of the enclosing function it did not capture.
+	void refuseUncaptured(const std::string& name) const;
+	size_t _lambdaCount = 0;
+	// The order of the function whose body is being read, which a lambda in it takes.
+	size_t _bodyOrder = 0;
+	// Inside a lambda's body: the index of its first block, and the members of the enclosing member function.
+	size_t _lambdaBase = SIZE_MAX;
+	const std::set<std::string>* _lambdaMemberFields = nullptr;
+	std::map<std::string, bool> _lambdaMemberFunctions;
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();

@@ -451,7 +451,15 @@ ExpressionPtr Parser::parsePrimary() {
 		return expression;
 	}
 
+	// "a[b]" is read after its operand, and "[[" starts an attribute, so a "[" that starts an expression is a lambda's.
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		return parseLambda();
+	}
+
 	if (kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) {
+		if (_lambdaBase != SIZE_MAX && kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon) {
+			refuseUncaptured(std::string(current().text));
+		}
 		// A name written with namespaces is read whole; a plain one is looked up
 		// unless a parameter or local of that name is in scope.
 		size_t spelledTokens = 1;
