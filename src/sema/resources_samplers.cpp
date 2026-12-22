@@ -205,26 +205,21 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
 	}
 
-	const std::set<std::string> atomicReceivers = _entryPoint->body ? atomicTextureReceivers(*_entryPoint, _unit.helpers)
-		: std::set<std::string>();
 	for (const Entry& entry: textures) {
 		const uint32_t binding = _nextBinding++;
 		const Type& textureType = entry.parameter->type;
-		const bool atomic = atomicReceivers.count(entry.parameter->name) != 0
-			&& textureType.textureAccess == TextureAccess::ReadWrite
-			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
 		const uint32_t length = textureType.arrayLength.value_or(0);
-		// The image of an atomic has a format of its own, which is chosen by the parameter's name only.
-		if (length && atomicReceivers.count(entry.parameter->name) != 0) {
-			throw CompileError("an atomic on an element of \"" + entry.parameter->name + "\", an array of textures, "
-				"is not lowered");
-		}
+		// An atomic on the texture, here or in a helper, needs an image of its own format.
+		const std::string formatKey = length ? std::string()
+			: "entry " + _entryPoint->name + "#" + std::to_string(entry.index);
+		const bool atomic = needsAtomicImage(formatKey);
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, length, atomic);
 		Binding& declared = _bindings[entry.parameter->name];
 		declared.hasMetalIndex = true;
 		declared.metalIndex = entry.metalIndex;
 		declared.atomicImage = atomic;
+		declared.formatKey = formatKey;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -623,6 +618,16 @@ Binding Emitter::textureReceiver(const Expression& call) {
 // name, *p (p[0]) for a pointer to one, &t, and a call to a helper that returns a texture or sampler pointer
 // or reference, resolved from its return. Nothing for any other expression; an expression that is about a
 // texture but cannot be resolved this way is refused, so that no descriptor is chosen at run time.
+std::optional<Emitter::ResolvedResource> Emitter::peekResource(const Expression& expression) {
+	struct Peek {
+		bool& flag;
+		const bool saved;
+		explicit Peek(bool& flag): flag(flag), saved(std::exchange(flag, true)) {}
+		~Peek() { flag = saved; }
+	} peek(_peekingResources);
+	return resourceOf(expression);
+}
+
 std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& expression, unsigned depth) {
 	if (depth > 16) {
 		throw CompileError("a texture or sampler is reached through calls nested more than 16 deep");
@@ -809,6 +814,11 @@ void Emitter::markNonUniform(Id id) {
 // uniform<T>, and a [[flat]] input is not dynamically uniform), so it, the pointer and what is loaded through
 // it carry NonUniform, and the module declares the capabilities Vulkan's descriptor indexing features cover.
 Binding Emitter::resourceArrayElement(const Expression& indexExpression, const Binding& array) {
+	if (_peekingResources) {
+		Binding element = array;
+		element.resourceArrayLength = 0;
+		return element;
+	}
 	const std::string what = typeName(array.pointeeMsl) + " array";
 	std::optional<int64_t> literal = literalIndex(indexExpression);
 	// A constant that is not written as a literal is checked against the length too, and needs no dynamic indexing.

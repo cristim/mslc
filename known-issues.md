@@ -235,10 +235,11 @@ Apple on a `texture_buffer`.
 - Vulkan wants the image of an atomic to be R32ui or R32i, so a texture an atomic is called on is declared with that
   format (the other textures stay `Unknown`) and its reflection entry has `"storage_format": "R32ui"` or `"R32i"`. The
   host has to bind a view of that format; Apple takes whatever format the texture has.
-- A texture passed to a helper function by name keeps the format: the helper is emitted once per set of formats it is
-  given. The entry point's textures are chosen by the names of the functions they are passed to, before emission, so
-  an atomic is still refused on a texture reached through a template helper, a pointer or reference local, `&t`, a
-  member function, a struct of texture pointers or an argument buffer.
+- A texture handed to a helper function keeps the format, however it is named (by name, `&t`, `*p`, an alias, a member
+  of a struct of texture pointers, a helper that returns it), through template, member and nested helpers. Which
+  textures need it is found by emitting: only an atomic in a function the entry point reaches counts, and a helper is
+  emitted once per set of formats it is given. Refused: an atomic on a texture reached through an argument buffer, on an
+  element of a texture array, or in an exported helper, and an atomic texture passed to an imported helper.
 - Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
   (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
   R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
@@ -256,6 +257,8 @@ Apple on a `texture_buffer`.
 edge of the level read (the face, array index and lod are not clamped). Refused: a sampler that is not a `constexpr`
 one with every address mode `clamp_to_edge`, since the text does not say what another mode does and a sampler
 argument's mode is the host's; multisampled textures; `sparse_read` and `block_read`. Not compared with Apple's GPU.
+The coordinate is the int vector the signature names, or any integer scalar on 1D, 1D array and texture_buffer. A scalar
+offset (`read(s, c, 0, 0u)`) is refused: whether Apple converts it to the `int2` of the signature is not probed (MS-10).
 
 ## Pointer locals: device, constant, thread and threadgroup
 

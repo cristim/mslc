@@ -4,74 +4,6 @@ namespace mslc {
 
 namespace {
 
-// The texture parameters an atomic reaches, per unqualified function name: the position and type of each.
-using AtomicSinks = std::map<std::string, std::vector<std::pair<size_t, const Type*>>>;
-
-struct ReceiverScan {
-	const AtomicSinks& sinks;
-	const std::vector<Parameter>& parameters;
-	std::set<std::string> names;
-};
-
-void collectReceivers(const Expression& expression, ReceiverScan& scan);
-
-void collectReceivers(const Statement& statement, ReceiverScan& scan) {
-	for (const Expression* expression: { statement.expression.get(), statement.forCondition.get(),
-		statement.forIncrement.get(), statement.whileCondition.get() }) {
-		if (expression) collectReceivers(*expression, scan);
-	}
-	for (const std::optional<VariableDeclaration>* declaration: { &statement.declaration, &statement.forInitializer }) {
-		if (*declaration && (*declaration)->initializer) collectReceivers(*(*declaration)->initializer, scan);
-	}
-	for (const StatementPtr& child: statement.children) collectReceivers(*child, scan);
-	for (const Statement* nested: { statement.thenBranch.get(), statement.elseBranch.get(),
-		statement.forBody.get(), statement.whileBody.get() }) {
-		if (nested) collectReceivers(*nested, scan);
-	}
-	for (const SwitchCase& kase: statement.switchCases) {
-		if (kase.value) collectReceivers(*kase.value, scan);
-		for (const StatementPtr& child: kase.body) collectReceivers(*child, scan);
-	}
-	for (const StatementPtr& child: statement.switchPreamble) collectReceivers(*child, scan);
-}
-
-void collectReceivers(const Expression& expression, ReceiverScan& scan) {
-	if (expression.kind == ExpressionKind::Call && expression.left && expression.left->kind == ExpressionKind::Member
-		&& expression.left->memberName.rfind("atomic_", 0) == 0 && expression.left->left) {
-		// t.atomic_...() and, for an array of textures, t[i].atomic_...().
-		const Expression* receiver = expression.left->left.get();
-		if (receiver->kind == ExpressionKind::Index && receiver->left) {
-			receiver = receiver->left.get();
-		}
-		if (receiver->kind == ExpressionKind::Identifier) {
-			scan.names.insert(receiver->name);
-		}
-	}
-	// A parameter of this function handed to one that runs an atomic on it, of the same texture kind and element.
-	if (expression.kind == ExpressionKind::Call && expression.left && expression.left->kind == ExpressionKind::Identifier) {
-		const auto sinks = scan.sinks.find(unqualifiedName(expression.left->name));
-		if (sinks != scan.sinks.end()) {
-			for (const auto& [index, type]: sinks->second) {
-				if (index >= expression.arguments.size() || expression.arguments[index]->kind != ExpressionKind::Identifier) {
-					continue;
-				}
-				const std::string& name = expression.arguments[index]->name;
-				for (const Parameter& parameter: scan.parameters) {
-					if (parameter.name == name && parameter.type.resource == type->resource
-						&& parameter.type.scalar == type->scalar) {
-						scan.names.insert(name);
-					}
-				}
-			}
-		}
-	}
-	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
-		if (child) collectReceivers(*child, scan);
-	}
-	for (const ExpressionPtr& argument: expression.arguments) collectReceivers(*argument, scan);
-	for (const InitializerElement& element: expression.elements) collectReceivers(*element.value, scan);
-}
-
 enum class AtomicOp { Fetch, Exchange, CompareExchange, Load, Store };
 
 struct TextureAtomic {
@@ -98,37 +30,20 @@ constexpr TextureAtomic kTextureAtomics[] = {
 
 } // namespace
 
-// The names an atomic reaches in the entry point's body, directly or through helpers it passes them to. Vulkan
-// wants the image of an atomic to have the format R32ui or R32i, which is part of its type, so those parameters
-// are declared with it before the body is emitted. Helpers are matched by name: what this misses (a template,
-// a pointer or alias argument) is refused where the atomic is emitted.
-std::set<std::string> atomicTextureReceivers(const FunctionDecl& entry, const std::vector<FunctionDecl>& helpers) {
-	AtomicSinks sinks;
-	for (bool grew = true; grew;) {
-		grew = false;
-		for (const FunctionDecl& helper: helpers) {
-			if (!helper.body) {
-				continue;
-			}
-			ReceiverScan scan { sinks, helper.parameters, {} };
-			collectReceivers(*helper.body, scan);
-			for (size_t i = 0; i < helper.parameters.size(); ++i) {
-				const Parameter& parameter = helper.parameters[i];
-				if (!parameter.type.isTexture() || !scan.names.count(parameter.name)) {
-					continue;
-				}
-				auto& found = sinks[unqualifiedName(helper.name)];
-				const std::pair<size_t, const Type*> sink { i, &parameter.type };
-				if (std::find(found.begin(), found.end(), sink) == found.end()) {
-					found.push_back(sink);
-					grew = true;
-				}
-			}
-		}
-	}
-	ReceiverScan scan { sinks, entry.parameters, {} };
-	collectReceivers(*entry.body, scan);
-	return scan.names;
+// Vulkan wants the image of an atomic to be R32ui or R32i, which is part of its type, so which textures need it
+// is found as the flags' needs are (TextureFlagNeeds): an emission records them, and the next one declares them.
+std::string Emitter::imageFormatKey(const FunctionDecl& function, size_t parameter) {
+	const auto instance = _instanceOf.find(&function);
+	return textureParameterKey(function, parameter)
+		+ (instance == _instanceOf.end() ? std::string() : instanceKey(*instance->second->declaration, instance->second->arguments));
+}
+
+bool Emitter::needsAtomicImage(const std::string& key) const {
+	return _textureFlagNeeds.count("atomic " + key) != 0;
+}
+
+void Emitter::noteAtomicImageNeed(const std::string& key) {
+	_foundTextureFlagNeeds["atomic " + key];
 }
 
 // texture.atomic_*(...) on an access::read_write texture of int or uint: OpImageTexelPointer, then the
@@ -158,10 +73,22 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		throw CompileError("\"" + method + "\" is a method of an access::read_write texture of int or uint only, "
 			"as Apple's library declares it");
 	}
+	const Expression& receiver = *call.left->left;
+	if (receiver.kind == ExpressionKind::Index && receiver.left && receiver.left->kind == ExpressionKind::Identifier) {
+		const Binding* array = findResourceBinding(receiver.left->name, receiver.left->fileScope);
+		if (array && array->resourceArrayLength) {
+			throw CompileError("an atomic on an element of \"" + receiver.left->name + "\", an array of textures, "
+				"is not lowered");
+		}
+	}
 	if (!texture.atomicImage) {
-		throw CompileError("\"" + method + "\" needs a texture parameter of the entry point itself, or a helper's "
-			"parameter given one by name: a texture an atomic reaches is declared with the format R32ui or R32i, "
-			"which this one is not");
+		if (texture.formatKey.empty()) {
+			throw CompileError("\"" + method + "\" needs a texture parameter of the entry point, or one handed from "
+				"it to a helper function: a texture an atomic reaches is declared with the format R32ui or R32i, which "
+				"one reached through an argument buffer or taken by an exported helper is not");
+		}
+		// This emission is dropped, and the next one declares the image with its format.
+		noteAtomicImageNeed(texture.formatKey);
 	}
 
 	const size_t layers = layerArguments(kind);
@@ -190,6 +117,22 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 			+ ", and no memory order");
 	}
 
+	const Id channel = _types.scalar(element);
+	const Id texelType = _types.vector(element, 4);
+	// A value is the texture's own vector or a number, as for write; only its first channel is stored.
+	const auto operand = [&](const Expression& argument) {
+		const Id value = emitNonComponent(argument, method);
+		const Id valueType = _builder.typeOf(value);
+		const bool numeric = _types.vectorWidth(valueType) == 1 && _types.bitWidth(valueType) >= 8;
+		if (valueType != texelType && !numeric) {
+			throw CompileError(method + " takes a " + scalarKindName(element) + "4 or a number as its value");
+		}
+		return valueType == texelType ? _builder.emitTyped(spirv::OpCompositeExtract, channel, { value, 0u })
+			: convert(value, valueType, channel);
+	};
+	// atomic_store evaluates its value before the coordinate, as write does.
+	const Id stored = store ? operand(*call.arguments[0]) : InvalidId;
+
 	Id coordinate = emitExpression(*call.arguments[coordinateAt]);
 	const Id coordinateType = _builder.typeOf(coordinate);
 	const bool wanted = offsets ? coordinateType == _types.vector(ScalarKind::Int, width)
@@ -213,19 +156,6 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		coordinate = _builder.emitTyped(spirv::OpIAdd, _types.vector(ScalarKind::UInt, total), { coordinate, offset });
 	}
 
-	const Id channel = _types.scalar(element);
-	const Id texelType = _types.vector(element, 4);
-	// A value is the texture's own vector or a number, as for write; only its first channel is stored.
-	const auto operand = [&](const Expression& argument) {
-		const Id value = emitNonComponent(argument, method);
-		const Id valueType = _builder.typeOf(value);
-		const bool numeric = _types.vectorWidth(valueType) == 1 && _types.bitWidth(valueType) >= 8;
-		if (valueType != texelType && !numeric) {
-			throw CompileError(method + " takes a " + scalarKindName(element) + "4 or a number as its value");
-		}
-		return valueType == texelType ? _builder.emitTyped(spirv::OpCompositeExtract, channel, { value, 0u })
-			: convert(value, valueType, channel);
-	};
 	const auto oneChannelTexel = [&](Id first) {
 		const Id zero = _builder.emitDeclTyped(spirv::OpConstant, channel, { 0u });
 		const Id one = _builder.emitDeclTyped(spirv::OpConstant, channel, { 1u });
@@ -242,7 +172,7 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		case AtomicOp::Load:
 			return oneChannelTexel(_builder.emitTyped(opcode, channel, { pointer, scope, semantics }));
 		case AtomicOp::Store:
-			_builder.emit(opcode, { pointer, scope, semantics, operand(*call.arguments[0]) });
+			_builder.emit(opcode, { pointer, scope, semantics, stored });
 			return InvalidId;
 		case AtomicOp::Fetch:
 		case AtomicOp::Exchange:

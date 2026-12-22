@@ -8,6 +8,7 @@ namespace mslc {
 // textureParameterKey; true when is_null_texture is among the reads. Each such parameter comes with the texture's
 // Metal index. It is known only once the bodies are emitted, so emitModule emits again until none is new; one
 // emission reads what the earlier ones found and records its own apart, so all it types and declares agrees.
+// The same map carries the textures whose image needs the format of an atomic, under "atomic " keys.
 using TextureFlagNeeds = std::map<std::string, bool>;
 
 class Emitter {
@@ -538,6 +539,12 @@ uint32_t descriptorSet() const {
 		bool pointer = false;
 	};
 	std::optional<ResolvedResource> resourceOf(const Expression& expression, unsigned depth = 0);
+	// resourceOf with nothing emitted: an array element stands for its array, whose index is not evaluated.
+	std::optional<ResolvedResource> peekResource(const Expression& expression);
+	bool _peekingResources = false;
+	std::string imageFormatKey(const FunctionDecl& function, size_t parameter);
+	bool needsAtomicImage(const std::string& key) const;
+	void noteAtomicImageNeed(const std::string& key);
 	std::optional<ResolvedResource> resourceCall(const Expression& call, unsigned depth);
 	const StructDecl* resourceStructOf(const Type& type, unsigned depth = 0);
 	Binding* resourceAggregate(const Expression& expression);

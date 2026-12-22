@@ -242,7 +242,6 @@ std::string unqualifiedName(const std::string& name);
 using ReferenceSlots = std::set<std::pair<std::string, size_t>>;
 void collectWritten(const Expression& expression, const ReferenceSlots& references, std::set<std::string>& names);
 void collectWritten(const Statement& statement, const ReferenceSlots& references, std::set<std::string>& names);
-std::set<std::string> atomicTextureReceivers(const FunctionDecl& entry, const std::vector<FunctionDecl>& helpers);
 bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted);
 bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted);
 // What <metal_simdgroup_matrix> calls around a load and a store (see emitBarrierCall).
@@ -336,6 +335,9 @@ struct Binding {
 	bool functionResource = false;
 	// A storage texture declared R32ui or R32i, as one an atomic reaches has to be.
 	bool atomicImage = false;
+	// The entry point's or helper's parameter the image comes from, under which its need for that format is
+	// recorded (imageFormatKey). Empty where the format cannot be chosen.
+	std::string formatKey;
 	std::optional<FoldedConstant> folded;
 };
 
