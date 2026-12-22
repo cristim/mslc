@@ -316,12 +316,14 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const Type& y = b.parameters[i].type;
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
-		// reference, it and the address space are.
-		const bool pointerX = x.isPointer || x.arrayLength.has_value();
-		const bool pointerY = y.isPointer || y.arrayLength.has_value();
+		// reference, it and the address space are. An array<T, N> of textures or samplers is
+		// a value of its own, and its length is part of the signature.
+		const bool pointerX = x.isPointer || (x.arrayLength.has_value() && x.resource == ResourceKind::None);
+		const bool pointerY = y.isPointer || (y.arrayLength.has_value() && y.resource == ResourceKind::None);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
-			|| x.innerArrayLengths != y.innerArrayLengths) {
+			|| x.innerArrayLengths != y.innerArrayLengths
+			|| (x.resource != ResourceKind::None && x.arrayLength != y.arrayLength)) {
 			return false;
 		}
 		if ((pointerX || referenceX) && (x.isConst != y.isConst || x.addressSpace != y.addressSpace)) {
