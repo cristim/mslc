@@ -485,8 +485,24 @@ void flatten(std::vector<Node>& nodes, std::vector<Token>& tokens) {
 } // namespace
 
 std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name) {
-	// A declarator holds types, so every "<" after a name in it opens a list.
-	std::vector<Node> nodes = tokenTree(tokens, [](std::string_view) { return true; });
+	// Only the name and its parameters: they hold types, so every "<" after a name opens a list, which in
+	// the body it need not.
+	const size_t tail = name.rfind("::");
+	const std::string_view last = std::string_view(name).substr(tail == std::string::npos ? 0 : tail + 2);
+	std::vector<Token> list;
+	int open = 0;
+	for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+		if (list.empty() && !(tokens[i].kind == TokenKind::Identifier && tokens[i].text == last
+				&& tokens[i + 1].kind == TokenKind::LParen)) {
+			continue;
+		}
+		list.push_back(tokens[i]);
+		open += tokens[i].kind == TokenKind::LParen ? 1 : 0;
+		if (tokens[i].kind == TokenKind::RParen && --open == 0) {
+			break;
+		}
+	}
+	std::vector<Node> nodes = tokenTree(list, [](std::string_view) { return true; });
 	std::optional<size_t> found;
 	size_t index = 0;
 	for (const Node& node: parameterList(nodes, name)->children) {

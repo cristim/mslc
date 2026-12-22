@@ -5,7 +5,7 @@
 #include <metal_stdlib>
 using namespace metal;
 uint add4(uint a, uint b, uint c, uint d) { return a + 10 * b + 100 * c + 1000 * d; }
-uint none() { return 0; }
+uint noArgs() { return 0; }
 template <typename T, typename U> struct Two { T a; U b; };
 template <typename... Ts> uint pairSize() {
     Two<Ts...> two;
@@ -24,7 +24,7 @@ template <typename... Ts> uint expand(Ts... xs) {
     static_assert(sizeof...(xs) == 2, "size");
     return s + a[0] + a[2] + v.x + v.w;
 }
-template <typename... Ts> uint nothing(Ts... xs) { return none(xs...) + sizeof...(Ts); }
+template <typename... Ts> uint nothing(Ts... xs) { return noArgs(xs...) + sizeof...(Ts); }
 template <typename... Ts> uint nested(Ts... xs) { return add4(add4(xs..., 1, 2) + xs..., 3, 4); }
 
 kernel void parameter_pack_expansions(device uint *o [[buffer(0)]], device int *p [[buffer(1)]],
