@@ -94,10 +94,12 @@ struct Type {
 	uint32_t vectorWidth = 0;
 	// "<template N>" when parsing vec<T, N> in a function template signature for deduction, or the
 	// spelling of a length that computes with such a constant ("N + 1"), which deduces nothing.
+	// matrix<T, C, R> keeps R here and C in matrixColumnsParam, the same way.
 	std::string vectorWidthParam;
 
 	// 0 unless this is a matrix, which MSL spells floatCxR: C columns of R rows.
 	uint32_t matrixColumns = 0;
+	std::string matrixColumnsParam;
 
 	// Set for packed_float3 and the other packed_<scalar><2-4> vectors. Its value
 	// is the same vector as the unpacked spelling's; only the storage layout
@@ -174,8 +176,10 @@ struct Type {
 
 	bool isScalar() const { return vectorWidth == 0 && vectorWidthParam.empty(); }
 	bool isVector() const { return vectorWidth > 1 || !vectorWidthParam.empty(); }
-	bool widthNotDeduced() const { return !vectorWidthParam.empty() && vectorWidthParam.rfind("<template ", 0) != 0; }
-	bool isMatrix() const { return matrixColumns > 0; }
+	bool hasSizeParam() const { return !vectorWidthParam.empty() || !matrixColumnsParam.empty(); }
+	bool widthNotDeduced() const { return computedSize(vectorWidthParam) || computedSize(matrixColumnsParam); }
+	static bool computedSize(const std::string& param) { return !param.empty() && param.rfind("<template ", 0) != 0; }
+	bool isMatrix() const { return matrixColumns > 0 || !matrixColumnsParam.empty(); }
 	// A vec<T, N> of a length Metal has no vector for, in a template instance's signature (parseLibraryVec).
 	bool isUnloweredVector() const { return namedType.rfind("unlowered vec<", 0) == 0; }
 	bool isTexture() const {
@@ -1024,6 +1028,9 @@ struct TranslationUnit {
 	std::set<std::string> scopedEnums;
 	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
 	std::set<std::string> fixedEnums;
+
+	// Whether the file names a packed vector type anywhere. Without one no value is packed.
+	bool namesPackedType = false;
 
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;

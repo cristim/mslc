@@ -1337,9 +1337,6 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
-  differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
-  anywhere else either.
 - A trait of a type parameter inside `conditional_t` inside `enable_if_t` in a return type
   (`enable_if_t<true, conditional_t<!is_enum_v<T>, T, int>>`) is refused for every `T`.
 - Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused.
@@ -2351,7 +2348,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
+  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, and a `device vec<T, N>&`
   parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
   is known and in range, and `constant vec<T, N + 1>&` works).
 - A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
@@ -2360,11 +2357,25 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
   Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
   Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
-- Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
-  `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
-  The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
-  accepted, where Apple finds no match.
+- A packed argument deduces a packed `T`, and `vec<T, N>` does not take it, as on Apple. A value does not say whether
+  it is packed, so this is read from the expression, in a file that names a packed type. Where it cannot be told (the
+  result of overloads that differ in packing, of a member function template, an `auto` local of a template's result)
+  the call is refused if a template takes a packed type or a plain `T`, or a packed function competes with another
+  candidate; Apple accepts these. Against `vec<T, N>` or a
+  non-template alone such an argument is taken as a vector, which Apple may reject.
+- `array<T, N>` in a template whose `T` is deduced as a packed vector is refused, as `array<packed_float3, N>` can be.
+
+## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
+
+They are read as the types `floatCxR`, `halfCxR` and `packed_Tn`, and deduced as `vec<T, N>` is, so what the section
+above says of `vec<T, N>` holds for them, except:
+
+- A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
+- `packed_vec<bool, n>`, which Apple compiles, is refused: a packed bool vector has no storage layout in mslc.
+- A partial specialization over them is refused, as over `vec<T, N>`.
+- `matrix<T, C>` is `matrix<T, C, C>`. The specification (2.3) lists three arguments; the source is the declaration
+  Apple's compiler prints in a diagnostic (`template <typename T, int Cols, int Rows = Cols, ...>`, metalfe-32023).
+- A `packed_vec<T, N + 1>` that comes to 5 in a signature (N = 4) is an error even when another overload is viable.
 
 ## alignas (#497, #500)
 
@@ -2485,12 +2496,12 @@ mslc is stricter than Apple, each with a loud error:
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
-  without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
-  `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
-  member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
-  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
-  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
-  reference to a member of a member function's result (`m.get().p`).
+  without evaluating it: refused, since the value does not say whether it is packed, as is passing such an `auto` where
+  the packing chooses the function. That is `iv + (pi << 1)` with `pi` a `packed_int3` (Apple: unpacked), a copy of
+  such an auto, the result of a member function template, of overloads that differ in packing (`over(1.0f)`), of one
+  of several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
+  named as a library function, and an operator whose left operand has no known type beside a packed right one
+  (`dot(p, q) * p`, `normalize(p) + q`).
 - Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
   `thread auto *p = &x;` (Apple accepts the last two).
 - Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
