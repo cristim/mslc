@@ -219,9 +219,11 @@ or a non-template helper as well.
 
 `atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
 `atomic_store` lower on an `access::read_write` texture of `int` or `uint` (texture1d, texture1d_array, texture2d,
-texture2d_array, texture3d and texture_buffer; not a depth, multisampled or cube kind, which Apple's library has no
-atomics for), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
-the value first in `atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
+texture2d_array, texture3d, texture_buffer, texturecube and texturecube_array; not a depth or multisampled kind), as
+OpImageTexelPointer and an OpAtomic* on the first channel. The cube kinds are Metal 4 (MSL 6.13 line 11303): they take
+`(coord, face [, array])` and address layer `face + 6 * array`; an older Apple compiler reports no such member, and
+their values have not been compared with Apple's GPU. Metal takes the value first in
+`atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
 They return `(old, 0, 0, 1)` and `compare_exchange_weak` keeps the other three channels of `expected`; both matched
 Apple on a `texture_buffer`.
 

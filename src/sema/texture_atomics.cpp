@@ -107,12 +107,6 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		throw CompileError("\"" + method + "\" is a method of an access::read_write texture of int or uint only, "
 			"as Apple's library declares it");
 	}
-	// Apple's library declares the atomics on the 1D, 2D and 3D kinds, their arrays and texture_buffer: a cube or a
-	// cube array has none (tier 2: Apple's compiler reports "no member named atomic_fetch_add" for texturecube).
-	if (kind == ResourceKind::TextureCube || kind == ResourceKind::TextureCubeArray) {
-		throw CompileError("\"" + method + "\" is not a method of " + resourceKindName(kind) + "; texture atomics are "
-			"declared on texture1d, texture1d_array, texture2d, texture2d_array, texture3d and texture_buffer only");
-	}
 	if (texture.pointeeType != _types.storageImage(kind, textureType.textureAccess, element, true)) {
 		throw CompileError("\"" + method + "\" needs a texture parameter of the entry point itself: a texture "
 			"an atomic reaches is declared with the format R32ui or R32i, which a helper function's parameter is not");
@@ -121,13 +115,16 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 	const size_t layers = layerArguments(kind);
 	const uint32_t width = storageCoordinateWidth(kind);
 	const std::string suffix = width == 1 ? std::string() : std::to_string(width);
+	// Cube and cube array atomics are Metal 4 (MSL 6.13 line 11303; 6.13.6 and 6.13.7, lines 12509 to 12545 and
+	// 12678 to 12735). They name (coord, face [, array]), the texel write() names: layer face + 6 * array.
 	const bool store = function->kind == AtomicOp::Store;
 	const size_t coordinateAt = store ? 1 : 0;
 	const size_t operands = function->kind == AtomicOp::Load ? 0 : function->kind == AtomicOp::CompareExchange ? 2
 		: store ? 0 : 1;
 	if (call.arguments.size() != coordinateAt + 1 + layers + operands) {
 		throw CompileError(method + " takes " + std::string(store ? "the value, " : "") + "a uint" + suffix + " or ushort"
-			+ suffix + " coordinate" + (layers ? " and the layer" : "")
+			+ suffix + " coordinate" + (layers == 2 ? " and the face and array index" : kind == ResourceKind::TextureCube
+				? " and the face" : layers ? " and the layer" : "")
 			+ (function->kind == AtomicOp::CompareExchange ? ", &expected and the desired value"
 				: function->kind == AtomicOp::Fetch || function->kind == AtomicOp::Exchange ? " and the value" : "")
 			+ ", and no memory order");
@@ -188,7 +185,7 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 				|| found->storageClass != spirv::StorageClass::Function || found->bufferPointeeType != InvalidId
 				|| found->pointeeType != texelType || found->readOnly) {
 				throw CompileError(method + " takes &expected, the address of a local " + scalarKindName(element)
-					+ "4 that is not const, as its " + (layers ? "fourth" : "third") + " argument");
+					+ "4 that is not const, as its " + (layers == 2 ? "fifth" : layers ? "fourth" : "third") + " argument");
 			}
 			const Id desired = operand(*call.arguments[coordinateAt + 2 + layers]);
 			const Id expectedValue = _builder.emitTyped(spirv::OpLoad, texelType, { found->id });
