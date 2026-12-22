@@ -36,7 +36,7 @@ jobs:
             { cmake -S "../$name" -B "../b-$name" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
               && cmake --build "../b-$name" --parallel 4; } < /dev/null > "out/$name.build.log" 2>&1 || r=build-failed
             if [ $r = ok ]; then
-              ctest --test-dir "../b-$name" --output-on-failure --parallel 4 -LE slow < /dev/null > "out/$name.ctest.log" 2>&1 || true
+              ctest --test-dir "../b-$name" --timeout 120 --output-on-failure --parallel 4 -LE slow < /dev/null > "out/$name.ctest.log" 2>&1 || true
               cp "../b-$name/mslc" "out/$name.mslc"
               r=$(grep -E 'tests passed|tests failed' "out/$name.ctest.log")
             fi
