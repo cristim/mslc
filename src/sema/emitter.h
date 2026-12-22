@@ -249,6 +249,9 @@ class Emitter {
 		// For a resource struct parameter, the caller's struct (null for any other): the helper is emitted once
 		// per list of the descriptors their fields name, and the parameter is not passed.
 		std::vector<std::shared_ptr<Binding>> resourceStructs;
+		// Set for a texture parameter given an R32ui or R32i image, which is part of its type: the helper is
+		// emitted once per list of them. Empty when there is none.
+		std::vector<bool> atomicImages;
 		// Where the first declaration of this signature sits (FunctionDecl::order):
 		// an overload is a candidate only from there down.
 		size_t firstOrder = 0;

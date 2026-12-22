@@ -4,29 +4,38 @@ namespace mslc {
 
 namespace {
 
-void collectReceivers(const Expression& expression, std::set<std::string>& names);
+// The texture parameters an atomic reaches, per unqualified function name: the position and type of each.
+using AtomicSinks = std::map<std::string, std::vector<std::pair<size_t, const Type*>>>;
 
-void collectReceivers(const Statement& statement, std::set<std::string>& names) {
+struct ReceiverScan {
+	const AtomicSinks& sinks;
+	const std::vector<Parameter>& parameters;
+	std::set<std::string> names;
+};
+
+void collectReceivers(const Expression& expression, ReceiverScan& scan);
+
+void collectReceivers(const Statement& statement, ReceiverScan& scan) {
 	for (const Expression* expression: { statement.expression.get(), statement.forCondition.get(),
 		statement.forIncrement.get(), statement.whileCondition.get() }) {
-		if (expression) collectReceivers(*expression, names);
+		if (expression) collectReceivers(*expression, scan);
 	}
 	for (const std::optional<VariableDeclaration>* declaration: { &statement.declaration, &statement.forInitializer }) {
-		if (*declaration && (*declaration)->initializer) collectReceivers(*(*declaration)->initializer, names);
+		if (*declaration && (*declaration)->initializer) collectReceivers(*(*declaration)->initializer, scan);
 	}
-	for (const StatementPtr& child: statement.children) collectReceivers(*child, names);
+	for (const StatementPtr& child: statement.children) collectReceivers(*child, scan);
 	for (const Statement* nested: { statement.thenBranch.get(), statement.elseBranch.get(),
 		statement.forBody.get(), statement.whileBody.get() }) {
-		if (nested) collectReceivers(*nested, names);
+		if (nested) collectReceivers(*nested, scan);
 	}
 	for (const SwitchCase& kase: statement.switchCases) {
-		if (kase.value) collectReceivers(*kase.value, names);
-		for (const StatementPtr& child: kase.body) collectReceivers(*child, names);
+		if (kase.value) collectReceivers(*kase.value, scan);
+		for (const StatementPtr& child: kase.body) collectReceivers(*child, scan);
 	}
-	for (const StatementPtr& child: statement.switchPreamble) collectReceivers(*child, names);
+	for (const StatementPtr& child: statement.switchPreamble) collectReceivers(*child, scan);
 }
 
-void collectReceivers(const Expression& expression, std::set<std::string>& names) {
+void collectReceivers(const Expression& expression, ReceiverScan& scan) {
 	if (expression.kind == ExpressionKind::Call && expression.left && expression.left->kind == ExpressionKind::Member
 		&& expression.left->memberName.rfind("atomic_", 0) == 0 && expression.left->left) {
 		// t.atomic_...() and, for an array of textures, t[i].atomic_...().
@@ -35,14 +44,32 @@ void collectReceivers(const Expression& expression, std::set<std::string>& names
 			receiver = receiver->left.get();
 		}
 		if (receiver->kind == ExpressionKind::Identifier) {
-			names.insert(receiver->name);
+			scan.names.insert(receiver->name);
+		}
+	}
+	// A parameter of this function handed to one that runs an atomic on it, of the same texture kind and element.
+	if (expression.kind == ExpressionKind::Call && expression.left && expression.left->kind == ExpressionKind::Identifier) {
+		const auto sinks = scan.sinks.find(unqualifiedName(expression.left->name));
+		if (sinks != scan.sinks.end()) {
+			for (const auto& [index, type]: sinks->second) {
+				if (index >= expression.arguments.size() || expression.arguments[index]->kind != ExpressionKind::Identifier) {
+					continue;
+				}
+				const std::string& name = expression.arguments[index]->name;
+				for (const Parameter& parameter: scan.parameters) {
+					if (parameter.name == name && parameter.type.resource == type->resource
+						&& parameter.type.scalar == type->scalar) {
+						scan.names.insert(name);
+					}
+				}
+			}
 		}
 	}
 	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
-		if (child) collectReceivers(*child, names);
+		if (child) collectReceivers(*child, scan);
 	}
-	for (const ExpressionPtr& argument: expression.arguments) collectReceivers(*argument, names);
-	for (const InitializerElement& element: expression.elements) collectReceivers(*element.value, names);
+	for (const ExpressionPtr& argument: expression.arguments) collectReceivers(*argument, scan);
+	for (const InitializerElement& element: expression.elements) collectReceivers(*element.value, scan);
 }
 
 enum class AtomicOp { Fetch, Exchange, CompareExchange, Load, Store };
@@ -71,13 +98,37 @@ constexpr TextureAtomic kTextureAtomics[] = {
 
 } // namespace
 
-// The parameters of the entry point an atomic method is called on. Vulkan wants the image of an atomic to have
-// the format R32ui or R32i, which is part of its type, so the parameter is declared with it before the body
-// is emitted.
-std::set<std::string> atomicTextureReceivers(const Statement& body) {
-	std::set<std::string> names;
-	collectReceivers(body, names);
-	return names;
+// The names an atomic reaches in the entry point's body, directly or through helpers it passes them to. Vulkan
+// wants the image of an atomic to have the format R32ui or R32i, which is part of its type, so those parameters
+// are declared with it before the body is emitted. Helpers are matched by name: what this misses (a template,
+// a pointer or alias argument) is refused where the atomic is emitted.
+std::set<std::string> atomicTextureReceivers(const FunctionDecl& entry, const std::vector<FunctionDecl>& helpers) {
+	AtomicSinks sinks;
+	for (bool grew = true; grew;) {
+		grew = false;
+		for (const FunctionDecl& helper: helpers) {
+			if (!helper.body) {
+				continue;
+			}
+			ReceiverScan scan { sinks, helper.parameters, {} };
+			collectReceivers(*helper.body, scan);
+			for (size_t i = 0; i < helper.parameters.size(); ++i) {
+				const Parameter& parameter = helper.parameters[i];
+				if (!parameter.type.isTexture() || !scan.names.count(parameter.name)) {
+					continue;
+				}
+				auto& found = sinks[unqualifiedName(helper.name)];
+				const std::pair<size_t, const Type*> sink { i, &parameter.type };
+				if (std::find(found.begin(), found.end(), sink) == found.end()) {
+					found.push_back(sink);
+					grew = true;
+				}
+			}
+		}
+	}
+	ReceiverScan scan { sinks, entry.parameters, {} };
+	collectReceivers(*entry.body, scan);
+	return scan.names;
 }
 
 // texture.atomic_*(...) on an access::read_write texture of int or uint: OpImageTexelPointer, then the
@@ -107,9 +158,10 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		throw CompileError("\"" + method + "\" is a method of an access::read_write texture of int or uint only, "
 			"as Apple's library declares it");
 	}
-	if (texture.pointeeType != _types.storageImage(kind, textureType.textureAccess, element, true)) {
-		throw CompileError("\"" + method + "\" needs a texture parameter of the entry point itself: a texture "
-			"an atomic reaches is declared with the format R32ui or R32i, which a helper function's parameter is not");
+	if (!texture.atomicImage) {
+		throw CompileError("\"" + method + "\" needs a texture parameter of the entry point itself, or a helper's "
+			"parameter given one by name: a texture an atomic reaches is declared with the format R32ui or R32i, "
+			"which this one is not");
 	}
 
 	const size_t layers = layerArguments(kind);

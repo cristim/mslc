@@ -230,8 +230,10 @@ Apple on a `texture_buffer`.
 - Vulkan wants the image of an atomic to be R32ui or R32i, so a texture an atomic is called on is declared with that
   format (the other textures stay `Unknown`) and its reflection entry has `"storage_format": "R32ui"` or `"R32i"`. The
   host has to bind a view of that format; Apple takes whatever format the texture has.
-- Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
-  call is refused.
+- A texture passed to a helper function by name keeps the format: the helper is emitted once per set of formats it is
+  given. The entry point's textures are chosen by the names of the functions they are passed to, before emission, so
+  an atomic is still refused on a texture reached through a template helper, a pointer or reference local, `&t`, a
+  member function, a struct of texture pointers or an argument buffer.
 - Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
   (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
   R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
