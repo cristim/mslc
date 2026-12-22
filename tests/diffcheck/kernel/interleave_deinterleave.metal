@@ -2,6 +2,7 @@
 #include <metal_stdlib>
 using namespace metal;
 // RUN: grid=64 local=8 seed=11 cases=3 elems=512
+// NEEDS-METAL: 4.1
 
 kernel void interleave_all(
     device const uchar* c [[buffer(0)]], device ushort* oc [[buffer(1)]],
