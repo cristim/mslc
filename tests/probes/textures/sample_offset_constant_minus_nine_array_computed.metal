@@ -1,4 +1,6 @@
-// EXPECT: error the offset of sample has to be a constant int2 from -8 to 7
+// EXPECT: valid
+// DISASM-NOT: ConstOffset
+// DISASM-MATCH: OpImageSampleExplicitLod .* Grad
 #include <metal_stdlib>
 using namespace metal;
 constant int2 low = int2(-9, 0);
