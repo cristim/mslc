@@ -124,7 +124,7 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 // A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
 // Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
 // own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
-void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex,
+void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
 	bool reflect) {
 	// A threadgroup pointer with no [[buffer]] is an argument of its own and was
 	// handled above; with [[buffer]] Apple rejects it, and so does the check below.
@@ -232,8 +232,8 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 	if (!reflect) {
 		return;
 	}
-	addReflectionEntry("{ \"kind\": \"Buffer\", \"metal_index\": "
-		+ std::to_string(bindingIndex)
+	addReflectionEntry("{ \"kind\": \"Buffer\", "
+		+ metalIndexJson(bindingIndex)
 		+ ", \"descriptor\": { \"set\": " + std::to_string(descriptorSet())
 		+ ", \"binding\": 0 }"
 		+ ", \"member\": " + std::to_string(memberIndex)
@@ -253,8 +253,20 @@ void Emitter::declareParameters() {
 	std::map<const Parameter*, uint32_t> implicitBufferIndices;
 	{
 		std::set<uint32_t> taken;
+		bool fromConstant = false;
 		for (const Parameter& parameter: _entryPoint->parameters) {
-			if (parameter.attributes.bufferIndex) { taken.insert(*parameter.attributes.bufferIndex); }
+			const auto& declared = parameter.attributes.bufferIndex;
+			if (!declared) { continue; }
+			if (const auto* fixed = std::get_if<uint32_t>(&*declared)) {
+				taken.insert(*fixed);
+			} else {
+				fromConstant = true;
+			}
+		}
+		// The lowest free index depends on the constant's value, so there is none to give here.
+		if (fromConstant && !implicitlyBound.empty()) {
+			throw CompileError("parameter \"" + implicitlyBound.front()->name + "\" has no [[buffer(n)]], and "
+				"another parameter's buffer index is a function constant, so mslc cannot assign one; write it");
 		}
 		uint32_t next = 0;
 		for (const Parameter* parameter: implicitlyBound) {
@@ -772,7 +784,7 @@ void Emitter::declareParameters() {
 		}
 
 		// An unbinding parameter takes the lowest buffer index no attribute claims.
-		uint32_t bindingIndex = 0;
+		ResourceIndex bindingIndex;
 		if (parameter.attributes.bufferIndex) {
 			bindingIndex = *parameter.attributes.bufferIndex;
 		} else {

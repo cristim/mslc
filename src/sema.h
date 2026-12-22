@@ -332,6 +332,19 @@ struct ModuleOptions {
 // "name": field }. n is the field's [[attribute(n)]], the key of indium's vertex
 // descriptor attribute, and is also the Location of the Input variable. On this
 // entry metal_index is an attribute index, never a [[buffer(n)]] index.
+// A field gated by [[function_constant(c)]] also has "function_constant": "c", the name as written. The
+// Input variable stays in the module whatever c is, and Vulkan wants an attribute for every input, so when
+// c is false and the app's vertex descriptor has no attribute n, the host supplies a dummy one at Location
+// n. The function constants behind c are in the entry point's "function_constants".
+//
+// A "Buffer", "ArgumentBuffer", "Texture", "TextureBuffer" or "Sampler" entry whose [[buffer]], [[texture]]
+// or [[sampler]] index comes from a function constant has no "metal_index". It has
+// "metal_index_constant": { "spec_id": s, "offset": n }: s is the "spec_id" of the constant in the entry
+// point's "function_constants", and the index is the value the host gives that constant, plus n (which may
+// be negative). The module does not depend on it. The host resolves it when it makes the pipeline, and has
+// to check what mslc cannot: that the result is in range for its kind, and that no two arguments of the
+// entry point end up at one index (unless function constants gate all but one of them off). A host that
+// does not know the field finds no metal_index and has to fail.
 // A fragment function's [[color(n)]] parameter or [[stage_in]] field is framebuffer fetch,
 // one binding per attachment, in colour order, after the textures and samplers:
 // { "kind": "InputAttachment", "metal_index": n, "descriptor": { "set": 1, "binding": b },

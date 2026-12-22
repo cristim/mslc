@@ -126,20 +126,26 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 	struct Entry {
 		size_t index;
 		const Parameter* parameter;
-		uint32_t metalIndex;
+		ResourceIndex metalIndex;
 	};
 	std::vector<Entry> textures;
 	std::vector<Entry> samplers;
 	// An unattributed parameter takes the smallest index of its kind that no
 	// attribute anywhere in the list claims and no earlier parameter took.
 	std::set<uint32_t> taken[2];
+	bool fromConstant[2] = {};
 	for (const auto& [index, parameter]: resources) {
 		(void)index;
 		const bool isTexture = parameter->type.isTexture();
 		const auto& declared = isTexture ? parameter->attributes.textureIndex
 			: parameter->attributes.samplerIndex;
-		if (declared) {
-			taken[isTexture ? 0 : 1].insert(*declared);
+		if (!declared) {
+			continue;
+		}
+		if (const auto* fixed = std::get_if<uint32_t>(&*declared)) {
+			taken[isTexture ? 0 : 1].insert(*fixed);
+		} else {
+			fromConstant[isTexture ? 0 : 1] = true;
 		}
 	}
 
@@ -147,10 +153,16 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const bool isTexture = parameter->type.isTexture();
 		const auto& declared = isTexture ? parameter->attributes.textureIndex
 			: parameter->attributes.samplerIndex;
-		uint32_t metalIndex = 0;
+		ResourceIndex resourceIndex;
 		if (declared) {
-			metalIndex = *declared;
+			resourceIndex = *declared;
 		} else {
+			const char* kind = isTexture ? "texture" : "sampler";
+			if (fromConstant[isTexture ? 0 : 1]) {
+				throw CompileError("parameter \"" + parameter->name + "\" has no [[" + kind + "(n)]], and another "
+					"parameter's " + kind + " index is a function constant, so mslc cannot assign one; write it");
+			}
+			uint32_t metalIndex = 0;
 			std::set<uint32_t>& claimed = taken[isTexture ? 0 : 1];
 			while (claimed.count(metalIndex)) {
 				++metalIndex;
@@ -162,8 +174,9 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 					+ "\": every index up to " + std::to_string(limit) + " is taken");
 			}
 			claimed.insert(metalIndex);
+			resourceIndex = metalIndex;
 		}
-		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
+		(isTexture ? textures : samplers).push_back({ index, parameter, resourceIndex });
 	}
 
 	const std::set<std::string> atomicReceivers = _entryPoint->body ? atomicTextureReceivers(*_entryPoint->body)
@@ -177,14 +190,13 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, 0, atomic);
 		Binding& declared = _bindings[entry.parameter->name];
-		declared.hasMetalIndex = true;
 		declared.metalIndex = entry.metalIndex;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
 		addReflectionEntry(std::string("{ \"kind\": \"") + (texelBuffer ? "TextureBuffer" : "Texture")
-			+ "\", \"metal_index\": "
-			+ std::to_string(entry.metalIndex)
+			+ "\", "
+			+ metalIndexJson(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ (atomic ? std::string(", \"storage_format\": \"") + (textureType.scalar == ScalarKind::Int ? "R32i" : "R32ui") + "\"" : std::string())
 			+ (texelBuffer ? std::string(", \"descriptor_type\": \"")
@@ -201,8 +213,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const uint32_t binding = _nextBinding++;
 		declareSamplerVariable(entry.parameter->type, entry.parameter->name, binding);
 
-		addReflectionEntry("{ \"kind\": \"Sampler\", \"metal_index\": "
-			+ std::to_string(entry.metalIndex)
+		addReflectionEntry("{ \"kind\": \"Sampler\", "
+			+ metalIndexJson(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ ", \"param_index\": " + std::to_string(entry.index)
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");

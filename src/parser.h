@@ -678,6 +678,7 @@ private:
 	ExpressionPtr foldStdArrayCall(ExpressionPtr& receiver);
 	// waiting: where an array length that only lacks the size of an expression is kept for lowering (then 1 is returned).
 	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false, ExpressionPtr* waiting = nullptr);
+	std::optional<FunctionConstantIndex> parseFunctionConstantIndex(const std::string& attribute);
 	void parseFunctionConstantArgument(std::optional<uint32_t>& index, std::string& gate);
 	FunctionDecl parseFunctionDeclaration(Stage stage);
 	void checkUniqueResourceSlots(const FunctionDecl& decl) const;
@@ -798,7 +799,8 @@ private:
 	// constant integer argument to visit. Parameters and struct fields spell the
 	// list the same way, so they share the scanner.
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-		std::optional<uint32_t>, const std::string&)>& visit);
+		std::optional<uint32_t>, const std::string&)>& visit,
+		std::optional<FunctionConstantIndex>* constantIndex = nullptr);
 
 	// Statements
 	StatementPtr parseStatement();
