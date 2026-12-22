@@ -630,6 +630,7 @@ void Emitter::declareParameters() {
 						"function's other fragment position input");
 				}
 				_hasFragCoordInput = true;
+				_fragCoordParameter = &parameter;
 			}
 
 			if (spvBuiltin != spirv::BuiltIn::FragCoord && !inputBuiltinsSeen.insert(spvBuiltin).second) {
@@ -717,6 +718,7 @@ void Emitter::declareParameters() {
 				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
 					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
 					_types.requireCapability(spirv::Capability::SampleRateShading);
+					_perSample = true;
 				} else {
 					// Core since SPIR-V 1.3. Vulkan also needs the shaderDrawParameters feature.
 					_types.requireCapability(spirv::Capability::DrawParameters);

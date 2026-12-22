@@ -123,6 +123,7 @@ void Emitter::decorateInterpolation(Id variable, Interpolation interpolation) {
 		case Interpolation::SampleNoPerspective:
 			_types.requireCapability(spirv::Capability::SampleRateShading);
 			decorate(spirv::Decoration::Sample);
+			_perSample = true;
 			if (interpolation == Interpolation::SampleNoPerspective) {
 				decorate(spirv::Decoration::NoPerspective);
 			}
