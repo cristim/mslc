@@ -152,6 +152,18 @@ Id Emitter::readAttachment(const StageVariable& attachment) {
 	return convert(texel, attachment.interfaceType, attachment.valueType);
 }
 
+// Run per sample, FragCoord.xy is where the sample is, while Apple's [[position]] stays at the pixel centre
+// (MSL 5.5). floor keeps a sample on the pixel's left or top edge in its pixel. z and w: known-issues.md.
+Id Emitter::pixelCentre(Id fragCoord) {
+	constexpr uint32_t kFloor = 8;
+	const Id xyType = _types.vector(ScalarKind::Float, 2);
+	const Id xy = _builder.emitTyped(spirv::OpVectorShuffle, xyType, { fragCoord, fragCoord, 0u, 1u });
+	const Id centre = _builder.emitTyped(spirv::OpFAdd, xyType,
+		{ glslInstruction(kFloor, xyType, { xy }), packFloatConstant(xyType, 0.5f) });
+	return _builder.emitTyped(spirv::OpVectorShuffle, _types.vector(ScalarKind::Float, 4),
+		{ centre, fragCoord, 0u, 1u, 4u, 5u });
+}
+
 // The [[stage_in]] parameter becomes a local holding the struct, filled from
 // the Input variables at the top of the function, so a field of it is read
 // the way a field of any local is.
@@ -165,11 +177,22 @@ void Emitter::loadStageInputs() {
 		bindLocal(fetched.parameter->name, local, declared, fetched.parameter->type);
 	}
 
+	// A [[position]] parameter is otherwise the Input variable itself.
+	if (_perSample && _fragCoordParameter) {
+		const Binding input = _bindings[_fragCoordParameter->name];
+		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, input.pointeeType),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { local, pixelCentre(loadFrom(input.id, input.pointeeType)) });
+		bindLocal(_fragCoordParameter->name, local, input.pointeeType, _fragCoordParameter->type);
+	}
+
 	if (!_stageIn) {
 		return;
 	}
 
 	const Id structType = declaredTypeOf(_stageIn->type);
+	const StructDecl* decl = structValue(_stageIn->type);
 	std::vector<uint32_t> fields;
 	for (const StageVariable& input: _stageInputs) {
 		if (input.attachment) {
@@ -177,7 +200,10 @@ void Emitter::loadStageInputs() {
 			continue;
 		}
 		const Id loaded = loadFrom(input.variable, input.interfaceType);
-		fields.push_back(convert(loaded, input.interfaceType, input.valueType));
+		const Id value = convert(loaded, input.interfaceType, input.valueType);
+		// One StageVariable per field, in the struct's order.
+		const bool position = decl->fields[fields.size()].attributes.position;
+		fields.push_back(_perSample && position ? pixelCentre(value) : value);
 	}
 
 	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
@@ -263,8 +289,8 @@ void Emitter::loadDerivedBuiltins() {
 		}
 
 		const Type& type = derived.parameter->type;
-		// A ushort is held as the 32-bit value, as the simdgroup attributes' are: no Int16 capability.
-		const Id declared = _uintType;
+		const Id declared = declaredTypeOf(type);
+		value = convert(value, _uintType, declared);
 		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, declared),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
