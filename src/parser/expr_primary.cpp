@@ -457,8 +457,11 @@ ExpressionPtr Parser::parsePrimary() {
 	}
 
 	if (kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) {
-		if (_lambdaBase != SIZE_MAX && kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon) {
-			refuseUncaptured(std::string(current().text));
+		if (_lambdaFrame && kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon) {
+			if (ExpressionPtr constant = useInLambda(std::string(current().text))) {
+				advance();
+				return constant;
+			}
 		}
 		// A name written with namespaces is read whole; a plain one is looked up
 		// unless a parameter or local of that name is in scope.

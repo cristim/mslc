@@ -745,13 +745,25 @@ private:
 	void parseTrailingReturnType(FunctionDecl& decl, const std::string& quoted, bool allowStdArray, bool checkLowered = true);
 	// A lambda expression, at its "[": an instance of a struct of its own, whose call operator is a helper.
 	ExpressionPtr parseLambda();
-	// Refuses a name a lambda's body cannot see: a local or a member of the enclosing function it did not capture.
-	void refuseUncaptured(const std::string& name) const;
+	// The lambda whose body is being read, the innermost one.
+	struct LambdaFrame {
+		size_t base = 0; // the index of the block that names its captures
+		char byDefault = 0; // '=', '&' or 0
+		LambdaInfo* info = nullptr;
+		std::vector<InitializerElement> values;
+		LambdaFrame* outer = nullptr;
+	};
+	// A name read in a lambda's body: captures it where the default allows, and gives the literal for a constant
+	// usable without capture, else null.
+	ExpressionPtr useInLambda(const std::string& name);
+	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
+	// Refuses a captured pointer the enclosing block reassigns after the lambda, which holds no copy of it.
+	void requireUnchangedPointers(const LambdaInfo& info, size_t from) const;
 	size_t _lambdaCount = 0;
 	// The order of the function whose body is being read, which a lambda in it takes.
 	size_t _bodyOrder = 0;
-	// Inside a lambda's body: the index of its first block, and the members of the enclosing member function.
-	size_t _lambdaBase = SIZE_MAX;
+	LambdaFrame* _lambdaFrame = nullptr;
+	// Inside a lambda's body: the members of the enclosing member function.
 	const std::set<std::string>* _lambdaMemberFields = nullptr;
 	std::map<std::string, bool> _lambdaMemberFunctions;
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);

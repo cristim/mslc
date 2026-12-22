@@ -1645,6 +1645,23 @@ Apple accepts, and mslc refuses (each a loud error):
 - `template float f<float>(int);` (a signature that matches no instance of `f`) is accepted and ignored; Apple
   rejects it. Only the name is checked, and nothing is emitted, so the result is harmless.
 
+## Lambdas
+
+A lambda is a struct of its own with an `operator()`. A capture by copy is a field. A capture by reference, and a
+captured buffer pointer, texture or sampler, is a parameter of `operator()` that each call passes. Tests:
+`tests/probes/lambdas/`, `tests/diffcheck/kernel/lambdas.metal`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- A lambda with such a parameter called anywhere but in the function that created it: passed to a function
+  template, called from another lambda, or returned. Passing one to a template needs the template's instance and
+  every call of it to take the same parameters.
+- Such a lambda called where a captured name is another variable.
+- A captured pointer that is changed after the lambda, and a captured array, atomic or threadgroup variable.
+- A reference into device memory captured by reference, `this`, an init-capture by reference.
+- An `auto` parameter, `constexpr` or `noexcept`, a lambda in a function template or at program scope, and
+  conversion to a function pointer.
+
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 
 `typedef decltype(k<args>) k_t;` followed by `template [[host_name("n")]] kernel k_t k<args>;` is lowered: the

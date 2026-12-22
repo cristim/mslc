@@ -30,20 +30,114 @@ void Parser::parseTrailingReturnType(FunctionDecl& decl, const std::string& quot
 	}
 }
 
-void Parser::refuseUncaptured(const std::string& name) const {
-	for (size_t i = _blocks.size(); i-- > 0;) {
-		const auto entry = _blocks[i].names.find(name);
-		if (entry == _blocks[i].names.end()) {
+void Parser::addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value) {
+	LambdaCapture capture;
+	capture.name = name;
+	capture.byReference = byReference;
+	if (value->kind == ExpressionKind::Identifier) {
+		capture.declared = declaredObjectType(*value);
+		// A name an outer lambda captured has the type it had there: a pointer is told from a value by it.
+		size_t block = _blocks.size();
+		while (block > 0 && !_blocks[block - 1].names.count(value->name)) {
+			--block;
+		}
+		for (const LambdaFrame* outer = frame.outer; outer && block > 0; outer = outer->outer) {
+			for (const LambdaCapture& earlier: outer->info->captures) {
+				if (outer->base == block - 1 && earlier.name == value->name) {
+					capture.declared = earlier.declared;
+				}
+			}
+		}
+	}
+	measure(*value);
+	frame.values.push_back({ name, std::move(value) });
+	frame.info->captures.push_back(std::move(capture));
+}
+
+ExpressionPtr Parser::useInLambda(const std::string& name) {
+	LambdaFrame& frame = *_lambdaFrame;
+	if (name == "this") {
+		throw CompileError("a lambda that captures this is not lowered");
+	}
+	size_t found = _blocks.size();
+	while (found > 0 && !_blocks[found - 1].names.count(name)) {
+		--found;
+	}
+	if (found == 0) {
+		if ((_lambdaMemberFields && _lambdaMemberFields->count(name)) || _lambdaMemberFunctions.count(name)) {
+			throw CompileError("a lambda that captures this is not lowered (it uses the member \"" + name + "\")");
+		}
+		return nullptr;
+	}
+	--found;
+	// Its own names and captures, or what a using declaration names (a local has an empty value).
+	if (found >= frame.base || !_blocks[found].names.at(name).empty()) {
+		return nullptr;
+	}
+	// A constant is used without capturing it ([expr.prim.lambda.capture]/8).
+	if (const auto constant = _blocks[found].constants.find(name); constant != _blocks[found].constants.end()) {
+		auto literal = std::make_unique<Expression>();
+		literal->line = line();
+		literal->kind = ExpressionKind::IntLiteral;
+		const int64_t value = constant->second.value;
+		if (constant->second.kind == ScalarKind::Bool) {
+			literal->kind = ExpressionKind::BoolLiteral;
+			literal->boolValue = value != 0;
+			return literal;
+		}
+		literal->intKind = constant->second.kind;
+		literal->intValue = static_cast<uint64_t>(value < 0 ? -value : value);
+		if (value >= 0) {
+			return literal;
+		}
+		auto negated = std::make_unique<Expression>();
+		negated->kind = ExpressionKind::Unary;
+		negated->line = literal->line;
+		negated->unaryOperator = UnaryOperator::Negate;
+		negated->left = std::move(literal);
+		measure(*negated);
+		return negated;
+	}
+	if (!frame.byDefault) {
+		throw CompileError("a lambda uses \"" + name + "\" of the enclosing function without capturing it");
+	}
+	// A lambda around this one has to have the name first.
+	if (frame.outer) {
+		_lambdaFrame = frame.outer;
+		useInLambda(name);
+		_lambdaFrame = &frame;
+	}
+	addCapture(frame, name, frame.byDefault == '&', makeIdentifier(name, line()));
+	_blocks[frame.base].names.emplace(name, "");
+	return nullptr;
+}
+
+void Parser::requireUnchangedPointers(const LambdaInfo& info, size_t from) const {
+	for (const LambdaCapture& capture: info.captures) {
+		if (!capture.declared || !capture.declared->isPointer) {
 			continue;
 		}
-		// An empty value is a local; anything else is what a using declaration names.
-		if (i < _lambdaBase && entry->second.empty()) {
-			throw CompileError("a lambda uses \"" + name + "\" of the enclosing function without capturing it");
+		int depth = 0;
+		for (size_t i = from; i + 1 < _tokens.size() && depth >= 0; ++i) {
+			const TokenKind token = _tokens[i].kind;
+			depth += token == TokenKind::LBrace ? 1 : token == TokenKind::RBrace ? -1 : 0;
+			if (token != TokenKind::Identifier || _tokens[i].text != capture.name) {
+				continue;
+			}
+			const TokenKind before = _tokens[i - 1].kind;
+			const TokenKind after = _tokens[i + 1].kind;
+			const bool assigned = after == TokenKind::Assign || after == TokenKind::PlusAssign
+				|| after == TokenKind::MinusAssign;
+			// "*p = x" stores through the pointer and "s.p = x" names a member; "*p++" steps the pointer.
+			if ((before == TokenKind::Star && assigned) || before == TokenKind::Dot || before == TokenKind::Arrow) {
+				continue;
+			}
+			if (assigned || after == TokenKind::Increment || after == TokenKind::Decrement || before == TokenKind::Increment
+				|| before == TokenKind::Decrement) {
+				throw CompileError("a lambda captures the pointer \"" + capture.name + "\", which is changed after "
+					"it; mslc does not copy a pointer into a lambda, so it is not lowered");
+			}
 		}
-		return;
-	}
-	if ((_lambdaMemberFields && _lambdaMemberFields->count(name)) || _lambdaMemberFunctions.count(name)) {
-		throw CompileError("a lambda that captures this is not lowered (it uses the member \"" + name + "\")");
 	}
 }
 
@@ -51,6 +145,7 @@ void Parser::refuseUncaptured(const std::string& name) const {
 // The type's name has a space and parentheses, so no source can spell it and every diagnostic says "lambda".
 ExpressionPtr Parser::parseLambda() {
 	const size_t atLine = line();
+	const size_t from = _position;
 	// An instance of a function template is read by a parser whose structs sema never sees.
 	if (_inInstance || _frozenClasses) {
 		throw CompileError("a lambda in a function template is not lowered yet");
@@ -65,16 +160,55 @@ ExpressionPtr Parser::parseLambda() {
 			throw CompileError("converting a lambda to a function pointer is not lowered");
 		}
 	}
+
+	const auto info = std::make_shared<LambdaInfo>();
+	LambdaFrame frame;
+	frame.info = info.get();
+	frame.outer = _lambdaFrame;
+
+	// The captures are read where the lambda is written.
 	expect(TokenKind::LBracket, "to open a lambda's captures");
-	if (!match(TokenKind::RBracket)) {
-		throw CompileError("a lambda capture is not lowered yet");
+	if ((at(TokenKind::Assign) || at(TokenKind::Ampersand))
+		&& (lookahead().kind == TokenKind::Comma || lookahead().kind == TokenKind::RBracket)) {
+		frame.byDefault = at(TokenKind::Assign) ? '=' : '&';
+		advance();
+		match(TokenKind::Comma);
+	}
+	while (!match(TokenKind::RBracket)) {
+		if (at(TokenKind::Star) || atKeyword("this")) {
+			throw CompileError("a lambda that captures this is not lowered");
+		}
+		const bool byReference = match(TokenKind::Ampersand);
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected a name to capture, found " + std::string(tokenKindName(kind())));
+		}
+		const std::string captured(advance().text);
+		for (const LambdaCapture& earlier: info->captures) {
+			if (earlier.name == captured) {
+				throw CompileError("a lambda captures \"" + captured + "\" twice");
+			}
+		}
+		if (match(TokenKind::Assign)) {
+			if (byReference) {
+				throw CompileError("a lambda's init-capture by reference (\"&" + captured + " = ...\") is not lowered");
+			}
+			addCapture(frame, captured, false, parseAssignment());
+		} else {
+			if (!isLocal(captured)) {
+				throw CompileError("a lambda captures \"" + captured + "\", which is not a local variable or "
+					"parameter here");
+			}
+			ExpressionPtr value = _lambdaFrame ? useInLambda(captured) : nullptr;
+			addCapture(frame, captured, byReference, value ? std::move(value) : makeIdentifier(captured, atLine));
+		}
+		if (!match(TokenKind::Comma)) {
+			expect(TokenKind::RBracket, "to close a lambda's captures");
+			break;
+		}
 	}
 
 	const std::string name = "(lambda " + std::to_string(++_lambdaCount) + ")";
 	const std::string quoted = "a lambda";
-	StructDecl closure;
-	closure.name = name;
-	_unit.structs.push_back(std::move(closure));
 
 	FunctionDecl call;
 	call.name = name + "::operator()";
@@ -91,7 +225,6 @@ ExpressionPtr Parser::parseLambda() {
 	call.parameters.push_back(std::move(object));
 
 	// The body has no enclosing switch, declaration or member function.
-	const size_t outerBase = _lambdaBase;
 	const std::set<std::string>* outerFields = _memberFields;
 	const std::map<std::string, bool> outerFunctions = _memberFunctions;
 	const std::set<std::string>* outerLambdaFields = _lambdaMemberFields;
@@ -100,8 +233,13 @@ ExpressionPtr Parser::parseLambda() {
 	std::vector<StatementPtr> outerTail = std::move(_declaratorTail);
 	_declaratorTail.clear();
 	{
+		const LocalScope captures(*this);
+		frame.base = _blocks.size() - 1;
+		for (const LambdaCapture& capture: info->captures) {
+			_blocks.back().names.emplace(capture.name, "");
+		}
 		const LocalScope parameters(*this);
-		_lambdaBase = _blocks.size() - 1;
+		_lambdaFrame = &frame;
 		if (_memberFields) {
 			_lambdaMemberFields = _memberFields;
 			_lambdaMemberFunctions = _memberFunctions;
@@ -110,9 +248,30 @@ ExpressionPtr Parser::parseLambda() {
 		_memberFunctions.clear();
 		_switchDepth = 0;
 		if (match(TokenKind::LParen)) {
+			for (size_t i = 0, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+				const TokenKind token = lookahead(i).kind;
+				if (token == TokenKind::RParen && depth == 0) {
+					break;
+				}
+				depth += token == TokenKind::LParen ? 1 : token == TokenKind::RParen ? -1 : 0;
+				if (lookahead(i).text == "auto") {
+					throw CompileError("a generic lambda (an \"auto\" parameter) is not lowered");
+				}
+			}
 			parseHelperParameters(call, quoted);
 		}
-		if (atKeyword("mutable") || atKeyword("constexpr") || atKeyword("noexcept")) {
+		for (size_t i = 1; i < call.parameters.size(); ++i) {
+			if (_blocks[frame.base].names.count(call.parameters[i].name)) {
+				throw CompileError("\"" + call.parameters[i].name + "\" is both a capture and a parameter of a lambda");
+			}
+		}
+		if (atKeyword("mutable")) {
+			advance();
+			info->isMutable = true;
+			call.parameters[0].type.isConst = false;
+			call.parameters[0].isReference = true;
+		}
+		if (atKeyword("constexpr") || atKeyword("noexcept")) {
 			throw CompileError(quoted + " declared " + std::string(current().text) + " is not lowered yet");
 		}
 		parseTrailingReturnType(call, quoted, false);
@@ -120,13 +279,19 @@ ExpressionPtr Parser::parseLambda() {
 	}
 	// An exception skips this and ends the parse, except where a caller backtracks over a type, which
 	// reads no lambda.
-	_lambdaBase = outerBase;
+	_lambdaFrame = frame.outer;
 	_memberFields = outerFields;
 	_memberFunctions = outerFunctions;
 	_lambdaMemberFields = outerLambdaFields;
 	_lambdaMemberFunctions = outerLambdaFunctions;
 	_switchDepth = outerSwitchDepth;
 	_declaratorTail = std::move(outerTail);
+	requireUnchangedPointers(*info, from);
+
+	StructDecl closure;
+	closure.name = name;
+	closure.lambda = info;
+	_unit.structs.push_back(std::move(closure));
 	_unit.helpers.push_back(std::move(call));
 
 	auto value = std::make_unique<Expression>();
@@ -135,6 +300,8 @@ ExpressionPtr Parser::parseLambda() {
 	value->constructType = Type();
 	value->constructType->namedType = name;
 	value->namesConcreteStruct = true;
+	value->elements = std::move(frame.values);
+	measure(*value);
 	return value;
 }
 
