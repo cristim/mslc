@@ -454,9 +454,11 @@ The `interpolate_at_*` methods declare the `InterpolationFunction` capability, s
 
 Refused: a T or P that a template parameter names, a braced offset (`interpolate_at_offset({0.25, 0.75})`), braces
 or a constructor call for an interpolant or a struct holding one, any use of a struct that holds one and declares a
-constructor, `sizeof` and `alignof` of either (the specification gives no size), assigning either, and either in a
-buffer. An interpolant returned from a function is accepted; the specification does not list that use
-and Apple has not been asked. `interpolate_at_offset` is not clamped to [0, 1). diffcheck's graphics pairs do not
+constructor, `sizeof` and `alignof` of either, assigning either, an uninitialised one, a const T, an interpolant
+that is itself the `[[stage_in]]` parameter, and either in a buffer. Apple (Metal 4.0) compiles all of these that
+were tried, which leaves out the first and the buffer; `interpolant<float4, interpolation::perspective>` has size 8
+and alignment 8 there. An interpolant returned from a function is accepted, as on Apple.
+`interpolate_at_offset` is not clamped to [0, 1). diffcheck's graphics pairs do not
 cover multisampling, so `interpolate_at_sample` and `interpolate_at_centroid` are only compared where they give
 the pixel centre.
 
