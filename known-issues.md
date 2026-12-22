@@ -190,6 +190,13 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
   sum, as on Apple (`quad_ops.metal` compares signed zeros).
 - `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
 
+The quad functions take `long` and `ulong` too (6.10.3); the simdgroup ones do not (6.10.2). A 64-bit operand of a group
+instruction needs `shaderSubgroupExtendedTypes`, which a host would have to enable, so a shuffle, broadcast or swap
+moves the two 32-bit halves separately (a literal lane included, without the Quad instructions), and `quad_sum`,
+`quad_product`, `quad_min`, `quad_max` and the bit reductions combine the four shuffled lanes over the active ones, as
+the scans do. They need `shaderInt64` and `GroupNonUniformShuffle`, and Ballot for the reductions and scans.
+`tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU yet.
+
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
 values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
 votes and broadcasts under divergent control flow, where the scans and reductions skip the inactive lanes.
