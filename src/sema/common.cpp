@@ -827,6 +827,7 @@ void collectUnshadowed(const Statement* statement, ScopeStack& scopes, std::set<
 		if (*declaration) {
 			// The name is in scope in its own initialiser.
 			scopes.back().insert((*declaration)->name);
+			scopes.back().insert((*declaration)->bindings.begin(), (*declaration)->bindings.end());
 			collectUnshadowed((*declaration)->initializer.get(), scopes, names);
 		}
 	}

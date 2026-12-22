@@ -322,8 +322,9 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
 		root = root->left.get();
 	}
-	if (root->kind == ExpressionKind::Identifier && root->name == variable.name) {
-		throw CompileError("a range-based for whose variable has the name of its range (\"" + variable.name
+	if (root->kind == ExpressionKind::Identifier && (root->name == variable.name
+			|| std::count(variable.bindings.begin(), variable.bindings.end(), root->name) != 0)) {
+		throw CompileError("a range-based for whose variable has the name of its range (\"" + root->name
 			+ "\") is not lowered; rename the variable");
 	}
 	const std::optional<Type> type = declaredPartType(*range);
@@ -331,6 +332,11 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 		throw CompileError("the range of a range-based for has to be an array whose length its declaration gives: a "
 			"local, a constant, or a member of one; no other range is lowered (Apple also takes a braced list)");
 	}
+
+	// The names of a structured binding were given the types of the range's parts; they take an element's.
+	Type elementType = *type;
+	elementType.dropOuterDimension();
+	recordBindingTypes(variable, elementType);
 
 	// The range is evaluated once, before the loop and outside the scope of its variable, as "auto &&r = range" is
 	// in C++: each index in it is read into a local ahead of the loop, so "m[c++]" counts once and "m[i]" keeps its
@@ -495,6 +501,8 @@ StatementPtr Parser::parseForStatement() {
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			statement->expression = parseExpression();
+		} else if (looksLikeType && bindingAhead()) {
+			statement->forInitializer = parseBindingDeclaration();
 		} else if (looksLikeType) {
 			VariableDeclaration declaration;
 			Type base;

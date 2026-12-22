@@ -35,6 +35,10 @@ bool Parser::deducedReturnAhead(const std::string& quoted) {
 	if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LParen) {
 		return true;
 	}
+	const size_t list = lookahead().kind == TokenKind::Ampersand || lookahead().kind == TokenKind::AndAnd ? 2 : 1;
+	if (lookahead(list).kind == TokenKind::LBracket) {
+		throw CompileError("a structured binding at program scope is not lowered; declare it in a function");
+	}
 	throw CompileError("the return type of " + quoted + " starts with auto and is not a plain auto, which mslc "
 		"deduces only as \"auto f(...)\" (not auto&, auto* or a trailing return type)");
 }

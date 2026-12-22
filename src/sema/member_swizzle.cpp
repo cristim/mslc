@@ -541,7 +541,7 @@ Id Emitter::emitMember(const Expression& expression) {
 // is two steps in: into the member, then into the array. A struct reached
 // directly is the buffer itself, so its first step is a field index with no
 // member in front of it.
-Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
+Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bool wholeArray) {
 	std::string rootName;
 	std::vector<AccessStep> steps;
 	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
@@ -674,7 +674,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	if (current.namedType.empty() && steps.back().isIndex && !inMember) {
 		throw CompileError("a member access has to end at a struct field");
 	}
-	if (current.arrayLength && !current.isStdArray) {
+	if (current.arrayLength && !current.isStdArray && !wholeArray) {
 		throw CompileError("an array member is used as a whole value, "
 			"which mslc does not lower; index it down to an element");
 	}
@@ -682,7 +682,9 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	const bool arrayInBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	// A pointer member in a buffer takes its type from the laid-out struct below: its pointee may have no
 	// value form, as a struct that holds pointers has none.
-	outFieldType = current.isPointer && arrayInBuffer ? InvalidId : declaredTypeOf(current);
+	// declaredTypeOf answers a C array with its element's type, which is not what the address points at.
+	outFieldType = current.isPointer && arrayInBuffer ? InvalidId
+		: current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);
 	if ((current.arrayLength || current.isPointer) && arrayInBuffer) {
 		// A struct in a buffer holds its array with a stride, which is another type than the
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out

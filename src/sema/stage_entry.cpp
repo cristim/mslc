@@ -504,8 +504,8 @@ void Emitter::checkStageInterfacesAgree() const {
 // from it and a store through r writes to it. A local variable is aliased by
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
-void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
-	if (declaration.type.isAtomic) {
+void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, const Type* type, bool onlyRead) {
+	if (declaration.type.isAtomic && !type) {
 		// The reference is a const pointer to the atomic.
 		VariableDeclaration pointer;
 		pointer.type = declaration.type;
@@ -525,7 +525,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		return;
 	}
 	// T& r = *p through a pointer local names the array element or variable p points at.
-	if (!declaration.type.isConst) {
+	if (!declaration.type.isConst && !onlyRead) {
 		requireStorableThroughPointer(*declaration.initializer);
 	}
 	const Expression* lowered = lowerArrayPointers(*declaration.initializer);
@@ -533,9 +533,11 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
 	const Expression* referred = bindIndexOperatorPlace(initializer,
-		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
+		declaration.type.isConst && declaration.bindings.empty() ? IndexPlace::Lowerable : IndexPlace::Reference);
 	const Expression& place = referred ? *referred : initializer;
-	if (declaration.type.isAuto) {
+	if (type) {
+		// The place is a part of an object, whose declarations give its type.
+	} else if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
 				+ *given + ", which is not lowered yet; write the enum type");
@@ -594,9 +596,10 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	const Binding* rootBinding = findBinding(root);
 	const bool rootReadOnly = (rootBinding && rootBinding->readOnly)
 		|| (!rootBinding && _constants.count(root.name));
-	const bool constReference = declaration.type.isConst
+	const bool constReference = onlyRead || declaration.type.isConst
 		|| declaration.type.addressSpace == AddressSpace::Constant;
-	if (rootReadOnly && !constReference) {
+	// The auto of a structured binding deduces const from such a source.
+	if (rootReadOnly && !constReference && declaration.bindings.empty()) {
 		throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
 			"constant memory or a const variable");
 	}
@@ -606,23 +609,35 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		&& rootBinding->storageClass == spirv::StorageClass::Function) {
 		Binding alias = *rootBinding;
 		alias.readOnly = alias.readOnly || constReference;
-		const Type referenced = declaration.type.isAuto
-			? deduceAutoType(declaration.type, alias.pointeeType, declaration.name) : declaration.type;
-		requireSameReferent(declaration, referenced, alias.pointeeType);
+		if (!type) {
+			const Type referenced = declaration.type.isAuto
+				? deduceAutoType(declaration.type, alias.pointeeType, declaration.name) : declaration.type;
+			requireSameReferent(declaration, referenced, alias.pointeeType);
+		}
 		_bindings[declaration.name] = alias;
 		return;
 	}
 
-	const Id address = emitPlaceAddress(place);
+	const bool cArray = type && type->arrayLength && !type->isStdArray;
+	const Id address = cArray ? emitArrayAddress(place) : emitPlaceAddress(place);
 	const Id pointee = valueTypeAt(address);
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
-	Type referenced = declaration.type.isAuto
+	// A buffer lays an array out apart from a local one, and only indexing to a value of its own reads that.
+	if (cArray && *storageClass == spirv::StorageClass::PhysicalStorageBuffer && (type->arrayRank() != 1
+			|| !type->namedType.empty() || type->isPacked || type->scalar == ScalarKind::Bool)) {
+		throw CompileError("the reference \"" + declaration.name + "\" names an array in a buffer that is not a "
+			"one-dimensional array of scalars, vectors or matrices, which is not lowered; copy the struct to a "
+			"local first");
+	}
+	Type referenced = type ? *type : declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
-	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
-	requireSameReferent(declaration, referenced, pointee);
+	const bool packedUnknown = !type && declaration.type.isAuto && readWrittenPacking(referenced, place);
+	if (!type) {
+		requireSameReferent(declaration, referenced, pointee);
+	}
 
 	Binding binding;
 	binding.id = address;

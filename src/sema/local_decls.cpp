@@ -636,6 +636,10 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 }
 
 void Emitter::emitVariableDeclaration(const VariableDeclaration& declaration, bool storageOnly) {
+	if (!declaration.bindings.empty()) {
+		emitBindingDeclaration(declaration, storageOnly);
+		return;
+	}
 	if (declaration.type.isAuto) {
 		if (storageOnly) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" is declared where its "

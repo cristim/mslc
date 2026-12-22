@@ -581,6 +581,10 @@ struct VariableDeclaration {
 
 	// A static data member of a struct: a file-scope constant named "Struct::member".
 	bool isStaticMember = false;
+	// "auto [a, b] = e;": the names, in order. "name" is then the list as written, "[a, b]", which no source name
+	// spells, and isReference says the list followed "&" or "&&" (isForwarding).
+	std::vector<std::string> bindings;
+	bool isForwarding = false;
 
 	// A sampler local: the state its options spell.
 	std::optional<SamplerState> sampler;
