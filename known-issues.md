@@ -1590,7 +1590,8 @@ and not reflected. Other nested structs are one entry per member, named by path,
 Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
 an empty struct member, a union of textures or samplers, a texture or sampler in an array of structs indexed by
 anything but an integer literal, binding a reference or pointer local to an element chosen by such a value, such a local
-declared in a `for` initialiser, copying a nested struct that holds textures, samplers, pointers or `[[id]]` members,
+declared in a `for` initialiser, an `auto &` or `const auto &` local for a part of a `device` argument buffer (write
+the type), copying a nested struct that holds textures, samplers, pointers or `[[id]]` members,
 an argument buffer behind a pointer member (of the argument buffer or of a plain
 buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
 past element 0 (Tier 2), taking it by value, copying it as a whole, passing it to anything but a `constant S&`

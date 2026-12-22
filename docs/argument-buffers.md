@@ -71,9 +71,9 @@ a `UniformTexelBuffer` or `StorageTexelBuffer`, `sampler` is a `Sampler`.
 
 - **Helpers and local names.** A helper's `constant S&` parameter takes the buffer or a struct nested in it
   (an element of an array of structs by a literal index; `*s` and `s[0]` of a pointer to the buffer are the
-  buffer). The struct holds a texture or sampler, or is nested in such a buffer and holds pointers or `[[id]]`
-  members. The helper is emitted once per set of descriptors it
-  is given, and takes the struct's address when the struct has pointers or data. A `constant` or `device`
+  buffer). If the struct holds a texture or sampler, or is nested in such a buffer and holds pointers, the helper
+  is emitted once per set of descriptors it is given, and takes the struct's address when the struct has pointers
+  or data. A struct of plain data, with or without `[[id]]` members, is passed as a value. A `constant` or `device`
   reference or pointer local bound to such a place is another name for it, read only if it is to `const`; one
   that is not to `const` is refused on a `const` buffer. `device S&` helper parameters are not
   lowered.
