@@ -583,9 +583,17 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				}
 				continue;
 			}
-			if (!plain(a) || !plain(b) || a.isReference != b.isReference || a.type.isConst != b.type.isConst) {
+			if (!plain(a) || !plain(b) || a.isReference != b.isReference) {
 				return false;
 			}
+			// A reference's const is not part of what is deduced, and of two of one shape the const one is the
+			// more specialised ([temp.deduct.partial]).
+			if (!a.isReference ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst
+				&& isParameter(*from.declaration, a.type) == isParameter(*to.declaration, b.type)) {
+				return false;
+			}
+			Type given = a.type;
+			given.isConst = given.isConst && !a.isReference;
 			if (isInstance(*to.pattern, b.type)) {
 				if (!isInstance(*from.pattern, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
 					return false;
@@ -597,7 +605,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					return false;
 				}
 			} else if (isParameter(*to.declaration, b.type)) {
-				if (!bind(b.type.namedType, a.type)) {
+				if (!bind(b.type.namedType, given)) {
 					return false;
 				}
 			} else if (isInstance(*from.pattern, a.type) || isParameter(*from.declaration, a.type)
