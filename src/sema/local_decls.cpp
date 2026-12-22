@@ -25,21 +25,54 @@ static size_t listedValues(const Expression& value) {
 	return count;
 }
 
-// C++ initialises element by element, so a later one reads what an earlier one stored; here the variable is
-// stored whole, after every element. A typed "P{..}" is a temporary built ahead of the variable, so not this.
-static void rejectSelfReadingList(const VariableDeclaration& declaration) {
-	const Expression* list = declaration.initializer.get();
-	if (!list || list->kind != ExpressionKind::InitList || list->constructType || listedValues(*list) < 2) {
+// Unlike callsFunction, keeps namespaces and file-scope "::" so metal::max or ::p do not match a local.
+static bool callsUnqualified(const Expression& expression, const std::string& name) {
+	if (expression.kind == ExpressionKind::Call && expression.left
+		&& expression.left->kind == ExpressionKind::Identifier
+		&& !expression.left->fileScope && expression.left->name == name) {
+		return true;
+	}
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child && callsUnqualified(*child, name)) return true;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (callsUnqualified(*argument, name)) return true;
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (callsUnqualified(*element.value, name)) return true;
+	}
+	return false;
+}
+
+static void checkSelfReadingList(const Expression& expression, const std::string& name) {
+	if (expression.kind == ExpressionKind::InitList && listedValues(expression) >= 2) {
+		std::set<std::string> names;
+		collectIdentifiers(expression, names, false);
+		// "p()" calls the object, and is no identifier to the walk above.
+		if (names.count(name) || callsUnqualified(expression, name)) {
+			throw CompileError("the braced list of \"" + name + "\" reads it while initialising it, which "
+				"is not lowered; assign that element after the declaration");
+		}
 		return;
 	}
-	std::set<std::string> names;
-	collectIdentifiers(*list, names, false);
-	// "p()" calls the object, and is no identifier to the walk above.
-	const auto own = [&](const std::string& name) { return name == declaration.name; };
-	if (names.count(declaration.name) || callsFunction(*list, own)) {
-		throw CompileError("the braced list of \"" + declaration.name + "\" reads it while initialising it, which "
-			"is not lowered; assign that element after the declaration");
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child) checkSelfReadingList(*child, name);
 	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		checkSelfReadingList(*argument, name);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		checkSelfReadingList(*element.value, name);
+	}
+}
+
+// C++ initialises element by element, so a later one reads what an earlier one stored; here the variable is
+// stored whole, after every element. C++17 (MSL 4+) elides the temporary of a typed "P{..}", so it is checked too.
+static void rejectSelfReadingList(const VariableDeclaration& declaration) {
+	if (!declaration.initializer) {
+		return;
+	}
+	checkSelfReadingList(*declaration.initializer, declaration.name);
 }
 
 // True when the expression reads something only known when the shader runs: a
