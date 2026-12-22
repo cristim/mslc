@@ -6,6 +6,13 @@
 // DISASM-MATCH: OpEntryPoint GLCompute %[0-9]+ "ns_int"
 // DISASM-MATCH: OpEntryPoint GLCompute %[0-9]+ "k"
 // DISASM-MATCH: OpEntryPoint GLCompute %[0-9]+ "outer_int"
+// The colons of ns::k keep a built-ins needle from naming it, so its body is found by its id.
+// DISASM-CAPTURE: OpEntryPoint GLCompute %([0-9]+) "ns::k"
+// DISASM-CAPTURE: OpEntryPoint GLCompute %([0-9]+) "ns_int"
+// DISASM-CAPTURE: OpDecorate %([0-9]+) SpecId 65536
+// DISASM-MATCH-CAPTURED: %$1 = OpFunction[^F]*%gl_GlobalInvocationID[^F]*_ptr_PhysicalStorageBuffer_uint 
+// The function constant is read by the body named ns_int.
+// DISASM-MATCH-CAPTURED: %$2 = OpFunction[^F]*OpStore %[0-9]+ %$3 
 // DISASM-ENTRY-BUILTINS: ns_int SubgroupLocalInvocationId
 // DISASM-ENTRY-BUILTINS: k LocalInvocationId
 // DISASM-ENTRY-BUILTINS: outer_int WorkgroupId

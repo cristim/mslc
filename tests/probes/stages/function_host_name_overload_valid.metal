@@ -6,6 +6,11 @@
 // DISASM-NO-MATCH: OpEntryPoint GLCompute %[0-9]+ "k"
 // DISASM-ENTRY-BUILTINS: k_uint GlobalInvocationId
 // DISASM-ENTRY-BUILTINS: k_float LocalInvocationIndex
+// The body under each name indexes buffers of its own element type.
+// DISASM-CAPTURE: OpEntryPoint GLCompute %([0-9]+) "k_uint"
+// DISASM-CAPTURE: OpEntryPoint GLCompute %([0-9]+) "k_float"
+// DISASM-MATCH-CAPTURED: %$1 = OpFunction[^F]*_ptr_PhysicalStorageBuffer_uint 
+// DISASM-MATCH-CAPTURED: %$2 = OpFunction[^F]*_ptr_PhysicalStorageBuffer_float 
 // REFLECT: "name": "k_uint"
 // REFLECT: "name": "k_float"
 // REFLECT-NOT: "name": "k",

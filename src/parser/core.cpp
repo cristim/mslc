@@ -307,7 +307,14 @@ void Parser::checkHostNames() const {
 			continue;
 		}
 		const auto [first, last] = declared.equal_range(function.name);
-		if (std::any_of(first, last, [&](const auto& other) { return sameParameterTypes(*other.second, function); })) {
+		// sameParameterTypes also keys helpers, whose signatures leave volatile out, so it is compared here.
+		const auto redefines = [&](const auto& other) {
+			return sameParameterTypes(*other.second, function) && std::equal(function.parameters.begin(),
+				function.parameters.end(), other.second->parameters.begin(), [](const Parameter& a, const Parameter& b) {
+					return a.type.isVolatile == b.type.isVolatile || !(a.type.isPointer || a.isReference);
+				});
+		};
+		if (std::any_of(first, last, redefines)) {
 			throw CompileError("redefinition of \"" + function.name
 				+ "\": two entry points of this name take the same parameter types, whatever their host names");
 		}
