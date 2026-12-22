@@ -532,6 +532,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				}
 				argument = _threadgroupSize[0];
 			} else if (name == "max_total_threads_per_threadgroup" && _deferredMaxThreads) {
+				if (!_deferredMaxThreads->empty()) {
+					throw CompileError("attribute 'max_total_threads_per_threadgroup' cannot appear more than once on a declaration");
+				}
 				const size_t first = _position;
 				for (int depth = 0; !at(TokenKind::EndOfFile) && (depth > 0 || !at(TokenKind::RParen)); advance()) {
 					depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;

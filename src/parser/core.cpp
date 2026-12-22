@@ -273,10 +273,14 @@ TranslationUnit Parser::parse() {
 	resolveEntryInstantiations();
 	// A definition spelled like its prototype has replaced it and taken its annotation, so one left here would be lost.
 	for (const FunctionTemplate& declaration: _unit.entryTemplates) {
-		if (!declaration.hasBody && declaration.userAnnotation) {
+		const bool lost = !declaration.hasBody && declaration.userAnnotation && std::any_of(_unit.entryTemplates.begin(),
+			_unit.entryTemplates.end(), [&](const FunctionTemplate& other) {
+				return other.hasBody && other.name == declaration.name && other.userAnnotation != declaration.userAnnotation;
+			});
+		if (lost) {
 			throw CompileError("the entry-point template \"" + declaration.name + "\" is declared with "
-				"[[user_annotation]] and no definition is spelled the same way, parameter names included; put the "
-				"annotation on the definition");
+				"[[user_annotation]] and its definition, which is not spelled the same way (parameter names included), "
+				"has no such annotation; put the same one on the definition");
 		}
 	}
 	checkHostNames();

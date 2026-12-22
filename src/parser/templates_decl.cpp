@@ -679,6 +679,9 @@ Stage Parser::parseEntryTemplateAttributes(FunctionTemplate& declaration) {
 		annotation.reset();
 		declaration.maxThreads.clear();
 	}
+	if (stage != Stage::Kernel && !declaration.maxThreads.empty()) {
+		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions");
+	}
 	return stage;
 }
 

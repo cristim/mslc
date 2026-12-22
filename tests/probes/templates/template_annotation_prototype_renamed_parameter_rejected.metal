@@ -1,4 +1,4 @@
-// EXPECT: error no definition is spelled the same way
+// EXPECT: error is not spelled the same way
 // MSL 4.1 section 5.1.12. The prototype annotation would otherwise be lost: the definition renames a parameter.
 #include <metal_stdlib>
 using namespace metal;
