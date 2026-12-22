@@ -291,7 +291,7 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		const StructDecl& decl = *structOf(object);
 		std::string name;
 		const size_t field = fieldIndexOf(decl, expression.left->memberName, name);
-		const Id value = emitExpression(*expression.right);
+		const Id value = emitArrayListValue(*target, *expression.right);
 		const Id address = _builder.emitTyped(spirv::OpAccessChain,
 			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
 			{ findBinding(object)->id, constantU32(static_cast<uint32_t>(_types.storageLayoutFor(decl).memberOf[field])) });

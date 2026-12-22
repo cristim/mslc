@@ -1199,7 +1199,8 @@ ExpressionPtr Parser::constructWithConstructor(const Type& type, std::vector<Exp
 ExpressionPtr Parser::parseMemberInitialiser(const Type& type, const std::string& quoted) {
 	if (at(TokenKind::LBrace)) {
 		ExpressionPtr value = constructFromList(type, parseInitializerList(), false);
-		if (value->kind == ExpressionKind::InitList) {
+		// A C array has no typed list, "T[2]{...}".
+		if (value->kind == ExpressionKind::InitList && (!type.arrayLength || type.isStdArray)) {
 			value->constructType = type;
 		}
 		return value;
