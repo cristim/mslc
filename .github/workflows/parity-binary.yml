@@ -1,0 +1,31 @@
+# Tooling for the spec coverage map: builds the CLI on arm64 Linux and uploads it. Fork only, not for a PR.
+name: parity-binary
+
+on:
+  push:
+    branches: ['ci/parity-**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+
+      - name: Build
+        run: cmake --build build --parallel --target mslc-cli mslc-corpus
+
+      - name: Package
+        run: tar czf mslc-arm64.tar.gz -C build mslc mslc-corpus
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mslc-arm64
+          path: mslc-arm64.tar.gz
+          if-no-files-found: error
