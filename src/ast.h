@@ -874,6 +874,9 @@ struct FunctionDecl {
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
 
+	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
+	std::string expansionError;
+
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };

@@ -352,7 +352,10 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 	};
 
 	for (const FunctionDecl& function: unit.functions) {
-		check(function);
+		// Left half rewritten by expandResourceParameters, and refused when emitted.
+		if (function.expansionError.empty()) {
+			check(function);
+		}
 	}
 	for (const auto& [key, definition]: defined) {
 		check(*definition);

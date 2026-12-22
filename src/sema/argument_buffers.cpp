@@ -337,15 +337,15 @@ struct Rewriter {
 	}
 
 	// The names a call can denote: the parser's, and those argument-dependent lookup adds for a struct argument.
-	std::vector<std::string> namesOf(const Expression& call) const {
-		std::vector<std::string> names = call.left->overloadNames;
+	std::vector<std::string> namesOf(const Expression& node) const {
+		std::vector<std::string> names = node.left->overloadNames;
 		if (names.empty()) {
-			names.push_back(call.left->name);
+			names.push_back(node.left->name);
 		}
-		const std::string last = unqualifiedName(call.left->name);
-		for (const ExpressionPtr& argument: call.arguments) {
+		const std::string last = unqualifiedName(node.left->name);
+		for (const ExpressionPtr& argument: node.arguments) {
 			const auto found = structs.find(dottedName(*argument));
-			if (!call.left->unqualifiedCall || found == structs.end()) {
+			if (!node.left->unqualifiedCall || found == structs.end()) {
 				continue;
 			}
 			const size_t scope = found->second->name.rfind("::");
@@ -601,7 +601,7 @@ void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, 
 				return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
 			});
 		// An expanded operator would take its members' operands, "pointer + int" among them.
-		if (helper.name.find("operator") != std::string::npos) {
+		if (last.compare(0, 8, "operator") == 0) {
 			refused[helper.name] = "it is an operator";
 		} else if (overloaded) {
 			refused[helper.name] = "it is overloaded";
@@ -616,6 +616,9 @@ void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, 
 void refuseUnexpandable(TranslationUnit& unit, ResourceCallees& callees, ResourceRefusals& refused) {
 	for (bool again = true; again;) {
 		again = false;
+		const auto mismatch = [](const FunctionDecl& caller) {
+			return "a call in \"" + caller.name + "\" passes it something other than a by-value struct parameter";
+		};
 		const auto refuse = [&](const std::string& name, const std::string& why) {
 			if (callees.erase(name)) {
 				refused[name] = why;
@@ -630,7 +633,7 @@ void refuseUnexpandable(TranslationUnit& unit, ResourceCallees& callees, Resourc
 				refuse(helper.name, error.what());
 			}
 			for (const std::string& name: mismatched) {
-				refuse(name, "a call passes it something other than a by-value struct parameter");
+				refuse(name, mismatch(helper));
 			}
 		}
 		for (FunctionDecl& function: unit.functions) {
@@ -641,7 +644,7 @@ void refuseUnexpandable(TranslationUnit& unit, ResourceCallees& callees, Resourc
 				// The rewrite proper throws it.
 			}
 			for (const std::string& name: mismatched) {
-				refuse(name, "a call passes it something other than a by-value struct parameter");
+				refuse(name, mismatch(function));
 			}
 		}
 	}
@@ -657,7 +660,12 @@ void expandResourceParameters(TranslationUnit& unit) {
 	findResourceCallees(unit, callees, refused);
 	refuseUnexpandable(unit, callees, refused);
 	for (FunctionDecl& function: unit.functions) {
-		expandFunction(unit, function, callees, refused, nullptr);
+		try {
+			expandFunction(unit, function, callees, refused, nullptr);
+		} catch (const CompileError& error) {
+			// An entry point --stage leaves out must not fail the module.
+			function.expansionError = error.what();
+		}
 	}
 	for (FunctionDecl& helper: unit.helpers) {
 		// One left as written is not rewritten: what it cannot do is reported where it is reached.
