@@ -119,6 +119,8 @@ class Emitter {
 	std::map<uint32_t, Id> _bufferBoolTypes;
 	// The matrix type of a member that holds one by reference, wrapped in a struct.
 	std::map<uint32_t, Id> _bufferMatrixTypes;
+	// The members that hold a packed vector by reference.
+	std::set<uint32_t> _bufferPackedMembers;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
 	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
@@ -218,7 +220,8 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
-	std::map<uint32_t, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
 	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
 	Id _helperInvocation = InvalidId;
@@ -235,6 +238,10 @@ class Emitter {
 	// whether it comes from a stage-struct [[position]] field or a direct
 	// [[position]]/[[frag_coord]] parameter.
 	bool _hasFragCoordInput = false;
+	// The parameter that is that variable, null when a stage-struct field is.
+	const Parameter* _fragCoordParameter = nullptr;
+	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
+	bool _perSample = false;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -465,7 +472,7 @@ uint32_t descriptorSet() const {
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
-	void copyWrittenBuiltins();
+	void localizeBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
 	void reserveThreadgroupLocals(const Statement& statement);
@@ -564,6 +571,7 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
 	void declareStageOutputs();
 	void loadStageInputs();
+	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);
 	void declareAttachments();
@@ -977,7 +985,7 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
-	void declareSubgroupLaneInputs();
+	void appendSubgroupBuiltins();
 	Id helperInvocationInput();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);

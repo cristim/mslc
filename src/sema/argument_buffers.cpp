@@ -559,7 +559,7 @@ bool isResourceStruct(const TranslationUnit& unit, const StructDecl& decl, unsig
 const StructDecl* resourceParameterStruct(const TranslationUnit& unit, const Parameter& parameter, bool entry) {
 	const Type& type = parameter.type;
 	const StructDecl* decl = nestedStruct(unit, type);
-	if (!decl || parameter.isReference || parameter.arraySuffix || parameter.hasDefault || parameter.attributes.stageIn
+	if (!decl || parameter.isReference || type.isPointer || parameter.hasDefault || parameter.attributes.stageIn
 		|| (type.addressSpace != AddressSpace::None && type.addressSpace != AddressSpace::Thread)
 		|| std::any_of(decl->fields.begin(), decl->fields.end(),
 			[](const StructField& field) { return field.attributes.id.has_value(); })) {
