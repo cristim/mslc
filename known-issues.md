@@ -2179,6 +2179,9 @@ Refused, as by Apple: compound assignment, components (`.x`, `.r`, swizzles, `[]
 T on the right, another vector type, a list of components, an entry point's vertex output and a file-scope
 constant of a pixel data type.
 
+Accepted though Apple refuses it as ambiguous: `v == p` with a scalar `v` on the left of a one-channel type,
+`1.0h == r8unorm<half>(v)`.
+
 Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8unorm<half2>`,
 `rgba8unorm<float>`, `r16unorm<half>`, `rgba16unorm<half4>`, `rgb10a2<float3>`, `rg11b10f<float4>` and so on)
 and deducing T from a `device rgba8unorm<T> *` parameter. An overloaded function does not count a value of T as
