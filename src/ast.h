@@ -1064,8 +1064,6 @@ struct TranslationUnit {
 	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
 	// storage needs no constructor call, and S() and S{} are its zero value.
 	bool defaultConstructsTrivially(const StructDecl& decl) const;
-	// Whether both functions are members of instances of one class template, which call each other in any order.
-	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };
 
 }

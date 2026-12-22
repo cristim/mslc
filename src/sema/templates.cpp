@@ -751,7 +751,7 @@ bool Emitter::callsDependentTemplate(const Expression& call) {
 	}
 	for (const FunctionTemplate* declaration: templatesCalled(call)) {
 		std::vector<TemplateArgument> arguments;
-		const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+		const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 			: templatePattern(*declaration, call.left->templateArguments, arguments);
 		if (pattern && isTemplateMarker(pattern->returnType)) {
 			return true;
@@ -812,7 +812,7 @@ bool Emitter::deducedResultIsFundamental(const Expression& call) {
 	}
 	for (const FunctionTemplate* declaration: templatesCalled(call)) {
 		std::vector<TemplateArgument> arguments;
-		const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+		const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 			: templatePattern(*declaration, call.left->templateArguments, arguments);
 		if (!pattern) {
 			continue;

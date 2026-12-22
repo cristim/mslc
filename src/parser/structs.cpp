@@ -382,6 +382,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			}
 			field.alignment = std::max(field.alignment, field.type.aligned);
 		}
+		(*_structMembers)[kMemberNameKey + decl.name + "::" + field.name];
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -398,11 +399,25 @@ bool Parser::isStaticMember(const std::string& name) const {
 }
 
 bool Parser::findDependentMember(const std::string& name) {
-	if (const auto member = _structMembers->find(name); member != _structMembers->end() && !_declared.count(name)) {
+	const auto member = _structMembers->find(name);
+	if (member != _structMembers->end() && (member->second.staticFunction || member->second.objectFunction)) {
+		// Overloads that differ in taking an object could not be told apart once named without one.
+		if (member->second.objectFunction) {
+			return false;
+		}
+		if (member->second.functionTemplate) {
+			_unit.functionTemplates.insert(name);
+		}
+		return true;
+	}
+	if (member != _structMembers->end() && !_declared.count(name)) {
 		const StructMember& found = member->second;
-		_declared[name] = found.alias ? "typedef" : "variable";
+		_declared[name] = found.alias ? "typedef" : found.enumerator ? "enum constant" : "variable";
 		if (found.alias) {
 			_typedefs[name] = *found.alias;
+		}
+		if (found.enumerator) {
+			_enumConstants[name] = *found.enumerator;
 		}
 		if (found.value) {
 			_constantInts[name] = *found.value;
@@ -412,7 +427,8 @@ bool Parser::findDependentMember(const std::string& name) {
 		}
 	}
 	const auto declared = _declared.find(name);
-	return declared != _declared.end() && (declared->second == "variable" || declared->second == "typedef");
+	return declared != _declared.end() && (declared->second == "variable" || declared->second == "typedef"
+		|| declared->second == "enum constant");
 }
 
 void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
@@ -623,6 +639,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 		const std::string bare = key.substr(prefix.size());
 		_blocks.back().names[bare] = key;
 		names.emplace_back(bare, key);
+		(*_structMembers)[kMemberNameKey + key];
 	};
 	if (atKeyword("enum")) {
 		bool hadBody = false;
@@ -636,6 +653,10 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			constant != _enumConstants.end() && constant->first.compare(0, prefix.size(), prefix) == 0; ++constant) {
 			if (constant->first.find("::", prefix.size()) == std::string::npos && constant->first != tag) {
 				bind(constant->first);
+			}
+			// A scoped enum's enumerators too, for "T::E::v".
+			if (constant->first != tag) {
+				(*_structMembers)[constant->first].enumerator = constant->second;
 			}
 		}
 		return;
@@ -768,6 +789,11 @@ void Parser::parseMemberTemplate(StructDecl& decl) {
 		throw CompileError("constructor template \"" + decl.name + "::" + name + "\" is declared and never defined");
 	}
 	declaration.name = decl.name + "::" + name;
+	if (!declaration.constructorMember) {
+		StructMember& member = (*_structMembers)[declaration.name];
+		(declaration.staticMember ? member.staticFunction : member.objectFunction) = true;
+		member.functionTemplate = true;
+	}
 	declaration.memberOf = decl.name;
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
@@ -897,6 +923,9 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	_pendingMembers.push_back(start);
 	if (!functionName.empty()) {
 		_memberFunctions[functionName] = isStatic;
+		// Known from here, for a template that a member above this one instantiates.
+		StructMember& member = (*_structMembers)[decl.name + "::" + functionName];
+		(isStatic ? member.staticFunction : member.objectFunction) = true;
 	}
 	return true;
 }
@@ -1056,6 +1085,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	fn.order = _functionOrder++;
 	fn.globalsBefore = _unit.globals.size();
 	declareName(fn.name, "function");
+	if (!isConstructor) {
+		StructMember& member = (*_structMembers)[fn.name];
+		(isStatic ? member.staticFunction : member.objectFunction) = true;
+	}
 
 	const LocalScope parameters(*this);
 	if (!isStatic) {

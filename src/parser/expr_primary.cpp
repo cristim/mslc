@@ -802,7 +802,9 @@ ExpressionPtr Parser::parsePrimary() {
 		// declaration or directive in B, but it is still B's lookup that also reaches the
 		// library when B brings metal in too (directly, as namespace metal itself, or
 		// transitively), so collectMembers walks from the written scope.
-		if (spelled.parts.size() > 1) {
+		// A type bound in a block is no namespace, whatever one shares its spelling.
+		const std::string* first = spelled.parts.size() > 1 ? blockName(spelled.parts[0]) : nullptr;
+		if (spelled.parts.size() > 1 && (!first || first->empty())) {
 			const std::string scope = namespaceOf(spelled, spelled.parts.size() - 1);
 			if (!scope.empty()) {
 				std::set<std::string> seen, found;

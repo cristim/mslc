@@ -618,9 +618,7 @@ Specializations are matched by exact arguments (explicit) or by concrete argumen
 refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
 instance a function template names is made where that function template ends, so a specialization declared
 after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
-using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
-`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
-ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
 fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
@@ -1473,8 +1471,10 @@ below the template that rebinds a name, and a later overload found by argument-d
   refused. A late `using` that Apple would not let change the result (a same-namespace `using X::K;` below a
   template reading K, `using metal::precise::sqrt;`) is refused too: false refusals.
 - A name an instance reads (typedef, constant, struct, default argument) that is declared after the template is
-  refused ("is declared after the class template that uses it"): clang reads it from the definition, so using
-  the later one would change the value (a shadowing `N::K`) and Apple rejects the plain case.
+  refused ("is declared after the class template that uses it"), as is a static member function of a struct declared
+  after it: clang
+  reads it from the definition, so using the later one would change the value (a shadowing `N::K`) and Apple rejects
+  the plain case.
 - Nested instances keep the order of their own template (#383): a member of `In<T>` read while `Out<T>` is made
   binds what was declared above `In`, not above `Out`. A namespace the template names in a qualified call
   (`N::h(v)`) counts as a scope it reads from, so a using declaration or directive made in it below the template
@@ -1849,8 +1849,15 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   pointer arithmetic (`(s+1)->k`). Write `S::k`.
 - Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
   is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
-- A member type `typename T::type` is found where `T` is bound to a struct; a member function `T::f()` and an
-  enumerator `T::e` are not (as before #532).
+- Through a template parameter `T` bound to a struct (#555), or a typedef or using of it, `T::k`, `typename
+  T::type`, a static `T::f()`, an enumerator `T::e` or `T::E::v`, and `T::I::f` through a member alias are found.
+  Refused though C++ takes it: overloaded static member functions (as `S::f`), a name that is both static and not,
+  `sizeof(T::field)` of a non-static field, a member enum used as a type (`T::Mode`), any `T::` name in the signature
+  of a template while `T` is deduced, an unused default argument that names a member `T` lacks, and a signature that
+  names through `T` a member it declares but mslc cannot use there (C++ keeps or drops the candidate; mslc stops).
+  Accepted though clang refuses it: `T::template f(a)` without an argument list, `T::h<3>(a)` without `template`,
+  and in a body `T::f(a)` and `sizeof(T::f)` with `f` a member type alias and no `typename` (`sizeof(T::f)` in a
+  signature is refused, where C++ drops the candidate).
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

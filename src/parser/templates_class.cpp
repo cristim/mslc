@@ -930,7 +930,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 	}
 	// An instance's members are where its definition (the primary or the specialization) is declared, so they
-	// call what is declared above it; instances of one class template call each other whichever came first (sema).
+	// call the free functions declared above it. A member is visible wherever it can be named (sema).
 	const size_t instanceOrder = definition.order;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.

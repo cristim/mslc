@@ -39,13 +39,28 @@ struct ConstantIntArray {
 	ScalarKind kind;
 };
 
-// A struct's static data member or member type, for a template that reaches the struct through a parameter and so
-// may have been written, and have its names, before the struct was.
+struct EnumConstant {
+	int64_t value;
+	ScalarKind kind; // the underlying type of the enum it belongs to
+	std::string owner; // the tag of that enum, or "<anonymous>" when it has none
+};
+
+// A struct's static data member, member type, member function or enumerator, for a template that reaches the
+// struct through a parameter and so may have been written, and have its names, before the struct was.
 struct StructMember {
 	std::optional<Type> alias;
 	std::optional<ConstantInt> value;
 	std::optional<ConstantIntArray> array;
+	std::optional<EnumConstant> enumerator;
+	// Member functions of this name: static ones, ones that take an object, and whether any is a template.
+	bool staticFunction = false;
+	bool objectFunction = false;
+	bool functionTemplate = false;
 };
+
+// Prefixes "S::name" in the struct member table to record that S declares the name, for one that is not otherwise
+// there (a field, a member enum) and that no lookup of the table then finds.
+inline constexpr const char* kMemberNameKey = "<member> ";
 
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
 // satisfied). During overload resolution it removes that template from the candidates, as in C++
@@ -124,11 +139,6 @@ class Parser {
 	std::map<std::string, TagAlignment> _tagAlignments;
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
-	struct EnumConstant {
-		int64_t value;
-		ScalarKind kind; // the underlying type of the enum it belongs to
-		std::string owner; // the tag of that enum, or "<anonymous>" when it has none
-	};
 	std::map<std::string, EnumConstant> _enumConstants;
 
 	// A scalar value in constant evaluation; an integer or a bool in "integer", a float or a half in "number".
@@ -167,8 +177,9 @@ class Parser {
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
 	// By qualified name, shared with every function template of the file.
 	std::shared_ptr<StructMembers> _structMembers = std::make_shared<StructMembers>();
-	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or a
-	// member type, declaring it here if the names this parser started from are older than the struct.
+	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or
+	// function, a member type or an enumerator, declaring it here if the names this parser started from are older
+	// than the struct.
 	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
@@ -728,6 +739,7 @@ private:
 	std::string resolveName(const QualifiedName& name, std::vector<std::string>* alternatives = nullptr) const;
 	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives,
 		bool& dependentMember) const;
+	std::string dependentMemberOf(const QualifiedName& name, const std::string& key, const Type& type) const;
 	// While an instance of a class template is read: the names its template was declared above.
 	const std::set<std::string>* _definedNames = nullptr;
 	// The declarations an unqualified name finds at the innermost namespace level that has
