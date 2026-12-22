@@ -504,17 +504,6 @@ bool isStdlibSignature(const std::string& name, const std::vector<std::optional<
 		}
 		return a == StdlibOperand{ field->floatKind, field->count };
 	}
-	if (name == "interleave" || name == "deinterleave") {
-		if (operands.empty() || !operands[0]) { return false; }
-		const StdlibOperand a = *operands[0];
-		if (name == "deinterleave") {
-			return operands.size() == 1 && a.width == 1 && (a.scalar == ScalarKind::UShort
-				|| a.scalar == ScalarKind::UInt || a.scalar == ScalarKind::ULong);
-		}
-		const bool narrow = a.scalar == ScalarKind::UChar || a.scalar == ScalarKind::UShort || a.scalar == ScalarKind::UInt;
-		return narrow && (operands.size() == 1 ? a.width == 2
-			: operands.size() == 2 && a.width == 1 && operands[1] && *operands[1] == a);
-	}
 	const std::optional<MathBuiltin> builtin = findScopedMathBuiltin("metal::" + name);
 	if (!builtin || operands.size() != builtin->arity
 		|| std::any_of(operands.begin(), operands.end(), [](const auto& o) { return !o; })) {

@@ -459,25 +459,39 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 
 // interleave and deinterleave (MSL 6.4): the even bits of the wide value are the first operand or element, the
 // odd bits the second. Worked in 32-bit words, so only the uint pairs touch a ulong, by a bitcast from or to
-// its two words.
+// its two words. They are Metal 4.1 and __METAL_VERSION__ is 400, so a file's helper of either name is called
+// instead, with no ambiguity check.
 Id Emitter::emitInterleaveBuiltin(const std::string& name, const std::vector<ExpressionPtr>& arguments) {
 	std::vector<Id> values;
-	std::vector<std::optional<StdlibOperand>> operands;
+	std::vector<StdlibOperand> operands;
 	for (const ExpressionPtr& argument: arguments) {
 		values.push_back(emitNonComponent(*argument, name));
 		const Id type = _builder.typeOf(values.back());
 		const uint32_t width = _types.vectorWidth(type);
 		const std::optional<ScalarKind> kind = _types.scalarKindOf(width > 1 ? _types.componentOf(type) : type);
-		operands.push_back(kind ? std::optional<StdlibOperand>(StdlibOperand{ *kind, width }) : std::nullopt);
+		operands.push_back({ kind.value_or(ScalarKind::Void), width });
 	}
 	// No conversions: an int literal or two different types would be ambiguous or unlisted.
-	if (!isStdlibSignature(name, operands)) {
+	const auto taken = [&] {
+		if (operands.empty()) {
+			return false;
+		}
+		const StdlibOperand a = operands[0];
+		if (name == "deinterleave") {
+			return operands.size() == 1 && a.width == 1 && (a.scalar == ScalarKind::UShort
+				|| a.scalar == ScalarKind::UInt || a.scalar == ScalarKind::ULong);
+		}
+		const bool narrow = a.scalar == ScalarKind::UChar || a.scalar == ScalarKind::UShort || a.scalar == ScalarKind::UInt;
+		return narrow && (operands.size() == 1 ? a.width == 2
+			: operands.size() == 2 && a.width == 1 && operands[1] == a);
+	};
+	if (!taken()) {
 		throw CompileError(name == "interleave"
 			? "interleave takes two uchar, ushort or uint values of one type, or one uchar2, ushort2 or uint2"
 			: "deinterleave takes one ushort, uint or ulong");
 	}
 
-	const ScalarKind kind = operands[0]->scalar;
+	const ScalarKind kind = operands[0].scalar;
 	const Id uintType = _types.scalar(ScalarKind::UInt);
 	const Id uintPair = _types.vector(ScalarKind::UInt, 2);
 	const auto constant = [&](uint32_t word) { return packConstantVector(ScalarKind::UInt, { word }); };
