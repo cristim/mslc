@@ -224,17 +224,21 @@ or a non-template helper as well.
 
 `atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
 `atomic_store` lower on an `access::read_write` texture of `int` or `uint` (texture1d, texture1d_array, texture2d,
-texture2d_array, texture3d and texture_buffer; not a depth, multisampled or cube kind, which Apple's library has no
-atomics for), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
-the value first in `atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
+texture2d_array, texture3d, texture_buffer, texturecube and texturecube_array; not a depth or multisampled kind), as
+OpImageTexelPointer and an OpAtomic* on the first channel. The cube kinds are Metal 4 (MSL 6.13 line 11303): they take
+`(coord, face [, array])` and address layer `face + 6 * array`; an older Apple compiler reports no such member, and
+their values have not been compared with Apple's GPU. Metal takes the value first in
+`atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
 They return `(old, 0, 0, 1)` and `compare_exchange_weak` keeps the other three channels of `expected`; both matched
 Apple on a `texture_buffer`.
 
 - Vulkan wants the image of an atomic to be R32ui or R32i, so a texture an atomic is called on is declared with that
   format (the other textures stay `Unknown`) and its reflection entry has `"storage_format": "R32ui"` or `"R32i"`. The
   host has to bind a view of that format; Apple takes whatever format the texture has.
-- Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
-  call is refused.
+- A texture passed to a helper function by name keeps the format: the helper is emitted once per set of formats it is
+  given. The entry point's textures are chosen by the names of the functions they are passed to, before emission, so
+  an atomic is still refused on a texture reached through a template helper, a pointer or reference local, `&t`, a
+  member function, a struct of texture pointers or an argument buffer.
 - Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
   (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
   R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
@@ -242,6 +246,16 @@ Apple on a `texture_buffer`.
   disassembly, not by values. Several threads that compare-exchange one texel race, and Apple's lockstep order is
   not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
+- Metal 4.1's `(int coord [, array], int offset, ...)` atomics lower on texture2d, texture2d_array and texture3d (MSL
+  6.13 lines 11391 to 11399): the offset is added to the coordinate, a literal one outside -8 to 7 is refused, and the
+  sum is not clamped, since an atomic takes no sampler. What Apple does outside the texture has not been probed.
+
+## read with a sampler (Metal 4.1)
+
+`read(sampler, int coord [, face] [, array] [, offset] [, lod])` lowers as a fetch of `coord + offset` clamped to the
+edge of the level read (the face, array index and lod are not clamped). Refused: a sampler that is not a `constexpr`
+one with every address mode `clamp_to_edge`, since the text does not say what another mode does and a sampler
+argument's mode is the host's; multisampled textures; `sparse_read` and `block_read`. Not compared with Apple's GPU.
 
 ## Pointer locals: device, constant, thread and threadgroup
 
@@ -2402,3 +2416,10 @@ Refused, each with a diagnostic:
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
 
 A `device` or `constant` bfloat pointer parameter of a helper function is refused too.
+
+## A sample option held in a variable (#526)
+
+`level l = level(2.0f); t.sample(s, c, l)` is refused, and so are `bias`, `gradient2d`, `gradient3d`, `gradientcube`
+and `min_lod_clamp` variables and helper parameters: `sample` matches its options as written calls (MSL 6.13), and
+none of these names is a declarable type. Declaring them needs built-in types that do not take the names from
+user code (`level` is a common variable name). Write the option in the call.

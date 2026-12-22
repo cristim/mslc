@@ -896,7 +896,10 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					"texture and sampler pointers, which a function takes only from a call that names one (it is "
 					"emitted once per set of descriptors), so \"" + definition.name + "\" is not lowered here");
 			}
-			if (parameter.type.resource != ResourceKind::None) {
+			if (i < helper.atomicImages.size() && helper.atomicImages[i]) {
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::UniformConstant,
+					resourcePointee(parameter.type, true)));
+			} else if (parameter.type.resource != ResourceKind::None) {
 				helper.parameterTypes.push_back(helperParameterType(parameter.type));
 			} else if (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
@@ -1832,6 +1835,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	std::vector<Id> resourceLeaves;
 	std::vector<bool> offsetParameters(definition.parameters.size(), false);
 	std::vector<Id> types(definition.parameters.size(), InvalidId);
+	std::vector<bool> atomicImages(definition.parameters.size(), false);
+	bool anyAtomicImage = false;
 	bool any = false;
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -1854,6 +1859,14 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			resourceStructs[first + i] = snapshot;
 			any = true;
 			continue;
+		}
+		// Only a name: resolving an element of an array would evaluate its index a second time.
+		if (parameter.type.isTexture() && definition.body && call.arguments[i]->kind == ExpressionKind::Identifier) {
+			const std::optional<ResolvedResource> resolved = resourceOf(*call.arguments[i]);
+			if (resolved && resolved->binding.atomicImage && sameResourceType(resolved->binding.pointeeMsl, parameter.type)) {
+				atomicImages[first + i] = true;
+				anyAtomicImage = any = true;
+			}
 		}
 		if (!parameter.type.isPointer || parameter.type.resource != ResourceKind::None) {
 			continue;
@@ -1933,8 +1946,19 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	key.insert(key.end(), variables.begin(), variables.end());
 	key.insert(key.end(), offsetParameters.begin(), offsetParameters.end());
 	key.insert(key.end(), resourceLeaves.begin(), resourceLeaves.end());
+	if (anyAtomicImage) {
+		key.insert(key.end(), atomicImages.begin(), atomicImages.end());
+	}
 	const auto slot = _pointerSpecialisations.emplace(std::make_pair(generic.definition, key), generic);
 	if (slot.second) {
+		// The copy of a generic helper already called is another function, with its own type and ids.
+		slot.first->second.type = InvalidId;
+		slot.first->second.ids.clear();
+		slot.first->second.parameterTypes.clear();
+		slot.first->second.flagParameters.clear();
+		if (anyAtomicImage) {
+			slot.first->second.atomicImages = atomicImages;
+		}
 		slot.first->second.arrayLengths = lengths;
 		slot.first->second.threadgroupVariables = variables;
 		slot.first->second.offsetParameters = offsetParameters;

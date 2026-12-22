@@ -104,7 +104,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				_nonUniformIds.insert(values[i]);
 			}
 			bound.isPointer = true;
-			bound.pointeeType = resourcePointee(parameter.type);
+			bound.atomicImage = i < helper.atomicImages.size() && helper.atomicImages[i];
+			bound.pointeeType = resourcePointee(parameter.type, bound.atomicImage);
 			bound.storageClass = spirv::StorageClass::UniformConstant;
 			bound.pointeeMsl = parameter.type;
 			bound.pointeeMsl.isPointer = false;

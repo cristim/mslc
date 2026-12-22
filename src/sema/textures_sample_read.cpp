@@ -329,6 +329,12 @@ Id Emitter::emitTextureRead(const Expression& call, const Binding& texture) {
 	const auto& arguments = call.arguments;
 	const ResourceKind kind = texture.pointeeMsl.resource;
 	const bool storage = texture.pointeeMsl.isStorageTexture();
+	if (!arguments.empty() && arguments[0]->kind == ExpressionKind::Identifier) {
+		const std::optional<ResolvedResource> first = resourceOf(*arguments[0]);
+		if (first && first->binding.pointeeMsl.resource == ResourceKind::Sampler) {
+			return emitClampedRead(call, texture, first->binding);
+		}
+	}
 	if (kind == ResourceKind::TextureBuffer && arguments.size() != 1) {
 		throw CompileError("read on a texture_buffer takes one coordinate: a texture_buffer has no mip levels");
 	}
@@ -360,28 +366,121 @@ Id Emitter::emitTextureRead(const Expression& call, const Binding& texture) {
 	coordinate = appendLayers(coordinate, faces ? kind : arrayed ? ResourceKind::Texture2DArray : ResourceKind::Texture2D,
 		arguments, 1, "read");
 
-	if (storage) {
-		const Id storageImage = loadFrom(texture.id, texture.pointeeType);
-		return texturePixels(texture, _builder.emitTyped(spirv::OpImageRead,
-			_types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4), { storageImage, coordinate }));
+	Id lod = InvalidId;
+	if (!storage && kind != ResourceKind::TextureBuffer) {
+		if (isOneDimensional(kind) && arguments.size() == fixed + 1) {
+			requireTexture1DLevelZero(*arguments[fixed], "read");
+		}
+		lod = arguments.size() == fixed + 1 && !isOneDimensional(kind)
+			? emitLod(*arguments[fixed], "read") : constantU32(0);
 	}
+	return emitTexelFetch(texture, coordinate, lod);
+}
 
-	if (kind == ResourceKind::TextureBuffer) {
-		// Dim Buffer takes no Lod operand.
-		return texturePixels(texture, _builder.emitTyped(spirv::OpImageFetch,
-			_types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4),
-			{ loadFrom(texture.id, texture.pointeeType), coordinate }));
-	}
-	if (isOneDimensional(kind) && arguments.size() == fixed + 1) {
-		requireTexture1DLevelZero(*arguments[fixed], "read");
-	}
-	Id lod = arguments.size() == fixed + 1 && !isOneDimensional(kind)
-		? emitLod(*arguments[fixed], "read") : constantU32(0);
-
+// The fetch of one texel at an integer coordinate. A storage image and a texel buffer take no lod.
+Id Emitter::emitTexelFetch(const Binding& texture, Id coordinate, Id lod) {
+	const Id texel = _types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4);
 	const Id image = loadFrom(texture.id, texture.pointeeType);
-	const Id fetched = _builder.emitTyped(spirv::OpImageFetch,
-		_types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4), { image, coordinate, kImageOperandsLod, lod });
-	return textureTexel(texture, fetched);
+	if (texture.pointeeMsl.isStorageTexture()) {
+		return texturePixels(texture, _builder.emitTyped(spirv::OpImageRead, texel, { image, coordinate }));
+	}
+	if (texture.pointeeMsl.resource == ResourceKind::TextureBuffer) {
+		// Dim Buffer takes no Lod operand.
+		return texturePixels(texture, _builder.emitTyped(spirv::OpImageFetch, texel, { image, coordinate }));
+	}
+	return textureTexel(texture, _builder.emitTyped(spirv::OpImageFetch, texel,
+		{ image, coordinate, kImageOperandsLod, lod }));
+}
+
+// Metal 4.1's read(sampler, int coord [, array or face [, array]] [, int offset] [, lod]) (MSL 6.13 lines 11391
+// to 11399): coord + offset is clamped to the edge; the face, the array index and the lod are not. Only a
+// constexpr sampler that clamps to the edge is taken: the text does not say what another address mode does.
+Id Emitter::emitClampedRead(const Expression& call, const Binding& texture, const Binding& sampler) {
+	const auto& arguments = call.arguments;
+	const ResourceKind kind = texture.pointeeMsl.resource;
+	const bool clamps = std::any_of(_embeddedSamplers.begin(), _embeddedSamplers.end(), [&](const EmbeddedSampler& other) {
+		return other.variable == sampler.id && other.state.sAddress == SamplerAddress::ClampToEdge
+			&& other.state.tAddress == SamplerAddress::ClampToEdge && other.state.rAddress == SamplerAddress::ClampToEdge;
+	});
+	if (!sampler.embeddedSampler || !clamps) {
+		throw CompileError("read with a sampler is lowered with a constexpr sampler whose address modes are all "
+			"clamp_to_edge only");
+	}
+	const bool storage = texture.pointeeMsl.isStorageTexture();
+	const bool buffer = kind == ResourceKind::TextureBuffer;
+	// As in read without a sampler: a storage image or a fetched cube takes its face as a layer.
+	const bool faces = storage || texture.pointeeMsl.isFetchedCube();
+	const size_t layers = faces ? layerArguments(kind) : isArrayKind(kind) ? 1 : 0;
+	const bool offsets = kind == ResourceKind::Texture2D || kind == ResourceKind::Texture2DArray
+		|| kind == ResourceKind::Texture3D;
+	const size_t fixed = 2 + layers;
+	const size_t lodAt = fixed + (offsets ? 1 : 0);
+	if (arguments.size() < fixed || arguments.size() > lodAt + (buffer ? 0 : 1)) {
+		throw CompileError("read with a sampler takes the sampler, a coordinate, the face or array index of the kind, "
+			"and then only the offset and lod it has; this call passes " + std::to_string(arguments.size()));
+	}
+
+	// The components that are clamped, and all of them with the layer.
+	const uint32_t width = storageCoordinateWidth(kind);
+	const uint32_t total = width + (layers ? 1 : 0);
+	Id coordinate = emitExpression(*arguments[1]);
+	if (_builder.typeOf(coordinate) != _types.vector(ScalarKind::Int, width)) {
+		throw CompileError("the coordinate of read with a sampler has to be an int"
+			+ (width == 1 ? std::string() : std::to_string(width)));
+	}
+	coordinate = convert(coordinate, _types.vector(ScalarKind::Int, width), _types.vector(ScalarKind::UInt, width));
+	coordinate = appendLayers(coordinate, faces ? kind : layers ? ResourceKind::Texture2DArray : ResourceKind::Texture2D,
+		arguments, 2, "read");
+	const Id intVector = _types.vector(ScalarKind::Int, total);
+	coordinate = _builder.emitTyped(spirv::OpBitcast, intVector, { coordinate });
+
+	const auto constant = [&](int32_t value) {
+		return _builder.emitDeclTyped(spirv::OpConstant, _intType, { static_cast<uint32_t>(value) });
+	};
+	if (offsets && arguments.size() > fixed) {
+		Id offset = texelOffset(*arguments[fixed], width, "read");
+		if (layers) {
+			offset = _builder.emitTyped(spirv::OpCompositeConstruct, intVector, { offset, constant(0) });
+		}
+		coordinate = _builder.emitTyped(spirv::OpIAdd, intVector, { coordinate, offset });
+	}
+	Id lod = storage || buffer ? InvalidId : constantU32(0);
+	if (arguments.size() > lodAt) {
+		if (storage) {
+			requireStorageLevelZero(*arguments[lodAt], "read", texture.pointeeMsl.textureAccess);
+		} else if (isOneDimensional(kind)) {
+			requireTexture1DLevelZero(*arguments[lodAt], "read");
+		} else {
+			lod = emitLod(*arguments[lodAt], "read");
+		}
+	}
+
+	if (!_imageQueryDeclared) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
+		_imageQueryDeclared = true;
+	}
+	// A fetched cube's size has its face count as a third component.
+	const uint32_t sizeWidth = texture.pointeeMsl.isFetchedCube() ? 3 : textureSizeWidth(kind);
+	const Id image = loadFrom(texture.id, texture.pointeeType);
+	const Id size = _builder.emitTyped(storage || buffer ? spirv::OpImageQuerySize : spirv::OpImageQuerySizeLod,
+		_types.vector(ScalarKind::UInt, sizeWidth),
+		storage || buffer ? std::vector<uint32_t>{ image } : std::vector<uint32_t>{ image, lod });
+	std::vector<uint32_t> low(width, constant(0));
+	std::vector<uint32_t> high;
+	for (uint32_t i = 0; i < width; ++i) {
+		const Id length = sizeWidth == 1 ? size
+			: _builder.emitTyped(spirv::OpCompositeExtract, _uintType, { size, i });
+		high.push_back(_builder.emitTyped(spirv::OpISub, _intType, { length, constant(1) }));
+	}
+	if (layers) {
+		low.push_back(constant(INT32_MIN));
+		high.push_back(constant(INT32_MAX));
+	}
+	const Id lowest = total == 1 ? low[0] : _builder.emitTyped(spirv::OpCompositeConstruct, intVector, low);
+	const Id highest = total == 1 ? high[0] : _builder.emitTyped(spirv::OpCompositeConstruct, intVector, high);
+	constexpr uint32_t kSClamp = 45;
+	coordinate = glslInstruction(kSClamp, intVector, { coordinate, lowest, highest });
+	return emitTexelFetch(texture, coordinate, lod);
 }
 
 // The methods of a multisampled texture: read(coordinate [, array index], sample) is

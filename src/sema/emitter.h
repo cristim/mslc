@@ -296,6 +296,9 @@ class Emitter {
 		// entry point, whose push constants it reads, and unless it is exported takes a uint Metal index for each,
 		// after its own parameters.
 		std::vector<size_t> flagParameters;
+		// Set for a texture parameter given an R32ui or R32i image, which is part of its type: the helper is
+		// emitted once per list of them. Empty when there is none.
+		std::vector<bool> atomicImages;
 		// Where the first declaration of this signature sits (FunctionDecl::order):
 		// an overload is a candidate only from there down.
 		size_t firstOrder = 0;
@@ -559,6 +562,9 @@ uint32_t descriptorSet() const {
 	std::optional<std::vector<int32_t>> constantIntVector(const Expression& expression, uint32_t width);
 	std::optional<int32_t> constantInt(const Expression& expression);
 	void recordIntVector(Id id, const Type& type, const Expression& initializer);
+	Id texelOffset(const Expression& expression, uint32_t width, const std::string& callName);
+	Id emitClampedRead(const Expression& call, const Binding& texture, const Binding& sampler);
+	Id emitTexelFetch(const Binding& texture, Id coordinate, Id lod);
 	Id layerIndex(const Expression& layer, const std::string& callName, const char* what = "array index");
 	Id appendLayers(Id coordinate, ResourceKind kind, const std::vector<ExpressionPtr>& arguments, size_t first,
 		const std::string& callName);

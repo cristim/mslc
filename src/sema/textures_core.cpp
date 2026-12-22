@@ -328,6 +328,19 @@ Id Emitter::appendLayers(Id coordinate, ResourceKind kind, const std::vector<Exp
 }
 
 
+// The offset of a Metal 4.1 integer-coordinate form, which may be computed: it is added to the coordinate, so no
+// Vulkan limit on a constant offset applies. A literal one outside -8 to 7 is refused.
+Id Emitter::texelOffset(const Expression& expression, uint32_t width, const std::string& callName) {
+	Id offset = constantOffset(expression, width);
+	if (offset == InvalidId) {
+		offset = emitExpression(expression);
+		if (_builder.typeOf(offset) != _types.vector(ScalarKind::Int, width)) {
+			throw CompileError("the offset of " + callName + " has to be an int" + std::to_string(width));
+		}
+	}
+	return offset;
+}
+
 // A texel offset that is a compile-time constant int vector, as the OpConstantComposite ConstOffset takes,
 // or InvalidId for any other expression and for a constant outside -8 to 7, the range Vulkan guarantees and
 // Metal documents: those take the computed offset where the form has one. A literal outside it is refused.

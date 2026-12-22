@@ -205,7 +205,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
 	}
 
-	const std::set<std::string> atomicReceivers = _entryPoint->body ? atomicTextureReceivers(*_entryPoint->body)
+	const std::set<std::string> atomicReceivers = _entryPoint->body ? atomicTextureReceivers(*_entryPoint, _unit.helpers)
 		: std::set<std::string>();
 	for (const Entry& entry: textures) {
 		const uint32_t binding = _nextBinding++;
@@ -224,6 +224,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		Binding& declared = _bindings[entry.parameter->name];
 		declared.hasMetalIndex = true;
 		declared.metalIndex = entry.metalIndex;
+		declared.atomicImage = atomic;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
