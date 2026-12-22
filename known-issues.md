@@ -1856,6 +1856,11 @@ texture memory keeps its Device memory scope, wider than the specification's def
 An order or scope that is not an enumerator written at the call is refused. The specification names no invalid order
 for a barrier, so all five are taken; whether Apple does is not measured.
 
+`simdgroup_barrier` is also lowered in a fragment function (6.10), as a Subgroup `OpControlBarrier` that orders buffers
+and textures only: a fragment has no threadgroup memory, and `thread_scope_threadgroup` is refused there. The host
+needs subgroup operations in the fragment stage. `threadgroup_barrier` outside a kernel stays refused, and so is
+`simdgroup_barrier` in a vertex function.
+
 mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
 and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,
 which Apple accepts when it evaluates to an order the function takes. A local variable of type `memory_order`

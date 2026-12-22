@@ -593,9 +593,14 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	if (isMatrix && (_entryPoint->stage == Stage::Vertex || _entryPoint->stage == Stage::Fragment)) {
 		return;
 	}
-	if (_entryPoint->stage != Stage::Kernel) {
-		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported "
-			"in a kernel function; Vulkan allows a control barrier only in compute shaders");
+	const bool isSimd = name == "simdgroup_barrier";
+	// MSL 6.10 names kernel and fragment functions. A fragment shader has a subgroup but no workgroup, so Vulkan
+	// takes a control barrier of Subgroup execution scope there and no other.
+	const bool fragment = _entryPoint->stage == Stage::Fragment;
+	if (_entryPoint->stage != Stage::Kernel && !(isSimd && fragment)) {
+		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported in "
+			+ (isSimd ? "a kernel or fragment function" : "a kernel function; Vulkan has no Workgroup execution scope "
+				"outside compute shaders"));
 	}
 
 	uint32_t semantics = 0;
@@ -617,6 +622,13 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 		if (!scope) {
 			throw CompileError(name + " takes a thread_scope enumerator as its scope");
 		}
+	}
+	if (fragment) {
+		if (scope == kWorkgroupScope) {
+			throw CompileError(name + " takes no thread_scope_threadgroup in a fragment function, which has no "
+				"threadgroup");
+		}
+		semantics &= ~256u;  // there is no threadgroup memory to order
 	}
 	// SPIR-V takes an ordering and a storage class together or neither: a relaxed barrier, one over no memory and
 	// one seen by its own thread only (Invocation scope) are execution barriers alone. Vulkan has no
@@ -647,7 +659,6 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 		return;
 	}
 
-	const bool isSimd = name == "simdgroup_barrier";
 	const uint32_t executionScope = isSimd ? kSubgroupScope : kWorkgroupScope;
 	// Without a scope argument the specification's default is the function's own group; a threadgroup_barrier
 	// over device or texture memory has always been given Device here, which is wider and so also correct.
