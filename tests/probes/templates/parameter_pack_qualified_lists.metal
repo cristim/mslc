@@ -1,7 +1,7 @@
 // EXPECT: valid
 // Refs #552 (clang++ -std=c++17): "::m<", "metal::vec<" and a list without a comma open an argument
 // list whatever a parameter is called; the "<" after the parameter itself compares.
-// Another reading gives g, q or h another number of arguments, which is an error. o is 157, 24.
+// Another reading gives g, q or h another number of arguments, which is an error. o is 157, 26.
 #include <metal_stdlib>
 using namespace metal;
 template <int A, int B> uint m(uint x) { return x * uint(A) + uint(B); }
