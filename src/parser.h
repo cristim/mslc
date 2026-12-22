@@ -98,6 +98,14 @@ class Parser {
 	};
 	std::map<std::string, EnumConstant> _enumConstants;
 
+	// A scalar value in constant evaluation; an integer or a bool in "integer", a float or a half in "number".
+	struct ScalarValue {
+		ScalarKind kind = ScalarKind::Void;
+		uint64_t integer = 0;
+		double number = 0.0;
+		std::string enumName;
+	};
+
 	// A const or constexpr integer whose initialiser folded, so an array length may name it.
 	// File-scope ones are kept by qualified name, local ones in the block that declares them.
 	struct ConstantInt {
@@ -160,6 +168,7 @@ class Parser {
 		std::map<std::string, std::string> aliases;
 		std::map<std::string, ConstantInt> constants;
 		std::map<std::string, ConstantIntArray> constantArrays;
+		std::map<std::string, ScalarValue> values;
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
@@ -310,6 +319,8 @@ private:
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
+		std::map<std::string, ScalarValue> constantValues;
+		std::vector<FunctionDecl> helpers;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -658,6 +669,25 @@ private:
 	int64_t namedConstantValue(const Expression& identifier, bool nested, bool attribute) const;
 	const ConstantInt* findConstantInt(const Expression& identifier) const;
 	bool containsUnsigned(const Expression& expression) const;
+	class ConstexprEvaluator;
+	// The scalar constants of the file that a constexpr function can read, by qualified name.
+	std::map<std::string, ScalarValue> _constantValues;
+	// In a parser of a template's instance, the constexpr functions of the file it was declared in.
+	std::vector<FunctionDecl> _carriedHelpers;
+	// The function template instances constant evaluation has read, by template and arguments.
+	mutable std::map<std::string, std::shared_ptr<const FunctionDecl>> _evaluatorInstances;
+	// Whether an expression calls a function the file declares, which only the constexpr evaluator folds.
+	bool mentionsCall(const Expression& expression) const;
+	// evaluateConstant and constantKind of such an expression.
+	int64_t evaluateCall(const Expression& expression, bool attribute) const;
+	ScalarKind callKind(const Expression& expression) const;
+	// What becomes of a failure to evaluate: an error; an error only when the expression is no constant expression
+	// (and not merely one mslc cannot evaluate); or nothing.
+	enum class Demand { Required, UnlessUnsupported, Optional };
+	// Sets constantValue on each part of an expression that calls a function and evaluates to a scalar.
+	void annotateConstant(Expression& expression, Demand demand);
+	// annotateConstant for a declaration's initialiser, and the value later constant evaluation reads of its name.
+	void noteConstexprValue(const VariableDeclaration& declaration, bool local);
 	ScalarKind constantKind(const Expression& expression) const;
 	int64_t constantArrayElement(const Expression& index, bool nested, bool attribute) const;
 	void recordConstantArray(const VariableDeclaration& declaration, bool local);
