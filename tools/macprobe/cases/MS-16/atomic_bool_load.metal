@@ -1,0 +1,2 @@
+// MS-16: atomic_bool load of other words //! grid 8; buffer 0 uint 8 0 1 2 256 65536 16777216 0x80000000 0xffffffff; buffer 1 uint 8; buffer 2 uint 8
+kernel void k(device atomic_bool *a [[buffer(0)]], device uint *o [[buffer(1)]], device uint *p [[buffer(2)]], uint g [[thread_position_in_grid]]) { bool b = atomic_load_explicit(&a[g], memory_order_relaxed); o[g] = b; bool e = true; p[g] = atomic_compare_exchange_weak_explicit(&a[g], &e, false, memory_order_relaxed, memory_order_relaxed) ? 100 + e : e; }

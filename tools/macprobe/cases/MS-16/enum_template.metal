@@ -1,0 +1,2 @@
+// MS-16: enum deduced by a template //! grid 1; buffer 0 uint 4
+enum E : uchar { A = 1, B = 200 }; enum F : uchar { G = 3 }; enum S : short { N = -5 }; enum class C : uint { Z = 7 }; template <typename T> uint t(T x, mem_flags m) { return sizeof(T) * 10 + is_same_v<T, E>; } kernel void k(device uint *o [[buffer(0)]]) { o[0] = t(A, mem_flags::mem_none); o[1] = t(C::Z, mem_flags::mem_device); o[2] = t(uchar(1), mem_flags::mem_none); }

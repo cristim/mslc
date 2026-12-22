@@ -1,0 +1,2 @@
+// MS-16: overloads chosen by enum arguments //! grid 1; buffer 0 uint 8
+enum E : uchar { A = 1, B = 200 }; enum F : uchar { G = 3 }; enum S : short { N = -5 }; enum class C : uint { Z = 7 }; uint f(uchar) { return 1; } uint f(short) { return 2; } uint f(int) { return 3; } uint f(uint) { return 4; } kernel void k(device uint *o [[buffer(0)]]) { bool b = o[7] == 0; E e = A; o[0] = f(e); o[1] = f(B); o[2] = f(N); o[3] = f(b ? A : G); o[4] = sizeof(N); o[5] = sizeof(b ? A : G); o[6] = uint(int(N)); }
