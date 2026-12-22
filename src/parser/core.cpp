@@ -271,6 +271,14 @@ TranslationUnit Parser::parse() {
 		}
 	}
 	resolveEntryInstantiations();
+	// A definition spelled like its prototype has replaced it and taken its annotation, so one left here would be lost.
+	for (const FunctionTemplate& declaration: _unit.entryTemplates) {
+		if (!declaration.hasBody && declaration.userAnnotation) {
+			throw CompileError("the entry-point template \"" + declaration.name + "\" is declared with "
+				"[[user_annotation]] and no definition is spelled the same way, parameter names included; put the "
+				"annotation on the definition");
+		}
+	}
 	checkHostNames();
 	return std::move(_unit);
 }

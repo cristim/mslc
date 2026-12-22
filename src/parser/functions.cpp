@@ -531,6 +531,14 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 					_threadgroupSize[i] = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
 				}
 				argument = _threadgroupSize[0];
+			} else if (name == "max_total_threads_per_threadgroup" && _deferredMaxThreads) {
+				const size_t first = _position;
+				for (int depth = 0; !at(TokenKind::EndOfFile) && (depth > 0 || !at(TokenKind::RParen)); advance()) {
+					depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
+				}
+				_deferredMaxThreads->assign(_tokens.begin() + first, _tokens.begin() + _position);
+				_deferredMaxThreads->emplace_back();
+				argument = 1;
 			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
@@ -773,6 +781,26 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 	return true;
 }
 
+// The attribute's argument with the template's parameters bound, read as a further parameter's default would be.
+void Parser::checkMaxThreads(const FunctionTemplate& tmpl, const std::vector<TemplateArgument>& arguments) const {
+	FunctionTemplate extended = tmpl;
+	TemplateParameter size;
+	size.isType = false;
+	size.hasDefault = true;
+	size.defaultTokens = tmpl.maxThreads;
+	extended.parameters.push_back(std::move(size));
+	const std::string what = "max_total_threads_per_threadgroup of the entry-point template \"" + tmpl.name + "\"";
+	int64_t value = 0;
+	try {
+		value = templateDefault(extended, tmpl.parameters.size(), arguments).value;
+	} catch (const CompileError& error) {
+		throw CompileError(what + " needs a constant integer argument (" + error.what() + ")");
+	}
+	if (value < 1 || value > UINT32_MAX) {
+		throw CompileError("invalid value for " + what + ": " + std::to_string(value));
+	}
+}
+
 void Parser::resolveEntryInstantiations() {
 	for (auto& [name, typedefinition]: _functionTypedefs) {
 		functionTypedefSignature(typedefinition);
@@ -823,6 +851,9 @@ void Parser::resolveEntryInstantiations() {
 				? "the entry-point template \"" + pending.spelled + "\" (instantiated" + at + ") is declared and never defined"
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
+		}
+		if (!chosen->maxThreads.empty()) {
+			checkMaxThreads(*chosen, chosenArgs);
 		}
 		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true);
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {

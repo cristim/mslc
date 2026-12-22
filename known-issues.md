@@ -1839,7 +1839,9 @@ source name under two host names are refused (overloading an entry point is not 
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
 visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
 keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
-on a visible function, and an empty string is refused (Apple's behaviour is not measured).
+on a visible function, and an empty string is refused (Apple's behaviour is not measured). An annotated template
+prototype whose definition is not spelled the same way (parameter names included), and two different annotations on
+one template, are refused.
 `[[required_threads_per_threadgroup(x,y,z)]]` on a kernel is a literal `LocalSize`, and the reflection has
 `required_threads_per_threadgroup` (MSL 5.1.3; Apple takes it only at `-std=metal4.0`, and mslc has no
 language-version switch, so it is always accepted). Metal fails a dispatch or a pipeline of another size; mslc cannot,
