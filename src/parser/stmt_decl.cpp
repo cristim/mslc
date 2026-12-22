@@ -285,6 +285,7 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
 		}
 		const std::string spelled(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 		expect(TokenKind::Semicolon, "after a typedef");
 		declareAlias(spelled, target);
 		statement->kind = StatementKind::ExpressionStatement;
@@ -381,6 +382,60 @@ StatementPtr Parser::parseStatement() {
 		return statement;
 	}
 
+	// [[likely]], [[unroll]] and their like are hints on a statement, which Apple takes: read and dropped.
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		std::vector<std::pair<size_t, size_t>> items;
+		const size_t end = attributeItems(_position, items);
+		std::string hint;
+		for (size_t i = items.size() == 1 ? items[0].first : end; i < end && i < items[0].second
+			&& _tokens[i].kind != TokenKind::LParen; ++i) {
+			hint += std::string(_tokens[i].text);
+		}
+		const bool loopUnroll = hint == "clang::loop_unroll";
+		const bool unroll = hint == "unroll" || loopUnroll;
+		if (unroll || hint == "likely" || hint == "unlikely") {
+			// likely takes no argument, unroll none or a count, loop_unroll a mode or a count.
+			_position = items[0].first + (loopUnroll ? 3 : 1);
+			const bool argument = match(TokenKind::LParen);
+			if (argument ? !unroll : loopUnroll) {
+				throw CompileError("[[" + hint + "]] takes " + (unroll ? "one argument" : "no argument"));
+			}
+			if (argument) {
+				const std::string_view mode = current().text;
+				if (loopUnroll && (mode == "enable" || mode == "disable" || mode == "full")) {
+					advance();
+				} else if (at(TokenKind::RParen) || parseConstantIndex("attribute \"" + hint + "\"") < 1) {
+					throw CompileError("[[" + hint + "]] takes a positive integer constant");
+				}
+				expect(TokenKind::RParen, "to close the argument of an unroll hint");
+			}
+			if (_position != items[0].second) {
+				throw CompileError("expected , or ] after the attribute [[" + hint + "]]");
+			}
+			_position = end;
+			// "[[unroll]] [[likely]] for": the loop may follow further lists.
+			size_t lists = 0;
+			while (const size_t list = attributeTokensAhead(lists)) {
+				lists += list;
+			}
+			const std::string_view next = lookahead(lists).text;
+			const bool loop = next == "for" || next == "while" || next == "do";
+			StatementPtr hinted = parseStatement();
+			if (hinted->kind == StatementKind::DeclarationStatement || (unroll && !loop)) {
+				throw CompileError("the attribute [[" + hint + "]] applies to a " + (unroll ? "loop" : "statement"));
+			}
+			return hinted;
+		}
+	}
+
+	// "[[maybe_unused]] uint x;": only a declaration takes an attribute here.
+	const bool lists = at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket;
+	const std::string attributed = skipDeclarationAttributes();
+	// A local typedef is read above, and "[[]]" says nothing about what follows it.
+	if (lists && (attributed.empty() || atKeyword("typedef"))) {
+		return parseStatement();
+	}
+
 	// A declaration statement starts with a type. Distinguish it from an
 	// expression by looking for a bare type name, a type qualifier or a known
 	// address space before anything that could begin an expression. A struct
@@ -421,6 +476,10 @@ StatementPtr Parser::parseStatement() {
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
+		}
+		if (!attributed.empty() && (!looksLikeType || castExpressionAhead())) {
+			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to a statement "
+				"or an expression");
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			// Falls through to the expression statement below.
@@ -471,6 +530,7 @@ StatementPtr Parser::parseStatement() {
 				}
 				deduceLength = parseArrayDimensions(declaration.type, &declaration.deferredLengths);
 				declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
+				skipStandardAttributes(AttributeTarget::None);
 				if (deduceLength && !at(TokenKind::Assign) && !at(TokenKind::LBrace)) {
 					throw CompileError("the array \"" + declaration.name + "\" has no size and needs an initialiser list");
 				}
@@ -607,6 +667,7 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 		}
 		deduceLength = parseArrayDimensions(another.type, &another.deferredLengths);
 		another.gnuAligned = std::max(another.gnuAligned, parseGnuAlignedList());
+		skipStandardAttributes(AttributeTarget::None);
 	}
 	parseLocalInitializer(another);
 	if (deduceLength) {

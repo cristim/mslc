@@ -95,10 +95,11 @@ uint32_t Parser::parseGnuAlignedList() {
 }
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
-// or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
-Parser::StructHead Parser::parseAlignmentSpecifiers() {
+// or nothing.
+Parser::StructHead Parser::parseAlignmentSpecifiers(AttributeTarget target) {
 	StructHead head;
 	for (;;) {
+		skipStandardAttributes(target, true);
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -110,11 +111,8 @@ Parser::StructHead Parser::parseAlignmentSpecifiers() {
 }
 
 Parser::StructHead Parser::parseStructHeadAlignment() {
-	const StructHead head = parseAlignmentSpecifiers();
-	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
-			"write alignas(N) there");
-	}
+	const StructHead head = parseAlignmentSpecifiers(AttributeTarget::FunctionOrType);
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	return head;
 }
 
@@ -227,6 +225,17 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
 // memberScope holds the bare names of the member types, once there is one, so the fields after it can spell them.
 void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion) {
+	// "[[maybe_unused]] alignas(16) uint a;", "... typedef" and "... union {...};": ahead of a member that is no function.
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		size_t lists = 0;
+		while (const size_t list = attributeTokensAhead(lists)) {
+			lists += list;
+		}
+		const std::string_view next = lookahead(lists).text;
+		if (next == "alignas" || next == "typedef" || next == "union") {
+			skipStandardAttributes(next == "union" ? AttributeTarget::FunctionOrType : AttributeTarget::Declaration);
+		}
+	}
 	// A leading alignas applies to every declarator of a field declaration, and to nothing else.
 	const std::optional<uint32_t> leading = parseAlignasList();
 	const std::string misplaced = "alignas on something that is not a data member of \"" + decl.name + "\"";
@@ -251,6 +260,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		return;
 	}
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	// "float x, y;" : each declarator after the first starts from the type
 	// before the first one's stars, and has its own attributes.
 	Type base;
@@ -280,6 +290,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		} else {
 			expectFieldName(field.name);
 		}
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 		if (field.name == "alignas" && at(TokenKind::LParen)) {
 			throw CompileError("alignas between the type and the name of a member of \"" + decl.name
 				+ "\"; write it before the type, or after the name and before any array length");
@@ -325,6 +336,9 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		// An attribute list and an array suffix both open with a bracket, but an
 		// attribute list opens with two, which is what tells them apart.
 		const bool arrayBeforeAttributes = field.type.arrayLength.has_value();
+		if (arrayBeforeAttributes) {
+			skipStandardAttributes(AttributeTarget::None, true);
+		}
 		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 			field.attributes = parseFieldAttributes();
 			const bool buffer = field.type.isPointer && field.type.resource == ResourceKind::None;
@@ -589,8 +603,12 @@ bool Parser::atStructMemberType() const {
 		return true;
 	}
 	// "enum E x;" is a field of an enum type; only a body declares the enum.
-	return atKeyword("enum") && (lookahead().kind == TokenKind::LBrace
-		|| (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LBrace));
+	if (!atKeyword("enum")) {
+		return false;
+	}
+	const size_t tag = 1 + alignasTokensAhead(1);
+	return lookahead(tag).kind == TokenKind::LBrace
+		|| (lookahead(tag).kind == TokenKind::Identifier && lookahead(tag + 1).kind == TokenKind::LBrace);
 }
 
 // "typedef T N;", "using N = T;" or "enum [E] { ... };" in a struct body. The names are the struct's own, declared
@@ -627,11 +645,14 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 	std::string name;
 	Type target;
 	if (alias) {
-		if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+		const bool named = kind() == TokenKind::Identifier;
+		if (named) {
+			name = std::string(advance().text);
+			skipStandardAttributes(AttributeTarget::Declaration);
+		}
+		if (!named || !match(TokenKind::Assign)) {
 			throw CompileError("expected \"name = type\" after \"using\" in the body of \"" + decl.name + "\"");
 		}
-		name = std::string(advance().text);
-		advance();
 		target = parseAliasTarget();
 	} else {
 		target = parseAliasTarget();
@@ -645,6 +666,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 		}
 		name = std::string(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
 	registerTypedef(prefix + name, target);

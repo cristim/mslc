@@ -1,4 +1,5 @@
-// EXPECT: error [[maybe_unused]] at file or namespace scope is only lowered ahead of a helper function
+// EXPECT: valid
+// C++17 [dcl.attr.unused]: allowed on a variable, and changes nothing.
 #include <metal_stdlib>
 using namespace metal;
 

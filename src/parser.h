@@ -840,9 +840,12 @@ private:
 
 	// One [[...]] attribute list, handing each attribute's name and its optional
 	// constant integer argument to visit. Parameters and struct fields spell the
-	// list the same way, so they share the scanner.
+	// list the same way, so they share the scanner. The standard attributes are dropped here, not visited.
+	// What C++17 lets stand where a list is: no standard attribute; maybe_unused and deprecated; or those
+	// and nodiscard, which a function, a class and an enum take.
+	enum class AttributeTarget { None, Declaration, FunctionOrType };
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-		std::optional<uint32_t>, const std::string&)>& visit,
+		std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target = AttributeTarget::Declaration,
 		std::optional<FunctionConstantIndex>* constantIndex = nullptr);
 	// Set while an entry-point template's lists are read: where parseAttributeList keeps the tokens of a
 	// max_total_threads_per_threadgroup argument instead of evaluating it.
@@ -853,6 +856,16 @@ private:
 	std::string parseAttributeString(const std::string& attribute);
 	// Refuses two entry points of one host-visible name, and a redefinition among overloaded ones.
 	void checkHostNames() const;
+	bool dropStandardAttribute(const std::string& name, AttributeTarget target);
+	// Every [[...]] list at the current token where no Metal attribute can stand: anything but a standard
+	// attribute the target takes is refused. With leaveOthers, a list naming anything else is left unread.
+	void skipStandardAttributes(AttributeTarget target, bool leaveOthers = false);
+	// The items of the list whose first "[" is token "open", as [first, end) token indices; returns where it ends.
+	size_t attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const;
+	// True for a standard attribute; throws when more than its argument follows the name.
+	bool isStandardItem(const std::pair<size_t, size_t>& item) const;
+	// The lists ahead of a declaration in a body: the first attribute's name, or "" when they name none.
+	std::string skipDeclarationAttributes();
 
 	// Statements
 	StatementPtr parseStatement();
@@ -933,8 +946,8 @@ private:
 		uint32_t aligned = 0;
 	};
 	StructHead parseStructHeadAlignment();
-	// The same specifiers where a variable declaration starts.
-	StructHead parseAlignmentSpecifiers();
+	// The same specifiers where a variable declaration starts, and the standard attributes among them.
+	StructHead parseAlignmentSpecifiers(AttributeTarget target = AttributeTarget::Declaration);
 	bool atAttributedVariable() const;
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);

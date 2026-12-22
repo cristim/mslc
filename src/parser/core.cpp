@@ -710,11 +710,9 @@ void Parser::parseUsing() {
 
 	// "using T = type;" is "typedef type T;".
 	if (at(TokenKind::Identifier) && (lookahead().kind == TokenKind::Assign || lookahead().kind == TokenKind::LBracket)) {
-		if (lookahead().kind == TokenKind::LBracket) {
-			throw CompileError("an attribute on a type alias is not supported");
-		}
 		const std::string spelled(advance().text);
-		advance();
+		skipStandardAttributes(AttributeTarget::Declaration);
+		expect(TokenKind::Assign, "after the name of a type alias");
 		// "using B = A;" where A is a struct that is declared and not yet defined, or a typedef that waits for one:
 		// B waits for the same struct.
 		if (_blocks.empty() && at(TokenKind::Identifier) && lookahead().kind == TokenKind::Semicolon) {
@@ -1037,6 +1035,10 @@ void Parser::skipBalanced(TokenKind open, TokenKind close) {
 // Skips one statement without reading it: a block, a control statement with its body (and else), or tokens up
 // to the next ';' outside brackets. For the branch "if constexpr" discards, which is not instantiated.
 void Parser::skipStatement() {
+	// "[[likely]] {...}": without this the search for ";" below runs past the block into what follows it.
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		skipBalanced(TokenKind::LBracket, TokenKind::RBracket);
+	}
 	if (at(TokenKind::LBrace)) {
 		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 		return;

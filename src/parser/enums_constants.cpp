@@ -10,6 +10,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	if (scoped) {
 		advance();
 	}
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas cannot be applied to an enumeration");
 	}
@@ -94,6 +95,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 
 		const std::string name = scoped ? tag + "::" + std::string(advance().text)
 			: declared(std::string(advance().text));
+		skipStandardAttributes(AttributeTarget::Declaration);
 		int64_t value = next;
 		ScalarKind kind = nextKind;
 		if (match(TokenKind::Assign)) {

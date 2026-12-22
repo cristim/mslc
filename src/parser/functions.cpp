@@ -84,6 +84,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	Parameter param;
 	const bool helper = !helperName.empty();
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	{
 		const bool enclosing = _resourceArrayParameter;
 		struct Restore { bool& flag; bool value; ~Restore() { flag = value; } } restore { _resourceArrayParameter, enclosing };
@@ -138,6 +139,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.name = std::string(advance().text);
 		rejectKeywordName(param.name);
 		declareLocal(param.name);
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 	}
 	if (arrayReference) {
 		expect(TokenKind::RParen, "to close the name of a reference to an array");
@@ -165,6 +167,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 					"which a helper function does not take yet");
 			}
 			parseArrayDimensions(param.type);
+			skipStandardAttributes(AttributeTarget::None, true);
 			param.type.arrayLength.reset();
 			param.type.isPointer = true;
 			if (param.type.addressSpace == AddressSpace::None) {
@@ -259,6 +262,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		expect(TokenKind::RBracket, "to close an array parameter");
 		param.type.isPointer = true;
+		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
 	if (at(TokenKind::LBracket)) {
@@ -318,6 +322,7 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			wrong = name;
 		}
 	});
+	skipStandardAttributes(AttributeTarget::Declaration, true);
 	if (!wrong.empty()) {
 		_position = start;
 		const std::string message = what + "has an attribute, [[" + wrong + "]], that its type " + typeName(type)
@@ -403,7 +408,7 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		}
 	};
 	do {
-		parseAttributeList(seen, visit, &constantIndex);
+		parseAttributeList(seen, visit, AttributeTarget::Declaration, &constantIndex);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
 
 	if (!attributes.functionConstant.empty() && attributes.stageIn) {
@@ -547,8 +552,13 @@ FieldAttributes Parser::parseFieldAttributes() {
 	return attributes;
 }
 
+static bool isStandardAttribute(std::string_view name) {
+	return name == "maybe_unused" || name == "nodiscard" || name == "deprecated";
+}
+
 void Parser::parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-	std::optional<uint32_t>, const std::string&)>& visit, std::optional<FunctionConstantIndex>* constantIndex) {
+	std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target,
+	std::optional<FunctionConstantIndex>* constantIndex) {
 	expect(TokenKind::LBracket, "to open an attribute list");
 	expect(TokenKind::LBracket, "to open an attribute");
 
@@ -563,6 +573,12 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 		}
 
 		const std::string name(advance().text);
+		if (dropStandardAttribute(name, target)) {
+			if (!match(TokenKind::Comma) && !at(TokenKind::RBracket)) {
+				throw CompileError("expected , or ] after the attribute [[" + name + "]]");
+			}
+			continue;
+		}
 
 		// [[user]], [[depth]], [[sample_mask]], [[point_size]] and the interpolation
 		// attributes say more than once in their own words, where the field is parsed.
@@ -643,7 +659,10 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 		visit(name, argument, identifier);
 
-		match(TokenKind::Comma);
+		// Two Metal attributes without a comma are still taken (known-issues.md).
+		if (!match(TokenKind::Comma) && kind() == TokenKind::Identifier && isStandardAttribute(current().text)) {
+			throw CompileError("expected , or ] ahead of the attribute [[" + std::string(current().text) + "]]");
+		}
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
@@ -833,6 +852,113 @@ void Parser::recordConstantIndex(const VariableDeclaration& global) {
 	}
 }
 
+// C++17 [dcl.attr]: these change nothing mslc emits, so the name and the message of deprecated are read and dropped.
+bool Parser::dropStandardAttribute(const std::string& name, AttributeTarget target) {
+	if (!isStandardAttribute(name)) {
+		return false;
+	}
+	if (target == AttributeTarget::None || (name == "nodiscard" && target != AttributeTarget::FunctionOrType)) {
+		throw CompileError("the attribute [[" + name + "]] does not apply here");
+	}
+	if (match(TokenKind::LParen)) {
+		if (name != "deprecated") {
+			throw CompileError("[[" + name + "]] takes no argument");
+		}
+		if (kind() != TokenKind::StringLiteral) {
+			throw CompileError("the argument of [[deprecated]] has to be a string literal");
+		}
+		while (kind() == TokenKind::StringLiteral) {
+			advance();
+		}
+		expect(TokenKind::RParen, "to close the argument of [[deprecated]]");
+	}
+	return true;
+}
+
+size_t Parser::attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const {
+	size_t i = open + 2;
+	size_t first = i;
+	for (int depth = 0; _tokens[i].kind != TokenKind::EndOfFile; ++i) {
+		const TokenKind token = _tokens[i].kind;
+		if (depth == 0 && (token == TokenKind::Comma || token == TokenKind::RBracket)) {
+			if (i > first) {
+				items.emplace_back(first, i);
+			}
+			first = i + 1;
+			if (token == TokenKind::RBracket) {
+				return std::min(i + 2, _tokens.size());
+			}
+			continue;
+		}
+		depth += token == TokenKind::LParen || token == TokenKind::LBracket || token == TokenKind::LBrace ? 1
+			: token == TokenKind::RParen || token == TokenKind::RBracket || token == TokenKind::RBrace ? -1 : 0;
+	}
+	return i;
+}
+
+bool Parser::isStandardItem(const std::pair<size_t, size_t>& item) const {
+	size_t end = item.first + 1;
+	if (_tokens[item.first].kind != TokenKind::Identifier || !isStandardAttribute(_tokens[item.first].text)
+		|| (end < item.second && _tokens[end].kind == TokenKind::ColonColon)) {
+		return false;
+	}
+	// The name, or the name and one parenthesised argument: anything more is another attribute without its comma.
+	if (end < item.second && _tokens[end].kind == TokenKind::LParen) {
+		for (size_t depth = 0; end < item.second;) {
+			depth += _tokens[end].kind == TokenKind::LParen;
+			depth -= _tokens[end].kind == TokenKind::RParen;
+			++end;
+			if (depth == 0) {
+				break;
+			}
+		}
+	}
+	if (end != item.second) {
+		throw CompileError("expected , or ] after the attribute [[" + std::string(_tokens[item.first].text) + "]]");
+	}
+	return true;
+}
+
+void Parser::skipStandardAttributes(AttributeTarget target, bool leaveOthers) {
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		std::vector<std::pair<size_t, size_t>> items;
+		attributeItems(_position, items);
+		for (const auto& item: items) {
+			if (isStandardItem(item)) {
+				continue;
+			}
+			if (leaveOthers) {
+				return;
+			}
+			// The name as written, with its scope. Its arguments are not read: they may name what is not known here.
+			std::string name;
+			for (size_t i = item.first; i < item.second && (_tokens[i].kind == TokenKind::ColonColon
+				|| (_tokens[i].kind == TokenKind::Identifier
+					&& (i == item.first || _tokens[i - 1].kind == TokenKind::ColonColon))); ++i) {
+				name += std::string(_tokens[i].text);
+			}
+			throw CompileError("the attribute \"" + name
+				+ "\" cannot be written here; only [[maybe_unused]], [[nodiscard]] and [[deprecated]] are dropped");
+		}
+		std::set<std::string> seen;
+		parseAttributeList(seen, [](const std::string&, std::optional<uint32_t>, const std::string&) {}, target);
+	}
+}
+
+std::string Parser::skipDeclarationAttributes() {
+	std::string name;
+	for (size_t open = _position; _tokens[open].kind == TokenKind::LBracket
+		&& _tokens[open + 1].kind == TokenKind::LBracket;) {
+		std::vector<std::pair<size_t, size_t>> items;
+		open = attributeItems(open, items);
+		if (name.empty() && !items.empty()) {
+			name = std::string(_tokens[items.front().first].text);
+		}
+	}
+	skipStandardAttributes(AttributeTarget::Declaration);
+	return name;
+}
+
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
 // integer expression; anywhere else it names the program-scope constant that gates the declaration. Which one
 // is wanted is up to the caller, so both are worked out: index gets the value of an integer constant
@@ -880,6 +1006,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 	}
 
 	decl.name = std::string(advance().text);
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	if (std::find(_namespacePath.begin(), _namespacePath.end(), kAnonymousNamespace) != _namespacePath.end()) {
 		throw CompileError(std::string(stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment") + " function cannot be declared in anonymous namespace");
 	}

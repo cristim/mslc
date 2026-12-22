@@ -242,6 +242,20 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 	}
 
 	for (size_t i = headerStart; i < signatureEnd; ++i) {
+		// A standard attribute makes no other template.
+		if (_tokens[i].kind == TokenKind::LBracket && _tokens[i + 1].kind == TokenKind::LBracket) {
+			std::vector<std::pair<size_t, size_t>> items;
+			const size_t end = attributeItems(i, items);
+			for (const auto& item: items) {
+				if (!isStandardItem(item)) {
+					for (size_t token = item.first; token < item.second; ++token) {
+						declaration.signature += "[[" + std::string(_tokens[token].text) + " ";
+					}
+				}
+			}
+			i = end - 1;
+			continue;
+		}
 		declaration.signature += std::string(_tokens[i].text) + " ";
 	}
 	declaration.tokens.assign(_tokens.begin() + declaratorStart, _tokens.begin() + _position);
