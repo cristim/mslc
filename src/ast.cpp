@@ -293,6 +293,7 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->compoundOperator = expression.compoundOperator;
 	copy->unaryOperator = expression.unaryOperator;
 	copy->constructType = expression.constructType;
+	copy->constantValue = expression.constantValue;
 	copy->line = expression.line;
 	copy->height = expression.height;
 	for (const ExpressionPtr& argument: expression.arguments) {

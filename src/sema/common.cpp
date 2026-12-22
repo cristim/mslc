@@ -193,6 +193,14 @@ ScalarKind commonIntegerKind(ScalarKind left, ScalarKind right) {
 	return leftWidth == 64 ? ScalarKind::ULong : ScalarKind::UInt;
 }
 
+ScalarKind arithmeticKind(ScalarKind left, ScalarKind right) {
+	if (isFloatKind(left) || isFloatKind(right)) {
+		return commonFloatKind(left, right);
+	}
+	const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
+	return commonIntegerKind(promote(left), promote(right));
+}
+
 // A float or half value rounded to what its own kind holds.
 double roundedToKind(ScalarKind kind, double value) {
 	if (kind == ScalarKind::Half) {

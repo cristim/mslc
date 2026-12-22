@@ -409,7 +409,6 @@ uint32_t descriptorSet() const {
 	bool constantLeaves(const Expression& expression, const std::string& excluded);
 	bool namesConstexprAggregate(const Expression& expression);
 	bool provenByFolding(const Expression& expression, const std::string& excluded);
-	FoldedConstant foldComparison(BinaryOperator op, FoldedConstant left, FoldedConstant right);
 	FoldedConstant foldInitializer(const Type& type, const Expression& initializer, bool braced = false);
 	void foldStructInitializer(FoldedConstant& folded, const StructDecl& decl,
 		const Expression& initializer);

@@ -275,6 +275,7 @@ bool Parser::tryParseHelperFunction() {
 			sawStandardAttribute = true;
 		} else if (atKeyword("inline") || atKeyword("static") || atKeyword("constexpr")) {
 			decl.isLocal = true;
+			decl.isConstexpr = decl.isConstexpr || atKeyword("constexpr");
 			advance();
 		} else {
 			break;
@@ -346,6 +347,7 @@ bool Parser::tryParseHelperFunction() {
 	advance();
 	decl.order = _functionOrder++;
 	decl.globalsBefore = _unit.globals.size();
+	decl.isConstexpr = decl.isConstexpr || decl.returnType.isConstexpr;
 
 	const std::string quoted = "helper function \"" + decl.name + "\"";
 	if (referenceReturn) {

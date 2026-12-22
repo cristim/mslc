@@ -970,6 +970,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	_position = start;
 	const std::string tag = unqualifiedName(decl.name);
 	bool isStatic = false;
+	FunctionDecl fn;
 	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
 	for (;;) {
 		if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -978,13 +979,13 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			skipStandardFunctionAttribute(false);
 		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
 			isStatic = isStatic || atKeyword("static");
+			fn.isConstexpr = fn.isConstexpr || atKeyword("constexpr");
 			advance();
 		} else {
 			break;
 		}
 	}
 
-	FunctionDecl fn;
 	fn.line = line();
 	Type self;
 	self.namedType = decl.name;
@@ -1112,14 +1113,15 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		return;
 	}
 
-	fn.body = parseCompoundStatement(true);
+	StatementPtr body = parseCompoundStatement(true);
 	fn.isLocal = true;
 	if (!isConstructor) {
+		fn.body = std::move(body);
 		_unit.helpers.push_back(std::move(fn));
 		return;
 	}
 
-	if (fn.parameters.empty() && initialisers.empty() && fn.body->children.empty()) {
+	if (fn.parameters.empty() && initialisers.empty() && body->children.empty()) {
 		constructors->hasDefault = true;
 		return;
 	}
@@ -1147,7 +1149,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		}
 		for (StatementPtr& child: s.switchPreamble) { self(self, *child); }
 	};
-	rewriteReturn(rewriteReturn, *fn.body);
+	rewriteReturn(rewriteReturn, *body);
 
 	auto wrapper = std::make_unique<Statement>();
 	wrapper->kind = StatementKind::Compound;
@@ -1177,7 +1179,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			wrapper->children.push_back(std::move(statement));
 		}
 	}
-	wrapper->children.push_back(std::move(fn.body));
+	wrapper->children.push_back(std::move(body));
 	auto result = std::make_unique<Statement>();
 	result->kind = StatementKind::Return;
 	result->line = fn.line;
