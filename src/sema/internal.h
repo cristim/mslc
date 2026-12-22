@@ -238,6 +238,7 @@ bool callsFunction(const Expression& expression, const std::function<bool(const 
 bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted);
 // What <metal_simdgroup_matrix> calls around a load and a store (see emitBarrierCall).
 constexpr char kSimdgroupMatrixBarrier[] = "__mslc_simdgroup_matrix_barrier";
+bool isBarrier(std::string_view name);
 bool callsBarrier(const Expression& expression);
 bool callsBarrier(const Statement& statement);
 using ScopeStack = std::vector<std::set<std::string>>;
@@ -279,6 +280,9 @@ struct Binding {
 	bool isBuffer = false;
 	bool readOnly = false;
 	bool isAddress = false;
+
+	// "this" of an inlined operator[] bound to an element or a member: id points inside a variable.
+	bool isElement = false;
 	bool ownAddress = false;
 	// True for a helper's device or constant pointer parameter bound as a pointer
 	// to one element (the argument's element, or element 0 of the buffer it
@@ -295,6 +299,8 @@ struct Binding {
 	std::string pointerOffset;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
+	// The bias(b) of a constexpr sampler, added to each sample that takes its level from derivatives.
+	float samplerBias = 0.0f;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;

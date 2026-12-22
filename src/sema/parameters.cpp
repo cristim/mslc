@@ -201,6 +201,9 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 	if (matrixReference) {
 		_bufferMatrixTypes[memberIndex] = pointeeType;
 	}
+	if (!parameter.type.isPointer && parameter.type.isPacked) {
+		_bufferPackedMembers.insert(memberIndex);
+	}
 
 	// The block is emitted after the loop, once every member is known.
 	Binding binding;
@@ -608,8 +611,14 @@ void Emitter::declareParameters() {
 			}
 			_builder.setSection(spirv::Section::TypesGlobals);
 			const Id pointerType = _types.pointer(spirv::StorageClass::Input, typeId);
-			const Id id = _builder.emitDeclTyped(spirv::OpVariable, pointerType,
-				{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+			// The variable of a subgroup builtin is the stage's one (subgroupBuiltin).
+			const bool sharedBuiltin = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
+				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
+				|| spvBuiltin == spirv::BuiltIn::NumSubgroups || spvBuiltin == spirv::BuiltIn::LocalInvocationIndex;
+			const std::pair<Stage, uint32_t> sharedKey { _entryPoint->stage, static_cast<uint32_t>(spvBuiltin) };
+			const bool declared = sharedBuiltin && _subgroupBuiltins.count(sharedKey);
+			const Id id = declared ? _subgroupBuiltins.at(sharedKey) : _builder.emitDeclTyped(spirv::OpVariable,
+				pointerType, { static_cast<uint32_t>(spirv::StorageClass::Input) });
 
 			// Vulkan fixes which execution models each builtin is legal in, and
 			// an integer Input on a fragment entry point additionally has to be
@@ -643,6 +652,7 @@ void Emitter::declareParameters() {
 						"function's other fragment position input");
 				}
 				_hasFragCoordInput = true;
+				_fragCoordParameter = &parameter;
 			}
 
 			if (spvBuiltin != spirv::BuiltIn::FragCoord && !inputBuiltinsSeen.insert(spvBuiltin).second) {
@@ -650,6 +660,10 @@ void Emitter::declareParameters() {
 					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
 			}
 			checkPositionAttributes(parameter);
+			if (spvBuiltin == spirv::BuiltIn::FrontFacing
+				&& (parameter.type.isPointer || declaredTypeOf(parameter.type) != _boolType)) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
+			}
 
 			// Apple takes a compute id as uint or ushort, scalar or up to three
 			// wide, and rejects int, float and a fourth lane.
@@ -703,6 +717,21 @@ void Emitter::declareParameters() {
 					|| parameter.type.isPointer || parameter.type.isAtomic)) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
 			}
+			// The vertex and instance indices and bases are a uint or ushort scalar by value (MSL 5.2.3.1; Apple
+			// refuses int, short and float for all four, uchar, ulong and uint2 for vertex_id, and a reference).
+			const bool vertexIndexOrBase = spvBuiltin == spirv::BuiltIn::VertexIndex
+				|| spvBuiltin == spirv::BuiltIn::InstanceIndex || spvBuiltin == spirv::BuiltIn::BaseVertex
+				|| spvBuiltin == spirv::BuiltIn::BaseInstance;
+			if (vertexIndexOrBase && (parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
+					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.type.isPointer
+					|| parameter.type.isAtomic || parameter.isReference
+					|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort))) {
+				const std::string attribute = builtinName(*parameter.attributes.builtin);
+				throw CompileError("parameter \"" + parameter.name + "\" is [[" + attribute + "]], which has to be a "
+					"uint or ushort scalar: type '" + typeName(parameter.type) + (parameter.isReference ? " &" : "")
+					+ "' is not valid for attribute '"
+					+ attribute + "'");
+			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
 				|| spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId
@@ -730,26 +759,29 @@ void Emitter::declareParameters() {
 				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
 					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
 					_types.requireCapability(spirv::Capability::SampleRateShading);
+					_perSample = true;
 				} else {
 					// Core since SPIR-V 1.3. Vulkan also needs the shaderDrawParameters feature.
 					_types.requireCapability(spirv::Capability::DrawParameters);
 				}
 			}
 
-			_builder.setSection(spirv::Section::Annotations);
-			_builder.emit(spirv::OpDecorate, { id,
-				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
-				static_cast<uint32_t>(spvBuiltin) });
-
-			// An integer Input on a fragment entry point has to be Flat:
-			// there is no sensible way to interpolate an integer, and
-			// VUID-StandaloneSpirv-Flat-04744 rejects the module without it.
-			// A compute or vertex entry point has no interpolation at all, so
-			// the decoration would be meaningless there.
-			if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord
-				&& spvBuiltin != spirv::BuiltIn::FrontFacing) {
+			if (!declared) {
+				_builder.setSection(spirv::Section::Annotations);
 				_builder.emit(spirv::OpDecorate, { id,
-					static_cast<uint32_t>(spirv::Decoration::Flat) });
+					static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+					static_cast<uint32_t>(spvBuiltin) });
+
+				// An integer Input on a fragment entry point has to be Flat:
+				// there is no sensible way to interpolate an integer, and
+				// VUID-StandaloneSpirv-Flat-04744 rejects the module without it.
+				// A compute or vertex entry point has no interpolation at all, so
+				// the decoration would be meaningless there.
+				if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord
+					&& spvBuiltin != spirv::BuiltIn::FrontFacing) {
+					_builder.emit(spirv::OpDecorate, { id,
+						static_cast<uint32_t>(spirv::Decoration::Flat) });
+				}
 			}
 
 			Binding binding;
@@ -766,8 +798,8 @@ void Emitter::declareParameters() {
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
-			if (subgroupParameter || spvBuiltin == spirv::BuiltIn::LocalInvocationIndex) {
-				_subgroupBuiltins[static_cast<uint32_t>(spvBuiltin)] = id;
+			if (sharedBuiltin) {
+				_subgroupBuiltins[sharedKey] = id;
 			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;
@@ -849,9 +881,33 @@ void Emitter::declareGridMaskInput() {
 		return;
 	}
 	for (const FunctionDecl& helper: _unit.helpers) {
-		if (helper.body && callsBarrier(*helper.body)) {
+		if ((helper.body && callsBarrier(*helper.body)) || std::any_of(helper.parameters.begin(), helper.parameters.end(),
+				[](const Parameter& parameter) { return parameter.defaultValue && callsBarrier(*parameter.defaultValue); })) {
 			return;
 		}
+	}
+	// A function another library defines may have one.
+	if (_options.linkageObject) {
+		std::set<std::string> defined;
+		for (const FunctionDecl& helper: _unit.helpers) {
+			if (helper.body) {
+				defined.insert(helperKey(helper, _overloadedNames));
+			}
+		}
+		if (std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& helper) {
+				return !helper.body && !defined.count(helperKey(helper, _overloadedNames)); })) {
+			return;
+		}
+	}
+	// An instance is made at its first call, after this, so a template counts by its tokens, called or not.
+	const auto namesBarrier = [](const FunctionTemplate& declaration) {
+		return std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
+			[](const Token& token) { return isBarrier(token.text); });
+	};
+	if (std::any_of(_unit.templates.begin(), _unit.templates.end(), namesBarrier)
+		|| std::any_of(_unit.specializations.begin(), _unit.specializations.end(),
+			[&](const ExplicitSpecialization& specialization) { return namesBarrier(specialization.declaration); })) {
+		return;
 	}
 	_masksGridSize = true;
 

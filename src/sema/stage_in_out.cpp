@@ -21,6 +21,10 @@ void Emitter::preloadBufferBases() {
 				{ base, constantU32(0) });
 		}
 		_bufferBases.emplace(static_cast<uint32_t>(k), base);
+		// A packed vector reference is only as aligned as its components.
+		if (_bufferPackedMembers.count(static_cast<uint32_t>(k)) > 0) {
+			_packedAddresses.insert(base);
+		}
 		const auto boolType = _bufferBoolTypes.find(static_cast<uint32_t>(k));
 		if (boolType != _bufferBoolTypes.end()) {
 			boolAddress(base, boolType->second);
@@ -123,6 +127,7 @@ void Emitter::decorateInterpolation(Id variable, Interpolation interpolation) {
 		case Interpolation::SampleNoPerspective:
 			_types.requireCapability(spirv::Capability::SampleRateShading);
 			decorate(spirv::Decoration::Sample);
+			_perSample = true;
 			if (interpolation == Interpolation::SampleNoPerspective) {
 				decorate(spirv::Decoration::NoPerspective);
 			}
