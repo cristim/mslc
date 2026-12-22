@@ -353,6 +353,7 @@ ExpressionPtr Parser::parsePrimary() {
 		const Token literal = advance();
 		expression->floatValue = literal.floatValue;
 		expression->floatIsHalf = literal.floatIsHalf;
+		expression->floatIsBFloat = literal.floatIsBFloat;
 		return expression;
 	}
 

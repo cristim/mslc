@@ -79,6 +79,7 @@ struct Token {
 	bool integerIsCharacter = false;
 	// A float literal written with an `h` suffix, which is a half rather than a float.
 	bool floatIsHalf = false;
+	bool floatIsBFloat = false;
 
 	// byte offset of the token start, for diagnostics
 	size_t offset = 0;

@@ -153,6 +153,12 @@ public:
 	// Whether a half has been declared, which is when the module needs Float16 behaviour pinned.
 	bool declaresHalf() const { return _scalars.count(static_cast<uint32_t>(ScalarKind::Half)) != 0; }
 	bool isBool(spirv::Id type) const;
+	bool isBFloat(spirv::Id type) const {
+		const auto found = _scalars.find(static_cast<uint32_t>(ScalarKind::BFloat));
+		return found != _scalars.end() && found->second == type;
+	}
+	// Whether a buffer holds this type as another one (boolStorage).
+	bool hasStorageForm(spirv::Id type) const { return isBool(type) || isBFloat(type); }
 	bool isSignedInt(spirv::Id type) const;
 	uint32_t vectorWidth(spirv::Id type) const;
 

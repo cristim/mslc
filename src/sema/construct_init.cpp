@@ -195,6 +195,10 @@ Id Emitter::emitConstruct(const Expression& expression) {
 		return _builder.emitTyped(spirv::OpVectorShuffle, toType, { value, value, 0, 1, 2 });
 	}
 
+	if (_types.isBFloat(fromType) || _types.isBFloat(toType)) {
+		return castBFloat(value, fromType, toType);
+	}
+
 	return convert(value, fromType, toType);
 }
 
@@ -231,7 +235,7 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 				"a matrix or a struct");
 		}
 
-		pieces.push_back(convert(value, type, component));
+		pieces.push_back(_types.isBFloat(type) ? castBFloat(value, type, component) : convert(value, type, component));
 		components += 1;
 	}
 
@@ -248,7 +252,8 @@ bool Emitter::canFoldExpression(const Expression& expression, const std::string&
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral: return true;
-		case ExpressionKind::FloatLiteral: return std::isfinite(foldExpression(expression).number);
+		case ExpressionKind::FloatLiteral:
+			return !expression.floatIsBFloat && std::isfinite(foldExpression(expression).number);
 		case ExpressionKind::Identifier: {
 			if (expression.name == excluded && !expression.fileScope) { return false; }
 			const auto local = expression.fileScope ? _bindings.end() : _bindings.find(expression.name);
@@ -397,7 +402,7 @@ Id Emitter::convertListScalar(Id value, const Type& target, const Expression& ex
 		&& (isSignedInteger(*from) == isSignedInteger(to)
 			? mappingFor(*from).width <= mappingFor(to).width
 			: !isSignedInteger(*from) && mappingFor(*from).width < mappingFor(to).width);
-	if (*from != to && !(*from == ScalarKind::Half && to == ScalarKind::Float) && !integerWidening) {
+	if (*from != to && !((*from == ScalarKind::Half || *from == ScalarKind::BFloat) && to == ScalarKind::Float) && !integerWidening) {
 		if (isFloatKind(*from) && !isFloatKind(to)) {
 			throw CompileError("a floating value cannot be narrowed to an integer or bool in an initializer list");
 		}

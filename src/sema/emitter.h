@@ -967,6 +967,17 @@ uint32_t descriptorSet() const {
 	Id asCondition(Id value);
 	Id emitCondition(const Expression& expression);
 	Id broadcast(Id value, Id vectorType);
+
+	// bfloat.cpp
+	Id bfloatBits(Id value);
+	Id bfloatFromBits(Id bits);
+	Id bfloatToFloat(Id value);
+	Id floatToBFloat(Id value);
+	Id convertBFloat(Id value, Id fromType, Id toType);
+	Id castBFloat(Id value, Id fromType, Id toType);
+	void rejectHalfBesideBFloat(Id left, Id right) const;
+	Id emitBFloatUnary(UnaryOperator op, Id operand);
+	Id emitBFloatOperation(BinaryOperator op, Id left, Id right);
 };
 
 } // namespace mslc

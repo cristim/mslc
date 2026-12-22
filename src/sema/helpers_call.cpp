@@ -470,6 +470,11 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
 	bool enumArgument) const {
+	// A bfloat converts implicitly to float only, and no floating type converts to it (MSL 2.24).
+	if (fromKind != toKind && ((fromKind == ScalarKind::BFloat && toKind != ScalarKind::Float)
+		|| (toKind == ScalarKind::BFloat && isFloatKind(fromKind)))) {
+		return {};
+	}
 	const bool promotes = enumArgument || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char
 		|| fromKind == ScalarKind::UChar || fromKind == ScalarKind::Short || fromKind == ScalarKind::UShort;
 	return { promotes && toKind == ScalarKind::Int ? kPromotion : kConversion, -1 };
@@ -1285,11 +1290,11 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 		return &known->second;
 	}
 	const Type& target = *cast.constructType;
-	if (target.isAtomic || (target.scalar == ScalarKind::Bool && target.namedType.empty())
+	if (target.isAtomic || ((target.scalar == ScalarKind::Bool || target.scalar == ScalarKind::BFloat) && target.namedType.empty())
 		|| (!target.namedType.empty() && !_unit.findStruct(target.namedType))
 		|| target.isMatrix()) {
 		throw CompileError("a cast to " + typeName(target) + " is not lowered: its pointee is an atomic, "
-			"a bool, a matrix or not a struct, scalar or vector");
+			"a bool, a bfloat, a matrix or not a struct, scalar or vector");
 	}
 	Binding bound;
 	bound.pointeeType = bufferParamTypes(target).first;
@@ -1564,7 +1569,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 // further when there is one.
 Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, bool negate) {
 	const bool packed = root.pointeeMsl.isPacked;
-	const bool bytes = _types.isBool(root.pointeeType);
+	const bool bytes = _types.hasStorageForm(root.pointeeType);
 	const Id pointee = packed
 		? _types.packedStorage(root.pointeeMsl.scalar, root.pointeeMsl.vectorWidth)
 		: bytes ? _types.boolStorage(root.pointeeType) : root.pointeeType;
@@ -2094,6 +2099,9 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 	}
 	if (type.scalar == ScalarKind::Bool && type.namedType.empty()) {
 		throw CompileError("a bool pointer local (\"" + declaration.name + "\") is not lowered yet");
+	}
+	if (type.scalar == ScalarKind::BFloat && type.namedType.empty()) {
+		throw CompileError("a bfloat pointer local (\"" + declaration.name + "\") is not lowered yet");
 	}
 	const Id pointee = bufferParamTypes(type).first;
 	const Id variable = _builder.emitDeclTyped(spirv::OpVariable,

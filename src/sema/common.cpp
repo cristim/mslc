@@ -16,6 +16,7 @@ ScalarMapping mappingFor(ScalarKind kind) {
 		case ScalarKind::Half: return { true, true, 16 };
 		case ScalarKind::Float: return { true, true, 32 };
 		case ScalarKind::Double: return { true, true, 64 };
+		case ScalarKind::BFloat: return { true, true, 16 };
 		case ScalarKind::Void: return { false, false, 0 };
 	}
 
@@ -64,6 +65,34 @@ std::optional<spirv::CapabilityValue> capabilityFor(ScalarMapping mapping) {
 
 bool isFloatKind(ScalarKind kind) {
 	return mappingFor(kind).isFloat;
+}
+
+// The bfloat nearest to a value, ties to even, as its 16 bits. Rounded from the double itself, not through a
+// float, which would round twice.
+uint32_t bfloatBitsOf(double value) {
+	if (std::isnan(value)) {
+		return 0x7FC0u;
+	}
+
+	const uint32_t sign = std::signbit(value) ? 0x8000u : 0u;
+	const double magnitude = std::fabs(value);
+	if (magnitude == 0.0) {
+		return sign;
+	}
+	if (std::isinf(magnitude)) {
+		return sign | 0x7F80u;
+	}
+
+	// Eight significant bits; below the smallest normal, 2^-126, the spacing is fixed at 2^-133.
+	const int quantum = std::max(std::ilogb(magnitude), -126) - 7;
+	const double rounded = std::ldexp(std::nearbyint(std::ldexp(magnitude, -quantum)), quantum);
+	if (rounded >= std::ldexp(1.0, 128)) {
+		return sign | 0x7F80u;
+	}
+	const auto narrowed = static_cast<float>(rounded);
+	uint32_t bits = 0;
+	std::memcpy(&bits, &narrowed, sizeof(bits));
+	return sign | (bits >> 16);
 }
 
 // The IEEE half nearest to a value, ties to even, as the bits OpConstant takes.
@@ -161,6 +190,13 @@ ScalarKind commonIntegerKind(ScalarKind left, ScalarKind right) {
 double roundedToKind(ScalarKind kind, double value) {
 	if (kind == ScalarKind::Half) {
 		return halfValueOf(halfBitsOf(value));
+	}
+
+	if (kind == ScalarKind::BFloat) {
+		const uint32_t bits = bfloatBitsOf(value) << 16;
+		float rounded = 0.0f;
+		std::memcpy(&rounded, &bits, sizeof(rounded));
+		return rounded;
 	}
 
 	return kind == ScalarKind::Float ? static_cast<double>(static_cast<float>(value)) : value;

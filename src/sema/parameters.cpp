@@ -179,7 +179,7 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 		// { matrix m; }: the matrix is member 0, which carries its layout.
 		bufferPointee = _types.matrixReferenceStruct(pointeeType);
 	}
-	const bool boolReference = !parameter.type.isPointer && _types.isBool(pointeeType);
+	const bool boolReference = !parameter.type.isPointer && _types.hasStorageForm(pointeeType);
 	if (boolReference) {
 		bufferPointee = _types.boolStorage(pointeeType);
 	}

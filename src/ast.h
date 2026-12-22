@@ -49,6 +49,8 @@ enum class ScalarKind {
 	Half,
 	Float,
 	Double,
+	// Held in SPIR-V as a struct of one ushort, so no path takes it for an integer (sema/bfloat.cpp).
+	BFloat,
 };
 
 // The texture and sampler types an entry point can take. A texture's component
@@ -360,6 +362,7 @@ struct Expression {
 	std::string enumName;
 	// Written with an `h` suffix: the literal is a half, not a float.
 	bool floatIsHalf = false;
+	bool floatIsBFloat = false;
 	bool boolValue = false;
 	// IntLiteral: a ulong that sizeof gave, so a constant expression knows its value is
 	// unsigned and does not let it wrap as a signed one would.
