@@ -2178,7 +2178,8 @@ which a driver may flush to zero (the loads, stores and conversions work on bits
 A `bfloat` converts implicitly to `float`, and to `floatN` by replication; a `bfloatN` converts to nothing without a
 constructor, such as `float3(x)` (MSL 2.24). A `bfloatN` constructor of several arguments takes no float or half
 component (Apple refuses `bfloat3(float, float, float)`); write `bfloat(x)` or convert a `floatN` of the same size.
-The splat `bfloat3(1.0f)` and integer components are accepted, not yet checked against Apple.
+Not yet checked against Apple: the accepted splat `bfloat3(1.0f)`, integer components and `bfloat3(float3)`, and the
+refusal of half components (it follows from MSL 2.24; the Apple error seen was for float components).
 
 The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
 and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
