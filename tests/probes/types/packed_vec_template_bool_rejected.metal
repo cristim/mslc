@@ -1,5 +1,5 @@
-// EXPECT: error Metal reserves the packed_booln vector types
-// Metal 2.2.3: the packed_booln names are reserved.
+// EXPECT: error a packed bool vector has no storage layout in mslc
+// Apple compiles this; mslc has no layout for a packed bool vector.
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device float* o [[buffer(0)]]) {

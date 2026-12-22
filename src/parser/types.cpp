@@ -496,7 +496,7 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 		throw CompileError("matrix<T, C, R> takes a floating-point type, half or float, as T");
 	}
 	if (packed && plain && !marker && element.scalar == ScalarKind::Bool) {
-		throw CompileError("packed_vec<bool, N> is not supported: Metal reserves the packed_booln vector types");
+		throw CompileError("packed_vec<bool, N> is not supported: a packed bool vector has no storage layout in mslc");
 	}
 	if (!plain || (!marker && (element.scalar == ScalarKind::Void || element.scalar == ScalarKind::Double))) {
 		throw CompileError(form + " takes a scalar type, " + (packed ? "" : "bool or ")

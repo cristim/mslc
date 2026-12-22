@@ -410,11 +410,10 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
-					// A value does not carry packing, which packed_vec<T, N> takes from the argument as written.
-					if (parameter.type.isPacked) {
-						const std::optional<Type> written = loweredExpressionType(*argument.expression);
-						value.isPacked = written && written->isPacked;
-					}
+					// A value does not carry packing. Apple takes a packed argument for packed_vec<T, N> only, never for
+					// vec<T, N>, so it is read from the argument as written.
+					const std::optional<Type> written = loweredExpressionType(*argument.expression);
+					value.isPacked = written && written->isPacked;
 					if (!matchShapePattern(declaration, given, parameter.type, value, deduced, known)) {
 						return false;
 					}

@@ -1972,11 +1972,9 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
   Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
   Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
-- Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
-  `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
-  The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
-  accepted, where Apple finds no match.
+- A packed vector is refused for `vec<T, N>`, as on Apple, where the argument is known to be written packed. Where
+  its type is only known once the call is lowered (the result of a template returning a packed type from a `vec` or
+  `packed_vec` parameter), it is taken as a vector, which Apple rejects (no wrong value).
 
 ## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
 
@@ -1984,9 +1982,7 @@ They are read as the types `floatCxR`, `halfCxR` and `packed_Tn`, and deduced as
 above says of `vec<T, N>` holds for them, except:
 
 - A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
-- A function template takes a `packed_vec<T, n>` only where the argument is known to be written packed. With a
-  `vec<T, N>` template of the same name, a packed argument fits both (see above) and the call is refused as
-  ambiguous. The two are distinct types (2.2.3), so C++ would choose `packed_vec`; not compared with Apple.
+- `packed_vec<bool, n>`, which Apple compiles, is refused: a packed bool vector has no storage layout in mslc.
 - A partial specialization over them is refused, as over `vec<T, N>`.
 
 ## alignas (#497, #500)

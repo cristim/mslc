@@ -9,6 +9,8 @@ using namespace metal;
 constant int N = 3;
 typedef matrix<float, 3, 2> M32;
 using P3 = packed_vec<float, N>;
+static_assert(is_same_v<matrix<float, 3, 2>, float3x2>, "matrix");
+static_assert(is_same_v<packed_vec<float, 3>, packed_float3>, "packed_vec");
 static_assert(is_same_v<M32, float3x2>, "typedef");
 static_assert(is_same<metal::matrix<half, N - 1, N + 1>, half2x4>::value, "constant sizes");
 static_assert(is_same_v<P3, packed_float3>, "using");
