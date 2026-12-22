@@ -255,6 +255,18 @@ Id Builder::typeOf(Id value) const {
 	return it == _valueTypes.end() ? InvalidId : it->second;
 }
 
+std::optional<uint32_t> Builder::literalOf(Id value) const {
+	// An OpConstant is [result type, result id, literal words...].
+	if (const auto types = _sections.find(Section::TypesGlobals); types != _sections.end()) {
+		for (const Instruction& instruction: types->second) {
+			if (instruction.opcode == OpConstant && instruction.words.size() == 3 && instruction.words[1] == value) {
+				return instruction.words[2];
+			}
+		}
+	}
+	return std::nullopt;
+}
+
 void Builder::setType(Id value, Id type) {
 	_valueTypes[value] = type;
 }
