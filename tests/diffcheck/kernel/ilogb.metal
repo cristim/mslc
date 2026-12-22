@@ -25,9 +25,11 @@ kernel void ilogb_edges(device int* o [[buffer(0)]], device int* oh [[buffer(1)]
 }
 // The fast and precise variants, on the edge values and random floats.
 kernel void ilogb_variants(device const float* a [[buffer(0)]], device int* of [[buffer(1)]],
-    device int* op [[buffer(2)]], device int* oe [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    device int* op [[buffer(2)]], device int* oe [[buffer(3)]],
+    device int* oe2 [[buffer(4)]], uint i [[thread_position_in_grid]]) {
     const float f[8] = { 0.0f, -0.0f, INFINITY, -INFINITY, NAN, 1e-40f, 1.0f, 3.4028235e38f };
     of[i] = fast::ilogb(a[i]);
     op[i] = precise::ilogb(a[i]);
-    oe[i] = fast::ilogb(f[i % 8]) + 3 * precise::ilogb(f[(i + 1) % 8]);
+    oe[i] = fast::ilogb(f[i % 8]);
+    oe2[i] = precise::ilogb(f[i % 8]);
 }

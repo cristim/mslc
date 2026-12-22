@@ -3,7 +3,7 @@
 // the second spread is the one shifted up by one into the result.
 // DISASM-CAPTURE: OpCompositeExtract %ushort %[0-9]+ 0[^%]+(%[0-9]+) = OpUConvert %uint %
 // DISASM-CAPTURE: OpCompositeExtract %ushort %[0-9]+ 1[^%]+(%[0-9]+) = OpUConvert %uint %
-// DISASM-CAPTURE: OpShiftLeftLogical %uint (%[0-9]+) %uint_1[_0-9]*[^%]+%[0-9]+ = OpBitwiseOr %uint %[0-9]+ %[0-9]+[^%]+OpStore
+// DISASM-CAPTURE: OpShiftLeftLogical %uint (%[0-9]+) %uint_1[_0-9]*[^%]+%[0-9]+ = OpBitwiseOr %uint %[0-9]+ %[0-9]+[^=]+= OpAccessChain
 // DISASM-MATCH-CAPTURED: OpShiftLeftLogical %uint $1 %uint_8.*OpShiftLeftLogical %uint $2 %uint_8.*$3 = OpBitwiseAnd %uint
 #include <metal_stdlib>
 using namespace metal;
