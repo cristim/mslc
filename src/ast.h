@@ -282,9 +282,6 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
-	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
-	// decays it to a pointer, which sizeof and alignof of the name would have to read.
-	bool arraySuffix = false;
 	// A helper's "device atomic_int& r" or threadgroup one: parsed as a pointer (type.isPointer), so the
 	// argument is a place whose address is passed.
 	bool atomicReference = false;
@@ -492,8 +489,7 @@ enum class SamplerBorder { TransparentBlack, OpaqueBlack, OpaqueWhite };
 enum class SamplerCompare { Never, Less, LessEqual, Greater, GreaterEqual, Equal, NotEqual, Always };
 
 // The state of a sampler declared in the shader, with the defaults of a
-// sampler declared with no options. Compare/anisotropy/LOD/border options are
-// rejected by the parser, so none of them is modelled.
+// sampler declared with no options.
 struct SamplerState {
 	SamplerAddress sAddress = SamplerAddress::ClampToEdge;
 	SamplerAddress tAddress = SamplerAddress::ClampToEdge;
@@ -508,6 +504,9 @@ struct SamplerState {
 	float lodMin = 0.0f;
 	float lodMax = 65504.0f;
 	bool normalizedCoordinates = true;
+	// bias(b) is added in the shader, so the host's sampler carries none and operator== leaves it out: samplers
+	// that differ only in it share one.
+	float bias = 0.0f;
 
 	bool operator==(const SamplerState& other) const {
 		return sAddress == other.sAddress && tAddress == other.tAddress && rAddress == other.rAddress
