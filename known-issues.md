@@ -1209,6 +1209,9 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   whose arguments do not (a local, a literal) is bound where the template is declared in Apple; when a
   function it could take is declared below the template, mslc refuses it. A local that has a dependent type
   (`T y = x; g(y)`) is treated as not dependent, so that case is refused too when such a function exists.
+- A struct declared below a function template cannot be named in it. Accepted anyway: a lower-case name that the
+  library's headers use too, also as an identifier only (`struct x`, `struct size`, `struct max`), once an instance is
+  given that struct. It then reads that struct.
 - An instance is an internal function: a `--compile-library` unit never exports or imports it (Apple makes it
   `linkonce_odr`), and an instance that calls a function the unit only declares is refused.
 - A helper reached only through an instance that names a file-scope sampler is not reserved that sampler (the
