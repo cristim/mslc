@@ -66,10 +66,11 @@ jobs:
           done
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel 4 -LE slow
+        run: ctest --test-dir build --timeout 120 --output-on-failure --parallel 4 -LE slow
 
   diffcheck:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
