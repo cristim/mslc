@@ -78,8 +78,9 @@ std::string typeName(const Type& type) {
 			? type.namedType.substr(1, type.namedType.size() - 2) : std::string(scalarKindName(type.scalar));
 		const TextureAccess defaultAccess = type.isMultisampled ? TextureAccess::Read : TextureAccess::Sample;
 		return kindName + "<" + sampled
-			+ (type.textureAccess == defaultAccess ? std::string(">")
-				: std::string(", access::") + textureAccessName(type.textureAccess) + ">");
+			+ (type.textureAccess == defaultAccess ? std::string()
+				: std::string(", access::") + textureAccessName(type.textureAccess))
+			+ (type.coherent ? ", memory_coherence_device>" : ">");
 	}
 
 	std::string name = type.isAuto ? std::string("auto")

@@ -194,8 +194,9 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 TranslationUnit Parser::parse() {
 	// Over the tokens, since a template's body is not parsed until it is instantiated.
 	for (size_t i = 0; i < _tokens.size(); ++i) {
-		if (coherentQualifierAt(_tokens, i)
-			&& !(_tokens[i + 1].kind == TokenKind::LParen && _tokens[i + 2].text == "threadgroup")) {
+		if ((coherentQualifierAt(_tokens, i)
+				&& !(_tokens[i + 1].kind == TokenKind::LParen && _tokens[i + 2].text == "threadgroup"))
+			|| (_tokens[i].kind == TokenKind::Identifier && _tokens[i].text == "memory_coherence_device")) {
 			_unit.deviceCoherence = true;
 		}
 	}

@@ -848,6 +848,24 @@ void Parser::parseResourceType(Type& type) {
 				"access::sample, which is the default, access::read, access::write and access::read_write");
 		}
 	}
+	// memory_coherence_threadgroup, the default, or memory_coherence_device.
+	if (match(TokenKind::Comma)) {
+		while (kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+			&& (current().text == "metal" || current().text == "memory_coherence")) {
+			advance();
+			advance();
+		}
+		const std::string coherence = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
+		if (coherence != "memory_coherence_threadgroup" && coherence != "memory_coherence_device") {
+			throw CompileError(name + " takes memory_coherence_threadgroup or memory_coherence_device, written "
+				"out, as its third template argument");
+		}
+		type.coherent = coherence == "memory_coherence_device";
+		if (type.coherent && (access == "sample" || access == "read")) {
+			throw CompileError(name + " access::" + access + " with memory_coherence_device is not lowered: its "
+				"reads are sampled-image fetches, which the Vulkan memory model cannot make visible");
+		}
+	}
 
 	closeAngle(("to close the sampled type of " + name).c_str());
 	if (isBuffer && access == "sample") {

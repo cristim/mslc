@@ -1,5 +1,26 @@
 # Known issues
 
+## Coherent device memory: what a host needs, and what is not lowered (cristim/mslc#563)
+
+- A source that spells `coherent` on a device pointer or `memory_coherence_device` on a texture compiles to a
+  module of the Vulkan memory model: the whole module is made device coherent, which is stronger than Metal asks
+  and slower. The host needs the `vulkanMemoryModel` and `vulkanMemoryModelDeviceScope` features (both
+  mandatory in Vulkan 1.3; indium enables the features a device reports).
+- No run on one GPU proves the decoration: a GPU may behave coherently without it, and passing a test there
+  says nothing about another. The probes check the module's text and `spirv-val` only, and `spirv-val` accepts
+  an access that lacks the flags.
+- `access::read` and `access::sample` textures with `memory_coherence_device` are refused, though Apple compiles
+  `read()` on them: mslc reads them as sampled images (`OpImageFetch`), and `MakeTexelVisible` is valid only on a
+  storage image read.
+- A library compile refuses coherence, since linked modules share one memory model and a library cannot know
+  its caller's.
+- Under the Vulkan memory model a data race is undefined behaviour to the driver's compiler, so a racy shader in
+  such a module may behave differently.
+- A pointer read through a plain pointer member of a coherent struct is treated as coherent when a plain local
+  reference is bound to what it points at, and is refused.
+- A template's `T` deduced from a coherent pointer carries `coherent`, so `is_same_v<T, uint>` is false there;
+  Apple's value is not measured. `coherent(threadgroup)` is accepted on a pointer of any address space.
+
 ## simdgroup_matrix: every thread holds the whole matrix, and what is not lowered (#477)
 
 **Status:** lowered 2026-12-15, with the limits below.
