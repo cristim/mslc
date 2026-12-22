@@ -1,6 +1,6 @@
-// EXPECT: error argument 1 of the call to "f" has to name a local array
+// EXPECT: valid
 //
-// Apple accepts f(a + 1); an offset pointer cannot be an array of known length here.
+// MSL 4.3: f(a + 1) passes the array and an element offset.
 #include <metal_stdlib>
 using namespace metal;
 void f(thread float *p) { p[0] = 3.0; }
