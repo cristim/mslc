@@ -324,19 +324,32 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	struct TemplateCandidate {
 		const FunctionTemplate* declaration;
 		const FunctionDecl* pattern;
+		// The signature without the call's explicit arguments, which partial ordering compares.
+		const FunctionDecl* ordering;
 		size_t given;
 		std::vector<TemplateArgument> arguments;
 	};
 	std::vector<TemplateCandidate> patterns;
 	std::string templateList;
 	for (const FunctionTemplate* declaration: templates) {
-		TemplateCandidate candidate { declaration, nullptr, call.left->templateArguments.size(), {} };
+		TemplateCandidate candidate { declaration, nullptr, nullptr, call.left->templateArguments.size(), {} };
 		candidate.pattern = templatePattern(*declaration, call.left->templateArguments, candidate.arguments);
 		if (!candidate.pattern) {
 			continue;
 		}
 		templateList += (templateList.empty() ? "" : ", ") + describeTemplate(*declaration, *candidate.pattern);
 		if (acceptsArgumentCount(candidate.pattern->parameters, call.arguments.size() + objects)) {
+			candidate.ordering = candidate.pattern;
+			// One that cannot be read without them is ordered as read with them.
+			if (candidate.given) {
+				try {
+					std::vector<TemplateArgument> unused;
+					if (const FunctionDecl* written = templatePattern(*declaration, {}, unused)) {
+						candidate.ordering = written;
+					}
+				} catch (const CompileError&) {
+				}
+			}
 			patterns.push_back(std::move(candidate));
 		}
 	}
@@ -447,7 +460,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	// Whether the second template's parameters can all be read off the first's, by value types, pointers,
 	// class template instances and consistent markers; anything else (arrays) is left unordered.
 	const auto deducibleFrom = [&](const TemplateCandidate& from, const TemplateCandidate& to) {
-		if (from.pattern->parameters.size() != to.pattern->parameters.size()) {
+		if (from.ordering->parameters.size() != to.ordering->parameters.size()) {
 			return false;
 		}
 		const auto isParameter = [](const FunctionTemplate& declaration, const Type& type) {
@@ -503,8 +516,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			return !isTemplateMarker(have) && elem.scalar == want.scalar;
 		};
 		const auto matchInstance = [&](const auto& self, const Type& a, const Type& b) -> bool {
-			const DependentInstance& have = from.pattern->dependentInstances.at(a.namedType);
-			const DependentInstance& want = to.pattern->dependentInstances.at(b.namedType);
+			const DependentInstance& have = from.ordering->dependentInstances.at(a.namedType);
+			const DependentInstance& want = to.ordering->dependentInstances.at(b.namedType);
 			if (have.classTemplate != want.classTemplate || have.arguments.size() != want.arguments.size()) {
 				return false;
 			}
@@ -518,8 +531,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					if (x.value != y.value) {
 						return false;
 					}
-				} else if (isInstance(*to.pattern, y.type)) {
-					if (!isInstance(*from.pattern, x.type) || x.type.isConst != y.type.isConst
+				} else if (isInstance(*to.ordering, y.type)) {
+					if (!isInstance(*from.ordering, x.type) || x.type.isConst != y.type.isConst
 						|| !self(self, x.type, y.type)) {
 						return false;
 					}
@@ -541,16 +554,16 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						return false;
 					}
 				} else if (isParameter(*from.declaration, x.type) || isVectorPattern(*from.declaration, x.type)
-					|| isInstance(*from.pattern, x.type)
+					|| isInstance(*from.ordering, x.type)
 					|| !sameValueType(x.type, y.type) || x.type.isConst != y.type.isConst) {
 					return false;
 				}
 			}
 			return true;
 		};
-		for (size_t i = 0; i < to.pattern->parameters.size(); ++i) {
-			const Parameter& a = from.pattern->parameters[i];
-			const Parameter& b = to.pattern->parameters[i];
+		for (size_t i = 0; i < to.ordering->parameters.size(); ++i) {
+			const Parameter& a = from.ordering->parameters[i];
+			const Parameter& b = to.ordering->parameters[i];
 			const auto plain = [](const Parameter& p) {
 				return !p.type.isPointer && !p.type.arrayLength && p.type.resource == ResourceKind::None;
 			};
@@ -560,7 +573,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			};
 			if (pointer(a) && pointer(b)) {
 				if (a.type.addressSpace != b.type.addressSpace || (b.type.isConst && !a.type.isConst)
-					|| isInstance(*from.pattern, a.type) || isInstance(*to.pattern, b.type)) {
+					|| isInstance(*from.ordering, a.type) || isInstance(*to.ordering, b.type)) {
 					return false;
 				}
 				Type pointee = a.type;
@@ -582,7 +595,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				continue;
 			}
 			if (pointer(a) && plain(b) && (!b.isReference || (b.type.isConst && b.type.addressSpace == AddressSpace::Thread))
-				&& isParameter(*to.declaration, b.type) && !isInstance(*from.pattern, a.type)) {
+				&& isParameter(*to.declaration, b.type) && !isInstance(*from.ordering, a.type)) {
 				if (!bind(b.type.namedType, a.type)) {
 					return false;
 				}
@@ -591,16 +604,15 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			if (!plain(a) || !plain(b) || a.isReference != b.isReference) {
 				return false;
 			}
-			// A reference's const is not part of what is deduced, and of two of one shape the const one is the
-			// more specialised ([temp.deduct.partial]).
-			if (!a.isReference ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst
-				&& isParameter(*from.declaration, a.type) == isParameter(*to.declaration, b.type)) {
+			// A reference's const is not part of what is deduced, and the reference that has it is the more
+			// specialised ([temp.deduct.partial]).
+			if (!a.isReference ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst) {
 				return false;
 			}
 			Type given = a.type;
 			given.isConst = given.isConst && !a.isReference;
-			if (isInstance(*to.pattern, b.type)) {
-				if (!isInstance(*from.pattern, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
+			if (isInstance(*to.ordering, b.type)) {
+				if (!isInstance(*from.ordering, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
 					return false;
 				}
 			} else if (isVectorPattern(*to.declaration, b.type)) {
@@ -613,7 +625,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				if (!bind(b.type.namedType, given)) {
 					return false;
 				}
-			} else if (isInstance(*from.pattern, a.type) || isParameter(*from.declaration, a.type)
+			} else if (isInstance(*from.ordering, a.type) || isParameter(*from.declaration, a.type)
 				|| isVectorPattern(*from.declaration, a.type) || !sameValueType(a.type, b.type)) {
 				return false;
 			}
