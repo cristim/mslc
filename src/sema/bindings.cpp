@@ -118,7 +118,6 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 	Type array;
 	if (written && written->arrayLength) {
 		array = *written;
-		// A copy of a const array is not const unless declared so ([dcl.struct.bind]).
 		array.isConst = declaration.type.isConst || constantReference;
 		array.addressSpace = declaration.type.addressSpace;
 	}
@@ -140,6 +139,10 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		copy.name = declaration.name + " copy";
 		copy.type = array;
 		copy.type.addressSpace = AddressSpace::None;
+		// The copy of a const array has const elements ([dcl.struct.bind]: e is a "const T[N]"), though auto
+		// drops the const of a struct.
+		copy.type.isConst = copy.type.isConst || written->isConst || (rootBound
+			? rootBound->readOnly || rootBound->pointeeMsl.isConst : _constants.count(root.name) > 0);
 		copy.initializer = elementList(array,
 			[&] {
 				ExpressionPtr name = nameOf(direct ? initializer.name : declaration.name, initializer.line);

@@ -2171,7 +2171,8 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 
 `auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array, a
 vector (by component) or a `metal::array` (into its one member, the C array), in a block, in the init statement
-of `if`, `switch` and `for`, and in a range-based `for`. A reference form names an address space, as measured on
+of `if`, `switch` and `for`, and in a range-based `for`. A copy of a C array that is const or in constant memory has
+const elements, as in C++ (not measured on Apple). A reference form names an address space, as measured on
 Apple for `auto&` and `auto&&`; `auto&&` with one was not measured and is read as C++ reads it. A plain reference
 local (`auto& r = p`) is still accepted without one.
 
@@ -2185,7 +2186,8 @@ Refused:
 - A binding at program scope, a `static` or `constexpr` one, and a braced list as the source.
 - `auto&` to a temporary.
 - A C array that is a member of a temporary, by value (`auto [a, b] = make().arr;`): put the temporary in a local.
-- A range-based for over a binding whose source's type the declarations do not give (the result of a call).
+- A range-based for over a binding whose source's type the declarations do not give (the result of a call,
+  or in a template a member of a parameter of dependent type, as for any range there).
 - A reference binding to what a call returns by reference (a function, a method, an `operator[]` returning a
   const reference): mslc reads a returned reference as a value and has no address for it. A mutable
   `operator[]` that mslc can inline is bound to the referred object. Apple accepts `const thread auto&` on such a

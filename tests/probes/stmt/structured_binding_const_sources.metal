@@ -19,7 +19,6 @@ kernel void structured_binding_const_sources(device uint *o [[buffer(0)]], devic
     device auto& [ra, rb] = r;
     constant auto& [ca, cb] = kP;
     auto [x, y, z] = kA;
-    y += o[1];
     auto [g0, g1] = kG[o[1] & 1u];
     const thread auto& [h0, h1, h2] = ::kA;
     alignas(16) auto [aa, ab] = kP;

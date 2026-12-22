@@ -1,4 +1,4 @@
-// RUN: grid=16 local=8 cases=3 elems=512
+// RUN: grid=16 local=8 cases=3 elems=640
 // Structured bindings in every form: what a write through a reference binding changes, that a write to a copy
 // leaves its source alone and a later write to the source leaves the copy alone, over device, constant,
 // threadgroup and thread sources, nested arrays, metal::array, temporaries, the init statements of if, switch
@@ -8,6 +8,7 @@
 using namespace metal;
 struct In { uint a; uint2 v; uint arr[3]; };
 struct P { uint x; uint y; };
+struct Row { uint a; uint k[3]; };
 struct H { P p; void flip() { thread auto& [a, b] = p; const uint t = a; a = b; b = t; } };
 P make(uint k) { return { k, k * 3u + 1u }; }
 void bump(thread uint &x) { x += 5u; }
@@ -21,7 +22,7 @@ template <typename T> uint weigh(T value) { auto [x, y] = value; x += 1u; return
 kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buffer(1)]], device uint *o [[buffer(2)]],
     uint g [[thread_position_in_grid]], uint l [[thread_position_in_threadgroup]])
 {
-    device uint *out = o + g * 31u;
+    device uint *out = o + g * 34u;
 
     // Copy of a device struct, then a reference to it.
     auto [ca, cv, carr] = d[g];
@@ -139,7 +140,6 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     thread auto& [h0, h1] = held;
     constant auto& [k0, k1] = kP;
     auto [y0, y1, y2] = kTable;
-    y1 += g;
     alignas(16) auto [al0, al1] = kP;
     al0 += g;
     out[27] = h0 + h1 * 100u + k0 * 1000u + k1 * 10000u;
@@ -156,4 +156,17 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     packed_uint3 packed = uint3(g + 1u, 5u, 6u);
     const auto [w0, w1, w2] = packed;
     out[30] = v0 + v1 * 100u + v2 * 1000u + vec.y * 10000u + (w0 + w1 * 10u + w2 * 100u) * 1000000u;
+
+    // The names of a range-based for's binding have the types of an element of the range.
+    uint cube[2][2][4] = {};
+    for (uint i = 0u; i < 16u; ++i) cube[i / 8u][(i / 4u) % 2u][i % 4u] = i + g;
+    uint walked = 0u;
+    for (auto [r0, r1] : cube) { for (uint u : r0) walked = walked * 3u + u; for (uint u : r1) walked += u * 7u; }
+    out[31] = walked;
+    for (thread auto& [r0, r1] : cube) { for (uint u : r1) walked += u; r0[3] += uint(sizeof(r0)); }
+    out[32] = walked + cube[1][0][3] * 1000u;
+    Row rows[2] = { { g, { 1u, 2u, 3u } }, { 4u, { 5u, g, 7u } } };
+    uint mixed = 0u;
+    for (const auto [a, k] : rows) { mixed += a * uint(sizeof(a)); for (uint u : k) mixed = mixed * 3u + u; }
+    out[33] = mixed;
 }

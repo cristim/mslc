@@ -39,6 +39,29 @@ bool Parser::bindingAhead() {
 	return binding;
 }
 
+void Parser::recordBindingTypes(const VariableDeclaration& declaration, const Type& whole) {
+	if (whole.isPointer) {
+		return;
+	}
+	const StructDecl* decl = whole.arrayLength ? nullptr : _unit.findStruct(whole.namedType);
+	for (size_t i = 0; i < declaration.bindings.size(); ++i) {
+		Type part = whole;
+		if (whole.isStdArray && whole.arrayLength) {
+			part.isStdArray = false;
+		} else if (whole.arrayLength) {
+			part.dropOuterDimension();
+		} else if (decl && i < decl->fields.size()) {
+			part = decl->fields[i].type;
+		} else if (whole.isVector() && !whole.isMatrix()) {
+			part.vectorWidth = 0;
+			part.isPacked = false;
+		} else {
+			continue;
+		}
+		recordObjectType(declaration.bindings[i], part, 0);
+	}
+}
+
 VariableDeclaration Parser::parseBindingDeclaration() {
 	VariableDeclaration declaration;
 	declaration.type = parseType(true, true);
@@ -73,24 +96,8 @@ VariableDeclaration Parser::parseBindingDeclaration() {
 	parseAutoInitializer(declaration);
 	// Where the declarations give the type being taken apart, they give each name's too, which sizeof and a
 	// range-based for read. A wrong number of names is left to lowering to report.
-	if (const std::optional<Type> whole = declaredPartType(*declaration.initializer); whole && !whole->isPointer) {
-		const StructDecl* decl = whole->arrayLength ? nullptr : _unit.findStruct(whole->namedType);
-		for (size_t i = 0; i < declaration.bindings.size(); ++i) {
-			Type part = *whole;
-			if (whole->isStdArray && whole->arrayLength) {
-				part.isStdArray = false;
-			} else if (whole->arrayLength) {
-				part.dropOuterDimension();
-			} else if (decl && i < decl->fields.size()) {
-				part = decl->fields[i].type;
-			} else if (whole->isVector() && !whole->isMatrix()) {
-				part.vectorWidth = 0;
-				part.isPacked = false;
-			} else {
-				continue;
-			}
-			recordObjectType(declaration.bindings[i], part, 0);
-		}
+	if (const std::optional<Type> whole = declaredPartType(*declaration.initializer)) {
+		recordBindingTypes(declaration, *whole);
 	}
 	return declaration;
 }

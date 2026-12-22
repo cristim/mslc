@@ -332,6 +332,11 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 			"local, a constant, or a member of one; no other range is lowered (Apple also takes a braced list)");
 	}
 
+	// The names of a structured binding were given the types of the range's parts; they take an element's.
+	Type elementType = *type;
+	elementType.dropOuterDimension();
+	recordBindingTypes(variable, elementType);
+
 	// The range is evaluated once, before the loop and outside the scope of its variable, as "auto &&r = range" is
 	// in C++: each index in it is read into a local ahead of the loop, so "m[c++]" counts once and "m[i]" keeps its
 	// row when the body changes i or the variable is itself named i.
