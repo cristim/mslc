@@ -11,12 +11,17 @@ struct P { uint x; uint y; };
 struct H { P p; void flip() { thread auto& [a, b] = p; const uint t = a; a = b; b = t; } };
 P make(uint k) { return { k, k * 3u + 1u }; }
 void bump(thread uint &x) { x += 5u; }
+struct Cells { P x[2]; thread P& operator[](uint i) { return x[1u - i]; } };
+struct Boxed { array<uint2, 2> v; uint z; };
+constant P kP = { 4u, 5u };
+constant uint kTable[3] = { 6u, 7u, 8u };
+uint ends(array<uint2, 2> v) { return v[0].x + v[1].y * 10u; }
 template <typename T> uint weigh(T value) { auto [x, y] = value; x += 1u; return x + y * 11u + value.x * 101u; }
 
 kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buffer(1)]], device uint *o [[buffer(2)]],
     uint g [[thread_position_in_grid]], uint l [[thread_position_in_threadgroup]])
 {
-    device uint *out = o + g * 26u;
+    device uint *out = o + g * 30u;
 
     // Copy of a device struct, then a reference to it.
     auto [ca, cv, carr] = d[g];
@@ -120,4 +125,26 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     carr[0] += 1u;
     out[24] = total + z2 * 3u;
     out[25] = z0 + z1 + carr[0] * 5u + uint(sizeof(carr)) * 1000u + uint(sizeof(cv)) * 100000u;
+
+    // What an operator[] refers to is bound, not copied.
+    Cells cells = { { { g, 1u }, { 2u, g } } };
+    auto&& [m0, m1] = cells[0u];
+    const thread auto& [q0, q1] = cells[1u];
+    m0 += 70u;
+    cells.x[0].x += 5u;
+    out[26] = cells.x[1].x + q0 * 100u + m1 * 1000u + q1 * 10000u;
+
+    // Const sources, program constants, alignas, and a metal::array member passed whole.
+    const P held = { g, 3u };
+    thread auto& [h0, h1] = held;
+    constant auto& [k0, k1] = kP;
+    auto [y0, y1, y2] = kTable;
+    y1 += g;
+    alignas(16) auto [al0, al1] = kP;
+    al0 += g;
+    out[27] = h0 + h1 * 100u + k0 * 1000u + k1 * 10000u;
+    out[28] = y0 + y1 * 100u + y2 * 10000u + al0 * 100000u + al1 * 1000000u;
+    Boxed boxed = { { { uint2(g, 2u), uint2(3u, 4u) } }, 9u };
+    thread auto& [bv, bz] = boxed;
+    out[29] = ends(bv) + bz * 1000u;
 }

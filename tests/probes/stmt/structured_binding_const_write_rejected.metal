@@ -1,4 +1,4 @@
-// EXPECT: error const
+// EXPECT: error cannot store through "a", which is in the constant address space or declared const
 //
 // The names of a const binding cannot be written.
 #include <metal_stdlib>
