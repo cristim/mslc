@@ -30,8 +30,8 @@ kernel void matrix_packed_vec_templates(device const P* in [[buffer(0)]], device
   matrix<float, 3, 2> m = p.m;
   // Small whole numbers: the product of random ones is not rounded alike on the two sides.
   matrix<float, 3, 2> whole;
-  for (int c = 0; c < 3; ++c) { whole[c] = floor(fract(m[c]) * 16.0f); }
-  float2 a = apply(whole, floor(fract(float3(p.v)) * 16.0f));
+  for (uint c = 0; c < 3; ++c) { whole[c] = float2(float((i + c * 5u) % 16u), float((i * 3u + c) % 16u)); }
+  float2 a = apply(whole, float3(float(i % 7u), float(i % 5u), float(i % 3u)));
   out[i * 4 + 0] = weighted(m) + weighted(p.v) + weighted(p.w);
   out[i * 4 + 1] = a.x;
   out[i * 4 + 2] = a.y;
