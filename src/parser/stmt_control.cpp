@@ -417,7 +417,10 @@ StatementPtr Parser::parseIfStatement() {
 		} catch (const CompileError& error) {
 			throw CompileError(std::string("the condition of an if constexpr is not a constant expression: ") + error.what());
 		}
-		if (_inInstance || _classMemberInstance || _classDepth > 0) {
+		if (!_inInstance && !_classMemberInstance && _classDepth == 0) {
+			// The condition stays in the statement, which reads as a plain if.
+			annotateConstant(*statement->expression, true);
+		} else {
 			StatementPtr taken;
 			if (value != 0) {
 				taken = parseBody();
@@ -798,7 +801,7 @@ StatementPtr Parser::parseSwitchStatement() {
 			SwitchCase next;
 			next.line = line();
 			next.value = parseAssignment();
-			annotateConstant(*next.value, Demand::Required);
+			annotateConstant(*next.value, true);
 			expect(TokenKind::Colon, "after a case value");
 			statement->switchCases.push_back(std::move(next));
 			kase = &statement->switchCases.back();

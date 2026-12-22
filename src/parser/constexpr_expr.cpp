@@ -44,6 +44,28 @@ Parser::ScalarValue Parser::ConstexprEvaluator::initial(const Expression& initia
 	return implicit(value, kind, enumName);
 }
 
+Parser::ScalarValue Parser::ConstexprEvaluator::named(NamedConstant& constant) {
+	if (!constant.value) {
+		const Guard guard(*this);
+		Frame frame{{{}}, SIZE_MAX};
+		for (const auto& [name, other]: constant.locals) {
+			Local& local = frame.scopes.front()[name];
+			local.constant = other;
+			local.outside = !other;
+			if (other) {
+				local.kind = other->kind;
+				local.enumName = other->enumName;
+			}
+		}
+		// An EvalError ends the evaluation; kindOf, which goes on after one, drops the frame.
+		frames.push_back(std::move(frame));
+		constant.value = constant.isAuto ? run(*constant.initializer)
+			: initial(*constant.initializer, constant.kind, constant.enumName);
+		frames.pop_back();
+	}
+	return *constant.value;
+}
+
 std::optional<Parser::ScalarValue> Parser::ConstexprEvaluator::kindOf(const Expression& expression) {
 	const Guard guard(*this);
 	const auto of = [](ScalarKind kind, const std::string& enumName = {}) {
@@ -55,12 +77,15 @@ std::optional<Parser::ScalarValue> Parser::ConstexprEvaluator::kindOf(const Expr
 		case ExpressionKind::FloatLiteral: return of(expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
 		case ExpressionKind::BoolLiteral: return of(ScalarKind::Bool);
 		case ExpressionKind::Identifier: {
-			if (const Local* local = findLocal(expression)) {
+			const Local* local = findLocal(expression);
+			if (local && (!local->constant || !local->constant->isAuto)) {
 				return of(local->kind, local->enumName);
 			}
+			const size_t depth = frames.size();
 			try {
-				return global(expression);
+				return local ? named(*std::shared_ptr(local->constant)) : global(expression);
 			} catch (const EvalError&) {
+				frames.resize(depth);
 				return std::nullopt;
 			}
 		}
@@ -152,18 +177,24 @@ Parser::ConstexprEvaluator::Local* Parser::ConstexprEvaluator::findLocal(const E
 	return nullptr;
 }
 
-Parser::ScalarValue Parser::ConstexprEvaluator::global(const Expression& identifier) const {
+Parser::ScalarValue Parser::ConstexprEvaluator::global(const Expression& identifier) {
 	const std::string& name = identifier.name;
+	// The value the parser folded without this evaluator comes first; only an enum's keeps no tag there.
+	const auto known = [&](const auto& values, const auto& constants) -> std::optional<ScalarValue> {
+		const auto value = values.find(name);
+		const bool isEnum = value != values.end() && !value->second->enumName.empty();
+		if (const auto constant = constants.find(name); !isEnum && constant != constants.end()) {
+			return ScalarValue{constant->second.kind, static_cast<uint64_t>(constant->second.value), 0.0, {}};
+		}
+		return value == values.end() ? std::nullopt : std::optional(named(*std::shared_ptr(value->second)));
+	};
 	if (frames.empty() && !identifier.fileScope) {
 		for (auto block = parser._blocks.rbegin(); block != parser._blocks.rend(); ++block) {
 			if (!block->names.count(name)) {
 				continue;
 			}
-			if (const auto value = block->values.find(name); value != block->values.end()) {
-				return value->second;
-			}
-			if (const auto constant = block->constants.find(name); constant != block->constants.end()) {
-				return {constant->second.kind, static_cast<uint64_t>(constant->second.value), 0.0, {}};
+			if (const auto value = known(block->values, block->constants)) {
+				return *value;
 			}
 			// A constexpr or non-scalar local is a constant that only is not kept here.
 			const auto type = block->objectTypes.find(name);
@@ -173,11 +204,8 @@ Parser::ScalarValue Parser::ConstexprEvaluator::global(const Expression& identif
 			throw notConstant("\"" + name + "\" is read, which is not a constant");
 		}
 	}
-	if (const auto value = parser._constantValues.find(name); value != parser._constantValues.end()) {
-		return value->second;
-	}
-	if (const auto constant = parser._constantInts.find(name); constant != parser._constantInts.end()) {
-		return {constant->second.kind, static_cast<uint64_t>(constant->second.value), 0.0, {}};
+	if (const auto value = known(parser._constantValues, parser._constantInts)) {
+		return *value;
 	}
 	const auto declared = parser._declared.find(name);
 	if (declared != parser._declared.end() && declared->second == "variable") {
@@ -211,6 +239,9 @@ const Parser::ConstantIntArray* Parser::ConstexprEvaluator::findArray(const Expr
 
 Parser::ScalarValue Parser::ConstexprEvaluator::eval(const Expression& expression) {
 	const Guard guard(*this);
+	if (expression.constantValue) {
+		return eval(*expression.constantValue);
+	}
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral: {
 			const ScalarKind kind = expression.isSizeof ? ScalarKind::ULong : expression.intKind;
@@ -223,8 +254,12 @@ Parser::ScalarValue Parser::ConstexprEvaluator::eval(const Expression& expressio
 		case ExpressionKind::BoolLiteral: return {ScalarKind::Bool, expression.boolValue, 0.0, {}};
 		case ExpressionKind::Identifier:
 			if (const Local* local = findLocal(expression)) {
+				if (local->constant) {
+					return named(*std::shared_ptr(local->constant));
+				}
 				if (!local->value) {
-					throw notConstant("\"" + expression.name + "\" is read before it has a value");
+					throw notConstant("\"" + expression.name + (local->outside
+						? "\" is read, which is not a constant" : "\" is read before it has a value"));
 				}
 				return *local->value;
 			}
@@ -323,7 +358,7 @@ Parser::ConstexprEvaluator::Local& Parser::ConstexprEvaluator::assigned(const Ex
 		throw unsupported("only a scalar local is assigned in a constant");
 	}
 	Local* local = findLocal(target);
-	if (!local) {
+	if (!local || local->outside || local->constant) {
 		throw notConstant("\"" + target.name + "\" is assigned, which is not a local of the function");
 	}
 	return *local;

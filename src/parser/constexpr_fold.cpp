@@ -44,7 +44,28 @@ bool Parser::declaresElsewhere(const std::string& name, const std::vector<std::s
 		|| std::any_of(_unit.functionTemplates.begin(), _unit.functionTemplates.end(), other);
 }
 
+const Parser::NamedConstant* Parser::findNamed(const Expression& identifier) const {
+	if (!identifier.fileScope) {
+		for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
+			if (block->names.count(identifier.name)) {
+				const auto found = block->values.find(identifier.name);
+				return found == block->values.end() ? nullptr : found->second.get();
+			}
+		}
+	}
+	const auto found = _constantValues.find(identifier.name);
+	return found == _constantValues.end() ? nullptr : found->second.get();
+}
+
 bool Parser::mentionsCall(const Expression& expression) const {
+	// The operand of sizeof is not evaluated.
+	if (expression.kind == ExpressionKind::Sizeof) {
+		return false;
+	}
+	if (expression.kind == ExpressionKind::Identifier) {
+		const NamedConstant* constant = findNamed(expression);
+		return constant && constant->calls;
+	}
 	if (expression.kind == ExpressionKind::Call && expression.left
 		&& expression.left->kind == ExpressionKind::Identifier) {
 		const Expression& callee = *expression.left;
@@ -55,8 +76,11 @@ bool Parser::mentionsCall(const Expression& expression) const {
 			return true;
 		}
 	}
+	// A callee name is a function, not a constant that is read.
+	const bool named = expression.kind == ExpressionKind::Call && expression.left
+		&& expression.left->kind == ExpressionKind::Identifier;
 	const auto below = [&](const ExpressionPtr& child) { return child && mentionsCall(*child); };
-	return below(expression.left) || below(expression.right)
+	return (!named && below(expression.left)) || below(expression.right)
 		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), below)
 		|| std::any_of(expression.elements.begin(), expression.elements.end(),
 			[&](const InitializerElement& element) { return below(element.value); });
@@ -91,20 +115,20 @@ ScalarKind Parser::callKind(const Expression& expression) const {
 	return !kind || kind->kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind->kind);
 }
 
-void Parser::annotateConstant(Expression& expression, Demand demand) {
+void Parser::annotateConstant(Expression& expression, bool required) {
 	if (!mentionsCall(expression)) {
 		return;
 	}
 	if (expression.kind == ExpressionKind::InitList) {
 		for (InitializerElement& element: expression.elements) {
-			annotateConstant(*element.value, demand);
+			annotateConstant(*element.value, required);
 		}
 		return;
 	}
 	if (expression.kind == ExpressionKind::Construct && expression.constructType
 		&& !isScalarValueType(*expression.constructType)) {
 		for (ExpressionPtr& argument: expression.arguments) {
-			annotateConstant(*argument, demand);
+			annotateConstant(*argument, required);
 		}
 		return;
 	}
@@ -127,7 +151,7 @@ void Parser::annotateConstant(Expression& expression, Demand demand) {
 		}
 		expression.constantValue = std::move(literal);
 	} catch (const EvalError& error) {
-		if (demand == Demand::Required || (demand == Demand::UnlessUnsupported && !error.unsupported)) {
+		if (required || !error.unsupported) {
 			throw CompileError(error.what());
 		}
 	}
@@ -139,28 +163,50 @@ void Parser::noteConstexprValue(const VariableDeclaration& declaration, bool loc
 	if (!initializer || type.isPointer || type.resource != ResourceKind::None || type.isAtomic) {
 		return;
 	}
-	const bool scalar = isScalarValueType(type);
-	const bool integer = scalar && !isFloatKind(type.scalar);
-	// A constant at file scope and a constexpr local have to be constant; a const integer local is one if it can be.
-	if (!local) {
-		annotateConstant(*initializer, Demand::Required);
-	} else if (type.isConstexpr && type.namedType.empty() && type.vectorWidth == 0 && !type.isMatrix()) {
-		annotateConstant(*initializer, Demand::UnlessUnsupported);
-	} else if (type.isConst && integer) {
-		annotateConstant(*initializer, Demand::Optional);
+	const bool calls = mentionsCall(*initializer);
+	// A constant at file scope and a constexpr local have to be constant. A const integer local is one if it can
+	// be, which is found out only when a constant expression reads it.
+	const bool required = !local || type.isConstexpr;
+	if (required && calls) {
+		annotateConstant(*initializer, false);
 	}
-	if (!scalar || !(!local || type.isConstexpr || (type.isConst && integer))) {
+	const bool scalar = type.isAuto ? type.isConstexpr : isScalarValueType(type);
+	if (!scalar || !(required || (type.isConst && !isFloatKind(type.scalar)))) {
 		return;
 	}
-	try {
-		const ScalarValue value = ConstexprEvaluator(*this).initial(*initializer, type.scalar, type.enumName);
-		if (local) {
-			_blocks.back().values[declaration.name] = value;
-		} else {
-			_constantValues[declaration.name] = value;
+	auto constant = std::make_shared<NamedConstant>();
+	constant->kind = type.scalar;
+	constant->enumName = type.enumName;
+	constant->isAuto = type.isAuto;
+	constant->calls = calls;
+	constant->initializer = cloneExpression(*initializer);
+	const auto capture = [&](const auto& self, const Expression& expression) -> void {
+		if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
+			for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
+				if (block->names.count(expression.name)) {
+					const auto found = block->values.find(expression.name);
+					constant->locals[expression.name] = found == block->values.end() ? nullptr : found->second;
+					break;
+				}
+			}
 		}
-	} catch (const EvalError&) {
-		// Not a constant: reading the name says so where it matters.
+		for (const ExpressionPtr* child: {&expression.left, &expression.right}) {
+			if (*child) {
+				self(self, **child);
+			}
+		}
+		for (const ExpressionPtr& argument: expression.arguments) {
+			self(self, *argument);
+		}
+		for (const InitializerElement& element: expression.elements) {
+			self(self, *element.value);
+		}
+	};
+	if (local) {
+		capture(capture, *initializer);
+		_blocks.back().values[declaration.name] = std::move(constant);
+	} else {
+		_constantValues[declaration.name] = std::move(constant);
 	}
 }
 

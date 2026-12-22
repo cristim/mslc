@@ -605,6 +605,11 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 	if (elements.size() > *type.arrayLength) {
 		return;
 	}
+	// A const local array is not evaluated ahead of a use, so one with calls gives no constants.
+	const auto calls = [&](const InitializerElement& element) { return element.value && mentionsCall(*element.value); };
+	if (local && !type.isConstexpr && std::any_of(elements.begin(), elements.end(), calls)) {
+		return;
+	}
 	ConstantIntArray array;
 	array.kind = type.scalar;
 	array.values.assign(*type.arrayLength, 0);
@@ -659,6 +664,10 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 		default: return;
 	}
 
+	// A const local's calls are evaluated only when a constant expression reads it.
+	if (local && !type.isConstexpr && mentionsCall(*declaration.initializer)) {
+		return;
+	}
 	const Expression* initializer = declaration.initializer.get();
 	while (initializer->kind == ExpressionKind::InitList && !initializer->constructType
 		&& initializer->elements.size() == 1 && initializer->elements.front().fieldName.empty()) {

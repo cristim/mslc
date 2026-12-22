@@ -58,8 +58,12 @@ private:
 		ScalarKind kind = ScalarKind::Void;
 		std::string enumName;
 		std::optional<ScalarValue> value;
+		// For the initialiser of a named constant: the constant of a block that this name is, or none when the
+		// block's name is no constant.
+		std::shared_ptr<NamedConstant> constant;
+		bool outside = false;
 	};
-	// One active call: its scopes, innermost last, the declaration order its
+	// One active call or initialiser of a named constant: its scopes, innermost last, the declaration order its
 	// body can call up to, and the type it returns.
 	struct Frame {
 		std::vector<std::map<std::string, Local>> scopes;
@@ -144,13 +148,16 @@ private:
 	// An implicit conversion, which takes no scoped enum out of its type and nothing into an enum.
 	ScalarValue implicit(const ScalarValue& value, ScalarKind to, const std::string& enumName) const;
 
+	// The value of a named constant, evaluated the first time it is read.
+	ScalarValue named(NamedConstant& constant);
+
 	ScalarValue binary(BinaryOperator op, const ScalarValue& left, const ScalarValue& right) const;
 
 	Local* findLocal(const Expression& identifier);
 
 	// A name that is not a local of the function being evaluated: at the place the expression is written, the
 	// parser's blocks, and in any case the file's constants.
-	ScalarValue global(const Expression& identifier) const;
+	ScalarValue global(const Expression& identifier);
 
 	const ConstantIntArray* findArray(const Expression& element);
 
