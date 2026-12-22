@@ -23,8 +23,8 @@ constant float2 w = v * t + kTable[1];
 constant float4 four = { w.x, w.y, float(pair.y), is_function_constant_defined(v) ? v[1] : 3.0f };
 constant float3 splat = float3(as_type<float>(n));
 constant bool2 above = v > 1.0f;
+struct Local { float x; };
 kernel void k(device float4* out [[buffer(0)]]) {
-	struct Local { float x; };
 	Local s = { 5.0f };
 	out[0] = float4(t, h, pair[1], w[n]) + s.x;
 	out[1] = four + float4(splat, above.x);
