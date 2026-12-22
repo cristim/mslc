@@ -496,6 +496,19 @@ fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
 
+## Class template argument deduction: what is not lowered (#553)
+
+`P p(1u, 2u)`, `P p{...}`, `P p = P(...)` and `P(...)` as an expression deduce from the constructor of the primary
+template, or copy an instance. The parser types the arguments itself, and only literals, declared locals, parameters
+and file-scope variables, their members, swizzles and elements, conversions, constructor calls and arithmetic on
+these: a function or method call, an `auto` local, a member of `this` or an enum is refused with a request to write
+the arguments. A constructor parameter deduces as `T`, `const T` or `thread const T &`; pointer, array, `vec<T, N>`
+and nested forms are refused, as are deduction guides, constructor templates, two constructors that both take the
+arguments, several declarators, a for-loop initialiser, a file-scope object, and `P(object)` inside an expression.
+An aggregate has no deduction in C++17. A constructor whose parameters all have defaults is not called with none
+(as for an explicit instance). `explicit` and the narrowing rule of braces are not checked, and an enumerator of
+an unnamed enum deduces its underlying type, where clang deduces the enum's.
+
 ## Variable templates: what is not lowered (#553)
 
 A program-scope `template <...> constant T name = ...;` of a scalar or vector type, with type, integer and bool
