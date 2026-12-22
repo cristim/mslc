@@ -116,7 +116,7 @@ Id Emitter::functionConstantValue(const std::string& name, bool defined) {
 static uint32_t asTypeComponentBits(ScalarKind kind) {
 	switch (kind) {
 		case ScalarKind::Char: case ScalarKind::UChar: return 8;
-		case ScalarKind::Short: case ScalarKind::UShort: case ScalarKind::Half: return 16;
+		case ScalarKind::Short: case ScalarKind::UShort: case ScalarKind::Half: case ScalarKind::BFloat: return 16;
 		case ScalarKind::Int: case ScalarKind::UInt: case ScalarKind::Float: return 32;
 		case ScalarKind::Long: case ScalarKind::ULong: return 64;
 		default: return 0;
@@ -142,7 +142,11 @@ Id Emitter::emitAsType(const Expression& call) {
 		throw CompileError("as_type<" + spelled + "> is not lowered: mslc reinterprets as a scalar or a vector "
 			"of the integer, half and float types");
 	}
-	const Id value = emitNonComponent(*call.arguments[0], "as_type<" + spelled + ">");
+	Id value = emitNonComponent(*call.arguments[0], "as_type<" + spelled + ">");
+	// A bfloat is read as the ushort it holds, and made from one below.
+	if (_types.isBFloat(_builder.typeOf(value))) {
+		value = bfloatBits(value);
+	}
 	const Id valueType = _builder.typeOf(value);
 	ScalarKind fromScalar;
 	uint32_t fromWidth = 1;
@@ -176,6 +180,11 @@ Id Emitter::emitAsType(const Expression& call) {
 	const Id toType = declaredTypeOf(target);
 	if (toType == valueType) {
 		return value;
+	}
+	if (_types.isBFloat(toType)) {
+		const Id ushortType = _types.scalar(ScalarKind::UShort);
+		return bfloatFromBits(valueType == ushortType ? value
+			: _builder.emitTyped(spirv::OpBitcast, ushortType, { value }));
 	}
 	if (toWidth == 3 && fromWidth != 3) {
 		const Id four = _types.vector(target.scalar, 4);
