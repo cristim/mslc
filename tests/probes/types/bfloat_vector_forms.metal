@@ -36,8 +36,8 @@ kernel void k(device float4* o [[buffer(0)]], device const float4* f [[buffer(1)
     local.v = list[1];
     local.w = c.xw;
     bfloat3 chosen = g > 1 ? local.v : picked;
-    float3 wide = chosen;
+    float3 wide = float3(chosen);
     float2 pair = float2(local.w);
     int4 whole = int4(d);
-    o[g] = float4(total(list[0]) + pair.x, wide.y, float(e.z) + float(s.zyx.x), float(whole.x));
+    o[g] = float4(total(float3(list[0])) + pair.x, wide.y, float(e.z) + float(s.zyx.x), float(whole.x));
 }

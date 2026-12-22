@@ -137,12 +137,8 @@ Id Emitter::integerForBFloat(Id value, Id type) {
 	return result;
 }
 
-// The implicit conversions: to float from a bfloat (floatN from a bfloatN), and to a bfloat from an integer or a bool.
+// The implicit conversions: to float from a bfloat, and to a bfloat from an integer or a bool.
 Id Emitter::convertBFloat(Id value, Id fromType, Id toType) {
-	if (_types.isBFloatVector(fromType)
-		&& toType == _types.vector(ScalarKind::Float, _types.vectorWidth(fromType))) {
-		return widenBFloat(value);
-	}
 	const Id floatType = _types.scalar(ScalarKind::Float);
 	if (_types.isBFloat(fromType) && toType == floatType) {
 		return bfloatToFloat(value);
@@ -227,6 +223,10 @@ Id Emitter::emitBFloatOperation(BinaryOperator op, Id left, Id right) {
 	const bool leftFloat = _types.isFloat(leftType);
 	const bool rightFloat = _types.isFloat(rightType);
 	if (leftFloat || rightFloat) {
+		// MSL 2.24: no vector converts implicitly, so only a bfloat scalar meets a float operand.
+		if ((_types.isBFloatVector(leftType) && rightWidth > 1) || (_types.isBFloatVector(rightType) && leftWidth > 1)) {
+			throw CompileError("a bfloat vector is not converted implicitly to a float one; write float3(x) or the like");
+		}
 		// A scalar beside a vector converts to its component, and a float does not convert to bfloat.
 		if ((leftFloat && leftWidth == 1 && _types.isBFloatVector(rightType))
 			|| (rightFloat && rightWidth == 1 && _types.isBFloatVector(leftType))) {

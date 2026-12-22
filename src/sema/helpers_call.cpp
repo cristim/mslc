@@ -452,7 +452,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			? exact(qualification) : none;
 	}
 	if (_types.isBFloatVector(from)) {
-		return to == _types.vector(ScalarKind::Float, _types.vectorWidth(from)) ? ConversionCost { kConversion, -1 } : none;
+		return none;
 	}
 	const std::optional<ScalarKind> fromKind = _types.scalarKindOf(from);
 	if (!fromKind) {

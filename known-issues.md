@@ -2175,18 +2175,19 @@ nearest even, which is correctly rounded for one `+ - * /`. It does not follow t
 so `a * b + c` is not a fused `fma`. A float operation on bfloat subnormals is a float operation on float subnormals,
 which a driver may flush to zero (the loads, stores and conversions work on bits and keep them).
 
-A `bfloatN` converts implicitly to `floatN`, as a `bfloat` does to `float`, although MSL 2.24 lets no vector convert
-implicitly; a `halfN` does not convert to `floatN` here.
+A `bfloat` converts implicitly to `float`, and to `floatN` by replication; a `bfloatN` converts to nothing without a
+constructor, such as `float3(x)` (MSL 2.24).
 
-The specification's common and math function tables (6.3, 6.4) name only half and float. `abs`, `min`, `max`,
-`clamp`, `saturate`, `step`, `sign`, `floor`, `ceil`, `trunc`, `rint`, `round`, `sqrt`, the relational functions and
-`select` take a bfloat or bfloatN and give one, which assumes Apple declares those overloads.
+The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
+and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
+6.6 say half or float), so they are refused until a Mac probe shows what Apple's headers declare; convert with
+`float(x)` or `float3(x)`. That probe is open.
 
 Refused, each with a diagnostic:
 
 - bfloat matrices.
-- Every other math, geometric, SIMD-group and quad-group function given a bfloat, `fma`, `nextafter`, `fract`, `exp`
-  and `dot` among them; a `metal::fast` or `metal::precise` call; and a call that mixes bfloat arguments with others.
+- Every common, math, geometric, SIMD-group and quad-group function given a bfloat, `abs`, `min`, `clamp`, `sqrt` and
+  `dot` among them; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
 - A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
   bfloat vector.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
@@ -2194,4 +2195,5 @@ Refused, each with a diagnostic:
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
 
 A `device` or `constant` bfloat pointer parameter of a helper function is refused too. The same parameter of a bool
-or bool vector is not: any argument gives a module that `spirv-val` rejects, because the buffer holds another type.
+or bool vector is not: any argument gives a module that `spirv-val` rejects, because the buffer holds another type
+(cristim/mslc#522).
