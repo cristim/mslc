@@ -25,8 +25,8 @@ What follows from that lowering:
   addresses. Threads that pass different arguments each get their own matrix, which Apple does not define.
 - Apple needs whole simdgroups: with 8 or 16 threads in a threadgroup its product is partial (measured, wrong
   values). mslc gives the whole product for any group size.
-- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform in
-  every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
+- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform when
+  a kernel reaches a `simdgroup_load` or `simdgroup_store` (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
   have one, and its multiply-add leaves the order and fusing to the driver.
 - `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
 - An all-half product is a chain of half `Fma` instructions, which is what Apple computes (the same bits on an
@@ -185,8 +185,8 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
 
 - Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
-  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
-  to the interface of an entry point whose module calls one of these. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
+  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are in
+  the interface of each entry point that reaches a read of them. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
   (6.10.2, 6.10.3), after its conversion to `ushort`. Only a scalar constant is checked: a value known only at run time,
   an element of a constant array, a component of a constant vector, a `constexpr` function call and a member of a
   `const` struct are not, and have to be one of them.
@@ -227,10 +227,7 @@ zero.
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
 `uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
-`thread auto& r = vote;` is refused as an auto reference to an enum. `declareSubgroupLaneInputs` does not scan
-instantiated template bodies, so a subgroup builtin that needs `SubgroupSize` or `SubgroupLocalInvocationId` (`simd_vote.all()`,
-`quad_shuffle`) and is called only inside a function template yields a module that fails `spirv-val`; call it from the kernel
-or a non-template helper as well.
+`thread auto& r = vote;` is refused as an auto reference to an enum.
 
 ## Texture atomics
 

@@ -29,7 +29,6 @@ std::string jsonString(const std::string& text) {
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
 	declareParameters();
-	declareSubgroupLaneInputs();
 	declareStageOutputs();
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
@@ -204,6 +203,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		emitHelper(*_helperQueue[i]);
 	}
 	_helperQueue.clear();
+	appendSubgroupBuiltins();
 }
 
 void Emitter::linkageAttributes(Id function, const std::string& name, uint32_t type) {
@@ -444,7 +444,6 @@ std::string Emitter::run() {
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
 		_numWorkgroupsVariable = InvalidId;
-		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();
 		_loadedParameters.clear();

@@ -249,7 +249,8 @@ class Emitter {
 	Id _globalInvocationVariable = InvalidId;
 	// The NumWorkgroups Input variable, when the kernel reads it.
 	Id _numWorkgroupsVariable = InvalidId;
-	std::map<uint32_t, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
 	// get_num_samples()'s sample count, one for the module.
 	Id _numSamples = InvalidId;
@@ -1020,7 +1021,6 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
-	void declareSubgroupLaneInputs();
 	void requireDemoteToHelper();
 	std::optional<uint32_t> checkModulo(const Expression& argument, const std::string& function, bool quad);
 	Id atomicSemantics(uint32_t order, uint32_t memory);
@@ -1028,6 +1028,7 @@ uint32_t descriptorSet() const {
 	void memoryFlags(const Expression& flags, const std::string& function, uint32_t& semantics, bool& crossesWorkgroup);
 	void requireMemFlagsCast(const Expression& cast);
 	void requireNoMemFlags(const Type& type, const std::string& what);
+	void appendSubgroupBuiltins();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
