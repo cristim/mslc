@@ -325,11 +325,21 @@ Id Emitter::emitConditional(const Expression& expression) {
 	const Id condition = emitCondition(*expression.left);
 	const Expression& whenTrue = *expression.arguments[0];
 	const Expression& whenFalse = *expression.arguments[1];
+	// Arms of two different types, an enum among them, meet in the usual arithmetic conversions even where
+	// both are stored as one narrow integer ([expr.cond] 7).
+	const auto trueTag = enumOf(whenTrue);
+	const auto falseTag = enumOf(whenFalse);
+	const bool mixedEnums = trueTag && falseTag && *trueTag != *falseTag;
+	const auto armsType = [&](Id trueType, Id falseType) {
+		const Id common = conditionalType(trueType, falseType);
+		return mixedEnums && _types.vectorWidth(common) == 1 && !_types.isFloat(common)
+			&& (_types.isBool(common) || _types.bitWidth(common) < 32) ? promotedTo(1) : common;
+	};
 
 	if (isSafeToEvaluateUnchosen(whenTrue) && isSafeToEvaluateUnchosen(whenFalse)) {
 		Id trueValue = emitExpression(whenTrue);
 		Id falseValue = emitExpression(whenFalse);
-		const Id type = conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
+		const Id type = armsType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
 		trueValue = toConditionalType(trueValue, type);
 		falseValue = toConditionalType(falseValue, type);
 		return _builder.emitTyped(spirv::OpSelect, type, { condition, trueValue, falseValue });
@@ -354,7 +364,7 @@ Id Emitter::emitConditional(const Expression& expression) {
 	beginBlock(falseLabel);
 	Id falseValue = emitExpression(whenFalse);
 	const Id falseEnd = _currentBlock;
-	const Id type = conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
+	const Id type = armsType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
 	falseValue = toConditionalType(falseValue, type);
 	terminate(spirv::OpBranch, { mergeLabel });
 	std::vector<spirv::Instruction> falseBody = _builder.takeFunctionsFrom(mark);

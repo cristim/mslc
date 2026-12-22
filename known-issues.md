@@ -226,7 +226,7 @@ zero.
 
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
-`uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
+`uint(simd_vote)`, `==` between votes).
 `thread auto& r = vote;` is refused as an auto reference to an enum.
 
 ## Texture atomics
@@ -575,7 +575,11 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
-- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
+- Only integer underlying types are taken. An anonymous enum and an enum without a body cannot name one.
+- A negative enumerator of a scoped enum with an int or long underlying type, named `S::n`, is refused as a unary
+  operator on a scoped enum (char and short ones are not).
+- An `E*` or an array of `E` passed where overloads take the underlying type's pointer (`uint*`) is not told apart
+  from it; Apple rejects the call.
 
 ## if constexpr (#431)
 
@@ -1336,7 +1340,14 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
 - Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
   differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
   anywhere else either.
-- Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
+- A trait of a type parameter inside `conditional_t` inside `enable_if_t` in a return type
+  (`enable_if_t<true, conditional_t<!is_enum_v<T>, T, int>>`) is refused for every `T`.
+- Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused.
+- A call used where its type is needed before its arguments are evaluated (an argument of another overloaded
+  call) is refused when the functions of that name write different return types, a template's `T` beside a
+  concrete type included.
+- Overload resolution refuses an unscoped enum whose underlying type is not int (a value past INT_MAX) when a
+  parameter is arithmetic.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
   types, default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)

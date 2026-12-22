@@ -388,6 +388,8 @@ enum class UnaryOperator {
 	AddressOf,
 };
 
+struct FunctionDecl;
+
 struct Expression {
 	ExpressionKind kind;
 
@@ -396,9 +398,16 @@ struct Expression {
 	// The type the literal has: int, uint, long or ulong, by C's rules for its
 	// spelling and value. A long that did not fit holds the wrapped bits.
 	ScalarKind intKind = ScalarKind::Int;
+	// A char or short literal (a negative enumerator or template constant; no spelling makes one) holds its
+	// value sign-extended in intValue.
+	bool isNarrowSigned() const { return intKind == ScalarKind::Char || intKind == ScalarKind::Short; }
 	double floatValue = 0.0;
 	// An enumerator: the tag of the enum it belongs to, on the literal it became.
 	std::string enumName;
+	// A Call's enum as the chosen function returns it (Emitter::enumDeducedByCall), and the function being
+	// emitted when it was read: a resolution emits the arguments, so nested calls must not repeat it. Not copied.
+	mutable const FunctionDecl* enumResultIn = nullptr;
+	mutable std::optional<std::string> enumResult;
 	// Written with an `h` suffix: the literal is a half, not a float.
 	bool floatIsHalf = false;
 	bool floatIsBFloat = false;
@@ -974,6 +983,8 @@ struct TranslationUnit {
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.
 	std::set<std::string> scopedEnums;
+	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
+	std::set<std::string> fixedEnums;
 
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;

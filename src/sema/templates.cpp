@@ -21,6 +21,10 @@ std::string templateArgumentName(const TemplateArgument& argument) {
 	}
 	Type bare = argument.type;
 	bare.addressSpace = AddressSpace::None;
+	// An enum is not the instance its underlying type makes.
+	if (!bare.enumName.empty()) {
+		bare.namedType = bare.enumName;
+	}
 	return typeName(bare);
 }
 
@@ -398,8 +402,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 					|| argument.pointerLike) {
 					throw refuse(i, "which is an array, a pointer or a texture");
 				}
-				if (argument.tag && !argument.tag->empty()) {
-					throw refuse(i, "which is an enum");
+				const std::string tag = argument.tag.value_or(std::string());
+				if (tag == "<anonymous>") {
+					throw refuse(i, "which is of an anonymous enum");
 				}
 				// Apple deduces T = "device float" for such an lvalue and binds it, as a plain float& cannot.
 				if (parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread) {
@@ -411,6 +416,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 						"deduces an address-space-qualified type");
 				}
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
+				value.enumName = tag;
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
 					if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
@@ -545,8 +551,8 @@ void Emitter::resolveSpecializations() {
 						}
 						value.vectorWidth = 0;
 					}
-					// A call cannot give these as an argument either (parseTemplateArgument, deduceTemplateArguments),
-					// and the instance's key does not tell an enum from its underlying type.
+					// Explicit template arguments of these are refused too (parseTemplateArgument), and a
+					// specialization for an enum that calls deduce is not lowered.
 					if (value.isPointer || value.arrayLength || value.resource != ResourceKind::None
 						|| !value.enumName.empty() || value.isVolatile) {
 						throw CompileError("the explicit specialization of \"" + written.name + "\" at line "

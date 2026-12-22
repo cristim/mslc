@@ -713,6 +713,7 @@ uint32_t descriptorSet() const {
 	void validateConstexprInitializer(const VariableDeclaration& declaration, const Type& type);
 	std::optional<std::string> enumOf(const Expression& expression);
 	bool isComponentValue(const Expression& expression);
+	std::optional<std::string> enumDeducedByCall(const Expression& call);
 	// The tag of the scoped enum an expression has the type of (component included), or empty.
 	std::string scopedEnumOf(const Expression& expression);
 	void checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right);
@@ -940,7 +941,8 @@ uint32_t descriptorSet() const {
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
-	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, bool enumArgument) const;
+	// enumTag is the argument's enum, empty for none; a scoped one does not get here.
+	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, const std::string& enumTag) const;
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
 	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
 	std::string describeOverloads(const std::vector<HelperFunction*>& entries) const;
