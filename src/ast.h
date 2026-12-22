@@ -781,7 +781,15 @@ struct StructDecl {
 	// struct. A function template's parameter "Box<T>" deduces T from these.
 	std::string classTemplate;
 	std::vector<TemplateArgument> classArguments;
+	// Set for interpolant<T, P> (MSL 2.18), which is a struct of one hidden uint naming a stage_in input: T, and
+	// whether P is interpolation::no_perspective.
+	std::optional<Type> interpolant;
+	bool noPerspective = false;
 };
+
+// The struct behind the interpolant type of this name (as interpolantName spells it), or null for any other name.
+const StructDecl* interpolantStruct(const std::string& name);
+std::string interpolantName(const Type& value, bool noPerspective);
 
 // A template parameter: a type, or an integer constant of the given type.
 struct TemplateParameter {
@@ -1061,6 +1069,8 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether a value of the named struct is or contains an interpolant.
+	bool holdsInterpolant(const std::string& name, int depth = 0) const;
 	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
 	// storage needs no constructor call, and S() and S{} are its zero value.
 	bool defaultConstructsTrivially(const StructDecl& decl) const;

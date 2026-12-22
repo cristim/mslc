@@ -603,6 +603,9 @@ uint32_t descriptorSet() const {
 	void emitTextureWrite(const Expression& call, const Binding& texture);
 	void emitTextureFence(const Expression& call, const Binding& texture);
 	Id emitTextureCall(const Expression& call);
+	// The interpolant struct of the receiver of an interpolate_at_* call, or null for any other call.
+	const StructDecl* interpolantReceiver(const Expression& call);
+	Id emitInterpolation(const Expression& call, const StructDecl& interpolant);
 	Id emitTextureSample(const Expression& call, const Binding& texture, bool compare = false);
 	Id compareValue(const Expression& argument, const std::string& callName);
 	Id emitTextureRead(const Expression& call, const Binding& texture);

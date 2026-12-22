@@ -74,6 +74,9 @@ Id Emitter::emitConstruct(const Expression& expression) {
 			return *truth;
 		}
 	}
+	if (!target.isPointer && _unit.holdsInterpolant(target.namedType)) {
+		throw CompileError(spelled + " is or holds an interpolant, which is only made as a copy of a [[stage_in]] one");
+	}
 
 	if (isVoidCast(expression)) {
 		throw CompileError("a cast to void has no value; it can only be a statement of its own, "
@@ -644,6 +647,10 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	if (target.addressSpace != AddressSpace::None) {
 		throw CompileError("a local in the " + std::string(addressSpaceName(target.addressSpace))
 			+ " address space is not lowered yet; every local mslc declares is thread-private");
+	}
+	if (_unit.holdsInterpolant(target.namedType)) {
+		throw CompileError(typeName(target) + " is or holds an interpolant, which is only made as a copy of a "
+			"[[stage_in]] one");
 	}
 	if (target.arrayLength) { return emitArrayListValue(target, list); }
 	const Id toType = declaredTypeOf(target);

@@ -462,6 +462,8 @@ struct StageVariable {
 	bool arrayOfOne = false;
 	ScalarKind sampled = ScalarKind::Float;
 	std::string name;
+	// For an interpolant member of [[stage_in]], the SPIR-V type of its handle: the variable is not loaded.
+	Id interpolantType = InvalidId;
 };
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out);

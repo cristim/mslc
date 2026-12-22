@@ -943,6 +943,7 @@ uint64_t Emitter::sizeofOperand(const Expression& operand) {
 			&& type.resource == ResourceKind::None && !type.isAuto) {
 			throw CompileError("the type of this sizeof operand is not recorded; write sizeof(<type>)");
 		}
+		requireSizeGiven(type, _unit);
 		return sizeofType(type, _unit);
 	};
 
@@ -1165,6 +1166,7 @@ const StructField* Emitter::qualifiedMember(const Expression& expression) {
 
 uint64_t Emitter::alignofOperand(const Expression& operand) {
 	if (const StructField* member = qualifiedMember(operand)) {
+		requireSizeGiven(member->type, _unit);
 		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
 	}
 	const std::optional<Type> type = sizeofExpressionType(operand);
@@ -1172,6 +1174,7 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 		throw CompileError("alignof of this expression is not lowered: its type is not one mslc reads from the "
 			"declarations; write alignof(<type>)");
 	}
+	requireSizeGiven(*type, _unit);
 	uint64_t alignment = alignofType(*type, _unit);
 	if (operand.kind == ExpressionKind::Identifier && !operand.fileScope) {
 		const auto binding = _bindings.find(operand.name);

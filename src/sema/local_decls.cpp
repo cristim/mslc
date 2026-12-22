@@ -826,6 +826,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		declareResourceStruct(declaration, *resources);
 		return;
 	}
+	if (!declaration.initializer && !type.isPointer && _unit.holdsInterpolant(type.namedType)) {
+		throw CompileError("the local \"" + declaration.name + "\" is or holds an interpolant, which has to be "
+			"initialised as a copy of a [[stage_in]] one");
+	}
 	if (type.resource != ResourceKind::None) {
 		if (declaration.initializer) {
 			bindResourceAlias(declaration, &type);

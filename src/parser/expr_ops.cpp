@@ -146,7 +146,7 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 		|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name)
 			&& !(kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && memberHidesName(name))
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
-				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
+				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atInterpolant(nameTokens) || atTraitType(nameTokens)))))
 		|| atKeyword("typename") || atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
@@ -183,6 +183,7 @@ ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
 	const bool wantsAlignment = current().text != "sizeof";
 	const auto measureType = [&](const Type& type) {
+		requireSizeGiven(type, _unit);
 		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
 	};
 	advance();
@@ -666,6 +667,7 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 				|| (!type->isPointer && _forwardStructs.count(type->namedType) && !_unit.findStruct(type->namedType))) {
 				throw CompileError("alignas of the incomplete type \"" + typeName(*type) + "\"");
 			}
+			requireSizeGiven(*type, _unit);
 			value = alignofType(*type, _unit);
 		} else {
 			if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RParen

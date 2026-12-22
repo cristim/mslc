@@ -571,6 +571,22 @@ device must enable the `sampleRateShading` feature when creating the device, and
 multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
 same sources, not by produced values.
 
+## interpolant<T, P> needs the sampleRateShading feature (#556)
+
+The `interpolate_at_*` methods declare the `InterpolationFunction` capability, so the host must enable the
+`sampleRateShading` feature when it creates the Vulkan device. An interpolant is lowered as the number of its
+`[[stage_in]]` input: where several inputs share T and P, each method interpolates all of them and selects one.
+
+Refused: a T or P that a template parameter names, a braced offset (`interpolate_at_offset({0.25, 0.75})`), braces
+or a constructor call for an interpolant or a struct holding one, any use of a struct that holds one and declares a
+constructor, `sizeof` and `alignof` of either, assigning either, an uninitialised one, a const T, an interpolant
+that is itself the `[[stage_in]]` parameter, and either in a buffer. Apple (Metal 4.0) compiles all of these that
+were tried, which leaves out the first and the buffer; `interpolant<float4, interpolation::perspective>` has size 8
+and alignment 8 there. An interpolant returned from a function is accepted, as on Apple.
+`interpolate_at_offset` is not clamped to [0, 1). diffcheck's graphics pairs do not
+cover multisampling, so `interpolate_at_sample` and `interpolate_at_centroid` are only compared where they give
+the pixel centre.
+
 ## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
 
 `enum class E : int { A, B }` lowers with the unscoped-enum machinery: enumerators are folded to
@@ -2289,7 +2305,7 @@ and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform
 and `is_uniform_v` are not lowered.
 
 `<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
-`<metal_simdgroup>` and `<metal_uniform>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_simdgroup>`, `<metal_uniform>` and `<metal_interpolate>` read as `<metal_stdlib>`. Apple also accepts
 `<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
