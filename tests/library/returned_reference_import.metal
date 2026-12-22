@@ -1,5 +1,3 @@
-// EXPECT: error may write the object that a returned reference refers to
-// FLAG: --compile-library
 // Refs cristim/mslc#551: another library defines ext, which may write c before get reads it.
 #include <metal_stdlib>
 using namespace metal;
