@@ -401,7 +401,7 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
 	if (semantics != 0) {
-		semantics |= 8;  // AcquireRelease
+		semantics |= 8 | availabilitySemantics();  // AcquireRelease
 	}
 	if (isMatrix) {
 		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
@@ -477,7 +477,7 @@ void Emitter::emitFenceCall(const Expression& expression) {
 	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
 	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
 	if (semantics != 0 && order == "memory_order_seq_cst" && !singleThread) {
-		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | 8) });
+		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | 8 | availabilitySemantics()) });
 	}
 }
 

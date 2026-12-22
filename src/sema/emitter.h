@@ -298,6 +298,8 @@ public:
 private:
 	void emitEntryPoint(spirv::Id functionType);
 	Id constantU32(uint32_t value);
+	// MakeAvailable and MakeVisible, which an acquire-release barrier of a device-coherent module carries.
+	uint32_t availabilitySemantics() const { return _unit.deviceCoherence ? 0x2000 | 0x4000 : 0; }
 	Id constantU64(uint64_t value);
 // indium splits descriptor sets by stage: set 0 from the vertex function,
 // set 1 from the fragment function. A kernel has one set.

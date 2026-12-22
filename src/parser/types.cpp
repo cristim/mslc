@@ -124,6 +124,22 @@ bool Parser::parseQualifier(Type& type, bool afterPointer) {
 			"before the declaration or after the variable's name");
 	}
 
+	Type named;
+	if (coherentQualifierAt(_tokens, _position) && !resolveTypeName(text, named)) {
+		if (afterPointer) {
+			throw CompileError("a pointer may not be qualified with coherent after \"*\"; write it before the type");
+		}
+		advance();
+		// coherent(threadgroup) is the coherence a device pointer has without the word.
+		if (match(TokenKind::LParen)) {
+			type.coherent = advance().text == "device" || type.coherent;
+			expect(TokenKind::RParen, "to close coherent(");
+		} else {
+			type.coherent = true;
+		}
+		return true;
+	}
+
 	AddressSpace space;
 	if (!afterPointer && addressSpaceFor(text)) {
 		parseAddressSpace(space);
@@ -551,8 +567,18 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	// are the same declaration spelled two ways. Reading them as two fixed
 	// sequences took "const" as the whole prefix and then read "device" as a type
 	// name, so the parameter became "Vertex" and the list ended at the "*".
-	while (parseQualifier(type, false)) {
-	}
+	// Whether coherent is written here, rather than carried by an alias or a deduced template argument.
+	bool spelledCoherent = false;
+	const auto parseQualifiers = [&] {
+		for (;;) {
+			const bool coherentWord = coherentQualifierAt(_tokens, _position);
+			if (!parseQualifier(type, false)) {
+				return;
+			}
+			spelledCoherent = spelledCoherent || coherentWord;
+		}
+	};
+	parseQualifiers();
 	const bool prefixQualified = type.isConst || type.addressSpace != AddressSpace::None;
 
 	// metal::sampler and metal::texture2d, which Apple takes as the unqualified names.
@@ -669,8 +695,7 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	const bool aliasPointer = type.isPointer;
 	const bool aliasArray = type.arrayLength && !type.isStdArray;
 	const bool constBefore = type.isConst;
-	while (parseQualifier(type, false)) {
-	}
+	parseQualifiers();
 	if (aliasPointer && type.isConst != constBefore) {
 		throw CompileError("a const written after a pointer alias is not supported; put it in the alias");
 	}
@@ -688,6 +713,13 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	}
 	if (auto length = tryParseArrayLength()) {
 		type.arrayLength = length;
+	}
+
+	if (type.coherent && type.addressSpace != AddressSpace::Device && type.resource == ResourceKind::None) {
+		if (spelledCoherent) {
+			throw CompileError("pointer to address space other than device may not be coherent-qualified");
+		}
+		type.coherent = false;
 	}
 
 	return type;

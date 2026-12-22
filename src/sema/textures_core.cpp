@@ -85,7 +85,7 @@ void Emitter::emitTextureFence(const Expression& call, const Binding& texture) {
 		throw CompileError("texture fence takes no arguments");
 	}
 	// Device (1), AcquireRelease (0x8) | ImageMemory (0x800) = 2056.
-	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048) });
+	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048 | availabilitySemantics()) });
 }
 
 // calculate_clamped_lod(sampler, coordinate) and calculate_unclamped_lod(sampler, coordinate): the

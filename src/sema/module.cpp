@@ -293,12 +293,20 @@ std::string Emitter::run() {
 	_builder.emit(spirv::OpCapability,
 		{ static_cast<uint32_t>(spirv::Capability::PhysicalStorageBufferAddresses) });
 
+	if (_unit.deviceCoherence) {
+		_builder.setSection(spirv::Section::Capabilities);
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::VulkanMemoryModel) });
+		_builder.emit(spirv::OpCapability,
+			{ static_cast<uint32_t>(spirv::Capability::VulkanMemoryModelDeviceScope) });
+	}
+
 	_builder.setSection(spirv::Section::MemoryModel);
 	// PhysicalStorageBuffer64, because a buffer is reached by the address the
 	// binding-0 block hands the shader rather than by a descriptor of its own.
 	_builder.emit(spirv::OpMemoryModel,
 		{ static_cast<uint32_t>(spirv::AddressingModel::PhysicalStorageBuffer64),
-		  static_cast<uint32_t>(spirv::MemoryModel::GLSL450) });
+		  static_cast<uint32_t>(_unit.deviceCoherence
+			  ? spirv::MemoryModel::Vulkan : spirv::MemoryModel::GLSL450) });
 
 
 	_uintType = _types.scalar(ScalarKind::UInt);
@@ -484,6 +492,11 @@ std::string Emitter::run() {
 	// After every entry point, so a diagnostic about one function's own
 	// interface comes before one about how two of them pair up.
 	checkStageInterfacesAgree();
+
+	// Last, over the instructions that survived.
+	if (_unit.deviceCoherence && !_builder.makeDeviceCoherent(constantU32(1))) {
+		throw CompileError("this use of memory in a module with coherent device memory is not lowered");
+	}
 
 	return document;
 }

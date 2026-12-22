@@ -92,6 +92,10 @@ namespace {
 			if (effective.stage != MSLC_STAGE_UNKNOWN) {
 				throw mslc::CompileError("library compilation requires stage UNKNOWN");
 			}
+			// Linked modules share one memory model, and a library cannot know its caller's.
+			if (unit.deviceCoherence) {
+				throw mslc::CompileError("coherent device memory is not lowered in a library compile");
+			}
 		}
 		if (kind == ArtifactKind::LinkageObject && !declaresFunctions) {
 			const auto& tokens = preprocessed.tokens;

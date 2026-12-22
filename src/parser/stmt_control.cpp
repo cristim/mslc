@@ -479,6 +479,7 @@ StatementPtr Parser::parseForStatement() {
 				&& (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
 				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
+					|| coherentQualifierAt(_tokens, _position)
 					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens)

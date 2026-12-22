@@ -103,6 +103,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.isDepth = alias->second.isDepth;
 	out.isMultisampled = alias->second.isMultisampled;
 	out.isConst = out.isConst || alias->second.isConst;
+	out.coherent = out.coherent || alias->second.coherent;
 	return true;
 }
 

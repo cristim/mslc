@@ -41,6 +41,9 @@ bool isSimdVectorName(std::string_view text, Type& outType);
 bool isIntegerSpecifier(std::string_view text);
 bool isTypeQualifier(std::string_view text);
 bool isResourceTypeName(std::string_view text);
+// Whether the token at i is the coherent qualifier. It is a keyword only where it can be one, so that a
+// variable of that name still compiles (mslc takes no -std, and before Metal 3.2 the word is free).
+bool coherentQualifierAt(const std::vector<Token>& tokens, size_t i);
 std::optional<Interpolation> interpolationFromName(std::string_view name);
 std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view name);
 bool isCastTypeName(std::string_view name);

@@ -411,7 +411,7 @@ StatementPtr Parser::parseStatement() {
 			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atTraitType(arrayTokens));
 		const bool looksLikeType = !bracedTemporary &&
 			((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name) && (resolveTypeName(name, probe)
-				|| isTypeQualifier(name) || isResourceTypeName(name)
+				|| isTypeQualifier(name) || isResourceTypeName(name) || coherentQualifierAt(_tokens, _position)
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))

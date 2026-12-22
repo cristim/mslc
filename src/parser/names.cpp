@@ -216,6 +216,28 @@ bool isTypeQualifier(std::string_view text) {
 		|| text == "volatile" || text == "__restrict";
 }
 
+bool coherentQualifierAt(const std::vector<Token>& tokens, size_t i) {
+	const auto is = [&](size_t at, TokenKind kind) { return at < tokens.size() && tokens[at].kind == kind; };
+	if (!is(i, TokenKind::Identifier) || tokens[i].text != "coherent") {
+		return false;
+	}
+	// "coherent device", "device coherent uint"
+	if (is(i + 1, TokenKind::Identifier)) {
+		return true;
+	}
+	// "coherent(device)"
+	if (is(i + 1, TokenKind::LParen)) {
+		return is(i + 2, TokenKind::Identifier) && (tokens[i + 2].text == "device" || tokens[i + 2].text == "threadgroup")
+			&& is(i + 3, TokenKind::RParen);
+	}
+	// "device uint coherent *p": after a type name, where "*" and "&" cannot be operators.
+	if (i == 0 || !is(i - 1, TokenKind::Identifier) || tokens[i - 1].text == "return" || tokens[i - 1].text == "case"
+		|| tokens[i - 1].text == "else" || tokens[i - 1].text == "do") {
+		return false;
+	}
+	return is(i + 1, TokenKind::Star) || is(i + 1, TokenKind::Ampersand) || is(i + 1, TokenKind::AndAnd);
+}
+
 // The texture and sampler type names. Only texture1d, texture2d, texturecube, texture3d,
 // texture2d_array and sampler are lowered; the rest are recognised so they are
 // reported by name rather than read as a struct type and failing later.
