@@ -815,17 +815,18 @@ Id Emitter::wordIndex(Id index, const char* what) {
 	return _types.bitWidth(type) == 32 ? index : convert(index, type, _uintType);
 }
 
+// An access chain takes a signed or an unsigned index, so the value keeps its type: its id may be a constant
+// the rest of the module reads too.
 Id Emitter::stepIndex(const Expression& expression, const char* what, uint32_t length) {
 	Id index = wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
 	// A computed constant is evaluated whether or not a condition of the source guards its index, so one outside
-	// the file-scope array it indexes, a negative one included, becomes the last element's.
+	// the file-scope array or matrix it indexes, a negative one included, becomes the last element's.
 	if (_computingConstant && length > 0) {
 		const Id type = _builder.typeOf(index);
 		const Id inside = _builder.emitTyped(spirv::OpULessThan, _boolType, { index, constantU32(length) });
 		index = _builder.emitTyped(spirv::OpSelect, type,
 			{ inside, index, _builder.emitDeclTyped(spirv::OpConstant, type, { length - 1 }) });
 	}
-	_builder.setType(index, _uintType);
 	return index;
 }
 
