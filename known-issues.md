@@ -875,9 +875,15 @@ through "this" and a class template instance. What is not lowered:
 - A `const thread T &` parameter, and the object of a `const` member function, is a copy, except where the function
   has another parameter that can write a `thread T` (a non-const reference or pointer, or the object of a non-const
   member function): then it is a pointer, and a whole variable or a reference parameter is passed itself (#574).
-  Anything else is still copied, so it does not see a write made through the other parameter during the call: a
-  member or element beside its object (`el(c.n, c)`, `c.go(c.seed)`, `f(a[1], a)`), `*p`, a reference bound to an
-  element, and a conditional or comma expression. Two mutable references have the same limit.
+  Anything else is still copied, so it does not see a write made through the other parameter during the call, and
+  silently gives the old value: a member or element beside its object (`el(c.n, c)`, `c.go(c.seed)`, `f(a[1], a)`),
+  the whole object beside a member of it (`w(c, c.d)` with `uint w(const thread C &a, thread D &d) { d.x += 1u;
+  return a.d.x; }`), `*p`, a reference bound to an element, `*this` in an inlined `operator[]` on an element, and a
+  conditional or comma expression. Two mutable references do not have this: such a call is refused ("passes the same
+  variable through two reference parameters"), except where one of them is named through a pointer.
+- Because such a parameter is a pointer, a write through another parameter of the same type now counts for a
+  reference a function returned: `const thread C &id(const thread C &a)` with `r += id(a)` or `g(id(a), b.n++)`,
+  where `r` or `b` is a `thread C &` beside `a`, is refused. Copy the result to a local first (`C t = a; r += t;`).
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
