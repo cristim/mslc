@@ -1267,8 +1267,10 @@ below the template that rebinds a name, and a later overload found by argument-d
   refused. A late `using` that Apple would not let change the result (a same-namespace `using X::K;` below a
   template reading K, `using metal::precise::sqrt;`) is refused too: false refusals.
 - A name an instance reads (typedef, constant, struct, default argument) that is declared after the template is
-  refused ("is declared after the class template that uses it"): clang reads it from the definition, so using
-  the later one would change the value (a shadowing `N::K`) and Apple rejects the plain case.
+  refused ("is declared after the class template that uses it"), as is a static member function of a struct declared
+  after it: clang
+  reads it from the definition, so using the later one would change the value (a shadowing `N::K`) and Apple rejects
+  the plain case.
 - Nested instances keep the order of their own template (#383): a member of `In<T>` read while `Out<T>` is made
   binds what was declared above `In`, not above `Out`. A namespace the template names in a qualified call
   (`N::h(v)`) counts as a scope it reads from, so a using declaration or directive made in it below the template
@@ -1562,9 +1564,11 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
 - Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
   is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
 - Through a template parameter `T` bound to a struct (#555), or a typedef or using of it, `T::k`, `typename
-  T::type`, a static `T::f()` and an enumerator `T::e` are found. Refused: a static member function that shares its
-  name with a non-static one, a member enum used as a type (`T::Mode`) or as a scope (`T::Mode::v`) where the struct
-  is declared below the template, and `T::e` in the signature of a template whose `T` is deduced.
+  T::type`, a static `T::f()`, an enumerator `T::e` or `T::E::v`, and `T::I::f` through a member alias are found.
+  Refused though C++ takes it: overloaded static member functions (as `S::f`), a name that is both static and not,
+  `sizeof(T::field)` of a non-static field, a member enum used as a type (`T::Mode`), any `T::` name in the signature
+  of a template while `T` is deduced, and an unused default argument that names a member `T` lacks.
+  Accepted though clang refuses it: `T::template f(a)` without an argument list, and `T::h<3>(a)` without `template`.
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

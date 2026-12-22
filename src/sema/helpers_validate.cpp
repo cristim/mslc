@@ -307,7 +307,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			}
 			// A template declared above the caller competes with the helper; one below is no candidate.
 			if (std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
-				return declaration.name == name && declaration.order <= atOrder;
+				return declaration.name == name && (declaration.order <= atOrder || !declaration.memberOf.empty());
 			})) {
 				continue;
 			}

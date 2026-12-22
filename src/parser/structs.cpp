@@ -624,6 +624,9 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			constant != _enumConstants.end() && constant->first.compare(0, prefix.size(), prefix) == 0; ++constant) {
 			if (constant->first.find("::", prefix.size()) == std::string::npos && constant->first != tag) {
 				bind(constant->first);
+			}
+			// A scoped enum's enumerators too, for "T::E::v".
+			if (constant->first != tag) {
 				(*_structMembers)[constant->first].enumerator = constant->second;
 			}
 		}
@@ -881,6 +884,9 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	_pendingMembers.push_back(start);
 	if (!functionName.empty()) {
 		_memberFunctions[functionName] = isStatic;
+		// Known from here, for a template that a member above this one instantiates.
+		StructMember& member = (*_structMembers)[decl.name + "::" + functionName];
+		(isStatic ? member.staticFunction : member.objectFunction) = true;
 	}
 	return true;
 }

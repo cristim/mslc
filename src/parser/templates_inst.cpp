@@ -362,6 +362,8 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
 	parser._structMembers = declaration.members;
+	// A default that does not substitute takes the template out of the candidates.
+	parser._signatureOnly = true;
 	const Parser::LocalScope scope(parser);
 	if (!declaration.memberOf.empty()) {
 		parser.bindMemberTypes(declaration.memberOf);

@@ -347,10 +347,16 @@ std::string Parser::resolveName(const QualifiedName& name, std::vector<std::stri
 	std::string resolved = resolveNameUnchecked(name, alternatives, dependentMember);
 	// A name an instance finds that was declared after its template (a typedef, a constant, a struct) is not
 	// what clang finds from the definition; reading it would give another value, so it is refused. Instances
-	// and their members (spelled with "<") and functions (ordered by their own rule) are exempt.
+	// and their members (spelled with "<") are exempt, and so are free functions (ordered by their own rule);
+	// a member function goes by its struct, which has to be declared above the template.
 	if (_definedNames && !dependentMember && resolved.find('<') == std::string::npos) {
-		if (const auto declared = _declared.find(resolved);
-			declared != _declared.end() && declared->second != "function" && !_definedNames->count(resolved)) {
+		const size_t tail = resolved.rfind("::");
+		const std::string owner = tail == std::string::npos ? std::string() : resolved.substr(0, tail);
+		const bool member = !owner.empty() && _unit.findStruct(owner);
+		const auto declared = _declared.find(resolved);
+		const bool late = member ? !_definedNames->count(owner)
+			: declared != _declared.end() && declared->second != "function" && !_definedNames->count(resolved);
+		if (late) {
 			throw ClassTemplateError("the name \"" + resolved + "\" is declared after the class template that uses it; "
 				"declare it above the template");
 		}
@@ -388,35 +394,21 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 	}
 
 	const std::string& last = name.parts.back();
+	// A template parameter, or a typedef or using of one or of a struct, is a type before "::" and never a
+	// namespace of its spelling.
+	const std::string* bound = name.parts.size() > 1 && !name.global ? blockName(name.parts[0]) : nullptr;
+	if (bound && (bound->empty() || std::any_of(_blocks.begin(), _blocks.end(),
+		[&](const BlockScope& block) { return block.aliases.count(name.parts[0]) != 0; }))) {
+		bound = nullptr;
+	}
+	const bool parameter = bound && bound->rfind("<template ", 0) == 0 && _typedefs.count(*bound);
 	// "T::k" and "Box<T>::k": a member of the bound type is found by the type, as of the instantiation, and not
 	// among the names the template's definition can see.
 	if (name.parts.size() > 1) {
-		// A template parameter, or a typedef or using of a struct in scope, hides a namespace of its spelling:
-		// "T::name" is a member of that type or an error.
-		const std::string* bound = name.parts.size() == 2 && !name.global ? blockName(name.parts[0]) : nullptr;
-		const bool alias = bound && std::any_of(_blocks.begin(), _blocks.end(),
-			[&](const BlockScope& block) { return block.aliases.count(name.parts[0]) != 0; });
-		if (Type type; bound && !alias && !bound->empty() && resolveTypeName(*bound, type) && type.enumName.empty()
-			&& !isDeductionMarker(type) && (!type.namedType.empty() || bound->rfind("<template ", 0) == 0)) {
-			const std::string member = type.namedType + "::" + last;
-			if (!type.namedType.empty() && const_cast<Parser&>(*this).findDependentMember(member)) {
+		if (Type type; bound && resolveTypeName(*bound, type)) {
+			if (std::string member = dependentMemberOf(name, *bound, type); !member.empty()) {
 				dependentMember = true;
 				return member;
-			}
-			const auto found = _structMembers->find(member);
-			const bool takesObject = found != _structMembers->end() && found->second.objectFunction;
-			// A member enum's name is declared without being one of those, and is left to what follows.
-			if (takesObject || type.namedType.empty() || !_declared.count(member)) {
-				const std::string what = "\"" + name.parts[0] + "::" + last + "\": \""
-					+ (type.namedType.empty() ? typeName(type) : type.namedType)
-					+ (takesObject ? "\" has a member function \"" + last + "\" that takes an object, and mslc calls only "
-						"a static one through the type"
-						: "\" has no static member, member type or enumerator named \"" + last + "\"");
-				// In a signature this takes the candidate out of the overload set.
-				if (_signatureOnly) {
-					throw SubstitutionFailure(what);
-				}
-				throw CompileError(what);
 			}
 		}
 		if (name.parts[name.parts.size() - 2].find('<') != std::string::npos) {
@@ -455,7 +447,7 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 
 	const std::string spelled = (name.global ? "::" : "") + joinParts(name.parts, 0, name.parts.size());
 	const std::vector<std::string>& parts = name.parts;
-	const std::string scope = parts.size() > 1 ? namespaceOf(name, parts.size() - 1) : std::string();
+	const std::string scope = parts.size() > 1 && !parameter ? namespaceOf(name, parts.size() - 1) : std::string();
 	const bool found = !scope.empty();
 
 	if (found) {
@@ -657,6 +649,70 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 			+ "\" is not a namespace the file declares");
 	}
 	throw CompileError("no member named \"" + last + "\" in the namespace \"" + scope + "\" (in \"" + spelled + "\")");
+}
+
+// "T::name" and "T::a::b" where T, bound to "key", is a template parameter or an alias of a type. Empty leaves
+// the name to the rest of the lookup: an enum, or a type that is not one of these.
+std::string Parser::dependentMemberOf(const QualifiedName& name, const std::string& key, const Type& type) const {
+	const bool parameter = key.rfind("<template ", 0) == 0;
+	const auto target = _typedefs.find(key);
+	const bool indirect = target != _typedefs.end() && (target->second.isPointer || target->second.arrayLength);
+	const bool deducing = isDeductionMarker(type) && !_dependentInstances.count(type.namedType);
+	const bool isEnum = !type.enumName.empty() && name.parts.size() == 2;
+	if (isEnum || (isDeductionMarker(type) && !deducing) || (!parameter && !indirect && type.namedType.empty())) {
+		return std::string();
+	}
+	const std::string spelled = joinParts(name.parts, 0, name.parts.size());
+	// Refused even in a signature: another candidate chosen instead could be the wrong one.
+	if (deducing) {
+		throw CompileError("\"" + spelled + "\" names a member of a template parameter that is being deduced, "
+			"which is not lowered; give the template argument explicitly");
+	}
+	Parser& self = const_cast<Parser&>(*this);
+	std::string owner = indirect ? std::string() : type.namedType;
+	size_t next = 1;
+	// "T::I::f": a member alias that names a struct.
+	for (Type inner; !owner.empty() && next + 1 < name.parts.size(); ++next) {
+		const std::string nested = owner + "::" + name.parts[next];
+		if (!self.findDependentMember(nested) || !resolveTypeName(nested, inner) || inner.namedType.empty()
+			|| inner.isPointer) {
+			break;
+		}
+		owner = inner.namedType;
+	}
+	std::string member = owner + "::" + name.parts[next];
+	bool takesObject = false;
+	if (!owner.empty() && next + 1 == name.parts.size()) {
+		const auto found = _structMembers->find(member);
+		takesObject = found != _structMembers->end() && found->second.objectFunction;
+		if (!takesObject && self.findDependentMember(member)) {
+			return member;
+		}
+		// A member enum's name is declared without being one of those, and is left to what follows.
+		if (!takesObject && name.parts.size() == 2 && _declared.count(member)) {
+			return std::string();
+		}
+	} else if (!owner.empty() && next + 2 == name.parts.size()) {
+		// "T::E::v": an enumerator of a member enum, scoped or not.
+		const std::string tag = member;
+		for (const std::string& candidate: { tag + "::" + name.parts.back(), owner + "::" + name.parts.back() }) {
+			if (self.findDependentMember(candidate)) {
+				if (const auto constant = _enumConstants.find(candidate);
+					constant != _enumConstants.end() && constant->second.owner == tag) {
+					return candidate;
+				}
+			}
+		}
+	}
+	const std::string what = "\"" + spelled + "\": \"" + (owner.empty() ? typeName(indirect ? target->second : type) : owner)
+		+ (takesObject ? "\" has a member function \"" + name.parts.back() + "\" that takes an object, and mslc calls "
+			"only a static one through the type"
+			: "\" has no static member, member type or enumerator named \"" + name.parts.back() + "\"");
+	// In a signature this takes the candidate out of the overload set.
+	if (_signatureOnly) {
+		throw SubstitutionFailure(what);
+	}
+	throw CompileError(what);
 }
 
 std::set<std::string> Parser::unqualifiedFound(const std::string& last, std::set<std::string>* stdlibBeside,

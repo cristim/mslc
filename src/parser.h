@@ -643,6 +643,7 @@ private:
 	std::string resolveName(const QualifiedName& name, std::vector<std::string>* alternatives = nullptr) const;
 	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives,
 		bool& dependentMember) const;
+	std::string dependentMemberOf(const QualifiedName& name, const std::string& key, const Type& type) const;
 	// While an instance of a class template is read: the names its template was declared above.
 	const std::set<std::string>* _definedNames = nullptr;
 	// The declarations an unqualified name finds at the innermost namespace level that has
