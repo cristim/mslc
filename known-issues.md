@@ -298,7 +298,8 @@ force it to 0. What Apple's side gives for an unbound buffer is not measured yet
 Not lowered, though C++ accepts them: a null thread or threadgroup pointer; `nullptr` to a function template, or as a
 pointer returned by a helper (no helper returns a pointer); a default member initialiser or a braced local struct with
 a pointer member; `b = p`, a pointer returned or passed as a `bool`; `&x` of a reference, a builtin argument or a member
-of a buffer struct as a condition; `NULL`, which mslc does not define.
+of a buffer struct as a condition; `(p = q)` on a device pointer and `(i++, p)` as conditions; a literal 0, or a
+pointer beside a `bool` parameter, choosing among overloads; `NULL`, which mslc does not define.
 
 ## Casts to device and constant pointers (#483)
 
