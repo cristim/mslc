@@ -918,6 +918,11 @@ uint32_t descriptorSet() const {
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
+	// The conversions of one field per component, which the pixel data types share with <metal_pack>.
+	Id unpackNormalized(Id words, PackEncoding encoding, uint32_t bits, uint32_t n);
+	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n);
+	Id unpackFields(const FieldPackBuiltin& builtin, Id word);
+	Id packFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
