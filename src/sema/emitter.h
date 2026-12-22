@@ -920,7 +920,7 @@ uint32_t descriptorSet() const {
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	// The conversions of one field per component, which the pixel data types share with <metal_pack>.
 	Id unpackNormalized(Id words, PackEncoding encoding, uint32_t bits, uint32_t n);
-	Id roundProduct(Id f, uint32_t max, uint32_t n);
+	Id roundProduct(Id f, const std::vector<uint32_t>& maxima);
 	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n);
 	Id unpackFields(const FieldPackBuiltin& builtin, Id word);
 	Id packFields(const FieldPackBuiltin& builtin, Id floats);

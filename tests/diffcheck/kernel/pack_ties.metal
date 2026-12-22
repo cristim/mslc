@@ -1,6 +1,6 @@
 // RUN: grid=48 local=16 cases=1
-// The pack functions on values at (k + 0.5) / max and one unit in the last place either side, where Apple rounds the
-// exact product f * max and a float product rounds twice. The values are literals, so both sides start alike.
+// The pack functions on values at (k + 0.5) / max and one unit in the last place either side, where rounding the
+// exact product f * max and the float product differ. The values are literals, so both sides start alike.
 #include <metal_stdlib>
 using namespace metal;
 constant float t8[16] = {0.00196078443f, 0.0647058859f, 0.127450988f, 0.190196082f, 0.252941191f, 0.315686285f, 0.37843138f, 0.441176474f, 0.507843137f, 0.570588231f, 0.633333325f, 0.69607842f, 0.758823514f, 0.821568608f, 0.884313703f, 0.947058797f};
