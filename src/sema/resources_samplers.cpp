@@ -138,6 +138,11 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 	const auto limitOf = [](const Parameter& parameter) { return parameter.type.isTexture() ? 127u : 15u; };
 	const auto unavailable = [&](const Parameter& parameter) {
 		const bool isTexture = parameter.type.isTexture();
+		if (parameter.type.arrayLength) {
+			return CompileError("parameter \"" + parameter.name + "\", an array of " + std::to_string(*parameter.type.arrayLength)
+				+ ", does not fit: the " + (isTexture ? "texture" : "sampler") + " indices up to "
+				+ std::to_string(limitOf(parameter)) + " have no free run that long");
+		}
 		return CompileError(std::string("no '") + (isTexture ? "texture" : "sampler")
 			+ "' resource location is available for parameter \"" + parameter.name
 			+ "\": every index up to " + std::to_string(limitOf(parameter)) + " is taken");
@@ -797,7 +802,16 @@ void Emitter::markNonUniform(Id id) {
 // it carry NonUniform, and the module declares the capabilities Vulkan's descriptor indexing features cover.
 Binding Emitter::resourceArrayElement(const Expression& indexExpression, const Binding& array) {
 	const std::string what = typeName(array.pointeeMsl) + " array";
-	const std::optional<int64_t> literal = literalIndex(indexExpression);
+	std::optional<int64_t> literal = literalIndex(indexExpression);
+	// A constant that is not written as a literal is checked against the length too, and needs no dynamic indexing.
+	if (!literal && provenByFolding(indexExpression, {})) {
+		const FoldedConstant folded = foldExpression(indexExpression);
+		if (!folded.isComposite && !isFloatKind(folded.scalar)) {
+			literal = folded.scalar == ScalarKind::Bool ? int64_t(folded.boolean)
+				: isSignedInteger(folded.scalar) ? static_cast<int64_t>(folded.integer)
+				: static_cast<int64_t>(std::min<uint64_t>(folded.integer, INT64_MAX));
+		}
+	}
 	Id index = InvalidId;
 	if (literal) {
 		if (*literal < 0 || *literal >= static_cast<int64_t>(array.resourceArrayLength)) {
