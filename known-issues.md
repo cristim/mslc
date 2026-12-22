@@ -2167,14 +2167,13 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
 
-## A constexpr sampler's bias is lowered for implicit levels only (#569)
+## Where a constexpr sampler's bias is refused (#569)
 
-`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` with no level or
-gradients, in a fragment function; the reflection's sampler carries none. `gather` and `gather_compare` ignore it (Apple
-reads level 0 with a biased sampler, measured in a kernel), as does a `coord::pixel` sampler in a kernel. Refused until
-Apple's answer is measured: a `level` or gradients through such a sampler, a kernel or vertex function (Apple compiles
-the kernel cases, but the probes' numbers could not show a bias: the texel read was 0 and level 1 was never written),
-`calculate_clamped_lod`, `coord::pixel` outside a kernel, and passing the sampler to a helper (also inside a struct): a
-helper with a sampler parameter is one function whatever it is given. A file-scope sampler named in a helper works.
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` where the derivatives
+give the level; the reflection's sampler carries none. Everything else ignores it, as Apple's GPU does: a `level` or
+gradients at the call, a kernel or vertex function, `gather` and `gather_compare`, and a `coord::pixel` sampler in a
+kernel. Refused, because Apple's answer is not measured: `calculate_clamped_lod`, and `coord::pixel` outside a kernel.
+Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
+function whatever it is given. A file-scope sampler named in a helper works.
 The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
 of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.
