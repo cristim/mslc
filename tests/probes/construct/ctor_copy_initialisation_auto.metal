@@ -9,7 +9,7 @@ kernel void ctor_copy_initialisation_auto(device uint *o [[buffer(0)]]) {
 	h.q.a = 1u;
 	auto r = h.q;
 	Q s = make(2u), u = r;
-	for (Q t = r; t.a < 600u; t.a += 100u) {
+	for (Q t = r; t.a < 1200u; t.a += 100u) {
 		o[0] = t.a + s.a + u.a;
 	}
 }

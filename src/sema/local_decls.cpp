@@ -729,7 +729,15 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	const StructDecl* source = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), isCopyConstructor)
 		? classOf(initializer) : nullptr;
 	Type copied;
-	copied.namedType = source ? source->name : std::string();
+	if (source && declaresCopy(source->name)) {
+		// An array of the class gives the same class, and is no object of it to copy construct.
+		Id trial = InvalidId;
+		discardLifted([&] { trial = emitExpression(initializer); });
+		const std::string* name = trial == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(trial), nullptr);
+		if (name && *name == source->name) {
+			copied.namedType = source->name;
+		}
+	}
 	const Id value = emitExpression(copyInitialiser(copied, initializer));
 	Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
 	if (type.arrayLength) {

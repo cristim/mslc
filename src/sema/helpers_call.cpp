@@ -1046,8 +1046,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		requireEnumValue(parameter.type.enumName, *call.arguments[i],
 			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
 		const Id value = prepared.empty() ? emitExpression(*call.arguments[i]) : prepared[i];
-		refuseUnrunCopy(*call.arguments[i], parameter.type, value, "passing argument " + std::to_string(i + 1)
-			+ " of \"" + definition.name + "\" by value");
+		// A const thread reference is passed by value here, and C++ makes no copy for it.
+		if (!parameter.isReference) {
+			refuseUnrunCopy(*call.arguments[i], parameter.type, value, "passing argument " + std::to_string(i + 1)
+				+ " of \"" + definition.name + "\" by value");
+		}
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
