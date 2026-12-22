@@ -445,6 +445,10 @@ struct Expression {
 	// Construct: the type being constructed
 	std::optional<Type> constructType;
 
+	// The value of an expression with a constexpr call, as a literal: what constant folding reads. The
+	// expression itself is still what runs.
+	std::shared_ptr<const Expression> constantValue;
+
 	// Line the expression started on, for diagnostics.
 	size_t line = 0;
 
@@ -830,8 +834,9 @@ struct FunctionDecl {
 	Type returnType;
 	std::string name;
 	std::vector<Parameter> parameters;
-	// Null for a prototype, which declares a helper function and defines nothing.
-	StatementPtr body;
+	// Null for a prototype, which declares a helper function and defines nothing. Shared so that the parser of a
+	// template's instance can evaluate a constexpr function.
+	std::shared_ptr<Statement> body;
 	size_t line = 0;
 
 	// How many of the unit's globals the source declares above this function: the
@@ -850,6 +855,9 @@ struct FunctionDecl {
 	// Declared static, inline or constexpr (implicitly inline), or a member defined in its struct: internal to the
 	// translation unit, so a Linkage object keeps it local instead of exporting it.
 	bool isLocal = false;
+
+	// Declared constexpr: a call with constant arguments is a constant expression.
+	bool isConstexpr = false;
 
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.

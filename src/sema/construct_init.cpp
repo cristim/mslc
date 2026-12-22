@@ -245,6 +245,7 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 }
 
 bool Emitter::canFoldExpression(const Expression& expression, const std::string& excluded) {
+	if (expression.constantValue) { return true; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral: return true;
@@ -333,6 +334,7 @@ bool Emitter::canFoldExpression(const Expression& expression, const std::string&
 // What a constant expression is made of: constants at the leaves, and only the
 // operators that fold.
 bool Emitter::constantLeaves(const Expression& expression, const std::string& excluded) {
+	if (expression.constantValue) { return true; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral:

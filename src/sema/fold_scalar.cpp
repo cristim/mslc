@@ -94,6 +94,9 @@ void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& de
 // worked out from the declarations before it is folded; anything else is
 // reported, since a constant has to be constant.
 FoldedConstant Emitter::foldExpression(const Expression& expression) {
+	if (expression.constantValue) {
+		return foldExpression(*expression.constantValue);
+	}
 	FoldedConstant folded;
 
 	switch (expression.kind) {
