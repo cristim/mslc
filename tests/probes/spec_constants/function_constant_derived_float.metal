@@ -8,7 +8,8 @@
 //
 // MSL 5.8.1: float, half and vector program scope constants derived from function constants. An
 // OpSpecConstantOp takes no floating-point operation in a shader, so they are computed where they are read,
-// with the initialiser's own names: the local s of the kernel does not hide the function constant.
+// with the initialiser's own names: the local s of the kernel, which `s * 2.0f` cannot take, does not hide the
+// function constant.
 #include <metal_stdlib>
 using namespace metal;
 constant float s [[function_constant(0)]];
@@ -23,7 +24,8 @@ constant float4 four = { w.x, w.y, float(pair.y), is_function_constant_defined(v
 constant float3 splat = float3(as_type<float>(n));
 constant bool2 above = v > 1.0f;
 kernel void k(device float4* out [[buffer(0)]]) {
-	float s = 5.0f;
-	out[0] = float4(t, h, pair[1], w[n]) + s;
+	struct Local { float x; };
+	Local s = { 5.0f };
+	out[0] = float4(t, h, pair[1], w[n]) + s.x;
 	out[1] = four + float4(splat, above.x);
 }
