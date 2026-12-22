@@ -1813,6 +1813,38 @@ bool Emitter::onlyReads(const Expression& expression) {
 			[&](const InitializerElement& e) { return onlyReads(*e.value); });
 }
 
+// Whether C++ makes a conditional a temporary, which holds its value from before the arguments: an arm is a
+// prvalue, or the arms differ in type. Calls are left to the caller, since one may return a reference.
+bool Emitter::isTemporaryChoice(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return isTemporaryChoice(*expression.right);
+		case ExpressionKind::IntLiteral:
+		case ExpressionKind::FloatLiteral:
+		case ExpressionKind::BoolLiteral:
+		case ExpressionKind::Sizeof:
+		case ExpressionKind::Construct:
+		case ExpressionKind::InitList: return true;
+		case ExpressionKind::Binary: return !operatorCall(expression);
+		case ExpressionKind::Unary: return !operatorCall(expression)
+			&& expression.unaryOperator != UnaryOperator::PreIncrement
+			&& expression.unaryOperator != UnaryOperator::PreDecrement;
+		case ExpressionKind::Conditional: break;
+		default: return false;
+	}
+	const Expression& whenTrue = *expression.arguments[0];
+	const Expression& whenFalse = *expression.arguments[1];
+	if (isTemporaryChoice(whenTrue) || isTemporaryChoice(whenFalse) || enumOf(whenTrue) != enumOf(whenFalse)) {
+		return true;
+	}
+	Id trueType = InvalidId;
+	Id falseType = InvalidId;
+	discardLifted([&] {
+		trueType = _builder.typeOf(emitExpression(whenTrue));
+		falseType = _builder.typeOf(emitExpression(whenFalse));
+	});
+	return trueType != falseType;
+}
+
 void Emitter::rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call,
 	const std::string& function) {
 	const Expression* place = &operand;
@@ -1820,7 +1852,7 @@ void Emitter::rejectUnreadablePlace(const Expression& operand, Id value, const E
 		place = place->right.get();
 	}
 	const Expression& root = storeRoot(*place);
-	if (root.kind != ExpressionKind::Conditional || _readPlaces.count(value)) {
+	if (root.kind != ExpressionKind::Conditional || _readPlaces.count(value) || isTemporaryChoice(root)) {
 		return;
 	}
 	const auto byReference = [&](const Expression& arm) {

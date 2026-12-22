@@ -198,7 +198,7 @@ void Emitter::prepareIndexReceiver(const Expression& receiver) {
 	}
 	if (!hasIndexStep(*place)) {
 		if (place != &receiver) {
-			_pendingObject = emitExpression(*place);
+			_pendingObject = emitNamed(*place);
 		}
 		return;
 	}
