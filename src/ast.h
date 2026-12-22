@@ -427,6 +427,13 @@ struct Expression {
 	// template parameter), whose type is that struct whatever its arguments are.
 	bool namesConcreteStruct = false;
 
+	// Call: constructs a constructType by one of its constructors.
+	bool constructorCall = false;
+	// Call: the constructor call was written with braces, which forbid narrowing; after "=" they also
+	// forbid an explicit constructor.
+	bool listInit = false;
+	bool copyListInit = false;
+
 	// InitList
 	std::vector<InitializerElement> elements;
 
@@ -851,6 +858,11 @@ struct FunctionDecl {
 	// translation unit, so a Linkage object keeps it local instead of exporting it.
 	bool isLocal = false;
 
+	// A constructor lowered to a helper that returns the object, and how it was declared.
+	bool isConstructor = false;
+	bool isExplicit = false;
+	bool isDeleted = false;
+
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.
 	// A use as a place is refused.
@@ -862,6 +874,9 @@ struct FunctionDecl {
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };
+
+// A constructor that a copy of its own struct calls: S(const thread S&) and the like.
+bool isCopyConstructor(const FunctionDecl& function);
 
 // Two declarations of one function name take the same parameters: a redeclaration,
 // not an overload.

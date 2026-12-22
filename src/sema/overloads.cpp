@@ -172,6 +172,9 @@ std::vector<const FunctionTemplate*> Emitter::templatesCalled(const Expression& 
 // overloads of its arity have to agree. A template returning its own parameter has no struct or enum
 // here until it is deduced.
 const Type* Emitter::returningType(const Expression& call, std::string (*aspect)(const Type&)) {
+	if (call.constructorCall) {
+		return &*call.constructType;
+	}
 	const Type* chosen = nullptr;
 	const std::vector<HelperFunction*> named = helpersCalled(call);
 	const std::vector<const FunctionTemplate*> templates = templatesCalled(call);

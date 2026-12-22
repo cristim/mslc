@@ -205,7 +205,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			discardLifted([&] {
 				const Expression* recv = nullptr;
 				std::vector<Id> prep;
-				chosen = findHelper(expression, recv, prep);
+				chosen = impliedCopy(expression) ? nullptr : findHelper(expression, recv, prep);
 			});
 			_pendingObject = savedPending;
 			_pendingAddress = savedAddress;
@@ -1050,6 +1050,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
 		try {
+			// Braces forbid a narrowing conversion of a scalar argument.
+			if (written.listInit && i < written.arguments.size() && parameter.type.namedType.empty()
+				&& parameter.type.enumName.empty() && parameter.type.isScalar()) {
+				return convertListScalar(value, parameter.type, *call.arguments[i]);
+			}
 			return convertImplicit(value, helper.parameterTypes[first + i]);
 		} catch (const CompileError& error) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""

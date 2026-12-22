@@ -493,6 +493,10 @@ Id Emitter::emitCall(const Expression& expression) {
 	if (isAsTypeCall(expression)) {
 		return emitAsType(expression);
 	}
+	if (const Expression* source = impliedCopy(expression)) {
+		rejectAtomicStructCopy(*expression.constructType, "a copy of \"" + expression.constructType->namedType + "\"");
+		return convertImplicit(emitExpression(*source), declaredTypeOf(*expression.constructType));
+	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
 	HelperFunction* helper = findHelper(expression, receiver, prepared);
@@ -835,6 +839,23 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				"where the template is declared, which is not lowered yet");
 		}
 	}
+	if (call.constructorCall) {
+		if (set.empty() && templates.empty()) {
+			throw CompileError("no constructor of \"" + call.constructType->namedType + "\" takes "
+				+ std::to_string(call.arguments.size()) + " arguments");
+		}
+		HelperFunction* chosen = resolveOverload(call, set, templates, adl, prepared);
+		const FunctionDecl& definition = *chosen->definition;
+		if (definition.isDeleted) {
+			throw CompileError("call to the deleted constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\"");
+		}
+		if (call.copyListInit && definition.isExplicit) {
+			throw CompileError("\"= {...}\" chooses the explicit constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\", which C++ does not allow");
+		}
+		return chosen;
+	}
 	// validateHelpers checked the calls of a plain helper by name (arity, declared above, defined);
 	// an instance's calls, default-argument calls, and non-operator calls skipped because of using-alternatives
 	// or ADL, are checked by resolving them.
@@ -844,6 +865,20 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		return resolveOverload(call, set, templates, adl, prepared);
 	}
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();
+}
+
+const Expression* Emitter::impliedCopy(const Expression& call) {
+	if (!call.constructorCall || call.arguments.size() != 1 || !templatesCalled(call).empty()) {
+		return nullptr;
+	}
+	const StructDecl* source = adlStructOf(*call.arguments.front());
+	if (!source || source->name != call.constructType->namedType) {
+		return nullptr;
+	}
+	const std::vector<HelperFunction*> declared = helpersCalled(call);
+	const bool declaresCopy = std::any_of(declared.begin(), declared.end(),
+		[](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); });
+	return declaresCopy ? nullptr : call.arguments.front().get();
 }
 
 // A function a call selects has to have a body here, or be one the unit imports.

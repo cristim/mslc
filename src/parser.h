@@ -271,16 +271,24 @@ private:
 	void parseDefaultArgument(std::vector<Parameter>& parameters, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
 
-	// What a struct's constructors lower to. A constructor with nothing to do is
-	// no helper at all; one with something to do is the helper that returns the
-	// built object, and a struct has at most one.
+	// What a struct's constructors lower to. A default constructor with nothing to do
+	// is no helper at all; every other one is a helper that returns the built object,
+	// and they are one overload set under one name. Read before any member body, so a
+	// call sees the constructors declared below it.
 	struct ConstructorInfo {
 		std::string helper;
-		size_t parameters = 0;
+		// A default constructor with nothing to do.
 		bool hasDefault = false;
+		// A helper constructor that takes no arguments, by itself or by default arguments.
+		bool acceptsZero = false;
 		bool hasNonTemplate = false;
 		bool hasTemplate = false;
 	};
+	void noteConstructor(const StructDecl& decl, size_t start);
+	// The attributes and specifiers ahead of a member function; true if one is "explicit".
+	bool skipMemberSpecifiers(bool& isStatic);
+	// A braced list for a struct that has constructors becomes a call of one; any other list is returned as it is.
+	ExpressionPtr constructFromList(const Type& type, ExpressionPtr list, bool copyList);
 	std::map<std::string, ConstructorInfo> _constructors;
 
 	// Everything a name lookup reads, copied where a function template is declared, so that

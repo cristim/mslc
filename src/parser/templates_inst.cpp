@@ -241,6 +241,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				throw CompileError("expected a member name in the initialiser list of " + quoted);
 			}
 			const std::string field(advance().text);
+			if (field == unqualifiedName(declaration.memberOf) && !_memberFields->count(field)) {
+				throw CompileError("a delegating constructor template is not lowered yet (" + quoted + ")");
+			}
 			if (!_memberFields->count(field)) {
 				throw CompileError("\"" + field + "\" in the initialiser list of " + quoted + " is not a member");
 			}

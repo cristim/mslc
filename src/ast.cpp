@@ -250,6 +250,16 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	return nullptr;
 }
 
+bool isCopyConstructor(const FunctionDecl& function) {
+	if (!function.isConstructor || function.parameters.empty()) {
+		return false;
+	}
+	const Type& first = function.parameters.front().type;
+	return first.namedType == function.returnType.namedType && !first.isPointer && !first.arrayLength
+		&& std::all_of(function.parameters.begin() + 1, function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
+}
+
 bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {
 	if (count > parameters.size()) {
 		return false;
@@ -285,6 +295,9 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->templateDependent = expression.templateDependent;
 	copy->templateKeyword = expression.templateKeyword;
 	copy->namesConcreteStruct = expression.namesConcreteStruct;
+	copy->constructorCall = expression.constructorCall;
+	copy->listInit = expression.listInit;
+	copy->copyListInit = expression.copyListInit;
 	copy->binaryOperator = expression.binaryOperator;
 	copy->compoundOperator = expression.compoundOperator;
 	copy->unaryOperator = expression.unaryOperator;

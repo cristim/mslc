@@ -756,6 +756,8 @@ uint32_t descriptorSet() const {
 	bool dependsOnTemplate(const Expression& call);
 	std::string describeTemplate(const FunctionTemplate& declaration, const FunctionDecl& pattern) const;
 	HelperFunction* definedHelper(HelperFunction* entry);
+	// The argument of a constructor call that is the implicit copy constructor, or null.
+	const Expression* impliedCopy(const Expression& call);
 	// What a call can denote before its arguments are known: every function of every name the
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);
