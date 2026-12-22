@@ -270,9 +270,6 @@ struct ParameterAttributes {
 	};
 	std::optional<Builtin> builtin;
 
-	// [[center_no_perspective]], which only a [[position]] parameter takes (MSL 5.4).
-	bool centerNoPerspective = false;
-
 	// [[stage_in]]
 	bool stageIn = false;
 

@@ -272,8 +272,8 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			variables.push_back(declareFragmentInput(field.type, *builtin, what));
 			continue;
 		}
-		// MSL 5.4: center_no_perspective is the one interpolation [[position]] takes, and it is what Vulkan's
-		// FragCoord already means, so nothing is decorated for it.
+		// MSL 5.4: center_no_perspective is the one interpolation [[position]] takes. Nothing is decorated for it;
+		// FragCoord is the pixel centre only while the shader runs per pixel (known-issues.md).
 		if (field.attributes.position && interpolation != Interpolation::None
 			&& interpolation != Interpolation::CenterNoPerspective) {
 			throw CompileError(what + " is [[position]], which cannot also have an interpolation attribute");

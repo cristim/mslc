@@ -1711,6 +1711,18 @@ diffcheck probe draws to a single-layer target, so the layer and viewport it rea
 diffcheck draws triangle lists only, so `[[point_coord]]` has no value comparison (#513), and its draws are
 single-sample, so the `[[sample_mask]]` it compares is 1.
 
+## `[[position]]` is the sample's location when the shader runs per sample
+
+`[[position]]` lowers to a plain `FragCoord` load. A fragment function that runs per sample, through `[[sample_id]]`
+or an input with a `sample_*` attribute, gets the sample's location from Vulkan, while MSL 5.5 keeps `[[position]]`
+at the pixel centre, `center_no_perspective` included.
+
+## An unused built-in `[[stage_in]]` field still demands its device feature
+
+Every built-in field of a fragment `[[stage_in]]` struct gets an Input variable, read or not, so a
+`[[primitive_id]]`, `[[sample_id]]`, `[[render_target_array_index]]` or `[[viewport_array_index]]` field declares
+`Geometry`, `SampleRateShading`, `ShaderLayer` or `ShaderViewportIndex`, and the device must enable the feature.
+
 ## A fragment-only built-in in a vertex function's returned struct is refused
 
 `[[front_facing]]`, `[[point_coord]]`, `[[primitive_id]]`, `[[sample_id]]` and `[[sample_mask]]` are absent from the

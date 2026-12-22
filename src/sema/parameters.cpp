@@ -97,7 +97,7 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 	const std::string& what) {
 	using Builtin = ParameterAttributes::Builtin;
 	const std::string attribute = std::string("[[") + builtinName(builtin) + "]]";
-	if (_entryPoint->stage != Stage::Fragment) {
+	if (!builtinAllowedInStage(builtin, _entryPoint->stage)) {
 		throw CompileError(std::string("builtin \"") + builtinName(builtin) + "\" is not available in a "
 			+ (_entryPoint->stage == Stage::Kernel ? "kernel" : "vertex") + " function (" + what + ")");
 	}
@@ -106,8 +106,9 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 		&& !type.isPacked && !type.isAtomic && type.enumName.empty();
 	const bool uintScalar = type.scalar == ScalarKind::UInt && type.vectorWidth == 0;
 	spirv::BuiltInValue spvBuiltin = spirv::BuiltIn::SampleMask;
-	const char* expected = "a uint";
+	const char* expected = "a uint scalar";
 	bool fits = uintScalar;
+	std::optional<spirv::CapabilityValue> capability;
 	switch (builtin) {
 		case Builtin::FrontFacing:
 			spvBuiltin = spirv::BuiltIn::FrontFacing;
@@ -121,24 +122,27 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 			break;
 		case Builtin::SampleID:
 			spvBuiltin = spirv::BuiltIn::SampleId;
-			_types.requireCapability(spirv::Capability::SampleRateShading);
+			// Per-sample invocation: Vulkan needs the sampleRateShading feature.
+			capability = spirv::Capability::SampleRateShading;
 			break;
 		case Builtin::PrimitiveID:
 			spvBuiltin = spirv::BuiltIn::PrimitiveId;
-			_types.requireCapability(spirv::Capability::Geometry);
+			// A fragment shader reads PrimitiveId only under Geometry (or mesh shading) in Vulkan.
+			capability = spirv::Capability::Geometry;
 			break;
+		case Builtin::SampleMask: break;
 		case Builtin::RenderTargetArrayIndex:
 			spvBuiltin = spirv::BuiltIn::Layer;
 			expected = "a uint, ushort or uchar";
 			fits = (type.scalar == ScalarKind::UInt || type.scalar == ScalarKind::UShort
 				|| type.scalar == ScalarKind::UChar) && type.vectorWidth == 0;
-			_types.requireCapability(spirv::Capability::ShaderLayer);
+			capability = spirv::Capability::ShaderLayer;
 			break;
 		case Builtin::ViewportArrayIndex:
 			spvBuiltin = spirv::BuiltIn::ViewportIndex;
-			_types.requireCapability(spirv::Capability::ShaderViewportIndex);
+			capability = spirv::Capability::ShaderViewportIndex;
 			break;
-		default: break;
+		default: throw CompileError(what + " is " + attribute + ", which is not lowered yet");
 	}
 	if (!plain || !fits) {
 		throw CompileError(what + " is " + attribute + ", which has to be " + expected);
@@ -156,6 +160,9 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 	input.variable = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Input, input.interfaceType),
 		{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+	if (capability) {
+		_types.requireCapability(*capability);
+	}
 	_interface.push_back(input.variable);
 	_builder.emit(spirv::OpDecorate, { input.variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
 		static_cast<uint32_t>(spvBuiltin) });
@@ -533,11 +540,31 @@ void Emitter::declareParameters() {
 			// builtin or the workgroup size, so they are locals set up at the start of the function, not
 			// Input variables of their own (loadDerivedBuiltins).
 			const ParameterAttributes::Builtin builtinKind = *parameter.attributes.builtin;
-			if (builtinKind == ParameterAttributes::Builtin::PointCoord
-				|| builtinKind == ParameterAttributes::Builtin::RenderTargetArrayIndex
-				|| builtinKind == ParameterAttributes::Builtin::ViewportArrayIndex) {
-				_loadedParameters.push_back({ &parameter,
-					declareFragmentInput(parameter.type, builtinKind, "parameter \"" + parameter.name + "\"") });
+			using Builtin = ParameterAttributes::Builtin;
+			const bool readAtStart = builtinKind == Builtin::PointCoord
+				|| builtinKind == Builtin::RenderTargetArrayIndex || builtinKind == Builtin::ViewportArrayIndex;
+			if (readAtStart || builtinKind == Builtin::FrontFacing || builtinKind == Builtin::SampleID
+				|| builtinKind == Builtin::PrimitiveID || builtinKind == Builtin::SampleMask) {
+				const std::string what = "parameter \"" + parameter.name + "\"";
+				// A [[front_facing]] reference has always been taken, and stays so.
+				if (parameter.isReference && builtinKind != Builtin::FrontFacing) {
+					throw CompileError(what + " is [[" + builtinName(builtinKind) + "]], which is taken by value, "
+						"not by reference");
+				}
+				const StageVariable input = declareFragmentInput(parameter.type, builtinKind, what);
+				if (readAtStart) {
+					_loadedParameters.push_back({ &parameter, input });
+					continue;
+				}
+				// The others are used where they stand, as the Input variable itself.
+				Binding binding;
+				binding.id = input.variable;
+				binding.isPointer = true;
+				binding.pointeeType = input.interfaceType;
+				binding.storageClass = spirv::StorageClass::Input;
+				binding.firstArrayElement = input.arrayOfOne;
+				binding.readOnly = parameter.type.isConst;
+				_bindings[parameter.name] = binding;
 				continue;
 			}
 			if (builtinKind == ParameterAttributes::Builtin::ThreadIndexInQuadgroup
@@ -620,14 +647,6 @@ void Emitter::declareParameters() {
 					case ParameterAttributes::Builtin::FragCoord:
 					case ParameterAttributes::Builtin::Position:
 						return spirv::BuiltIn::FragCoord;
-					case ParameterAttributes::Builtin::FrontFacing:
-						return spirv::BuiltIn::FrontFacing;
-					case ParameterAttributes::Builtin::SampleID:
-						return spirv::BuiltIn::SampleId;
-					case ParameterAttributes::Builtin::PrimitiveID:
-						return spirv::BuiltIn::PrimitiveId;
-					case ParameterAttributes::Builtin::SampleMask:
-						return spirv::BuiltIn::SampleMask;
 					// Vulkan's subgroup is Metal's simdgroup. The size is the device's, not Apple's 32.
 					case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 						return spirv::BuiltIn::SubgroupLocalInvocationId;
@@ -651,8 +670,6 @@ void Emitter::declareParameters() {
 				case spirv::BuiltIn::InstanceIndex:
 				case spirv::BuiltIn::BaseVertex:
 				case spirv::BuiltIn::BaseInstance:
-				case spirv::BuiltIn::SampleId:
-				case spirv::BuiltIn::PrimitiveId:
 				case spirv::BuiltIn::SubgroupLocalInvocationId:
 				case spirv::BuiltIn::SubgroupId:
 				case spirv::BuiltIn::SubgroupSize:
@@ -667,13 +684,6 @@ void Emitter::declareParameters() {
 					break;
 				case spirv::BuiltIn::FragCoord:
 					typeId = _types.vector(ScalarKind::Float, 4);
-					break;
-				// Vulkan's SampleMask input is an array of one uint (32 samples at most), read at element 0.
-				case spirv::BuiltIn::SampleMask:
-					typeId = _types.array(_types.scalar(ScalarKind::UInt), 1);
-					break;
-				case spirv::BuiltIn::FrontFacing:
-					typeId = _boolType;
 					break;
 				default:
 					typeId = _types.vector(ScalarKind::UInt, 3);
@@ -696,11 +706,6 @@ void Emitter::declareParameters() {
 					+ (_entryPoint->stage == Stage::Kernel ? "kernel"
 						: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
 					+ " function (parameter \"" + parameter.name + "\")");
-			}
-
-			if (spvBuiltin == spirv::BuiltIn::FrontFacing
-				&& (parameter.type.isPointer || declaredTypeOf(parameter.type) != _boolType)) {
-				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
 			}
 
 			// A direct FragCoord-mapped parameter (either MSL spelling) has to
@@ -761,7 +766,7 @@ void Emitter::declareParameters() {
 					"scalar");
 			}
 
-			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
+			// Apple takes the base vertex and base instance as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
 			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
@@ -775,23 +780,10 @@ void Emitter::declareParameters() {
 			if (subgroupParameter) {
 				subgroupScalar = parameter.type.scalar;
 			}
-			if (spvBuiltin == spirv::BuiltIn::SampleMask
-				&& (parameter.type.scalar != ScalarKind::UInt || parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
-					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
-					|| parameter.type.isPointer || parameter.type.isAtomic)) {
-				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
-			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
-				|| spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId
 				|| subgroupParameter;
 			if (drawParameter) {
-				// Apple's sample_id is a uint only; ushort is rejected.
-				if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
-					&& parameter.type.scalar == ScalarKind::UShort) {
-					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint scalar");
-				}
 				if (parameter.type.vectorWidth > 0 || parameter.type.isMatrix() || parameter.type.arrayLength
 					|| !parameter.type.namedType.empty() || parameter.isReference || parameter.type.isPointer
 					|| parameter.type.isAtomic
@@ -802,12 +794,6 @@ void Emitter::declareParameters() {
 				}
 				if (subgroupParameter) {
 					_types.requireCapability(spirv::Capability::GroupNonUniform);
-				} else if (spvBuiltin == spirv::BuiltIn::PrimitiveId) {
-					// A fragment shader reads PrimitiveId only under Geometry (or mesh shading) in Vulkan.
-					_types.requireCapability(spirv::Capability::Geometry);
-				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
-					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
-					_types.requireCapability(spirv::Capability::SampleRateShading);
 				} else {
 					// Core since SPIR-V 1.3. Vulkan also needs the shaderDrawParameters feature.
 					_types.requireCapability(spirv::Capability::DrawParameters);
@@ -824,8 +810,7 @@ void Emitter::declareParameters() {
 			// VUID-StandaloneSpirv-Flat-04744 rejects the module without it.
 			// A compute or vertex entry point has no interpolation at all, so
 			// the decoration would be meaningless there.
-			if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord
-				&& spvBuiltin != spirv::BuiltIn::FrontFacing) {
+			if (_entryPoint->stage == Stage::Fragment && spvBuiltin != spirv::BuiltIn::FragCoord) {
 				_builder.emit(spirv::OpDecorate, { id,
 					static_cast<uint32_t>(spirv::Decoration::Flat) });
 			}
@@ -840,7 +825,6 @@ void Emitter::declareParameters() {
 				binding.leadingLanes = declaredLanes;
 				binding.pointeeMsl = parameter.type;
 			}
-			binding.firstArrayElement = spvBuiltin == spirv::BuiltIn::SampleMask;
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
