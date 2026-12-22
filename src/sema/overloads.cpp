@@ -308,7 +308,9 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> candidates;
 	const bool dependent = !_callerOrderOverride && isInstance(_helper) && dependsOnTemplate(call);
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		const bool viaAdl = dependent && adl.count(entry->definition->name);
+		// A constructor is visible wherever its class is complete, which the parser has checked; an instance of a
+		// class template may name a struct declared below the template.
+		const bool viaAdl = call.constructorCall || (dependent && adl.count(entry->definition->name));
 		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}
