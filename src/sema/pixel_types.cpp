@@ -107,12 +107,12 @@ Id Emitter::pixelStore(Id value, const StructDecl& decl, Id pixelType) {
 		case PixelEncoding::Srgb: {
 			const PackEncoding encoding = format.encoding == PixelEncoding::Unorm ? PackEncoding::Unorm
 				: format.encoding == PixelEncoding::Snorm ? PackEncoding::Snorm : PackEncoding::Srgb;
-			stored = convert(packNormalized(floats, encoding, format.bits, n, true),
+			stored = convert(packNormalized(floats, encoding, format.bits, n),
 				_types.vector(ScalarKind::UInt, n), form.value[0]);
 			break;
 		}
 		case PixelEncoding::Rgb10a2:
-			stored = packFields(*findFieldPackBuiltin("pack_float_to_unorm10a2"), floats, true);
+			stored = packFields(*findFieldPackBuiltin("pack_float_to_unorm10a2"), floats);
 			break;
 		case PixelEncoding::Rg11b10f:
 			stored = packRg11b10(floats);

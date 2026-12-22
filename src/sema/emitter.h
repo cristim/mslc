@@ -921,9 +921,9 @@ uint32_t descriptorSet() const {
 	// The conversions of one field per component, which the pixel data types share with <metal_pack>.
 	Id unpackNormalized(Id words, PackEncoding encoding, uint32_t bits, uint32_t n);
 	Id roundProduct(Id f, uint32_t max, uint32_t n);
-	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n, bool exact);
+	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n);
 	Id unpackFields(const FieldPackBuiltin& builtin, Id word);
-	Id packFields(const FieldPackBuiltin& builtin, Id floats, bool exact);
+	Id packFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
