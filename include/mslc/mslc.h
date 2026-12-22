@@ -88,6 +88,17 @@ typedef struct {
 	 * has no such ids in its reflection: a thread that returns before a barrier leaves the others waiting
 	 * for it in Vulkan. */
 	uint32_t maskGridSize;
+
+	/* Non-zero makes get_num_mip_levels() on an access::write or access::read_write texture read the count
+	 * from a push constant; zero leaves it the constant 1. For each entry point the reflection's
+	 * "storage_mip_counts" lists { "metal_index", "push_constant_offset" }: before each draw or dispatch the
+	 * host writes there, as a uint32, the mipmapLevelCount of the texture bound at that Metal index. The
+	 * offsets are 64 to 95 (vertex), 96 to 127 (fragment) and 64 to 127 (compute). The same shader block
+	 * holds the "texture_flags" words when the entry point has them, so a pipeline layout needs one range per
+	 * stage covering both, and where the vertex and fragment ranges then overlap vkCmdPushConstants has to
+	 * name every stage whose range includes a byte it writes. A count asked for in a helper function or on an
+	 * argument buffer member, or more counts than fit, is an error. */
+	uint32_t storageMipCounts;
 } MslcOptions;
 
 /* Fills options with the defaults: stage inferred, local size 1/1/1, combined
