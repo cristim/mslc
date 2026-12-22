@@ -341,6 +341,11 @@ expect_contains("${output}" "importing one overload of a name is not lowered yet
 run_mslc(output 1 --compile-library -o "${OUT_DIR}/adl_import.spv" "${TEST_DIR}/library/adl_import.metal")
 expect_contains("${output}" "finds it by argument-dependent lookup" "ADL import")
 
+# An imported function may write its reference argument, so an object copied from a returned reference is not safe (#551).
+run_mslc(output 1 --compile-library -o "${OUT_DIR}/returned_reference_import.spv"
+	"${TEST_DIR}/library/returned_reference_import.metal")
+expect_contains("${output}" "may write the object that a returned reference refers to" "returned reference import")
+
 # The helpers link with a real shader into a valid Vulkan executable.
 set(linked_helpers "${OUT_DIR}/linked_helpers.spv")
 file(REMOVE "${linked_helpers}")
@@ -611,3 +616,17 @@ record_target_env("library")
 
 message(STATUS "library: empty translation unit compiles, validates as Universal SPIR-V 1.5, links with a shader")
 message(STATUS "library: each mode validates under its own target environment")
+
+# 13. --mask-grid-size: a kernel that calls a function another library defines keeps every thread, since that
+#    function may have a barrier. One whose functions are all defined here is masked, a prototype or not.
+file(WRITE "${OUT_DIR}/mask_defined.metal" "#include <metal_stdlib>\nusing namespace metal;\nfloat twice(float value);\n"
+	"kernel void k(device float* out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = twice(1.5); }\n"
+	"float twice(float value) { return value * 2.0; }\n")
+foreach(case IN ITEMS "${TEST_DIR}/library/link_caller.metal" "${OUT_DIR}/mask_defined.metal")
+	run_mslc(output 0 --compile-library --mask-grid-size -o "${OUT_DIR}/mask.spv" "${case}")
+	execute_process(COMMAND "${SPIRV_DIS}" "${OUT_DIR}/mask.spv" OUTPUT_VARIABLE disassembly)
+	string(FIND "${disassembly}" "OpUGreaterThanEqual" at)
+	if((case MATCHES "link_caller" AND NOT at EQUAL -1) OR (case MATCHES "mask_defined" AND at EQUAL -1))
+		message(FATAL_ERROR "--mask-grid-size on ${case}: wrong decision:\n${disassembly}")
+	endif()
+endforeach()
