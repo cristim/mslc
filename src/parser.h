@@ -43,6 +43,17 @@ public:
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments, bool withBody);
 
+// Where the function parameter pack is among the parameters of the declarator "tokens" of "name", if anywhere.
+std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name);
+// How many elements the pack of "declaration" has for a call with these many explicit template arguments
+// and arguments.
+size_t packSizeFor(const FunctionTemplate& declaration, size_t given, size_t arguments);
+// The template with its pack written out for "count" elements: an ordinary template. "templates" are the
+// unit's, whose names a "<" opens an argument list after.
+std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& declaration, size_t count,
+	const std::vector<FunctionTemplate>& templates);
+constexpr size_t kMaxPackSize = 256;
+
 // The default of template parameter "index", read under the arguments bound before it.
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
 	const std::vector<TemplateArgument>& bound);
@@ -341,6 +352,8 @@ private:
 	bool _classMemberInstance = false;
 	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
+	friend std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate&, size_t,
+		const std::vector<FunctionTemplate>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 		bool withBody);
 	// Binds the parameters of a template in an outermost block: a type as a typedef, a constant

@@ -691,6 +691,8 @@ struct TemplateParameter {
 	std::string name;
 	bool isType = true;
 	ScalarKind kind = ScalarKind::Int; // the type of a non-type parameter
+	// "typename... Ts" or "int... Is", which only the last parameter of a function template is.
+	bool isPack = false;
 	// The tokens after "=" (ending in an end-of-file token), or none when it has no default.
 	bool hasDefault = false;
 	std::vector<Token> defaultTokens;
@@ -755,6 +757,11 @@ struct FunctionTemplate {
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+
+	// With a parameter pack: the function parameter that is its pack, by position, when there is one. A call
+	// is resolved against an expansion of the template for one pack size, which names the template it is of.
+	std::optional<size_t> packAt;
+	const FunctionTemplate* packOrigin = nullptr;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R
