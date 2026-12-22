@@ -491,7 +491,7 @@ StatementPtr Parser::parseForStatement() {
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			statement->expression = parseExpression();
-		} else if (looksLikeType && !leadingAlignment && !leadingAligned && bindingAhead()) {
+		} else if (looksLikeType && bindingAhead()) {
 			statement->forInitializer = parseBindingDeclaration();
 		} else if (looksLikeType) {
 			VariableDeclaration declaration;

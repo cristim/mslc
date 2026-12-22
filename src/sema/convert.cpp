@@ -521,7 +521,7 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	}
 
 	if (binding.pointeeMsl.isStdArray && binding.pointeeMsl.arrayLength && binding.isPointer && !binding.isBuffer
-		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass) && !binding.isAddress) {
+		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass)) {
 		return loadFrom(binding.id, binding.pointeeType);
 	}
 

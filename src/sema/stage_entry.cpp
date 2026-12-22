@@ -487,7 +487,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
 	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,
-		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
+		declaration.type.isConst && declaration.bindings.empty() ? IndexPlace::Lowerable : IndexPlace::Reference);
 	const Expression& place = referred ? *referred : *declaration.initializer;
 	if (type) {
 		// The place is a part of an object, whose declarations give its type.
@@ -552,7 +552,8 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 		|| (!rootBinding && _constants.count(root.name));
 	const bool constReference = onlyRead || declaration.type.isConst
 		|| declaration.type.addressSpace == AddressSpace::Constant;
-	if (rootReadOnly && !constReference) {
+	// The auto of a structured binding deduces const from such a source.
+	if (rootReadOnly && !constReference && declaration.bindings.empty()) {
 		throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
 			"constant memory or a const variable");
 	}

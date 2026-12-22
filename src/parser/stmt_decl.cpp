@@ -480,7 +480,8 @@ StatementPtr Parser::parseStatement() {
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			// Falls through to the expression statement below.
-		} else if (looksLikeType && !leadingAlignment && !leadingAligned && bindingAhead()) {
+		} else if (looksLikeType && bindingAhead()) {
+			// An alignas ahead of the list aligns the hidden object, which changes no layout.
 			statement->kind = StatementKind::DeclarationStatement;
 			statement->declaration = parseBindingDeclaration();
 			expect(TokenKind::Semicolon, "after a structured binding");

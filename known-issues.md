@@ -2183,6 +2183,11 @@ Refused:
 - `auto&` to a temporary.
 - A C array that is a member of a temporary, by value (`auto [a, b] = make().arr;`): put the temporary in a local.
 - A range-based for over a binding whose source's type the declarations do not give (the result of a call).
-- An array binding is passed to a helper's pointer parameter no more than the member it names is.
-- A binding of a `metal::array` member or element cannot be taken apart again by value.
+- A reference binding to what a call returns by reference (a function, a method, an `operator[]` returning a
+  const reference): mslc reads a returned reference as a value and has no address for it. A mutable
+  `operator[]` that mslc can inline is bound to the referred object.
+- A reference binding to `c ? p : q`, `(p, q)` or `(p = q)`.
+- An array binding is passed to a helper's pointer parameter no more than the member it names is, and a
+  `metal::array` member bound through device or constant memory is not passed whole to a helper.
+- `alignas` on a binding is accepted and not checked against the type's alignment.
 - `decltype` of a binding is not looked at; it may name the type of the member as a reference local's would.

@@ -75,27 +75,33 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 	std::set<std::string> used;
 	collectIdentifiers(initializer, used, false);
 	for (const std::string& name: declaration.bindings) {
-		if (used.count(name)) {
+		// A call of the name is a use too: in C++ the name is already in scope.
+		if (used.count(name) || callsFunction(initializer, [&](const std::string& callee) { return callee == name; })) {
 			throw CompileError("\"" + name + "\" is a name of " + quoted + " and cannot appear in its initialiser");
 		}
 	}
 
+	// The expression a member or element chain of the initialiser starts from, and whether it is an operator[]
+	// that gives the place it refers to.
+	const Expression* base = &initializer;
+	while ((base->kind == ExpressionKind::Member || base->kind == ExpressionKind::Index) && !indexOperatorOwner(*base)) {
+		base = base->left.get();
+	}
+	const bool operatorPlace = base->kind == ExpressionKind::Index && indexOperatorOwner(*base)
+		&& indexOperatorPlace(*base);
+	// Only these kinds are known to make a value (unless a call returns a reference, which shows once it is
+	// emitted). Any other is taken as a place, which a reference refuses when it cannot name it.
 	const ExpressionKind kind = initializer.kind;
-	const bool temporary = (kind != ExpressionKind::Identifier && kind != ExpressionKind::Member
-		&& kind != ExpressionKind::Index && kind != ExpressionKind::Conditional && kind != ExpressionKind::Assign
-		&& kind != ExpressionKind::Comma) || isTemporaryPart(initializer);
-	bool reference = declaration.isReference;
-	if (reference && temporary) {
-		if (!declaration.type.isConst && !declaration.isForwarding) {
-			throw CompileError(quoted + " is declared with auto& and cannot bind to a temporary; write auto, "
-				"const auto& or auto&&");
-		}
-		reference = false;
-	}
-	// A constant of the program has no storage to refer to, and a const reference to it reads as a copy does.
-	if (reference && declaration.type.isConst && kind == ExpressionKind::Identifier && !findBinding(initializer)) {
-		reference = false;
-	}
+	const bool temporary = !operatorPlace && (kind == ExpressionKind::Call || kind == ExpressionKind::Construct
+		|| kind == ExpressionKind::InitList || kind == ExpressionKind::Binary || kind == ExpressionKind::Unary
+		|| kind == ExpressionKind::IntLiteral || kind == ExpressionKind::FloatLiteral
+		|| kind == ExpressionKind::BoolLiteral || kind == ExpressionKind::Sizeof || isTemporaryPart(initializer));
+	// A constant of the program has no storage to refer to, and as nothing writes it a copy reads the same.
+	const Expression& root = writtenRoot(initializer);
+	const bool constant = !temporary && root.kind == ExpressionKind::Identifier && !findBinding(root);
+	const bool reference = declaration.isReference && !temporary && !constant;
+	// auto deduces const from such a source.
+	const bool constantReference = declaration.isReference && constant;
 
 	const std::optional<Type> written = loweredExpressionType(initializer);
 	if (written && written->isPointer && !written->arrayLength) {
@@ -105,7 +111,8 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 	Type array;
 	if (written && written->arrayLength) {
 		array = *written;
-		array.isConst = array.isConst || declaration.type.isConst;
+		// A copy of a const array is not const unless declared so ([dcl.struct.bind]).
+		array.isConst = declaration.type.isConst || constantReference;
 		array.addressSpace = declaration.type.addressSpace;
 	}
 
@@ -117,12 +124,17 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 			throw CompileError(quoted + " copies an array member of a temporary, which is not lowered; keep the "
 				"temporary in a local first");
 		}
-		emitReferenceDeclaration(declaration, &array, true);
+		// A constant of the program is indexed where it is; any other source is evaluated once, into a reference.
+		const bool direct = constant && kind == ExpressionKind::Identifier;
+		if (!direct) {
+			emitReferenceDeclaration(declaration, &array, true);
+		}
 		VariableDeclaration copy;
 		copy.name = declaration.name + " copy";
 		copy.type = array;
 		copy.type.addressSpace = AddressSpace::None;
-		copy.initializer = elementList(array, [&] { return nameOf(declaration.name, initializer.line); },
+		copy.initializer = elementList(array,
+			[&] { return nameOf(direct ? initializer.name : declaration.name, initializer.line); },
 			initializer.line);
 		emitValueDeclaration(copy, copy.type, InvalidId, false);
 		holder = copy.name;
@@ -131,11 +143,24 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 			throw CompileError(quoted + " cannot be a threadgroup variable");
 		}
 		const Id value = emitExpression(initializer);
+		if (declaration.isReference && temporary) {
+			const Expression* call = operatorCall(*base) ? operatorCall(*base) : base;
+			if (_referenceCalls.count(call)) {
+				throw CompileError(quoted + " binds a reference to what a call returns by reference, and mslc has no "
+					"address for it (the call gives a copy); name the object itself, or declare the binding with "
+					"auto to copy it");
+			}
+			if (!declaration.type.isConst && !declaration.isForwarding) {
+				throw CompileError(quoted + " is declared with auto& and cannot bind to a temporary; write auto, "
+					"const auto& or auto&&");
+			}
+		}
 		Type type = array;
 		if (!type.arrayLength) {
 			type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
 		}
 		type.addressSpace = AddressSpace::None;
+		type.isConst = type.isConst || constantReference;
 		if (!type.namedType.empty()) {
 			rejectAtomicStructCopy(type, quoted);
 			if (resourceStructOf(type)) {
