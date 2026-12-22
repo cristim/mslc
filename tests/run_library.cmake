@@ -311,6 +311,20 @@ expect_contains("${overloads_dis}" "LinkageAttributes \"mixed(float3)\" Export" 
 expect_contains("${overloads_dis}" "LinkageAttributes \"mixed(float,thread const int&)\" Export" "overloaded helpers")
 expect_contains("${overloads_dis}" "LinkageAttributes \"solo\" Export" "overloaded helpers")
 
+# An exported helper that writes a texture takes no Metal index, also when another exported helper calls it: a
+# parameter added to one of the three places alone would not validate, and to all three would break importers.
+set(texture_write_spv "${OUT_DIR}/exported_texture_write.spv")
+file(REMOVE "${texture_write_spv}")
+run_mslc(output 0 --compile-library -o "${texture_write_spv}" "${TEST_DIR}/library/exported_texture_write.metal")
+validate_file("${texture_write_spv}" spv1.5 TRUE "--compile-library on helpers that write a texture")
+disassemble("${texture_write_spv}" texture_write_dis)
+expect_contains("${texture_write_dis}" "LinkageAttributes \"put\" Export" "texture-writing helpers")
+expect_contains("${texture_write_dis}" "LinkageAttributes \"forward\" Export" "texture-writing helpers")
+string(FIND "${texture_write_dis}" "OpFunctionParameter %uint" at)
+if(NOT at EQUAL -1)
+	message(FATAL_ERROR "an exported helper must not take a Metal index:\n${texture_write_dis}")
+endif()
+
 # A kernel plus an exported helper that is the only user of half: Float16 is declared
 # while the helper is emitted, after the entry point, and the entry point still gets
 # SignedZeroInfNanPreserve 16 as well as 32 (#368).

@@ -265,6 +265,10 @@ struct Binding {
 	uint32_t metalIndex = 0;
 	// An element of a texture array picked at run time: a uint to add to metalIndex, which is the array's first.
 	spirv::Id metalIndexOffset = InvalidId;
+	// A helper's texture parameter, and what a helper derives from it: its key in TextureFlagNeeds.
+	std::string textureParameter;
+	// metalIndexOffset is that parameter's Metal index, which may be one no texture has (kNoMetalIndex).
+	bool metalIndexPassed = false;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;

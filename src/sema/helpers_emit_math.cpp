@@ -46,6 +46,13 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		return;
 	}
 
+	std::vector<Id> textureIndices(values.size(), InvalidId);
+	if (!isExported(definition)) {
+		for (const size_t i: helper.flagParameters) {
+			textureIndices[i] = _builder.emitTyped(spirv::OpFunctionParameter, _uintType, { });
+		}
+	}
+
 	beginBlock(_builder.nextId());
 	for (size_t i = 0; i < values.size(); ++i) {
 		const Parameter& parameter = definition.parameters[i];
@@ -78,6 +85,12 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bound.pointeeMsl.arrayLength.reset();
 			bound.pointeeMsl.isStdArray = false;
 			bound.resourcePointer = parameter.type.isPointer;
+			if (parameter.type.isTexture()) {
+				bound.textureParameter = textureParameterKey(definition, i);
+				bound.metalIndexPassed = textureIndices[i] != InvalidId;
+				bound.hasMetalIndex = bound.metalIndexPassed;
+				bound.metalIndexOffset = textureIndices[i];
+			}
 			_bindings[parameter.name] = bound;
 			continue;
 		}

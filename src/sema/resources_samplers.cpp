@@ -844,7 +844,9 @@ Binding Emitter::resourceArrayElement(const Expression& indexExpression, const B
 	if (literal) {
 		element.metalIndex += static_cast<uint32_t>(*literal);
 	} else {
-		element.metalIndexOffset = index;
+		// A helper's array parameter already has an offset: the index of its first element.
+		element.metalIndexOffset = array.metalIndexOffset == InvalidId ? index
+			: _builder.emitTyped(spirv::OpIAdd, _uintType, { array.metalIndexOffset, index });
 	}
 	element.id = _builder.emitTyped(spirv::OpAccessChain,
 		_types.pointer(spirv::StorageClass::UniformConstant, array.pointeeType), { array.id, index });
