@@ -602,12 +602,14 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				return false;
 			}
 			// A reference's const is not part of what is deduced, and the reference that has it is the more
-			// specialised ([temp.deduct.partial]).
-			if (!a.isReference ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst) {
+			// specialised ([temp.deduct.partial]). Not where the explicit arguments are put in: those already
+			// make a template look more specialised than it is.
+			const bool ignoresConst = a.isReference && written;
+			if (!ignoresConst ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst) {
 				return false;
 			}
 			Type given = a.type;
-			given.isConst = given.isConst && !a.isReference;
+			given.isConst = given.isConst && !ignoresConst;
 			if (isInstance(target, b.type)) {
 				if (!isInstance(source, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
 					return false;

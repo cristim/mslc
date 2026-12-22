@@ -1188,7 +1188,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   Reported ambiguous even where C++ prefers one: a value beside a reference (`B<T>` or `vec<T, 3>` by value beside
   `const thread T &`, `T` beside `const thread B<T> &`, `vec<T, 3>` beside `const thread vec<T, N> &`), arrays. If either
   of two templates cannot be read without the call's explicit arguments, both are compared with them put in, which
-  can leave a call ambiguous that C++ resolves and can accept one that C++ calls ambiguous. Some calls with an
+  can leave a call ambiguous that C++ resolves, accept one that C++ calls ambiguous, or silently pick another
+  template than C++: `f(C<T, N>, R)` beside `f(C<T, 3>, U)`, with R and N explicit, takes the first. Some calls with an
   explicit const argument are ambiguous too: `f(const thread T &, thread T &)` beside
   `f(thread T &, const thread U &)` called `f<const uint>(c, c)` (clang++ picks the first; the preference for
   `const` is applied per parameter).
