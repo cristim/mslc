@@ -432,7 +432,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		anyEvaluated = true;
 		if (const Id type = _builder.typeOf(argument.value); !_types.matrixInfo(type) && _types.componentOf(type) != InvalidId) {
 			argument.width = _types.vectorWidth(type);
-			argument.packed = writtenPacking(*argument.expression);
+			argument.packed = _unit.namesPackedType ? writtenPacking(*argument.expression) : std::optional<bool>(false);
 		}
 	}
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
@@ -449,7 +449,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			continue;
 		}
 		size_t takers = 0;
-		bool templated = false, packedOnly = false, packed = false, plain = false;
+		bool packedOnly = false, packed = false, plain = false;
 		const auto consider = [&](const Parameter& parameter, const FunctionDecl* pattern) {
 			const Type& type = parameter.type;
 			if (type.isPointer || type.arrayLength || type.isMatrix() || type.resource != ResourceKind::None) {
@@ -461,7 +461,6 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				return;
 			}
 			++takers;
-			templated = templated || pattern;
 			packed = packed || type.isPacked;
 			packedOnly = packedOnly || (pattern && type.isPacked);
 			plain = plain || anyType;
@@ -472,13 +471,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		for (const TemplateCandidate& candidate: patterns) {
 			consider(candidate.pattern->parameters[i], candidate.pattern);
 		}
-		// T itself takes the packing: in a unit whose templates name packed types, the instance may depend on it.
-		const bool forwarded = plain && std::any_of(_unit.templates.begin(), _unit.templates.end(),
-			[](const FunctionTemplate& declaration) {
-				return std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
-					[](const Token& token) { return token.text.substr(0, 7) == "packed_"; });
-			});
-		if (packedOnly || forwarded || (takers > 1 && (templated || packed))) {
+		// A plain T takes the argument's packing, on which the calls and layouts in its instance depend.
+		if (packedOnly || plain || (takers > 1 && packed)) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
 				+ "\" may be a packed vector, which mslc cannot tell from this expression, and that chooses the "
 				"function; assign it to a variable of its type first, or convert it, as float3(x) or packed_float3(x)");

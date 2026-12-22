@@ -895,6 +895,9 @@ struct TranslationUnit {
 	// only as Tag::name, and a value of one converts to nothing without a cast.
 	std::set<std::string> scopedEnums;
 
+	// Whether the file names a packed vector type anywhere. Without one no value is packed.
+	bool namesPackedType = false;
+
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;
 	// The qualified names of the inline namespaces, which argument-dependent lookup follows outward and inward.

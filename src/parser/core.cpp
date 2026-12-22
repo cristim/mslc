@@ -192,6 +192,10 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 }
 
 TranslationUnit Parser::parse() {
+	_unit.namesPackedType = std::any_of(_tokens.begin(), _tokens.end(), [](const Token& token) {
+		Type type;
+		return token.text == "packed_vec" || isPackedVectorName(token.text, type);
+	});
 	while (!at(TokenKind::EndOfFile)) {
 		parseTopLevel();
 	}

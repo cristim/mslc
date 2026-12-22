@@ -1034,13 +1034,24 @@ std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
 	switch (expression.kind) {
 		case ExpressionKind::Identifier:
 			return std::nullopt;
-		case ExpressionKind::Member:
-			// A swizzle is a vector; a field the walk did not type may be anything.
-			return structOf(*expression.left) ? std::nullopt : std::optional<bool>(false);
+		case ExpressionKind::Member: {
+			// A field has its declared type; anything else that is a vector here is a swizzle.
+			const Expression* call = operatorCall(*expression.left);
+			const StructDecl* owner = structOf(call ? *call : *expression.left);
+			if (!owner) {
+				return false;
+			}
+			std::string declared;
+			const size_t field = fieldIndexOf(*owner, expression.memberName, declared);
+			return field < owner->fields.size() ? std::optional<bool>(owner->fields[field].type.isPacked) : std::nullopt;
+		}
 		case ExpressionKind::Index: {
-			// *(p + i), *q++: the pointee of the pointer that is stepped.
-			const Binding* root = pointerForm(*expression.left) ? pointerRoot(*expression.left) : nullptr;
-			return root ? std::optional<bool>(root->pointeeMsl.isPacked) : std::nullopt;
+			// *(p + i), *q++: the pointee of the pointer that is stepped. Otherwise an element or a column of
+			// something that is not packed is not packed either.
+			if (const Binding* root = pointerForm(*expression.left) ? pointerRoot(*expression.left) : nullptr) {
+				return root->pointeeMsl.isPacked;
+			}
+			return structOf(*expression.left) ? std::nullopt : writtenPacking(*expression.left);
 		}
 		case ExpressionKind::Call: {
 			const Expression& callee = *expression.left;
@@ -1072,14 +1083,19 @@ std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
 				}
 			}
 			for (const Type* result: results) {
-				if (result->isAuto || isTemplateMarker(*result) || result->isPacked != results.front()->isPacked) {
+				if (result->isAuto || (isTemplateMarker(*result) && !result->isVector()) || result->isPacked != results.front()->isPacked) {
 					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
 				}
 			}
 			return results.front()->isPacked;
 		}
 		default: {
-			// An operator the walk does not model: a vector only where no operand is packed.
+			// A shift keeps its left operand's packing. Another operator the walk does not model gives a vector
+			// only where no operand is packed.
+			if (expression.kind == ExpressionKind::Binary && (expression.binaryOperator == BinaryOperator::ShiftLeft
+					|| expression.binaryOperator == BinaryOperator::ShiftRight)) {
+				return writtenPacking(*expression.left);
+			}
 			bool unknown = false;
 			const auto operand = [&](const ExpressionPtr& child) {
 				unknown = unknown || (child && writtenPacking(*child) != std::optional<bool>(false));

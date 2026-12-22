@@ -1970,9 +1970,12 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
   Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
 - A packed argument deduces a packed `T`, and `vec<T, N>` does not take it, as on Apple. A value does not say whether
-  it is packed, so this is read from the expression. Where it cannot be (the result of overloads that differ in
-  packing, an `auto` local of a template's result) and the choice of function depends on it, the call is refused; where
-  it does not, the argument is taken as a vector, which Apple may reject (no wrong value).
+  it is packed, so this is read from the expression, in a file that names a packed type. Where it cannot be told (the
+  result of overloads that differ in packing, of a member function template, an `auto` local of a template's result)
+  the call is refused if a template takes a packed type or a plain `T`, or a packed function competes with another
+  candidate; Apple accepts these. Against `vec<T, N>` or a
+  non-template alone such an argument is taken as a vector, which Apple may reject.
+- `array<T, N>` in a template whose `T` is deduced as a packed vector is refused, as `array<packed_float3, N>` can be.
 
 ## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
 
