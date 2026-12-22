@@ -107,17 +107,15 @@ std::optional<uint32_t> Parser::tryParseArrayLength() {
 	return length;
 }
 
+// A type of that name, which a source older than Metal 3.2 may declare, wins over the qualifier.
+bool Parser::atCoherentQualifier(size_t position) const {
+	return !_typeNamedCoherent && coherentQualifierAt(_tokens, position);
+}
+
 // One type qualifier or address space at the cursor, applied to the type. MSL
 // takes them on either side of the type name, so "In const in", "float const *p"
 // and "const In in" are the same declaration. Before a "*" they qualify the
 // type; after one they qualify the pointer, which none of the flags here track.
-// A type of that name, which a source older than Metal 3.2 may declare, wins over the qualifier.
-bool Parser::atCoherentQualifier(size_t position) const {
-	Type named;
-	return coherentQualifierAt(_tokens, position) && !resolveTypeName("coherent", named)
-		&& !_unit.findStruct("coherent") && !_forwardStructs.count("coherent");
-}
-
 bool Parser::parseQualifier(Type& type, bool afterPointer) {
 	if (kind() != TokenKind::Identifier) {
 		return false;

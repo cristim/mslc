@@ -194,6 +194,7 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 TranslationUnit Parser::parse() {
 	// Over the tokens, since a template's body is not parsed until it is instantiated.
 	_unit.deviceCoherence = spellsDeviceCoherence(_tokens);
+	_typeNamedCoherent = declaresTypeCoherent(_tokens);
 
 	while (!at(TokenKind::EndOfFile)) {
 		parseTopLevel();

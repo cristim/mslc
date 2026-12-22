@@ -10,8 +10,9 @@
   says nothing about another. The probes check the module's text and `spirv-val` only, and `spirv-val` accepts
   an access that lacks the flags.
 - A device-coherent `access::read` or `access::sample` texture has `read()` only. It is read with
-  `OpImageFetch`, which cannot be `MakeTexelVisible`; the fetch is `NonPrivateTexel` and sees a write through the
-  barrier or fence that orders them, which carries `MakeVisible`. `coherent` written on a texture is refused.
+  `OpImageFetch`, which cannot be `MakeTexelVisible`; the fetch is `NonPrivateTexel`, so a barrier or
+  fence with `MakeVisible` orders it after a write. SPIR-V does not promise that it sees that write, because the
+  write goes through another descriptor; it has no stronger form of the fetch. `coherent` written on a texture is refused.
 - A library compile refuses coherence, since linked modules share one memory model and a library cannot know
   its caller's.
 - Under the Vulkan memory model a data race is undefined behaviour to the driver's compiler, so a racy shader in

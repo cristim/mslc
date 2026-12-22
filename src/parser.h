@@ -765,6 +765,7 @@ private:
 	void parseResourceType(Type& type);
 	bool parseQualifier(Type& type, bool afterPointer);
 	bool atCoherentQualifier(size_t position) const;
+	bool _typeNamedCoherent = false;
 	bool _traitOperand = false;
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();

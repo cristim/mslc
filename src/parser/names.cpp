@@ -240,7 +240,7 @@ bool coherentQualifierAt(const std::vector<Token>& tokens, size_t i) {
 
 // Whether the source declares a type named coherent: a struct, class, union, enum or template parameter,
 // a using alias or a typedef.
-static bool declaresTypeCoherent(const std::vector<Token>& tokens) {
+bool declaresTypeCoherent(const std::vector<Token>& tokens) {
 	bool inTypedef = false;
 	int braces = 0;
 	for (size_t i = 0; i + 1 < tokens.size(); ++i) {

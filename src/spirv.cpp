@@ -309,7 +309,7 @@ bool Builder::makeDeviceCoherent(Id deviceScope) {
 			}
 			// Every instruction that reads or writes a texel is non-private, so that barriers order it. A
 			// storage image read or write is also visible or available itself; a fetch, sample or gather
-			// cannot be, and sees a write through the barrier that orders them.
+			// cannot be: the barrier that orders it is all SPIR-V has for one.
 			case OpImageRead:
 			case OpImageWrite:
 			case OpImageFetch:
