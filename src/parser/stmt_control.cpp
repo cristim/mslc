@@ -321,8 +321,9 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
 		root = root->left.get();
 	}
-	if (root->kind == ExpressionKind::Identifier && root->name == variable.name) {
-		throw CompileError("a range-based for whose variable has the name of its range (\"" + variable.name
+	if (root->kind == ExpressionKind::Identifier && (root->name == variable.name
+			|| std::count(variable.bindings.begin(), variable.bindings.end(), root->name) != 0)) {
+		throw CompileError("a range-based for whose variable has the name of its range (\"" + root->name
 			+ "\") is not lowered; rename the variable");
 	}
 	const std::optional<Type> type = declaredPartType(*range);
@@ -490,6 +491,8 @@ StatementPtr Parser::parseForStatement() {
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			statement->expression = parseExpression();
+		} else if (looksLikeType && !leadingAlignment && !leadingAligned && bindingAhead()) {
+			statement->forInitializer = parseBindingDeclaration();
 		} else if (looksLikeType) {
 			VariableDeclaration declaration;
 			Type base;

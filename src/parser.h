@@ -810,6 +810,9 @@ private:
 	StatementPtr parseCompoundStatement(bool sharesEnclosingScope = false);
 	StatementPtr parseIfStatement();
 	StatementPtr parseForStatement();
+	// "auto [a, b] = e;" up to its ";" (stmt_decl.cpp). bindingAhead tells whether a declaration here is one.
+	bool bindingAhead();
+	VariableDeclaration parseBindingDeclaration();
 	// Declarations in the header of an if, a switch, a while or a for, and the range-based for (stmt_control.cpp).
 	class StandIn;
 	size_t headerEnd(TokenKind closer) const;

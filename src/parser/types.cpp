@@ -686,8 +686,11 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	if (type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		throw CompileError("an array of array<T, N> is not lowered");
 	}
-	if (auto length = tryParseArrayLength()) {
-		type.arrayLength = length;
+	// The "[" after auto opens the names of a structured binding.
+	if (!type.isAuto) {
+		if (auto length = tryParseArrayLength()) {
+			type.arrayLength = length;
+		}
 	}
 
 	return type;

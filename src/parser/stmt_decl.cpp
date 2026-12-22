@@ -28,6 +28,62 @@ void Parser::parseAutoInitializer(VariableDeclaration& declaration) {
 	}
 }
 
+bool Parser::bindingAhead() {
+	const size_t saved = _position;
+	const Type type = parseType(true, true);
+	if (at(TokenKind::Ampersand) || at(TokenKind::AndAnd)) {
+		advance();
+	}
+	const bool binding = type.isAuto && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
+	_position = saved;
+	return binding;
+}
+
+VariableDeclaration Parser::parseBindingDeclaration() {
+	VariableDeclaration declaration;
+	declaration.type = parseType(true, true);
+	declaration.isForwarding = match(TokenKind::AndAnd);
+	declaration.isReference = declaration.isForwarding || match(TokenKind::Ampersand);
+	rejectLocalQualifiers(declaration.type, declaration.isReference, true);
+	// parseType has refused static, as for any local.
+	if (declaration.type.isConstexpr) {
+		throw CompileError("a structured binding cannot be declared constexpr");
+	}
+	if (declaration.type.isPointer) {
+		throw CompileError("a structured binding is declared with auto, not a pointer to it");
+	}
+	expect(TokenKind::LBracket, "to open the names of a structured binding");
+	declaration.name = "[";
+	do {
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected a name in a structured binding, found " + std::string(tokenKindName(kind())));
+		}
+		const std::string name(advance().text);
+		declareLocal(name);
+		_localIndependent = false;
+		declaration.name += (declaration.bindings.empty() ? "" : ", ") + name;
+		declaration.bindings.push_back(name);
+	} while (match(TokenKind::Comma));
+	expect(TokenKind::RBracket, "to close the names of a structured binding");
+	declaration.name += "]";
+	parseAutoInitializer(declaration);
+	// Where the declarations give the type being taken apart, they give each name's too, which sizeof and a
+	// range-based for read. A wrong number of names is left to lowering to report.
+	if (const std::optional<Type> whole = declaredPartType(*declaration.initializer); whole && !whole->isPointer) {
+		const StructDecl* decl = whole->arrayLength ? nullptr : _unit.findStruct(whole->namedType);
+		for (size_t i = 0; i < declaration.bindings.size(); ++i) {
+			if (whole->arrayLength) {
+				Type element = *whole;
+				element.dropOuterDimension();
+				recordObjectType(declaration.bindings[i], element, 0);
+			} else if (decl && i < decl->fields.size()) {
+				recordObjectType(declaration.bindings[i], decl->fields[i].type, 0);
+			}
+		}
+	}
+	return declaration;
+}
+
 // True when the parenthesised list ahead reads as the parameters of a function
 // declaration: every comma group is a type, then "(", an optional name and ")"
 // ("float(a)"), as C++ resolves "float3 v(float(a));". Empty parentheses are
@@ -424,6 +480,11 @@ StatementPtr Parser::parseStatement() {
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			// Falls through to the expression statement below.
+		} else if (looksLikeType && !leadingAlignment && !leadingAligned && bindingAhead()) {
+			statement->kind = StatementKind::DeclarationStatement;
+			statement->declaration = parseBindingDeclaration();
+			expect(TokenKind::Semicolon, "after a structured binding");
+			return statement;
 		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
 			VariableDeclaration declaration;
