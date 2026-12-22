@@ -102,7 +102,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 
 	// A function parameter has to be a pointer to a variable, which an element
 	// or a member of one is not, so those go through a temporary copied back
-	// after the call.
+	// after the call. The caller copies in, once every argument has run.
 	if (const Binding* named = findBinding(argument); named && !named->isAddress) {
 		return address;
 	}
@@ -111,7 +111,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, type),
 		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	_builder.emit(spirv::OpStore, { temporary, loadFrom(address, type) });
+	_copyPlaces[temporary] = address;
 	copyOuts.emplace_back(address, temporary);
 	return temporary;
 }
@@ -953,26 +953,12 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 	return node.isAlignof ? alignofOperand(operand) : sizeofOperand(operand);
 }
 
-// Whether a name, or the name an element or a member is reached from, is an object the walk cannot size: an entry
-// point's "float in[]", bound as its element where Apple sizes the pointer it decays to (and in[0] as the pointee),
-// or an auto local whose initialiser may be a packed vector the walk did not type. (A local that hides the parameter
-// is in the function's own storage.)
+// Whether a name is an auto local whose initialiser may be a packed vector the walk did not type, so that the walk
+// cannot size it.
 bool Emitter::namesUnsizedObject(const Expression& place) {
-	const Expression* root = &place;
-	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
-		root = root->left.get();
-	}
-	const auto bound = root->kind == ExpressionKind::Identifier && !root->fileScope ? _bindings.find(root->name)
+	const auto bound = place.kind == ExpressionKind::Identifier && !place.fileScope ? _bindings.find(place.name)
 		: _bindings.end();
-	if (bound == _bindings.end()) {
-		return false;
-	}
-	if (bound->second.packedUnknown) {
-		return root == &place;
-	}
-	return !_helper && _entryPoint && bound->second.storageClass == spirv::StorageClass::PhysicalStorageBuffer
-		&& std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
-			[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == root->name; });
+	return bound != _bindings.end() && bound->second.packedUnknown;
 }
 
 // The walk's type for an expression that has been lowered, so is known to be well formed: a braced list of a scalar,
