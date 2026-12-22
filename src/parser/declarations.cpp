@@ -206,6 +206,14 @@ bool Parser::tryParseAttributedEntryPoint() {
 	return true;
 }
 
+// MSL 1.5.4, and Apple refuses a "non-qualified" function of this name also where nothing calls it. An entry point is
+// left alone, which is not compared with Apple.
+void Parser::refuseMain(const std::string& qualified) {
+	if (qualified == "main") {
+		throw CompileError("a function that is not an entry point cannot be called \"main\"");
+	}
+}
+
 bool Parser::tryParseHelperFunction() {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)
 		&& !(at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
@@ -291,6 +299,7 @@ bool Parser::tryParseHelperFunction() {
 		throw CompileError(quoted + " has the name of a builtin type");
 	}
 	decl.name = qualify(decl.name);
+	refuseMain(decl.name);
 	declareName(decl.name, "function");
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);
