@@ -193,28 +193,46 @@ Id Emitter::emitBFloatUnary(UnaryOperator op, Id operand) {
 		case UnaryOperator::Plus: return operand;
 		case UnaryOperator::Not:
 			return _builder.emitTyped(spirv::OpLogicalNot, _boolType, { asCondition(operand) });
-		case UnaryOperator::Negate: {
+		case UnaryOperator::Negate:
 			// The sign bit flipped, a NaN's too.
-			const Id ushortType = _types.scalar(ScalarKind::UShort);
-			const Id sign = _builder.emitDeclTyped(spirv::OpConstant, ushortType, { 0x8000u });
-			return bfloatFromBits(_builder.emitTyped(spirv::OpBitwiseXor, ushortType, { bfloatBits(operand), sign }));
-		}
+			return perLane(operand, _builder.typeOf(operand), [&](Id lane) {
+				const Id ushortType = _types.scalar(ScalarKind::UShort);
+				const Id sign = _builder.emitDeclTyped(spirv::OpConstant, ushortType, { 0x8000u });
+				return bfloatFromBits(_builder.emitTyped(spirv::OpBitwiseXor, ushortType, { bfloatBits(lane), sign }));
+			});
 		default:
 			throw CompileError("this unary operator is not lowered for a bfloat");
 	}
 }
 
-// An operator with a bfloat on at least one side. Beside a float it is a float operator; beside a bfloat or an
-// integer it is a bfloat one, computed in float.
+// An operator with a bfloat or bfloatN on at least one side. Beside a float or floatN it is a float operator; beside
+// a bfloat, a bfloatN or an integer scalar it is a bfloat one, computed in float lane by lane.
 Id Emitter::emitBFloatOperation(BinaryOperator op, Id left, Id right) {
 	const Id leftType = _builder.typeOf(left);
 	const Id rightType = _builder.typeOf(right);
-	rejectHalfBesideBFloat(leftType, rightType);
+	if (_types.matrixInfo(leftType) || _types.matrixInfo(rightType)) {
+		throw CompileError("an operator on a matrix and a bfloat is not lowered");
+	}
+	const uint32_t leftWidth = _types.vectorWidth(leftType);
+	const uint32_t rightWidth = _types.vectorWidth(rightType);
+	rejectHalfBesideBFloat(leftWidth > 1 ? _types.componentOf(leftType) : leftType,
+		rightWidth > 1 ? _types.componentOf(rightType) : rightType);
+	if (leftWidth > 1 && rightWidth > 1 && leftWidth != rightWidth) {
+		throw CompileError("the operands of an operator are vectors of different widths");
+	}
 
 	const auto widened = [&](Id value) {
-		return _types.isBFloat(_builder.typeOf(value)) ? bfloatToFloat(value) : value;
+		return _types.holdsBFloat(_builder.typeOf(value)) ? widenBFloat(value) : value;
 	};
-	if (_types.isFloat(leftType) || _types.isFloat(rightType)) {
+	const bool leftFloat = _types.isFloat(leftType);
+	const bool rightFloat = _types.isFloat(rightType);
+	if (leftFloat || rightFloat) {
+		// A scalar beside a vector converts to its component, and a float does not convert to bfloat.
+		if ((leftFloat && leftWidth == 1 && _types.isBFloatVector(rightType))
+			|| (rightFloat && rightWidth == 1 && _types.isBFloatVector(leftType))) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
+		}
 		const Id wideLeft = widened(left);
 		return emitBinaryOperation(op, wideLeft, widened(right));
 	}
@@ -223,11 +241,10 @@ Id Emitter::emitBFloatOperation(BinaryOperator op, Id left, Id right) {
 		&& op != BinaryOperator::Multiply && op != BinaryOperator::Divide) {
 		throw CompileError(std::string("operator ") + binaryOperatorSpelling(op) + " needs integer operands");
 	}
-	const Id floatType = _types.scalar(ScalarKind::Float);
 	const auto asFloat = [&](Id value) {
 		const Id type = _builder.typeOf(value);
-		if (_types.isBFloat(type)) {
-			return bfloatToFloat(value);
+		if (_types.holdsBFloat(type)) {
+			return widenBFloat(value);
 		}
 		if (_types.vectorWidth(type) > 1) {
 			throw CompileError("an integer vector cannot be combined with a bfloat");
@@ -237,7 +254,7 @@ Id Emitter::emitBFloatOperation(BinaryOperator op, Id left, Id right) {
 	};
 	const Id wideLeft = asFloat(left);
 	const Id result = emitBinaryOperation(op, wideLeft, asFloat(right));
-	return isComparisonOperator(op) ? result : floatToBFloat(result);
+	return isComparisonOperator(op) ? result : narrowBFloat(result);
 }
 
 } // namespace mslc
