@@ -2,14 +2,14 @@
 // MSL 6.16.1 (Table 6.26) and 6.16.4.1 to 6.16.4.2: acquire on a load and release on a store. The semantics are
 // the order (acquire 2, release 4) with the memory mem_flags names (buffers 64, threadgroup 256, textures 2048),
 // and all three without mem_flags. A device atomic has Device scope and a threadgroup one Workgroup scope.
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1 %uint_2372
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1 %uint_68
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2 %uint_260
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1 %uint_2370
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1 %uint_322
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2 %uint_258
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2 %uint_0
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2372(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_68(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_260(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2370(_[0-9]+)?
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_322(_[0-9]+)?
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_258(_[0-9]+)?
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 kernel void atomic_order_load_store_semantics(device atomic_uint* d [[buffer(0)]], device uint* out [[buffer(1)]])

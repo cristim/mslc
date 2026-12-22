@@ -2,14 +2,14 @@
 // MSL 6.16.4.3 and 6.16.4.4: exchange takes every order but seq_cst, compare_exchange_weak a success and a
 // failure order. SPIR-V does not allow a failure order stronger than the success one, so an acquire failure
 // makes a relaxed success acquire (66) and a release success acq_rel (72).
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_66
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_68
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_72
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_72 %uint_66
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_66 %uint_66
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_68 %uint_0
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_2376 %uint_2370
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_0 %uint_0
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_66(_[0-9]+)?
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_68(_[0-9]+)?
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_72(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_72(_[0-9]+)? %uint_66(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_66(_[0-9]+)? %uint_66(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_68(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2376(_[0-9]+)? %uint_2370(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_0(_[0-9]+)? %uint_0(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 kernel void atomic_order_exchange_semantics(device atomic_uint* d [[buffer(0)]], device uint* out [[buffer(1)]])

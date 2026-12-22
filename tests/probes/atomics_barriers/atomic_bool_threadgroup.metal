@@ -1,12 +1,12 @@
 // EXPECT: valid
 // MSL 2.6 (atomic<bool>, atomic_bool) and 6.16.4.1 to 6.16.4.4: store, load, exchange and compare_exchange_weak.
 // SPIR-V has no atomic on OpTypeBool, so the threadgroup atomic is a uint holding 0 or 1.
-// DISASM-MATCH: OpSelect %uint %[A-Za-z0-9_]+ %uint_1 %uint_0
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_2 %uint_0 %uint_0
-// DISASM-MATCH: OpINotEqual %bool %[A-Za-z0-9_]+ %uint_0
+// DISASM-MATCH: OpSelect %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpINotEqual %bool %[A-Za-z0-9_]+ %uint_0(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 kernel void atomic_bool_threadgroup(device uint* out [[buffer(0)]], uint l [[thread_index_in_threadgroup]])
