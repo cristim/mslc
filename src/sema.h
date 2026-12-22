@@ -385,8 +385,15 @@ struct ModuleOptions {
 // vertex output with a fragment input by name and type when it builds the pipeline, whatever the fields'
 // positions, but each function is compiled on its own and gets its Locations from its own struct. A host
 // that builds the pipeline has to give a fragment input the Location its partner output has.
+// An entry point's argument buffer parameter adds { "kind": "ArgumentBuffer", "metal_index": n,
+// "param_index": i, "name": ..., "address_space": ..., "encoded_length": bytes, "alignment": a,
+// "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,
+// Sampler, Pointer or Data. "requires", absent when empty, names what the host has to support beyond their
+// descriptors: "buffer_memory" is that the shader reads the buffer's memory, bound as the Buffer entry
+// of the same metal_index. A host must refuse an ArgumentBuffer entry it does not support (the kind, a
+// member kind or a requirement): binding the Buffer entry alone would run with unbound textures.
 // reflection_version stays 2 because bindings are additive: a consumer switches
-// on "kind" and ignores kinds it does not know.
+// on "kind" and ignores kinds it does not know, except ArgumentBuffer, as above.
 //
 // Emits the module for every given entry point: one OpEntryPoint and one
 // function each, with the descriptor set, the execution modes and the interface

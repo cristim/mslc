@@ -223,6 +223,11 @@ Id Emitter::bufferBase(const Binding& binding) {
 // laid-out array-element form, not the value struct, exactly as an entry
 // point's own buffer parameter is bound.
 std::pair<Id, Id> Emitter::bufferParamTypes(const Type& type) {
+	// A cast, local or helper parameter could copy an argument buffer's struct whole, which would move its data and
+	// not its textures and samplers.
+	if (const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType)) {
+		requireNoResourceMembers(*decl);
+	}
 	const Id pointee = type.namedType.empty()
 		? declaredTypeOf(type)
 		: _types.arrayElementStruct(type.namedType);

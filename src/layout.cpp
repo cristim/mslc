@@ -39,10 +39,10 @@ uint64_t alignTo(uint64_t offset, uint32_t alignment) {
 }
 
 // The element a member is made of, before any array dimension: what Metal
-// lays out for one scalar, vector or matrix of its type, or for a pointer. A
-// struct element (given the unit that declares it) is the struct laid out whole.
+// lays out for one scalar, vector or matrix of its type, or for a pointer or a
+// texture or sampler handle. A struct element (given the unit that declares it) is the struct laid out whole.
 VectorLayout elementLayout(const Type& type, const TranslationUnit* unit) {
-	if (type.isPointer) {
+	if (type.isPointer || type.resource != ResourceKind::None) {
 		return { 8, 8 };
 	}
 	if (!type.namedType.empty() && unit) {
