@@ -96,6 +96,8 @@ class Emitter {
 	// needs the value rather than a reference to a constant.
 	std::map<std::string, FoldedConstant> _folded;
 	std::map<Id, FoldedConstant> _localFolded;
+	// The components of the int vector constants, by the constant's id or the const local's variable id.
+	std::map<Id, std::vector<int32_t>> _intVectors;
 	// Set when a fold meets an operation a constant expression may not contain:
 	// a signed overflow, a division by zero, a shift by a bad count, a NaN. The
 	// value is still computed, since only a constexpr needs it to be an error.
@@ -482,7 +484,12 @@ uint32_t descriptorSet() const {
 	Binding samplerArgument(const Expression& argument, ResourceKind kind, const std::string& callName);
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
-	Id literalOffset(const Expression& expression, uint32_t width);
+	Id constantOffset(const Expression& expression, uint32_t width);
+	Id offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
+		Id gradientX, Id gradientY, bool implicit);
+	std::optional<std::vector<int32_t>> constantIntVector(const Expression& expression, uint32_t width);
+	std::optional<int32_t> constantInt(const Expression& expression);
+	void recordIntVector(Id id, const Type& type, const Expression& initializer);
 	Id layerIndex(const Expression& layer, const std::string& callName, const char* what = "array index");
 	Id appendLayers(Id coordinate, ResourceKind kind, const std::vector<ExpressionPtr>& arguments, size_t first,
 		const std::string& callName);

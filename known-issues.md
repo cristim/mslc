@@ -2212,4 +2212,11 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 
 ## A sample offset that is computed
 
-A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not a constant (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level that is read, because Vulkan takes a constant offset only. Constant offsets (literals, `constant` or `constexpr` int vectors, `+ - *` of those) are `ConstOffset` and exact; other texture kinds refuse a computed one. A texture of one level, such as a shadow map, is exact. The level is the nearest one to `level(l)`, to `gradient2d`'s longer gradient, or, for implicit derivatives, to `OpImageQueryLod` (plus `bias`), raised to `min_lod_clamp` and clamped to the image's levels. It can differ from the level sampled in these cases, and the offset is then off by the ratio of the sizes:
+
+- A linear mip filter blends two levels with different sizes; only the nearer one gets the right offset.
+- A sampler's `lod_clamp` is not applied to `level`, `gradient2d` or `bias`, nor is a host-bound sampler's `mip_filter::none` (an embedded one is read at level 0).
+- A gradient's lod is the implementation's approximation, which anisotropic filtering lowers.
+- An implicit sample takes its derivatives from the moved coordinate, so an offset that differs between the pixels of a quad changes the level.
+
+Members of an array of vectors, vector `&`, `<<` and `/`, and swizzles of a constant are not folded, so such an offset is treated as computed.
