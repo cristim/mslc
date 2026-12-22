@@ -314,7 +314,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		if (left.isScalar() != right.isScalar()) {
 			const Type& scalar = left.isScalar() ? left : right;
 			const Type& vector = left.isScalar() ? right : left;
+			// No float or half converts to the element of a bfloat vector.
 			return vector.scalar == ScalarKind::Bool || (isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar))
+				|| (vector.scalar == ScalarKind::BFloat && scalar.scalar != ScalarKind::BFloat && isFloatKind(scalar.scalar))
 				? std::nullopt : std::optional<Type>(vector);
 		}
 		if (left.scalar != right.scalar || left.scalar == ScalarKind::Bool || left.vectorWidth != right.vectorWidth) {

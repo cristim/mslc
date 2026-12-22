@@ -2354,6 +2354,7 @@ Refused, each with a diagnostic:
   `dot` among them; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
 - A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
   bfloat vector.
+- A `bfloatN` with a float or half scalar in an operator or in `sizeof`, since neither converts to `bfloat`.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.

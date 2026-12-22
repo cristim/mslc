@@ -678,6 +678,12 @@ Id Emitter::emitSelectCall(const Expression& expression) {
 	const Id conditionType = _builder.typeOf(values[2]);
 	const uint32_t conditionWidth = _types.vectorWidth(conditionType);
 
+	// A bfloat is replicated beside a bfloatN (MSL 2.24), and meets no other type here.
+	if ((_types.holdsBFloat(aType) || _types.holdsBFloat(bType))
+		&& (aWidth > 1 ? _types.componentOf(aType) : aType) != (bWidth > 1 ? _types.componentOf(bType) : bType)) {
+		throw CompileError("the values of select have to be the same bfloat type, or a bfloat beside a bfloat vector");
+	}
+
 	if (aWidth == 1 && bWidth == 1) {
 		if (aType != bType) {
 			throw CompileError("the operands of select have to be one type: Apple reports a call "
