@@ -277,6 +277,14 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			&& !type.isAuto && type.scalar != ScalarKind::Void && type.scalar != ScalarKind::Double;
 	};
 	const auto scalarOf = [](ScalarKind kind) { Type type; type.scalar = kind; return type; };
+	// A lowered call has its callee's return type, which the walk below cannot always find. An unpacked one is
+	// taken only with every argument typed: a T deduced from an untyped one may have lost its packing.
+	const auto built = _operatorCalls.find(&expression);
+	const Expression& call = built == _operatorCalls.end() ? expression : *built->second->call;
+	if (call.calledType && (call.calledType->isPacked || std::all_of(call.arguments.begin(), call.arguments.end(),
+			[&](const ExpressionPtr& argument) { return sizeofExpressionType(*argument).has_value(); }))) {
+		return call.calledType;
+	}
 	// The integer promotions: anything narrower than an int, a bool included, is an int.
 	const auto promoted = [&](Type type) {
 		if (type.vectorWidth == 0 && !isFloatKind(type.scalar)
@@ -719,6 +727,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				|| (!expression.left->fileScope && _bindings.count(expression.left->name) > 0)) {
 				return std::nullopt;
 			}
+			if (isAsTypeCall(expression)) {
+				const auto& target = expression.left->templateArguments;
+				return target.size() == 1 && target[0].isType ? std::optional<Type>(target[0].type) : std::nullopt;
+			}
 			std::set<std::string> adl;
 			const std::vector<std::string> names = namesOfCall(expression, &adl);
 			if (names.size() != 1 || !adl.empty()) {
@@ -1023,6 +1035,11 @@ bool Emitter::mayBePacked(const Expression& expression) {
 		// deduced by now, a template's pattern is not); one that returns its own type parameter is packed only if
 		// an argument is, which the scan below finds.
 		const size_t count = expression.arguments.size();
+		// A name no function or template of the file has is a library function's, which returns nothing packed.
+		if (helpersCalled(expression).empty() && templatesCalled(expression).empty()
+			&& !_bindings.count(expression.left->name)) {
+			return false;
+		}
 		for (const HelperFunction* helper: helpersCalled(expression)) {
 			const Type& result = returnTypeOf(*helper->definition);
 			if (acceptsArgumentCount(helper->definition->parameters, count) && result.isPacked) {

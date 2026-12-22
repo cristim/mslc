@@ -448,6 +448,8 @@ struct Expression {
 
 	// Construct: the type being constructed
 	std::optional<Type> constructType;
+	// Of a call: the return type of the function it was last lowered to, unset for a built-in. The sizeof walk reads it.
+	mutable std::optional<Type> calledType;
 
 	// Line the expression started on, for diagnostics.
 	size_t line = 0;

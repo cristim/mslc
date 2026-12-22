@@ -523,7 +523,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		const Id value = emitExpression(place);
 		Type referenced = declaration.type.isAuto
 			? deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name) : declaration.type;
-		const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place, value);
+		const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 		requireSameReferent(declaration, referenced, _builder.typeOf(value));
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
@@ -575,7 +575,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	}
 	Type referenced = declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
-	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place, InvalidId);
+	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
 	requireSameReferent(declaration, referenced, pointee);
 
 	Binding binding;

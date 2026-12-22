@@ -487,6 +487,7 @@ bool isAsTypeCall(const Expression& call) {
 }
 
 Id Emitter::emitCall(const Expression& expression) {
+	expression.calledType.reset();
 	if (const Expression* call = operatorCall(expression)) {
 		return emitCall(*call);
 	}

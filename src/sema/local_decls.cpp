@@ -657,44 +657,15 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 		"a pointer, a texture or another type that is not lowered as a local value yet");
 }
 
-// The value of a packed vector is the unpacked one, so an auto or a T deduced from it takes its packing from the call
-// that returned it, or else from the initialiser as written. True when that is not known. value is InvalidId for a
-// place that was not read.
-bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer, Id value) {
+// The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
+// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
+bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
 	if (!deduced.isVector() || deduced.isMatrix()) {
 		return false;
 	}
-	const Expression* source = &initializer;
-	while (source->kind == ExpressionKind::Comma) {
-		source = source->right.get();
-	}
-	const ExpressionKind kind = source->kind;
-	// as_type to the operand's own type hands the operand's value on, which says nothing of its result.
-	const bool reinterpreted = kind == ExpressionKind::Call && source->left->kind == ExpressionKind::Identifier
-		&& source->left->name == kAsTypeCallee;
-	// The kinds a helper call is written as: a call, or an operator.
-	if (!reinterpreted && (kind == ExpressionKind::Call || kind == ExpressionKind::Index
-		|| kind == ExpressionKind::Binary || kind == ExpressionKind::Unary)) {
-		if (const auto found = _callPacking.find(value); found != _callPacking.end()) {
-			deduced.isPacked = found->second;
-			return false;
-		}
-	}
-	const std::optional<Type> written = loweredExpressionType(*source);
+	const std::optional<Type> written = loweredExpressionType(initializer);
 	deduced.isPacked = written && written->isPacked;
-	return !written && mayBePacked(*source);
-}
-
-// Whether an expression reads the result of a call that returned a packed vector, directly or through an auto whose
-// packing is not known.
-bool Emitter::readsPackedCall(const Expression& expression) {
-	if (expression.kind == ExpressionKind::Identifier) {
-		const Binding* binding = findBinding(expression);
-		return binding && binding->fromPackedCall;
-	}
-	const auto any = [&](const ExpressionPtr& child) { return child && readsPackedCall(*child); };
-	return _packedCalls.count(&expression) || any(expression.left) || any(expression.right)
-		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
+	return !written && mayBePacked(initializer);
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
@@ -754,11 +725,10 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (vote) {
 		type.enumName = *given;
 	}
-	const bool packedUnknown = readWrittenPacking(type, initializer, value);
+	const bool packedUnknown = readWrittenPacking(type, initializer);
 	emitValueDeclaration(declaration, type, value, false);
 	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
 		binding->second.packedUnknown = true;
-		binding->second.fromPackedCall = readsPackedCall(initializer);
 	}
 }
 

@@ -78,9 +78,6 @@ class Emitter {
 	std::map<std::string, DerivedFunctionConstant> _derivedFunctionConstants;
 	// The calls emitted so far whose function returns a reference, which is lowered as a value.
 	std::set<const Expression*> _referenceCalls;
-	// Whether the helper called returns a packed vector, by the id of each call's result.
-	std::map<Id, bool> _callPacking;
-	std::set<const Expression*> _packedCalls;
 	// The function constants each function reads in the code emitted for it, and the functions each calls:
 	// an entry point's reflection lists the constants of every function it reaches. A helper is emitted once
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
@@ -709,8 +706,7 @@ uint32_t descriptorSet() const {
 	bool namesUnsizedObject(const Expression& place);
 	std::optional<Type> loweredExpressionType(const Expression& expression);
 	bool mayBePacked(const Expression& expression);
-	bool readWrittenPacking(Type& deduced, const Expression& initializer, Id value);
-	bool readsPackedCall(const Expression& expression);
+	bool readWrittenPacking(Type& deduced, const Expression& initializer);
 	const StructField* typedMember(const Expression& member);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
 	uint64_t measuredOperand(const Expression& node);
