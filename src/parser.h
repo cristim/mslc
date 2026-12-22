@@ -813,7 +813,7 @@ private:
 	std::array<uint32_t, 3> _threadgroupSize {};
 	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
 	std::string parseAttributeString(const std::string& attribute);
-	// Refuses two entry points that a host or a host_name would not tell apart.
+	// Refuses two entry points of one host-visible name, and a redefinition among overloaded ones.
 	void checkHostNames() const;
 
 	// Statements

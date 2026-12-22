@@ -1835,8 +1835,10 @@ check compares the spelled name, and looks up only file-scope constants.
 (EarlyFragmentTests execution mode; with a `[[depth]]` output it is refused, as Apple does),
 `[[max_total_threads_per_threadgroup(n)]]` (validated, dropped: it has no SPIR-V effect) and `[[visible]]` /
 `[[stitchable]]` on helpers are lowered. `[[host_name("s")]]` on a kernel, vertex or fragment
-function names its entry point and reflection entry (MSL 5.1.10); two functions cannot share a name, and two of one
-source name under two host names are refused (overloading an entry point is not lowered). The name takes only the
+function names its entry point and reflection entry (MSL 5.1.10). Entry points of one source name are lowered when
+their parameter types differ and so do their names (`host_name`, or the source name); two entry points of one name
+are refused, also when `--stage` selects only one of them. A call of an entry point is refused. Not measured on
+Apple: overloads across stages or in a namespace, and an overload without `host_name`. The name takes only the
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
 visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
 keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
