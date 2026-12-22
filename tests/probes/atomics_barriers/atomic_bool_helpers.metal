@@ -1,8 +1,8 @@
 // EXPECT: valid
 // MSL 2.6: atomic_bool behind the helper pointer and reference forms, beside atomic_uint overloads of the same
 // names, which have the same storage type and must stay apart.
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpSelect %uint %[A-Za-z0-9_]+ %uint_1 %uint_0
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpSelect %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_0(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 void put(threadgroup atomic_bool* p) { atomic_store_explicit(p, true, memory_order_relaxed); }

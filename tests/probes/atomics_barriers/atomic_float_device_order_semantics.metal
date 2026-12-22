@@ -1,11 +1,11 @@
 // EXPECT: valid
 // A device atomic_float's load, store and exchange carry their order (acquire 2, release 4, acq_rel 8) with the
 // memory of mem_flags, or all of it (2368) without, on the float's bits (MSL 6.16.4.1 to 6.16.4.4).
-// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1 %uint_2370
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_2376
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1 %uint_2372
-// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1 %uint_2052
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1 %uint_2370 %uint_2370
+// DISASM-MATCH: OpAtomicLoad %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2370(_[0-9]+)?
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2376(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2372(_[0-9]+)?
+// DISASM-MATCH: OpAtomicStore %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2052(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_1(_[0-9]+)? %uint_2370(_[0-9]+)? %uint_2370(_[0-9]+)?
 #include <metal_stdlib>
 using namespace metal;
 fragment float4 q10(device atomic_uint* d [[buffer(0)]], device atomic_float* f [[buffer(1)]]) {

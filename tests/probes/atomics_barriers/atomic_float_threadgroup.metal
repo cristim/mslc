@@ -8,8 +8,8 @@
 // DISASM: OpFNegate %float
 // DISASM: OpFUnordEqual
 // DISASM: OpLoopMerge
-// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_2 %uint_0
-// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_2 %uint_0 %uint_0
+// DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
+// DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)? %uint_0(_[0-9]+)?
 // DISASM-MATCH: OpFAdd %float
 #include <metal_stdlib>
 using namespace metal;
