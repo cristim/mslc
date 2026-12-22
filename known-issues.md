@@ -507,7 +507,9 @@ Everything else (a function or method call, an `auto` local, a member of `this`,
 write the arguments, as in `P<float>`. A constructor parameter deduces as `T`, `const T` or `thread const T &`;
 pointer, array, `vec<T, N>` and nested forms are refused, as are deduction guides, constructor templates, two
 constructors that both take the arguments, several declarators, a for-loop initialiser, a file-scope object, and
-`P(object)` inside an expression. Empty parentheses after the name declare a function and are refused. An aggregate has no deduction in C++17. A constructor whose parameters all have
+`P(object)` inside an expression. Refused too is copying from a
+conditional with one temporary arm when the class has a copy constructor; the explicit `P<uint> p(b ? q : P<uint>(q))`
+is accepted and copies once too often. Empty parentheses after the name declare a function and are refused. An aggregate has no deduction in C++17. A constructor whose parameters all have
 defaults is not called with none (as for an explicit instance). `explicit` and the narrowing rule of braces are
 not checked.
 
@@ -522,7 +524,8 @@ on its argument does not end and stops at a depth of 64. The initialiser is chec
 An instance is read once and each use writes its value out: a `float` made of literals by conversions and `+ - * /`
 is kept as the number, and any other value that grows past 4096 operations, as a chain of `half` or vector templates
 that each use the last twice does, is refused. An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
-rejects the implicit conversion.
+rejects the implicit conversion. A constant that ends in `>>` as an argument (`Buf<square<3>>`, `v<v<2>>`) is refused
+with a request for parentheses, which do not help; write `> >`.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
