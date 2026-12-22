@@ -8,7 +8,6 @@ namespace mslc {
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
 	declareParameters();
-	declareSubgroupLaneInputs();
 	declareStageOutputs();
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
@@ -154,7 +153,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	loadStageInputs();
 	loadThreadsPerThreadgroup();
 	loadDerivedBuiltins();
-	copyWrittenBuiltins();
+	localizeBuiltins();
 	emitGridMask();
 	emitFunctionBody(*_entryPoint->body);
 	if (!_terminated) {
@@ -168,6 +167,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		emitHelper(*_helperQueue[i]);
 	}
 	_helperQueue.clear();
+	appendSubgroupBuiltins();
 
 	if (_entryPoint->stage == Stage::Fragment && _helperInvocation != InvalidId) {
 		const std::set<const FunctionDecl*> reached = reachedFunctions();
@@ -390,6 +390,7 @@ std::string Emitter::run() {
 		_bufferMembers.clear();
 		_bufferBoolTypes.clear();
 		_bufferMatrixTypes.clear();
+		_bufferPackedMembers.clear();
 		_bufferBases.clear();
 		_interface.clear();
 		for (const FileScopeArray& array: _fileScopeArrays) {
@@ -411,12 +412,13 @@ std::string Emitter::run() {
 		_threadsPerThreadgroup = nullptr;
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
-		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();
 		_attachmentParameters.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
+		_fragCoordParameter = nullptr;
+		_perSample = false;
 		_terminated = false;
 
 		emitEntryPoint(functionType);
@@ -473,6 +475,7 @@ std::string Emitter::run() {
 	if (_options.linkageObject) {
 		emitLibraryHelpers();
 	}
+	checkReferenceWrites();
 
 	// After the library helpers, which can be the only code that declares half.
 	if (_types.declaresHalf()) {
