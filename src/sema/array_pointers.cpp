@@ -322,7 +322,8 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 				if (!pointer->offset) {
 					// *p and p[0] of a pointer to a single variable are that variable.
 					if (expression.arguments.size() != 1 || literalIndex(*expression.arguments[0]) != 0) {
-						rejectSinglePointerStep(pointer->base);
+						rejectSinglePointerStep(expression.left->kind == ExpressionKind::Identifier
+							? expression.left->name : pointer->base);
 					}
 					return makeIdentifier(pointer->base, line);
 				}

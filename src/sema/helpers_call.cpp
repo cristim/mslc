@@ -499,8 +499,8 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wanted.isPointer = false;
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
-	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
-		&& fit.element.isAtomic == fit.wanted.isAtomic && fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
+	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted) && fit.shape == fit.wantedShape
+		&& fit.element.isAtomic == fit.wanted.isAtomic && fit.element.namedType == fit.wanted.namedType;
 	return fit;
 }
 
@@ -1625,13 +1625,12 @@ Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, 
 	return stepped;
 }
 
-// A thread pointer parameter takes a local array of its element type. Vulkan
-// without VariablePointers cannot index a pointer to an element by a run-time
-// value, so the helper is emitted once per list of array lengths and its
-// parameter is a pointer to the whole array, which p[i] indexes with an access
-// chain. The helper then reads and writes the caller's own storage. Apple also
-// takes &x, a + 1 and a pointer reassigned in the body; none of those is an
-// array the helper can name, so each is refused.
+// A thread pointer parameter takes a local array, a pointer into one or a whole
+// variable. Vulkan without VariablePointers cannot index a pointer to an element
+// by a run-time value, so the helper is emitted once per list of array lengths
+// (none for a single variable), its parameter is a pointer to the whole object,
+// and a start inside the array is an int offset parameter. The helper then reads
+// and writes the caller's own storage.
 Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, HelperFunction& generic,
 	size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets, std::vector<std::pair<Id, Id>>& copyOuts) {
 	const FunctionDecl& definition = *generic.definition;
