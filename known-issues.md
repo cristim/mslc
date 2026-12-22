@@ -1570,8 +1570,10 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   of a template while `T` is deduced, an unused default argument that names a member `T` lacks, and a signature that
   names through `T` a member it declares but mslc cannot use there (C++ keeps or drops the candidate; mslc stops).
   Accepted though clang refuses it: `T::template f(a)` without an argument list, `T::h<3>(a)` without `template`,
-  and in a body `T::f(a)` and `sizeof(T::f)` with `f` a member type alias and no `typename` (`sizeof(T::f)` in a
-  signature is refused, where C++ drops the candidate).
+  and a member type named without `typename` (`T::b`, `S<T>::b`) in a body, in a parameter's type or as a template
+  argument (`is_same_v<S<T>::b, uint>`). In a signature, `sizeof`, `alignof` and an expression take that spelling
+  as C++ does: the candidate drops out (#565), also for the cast `(S<T>::b)x`, where clang rejects the program.
+  `S<T>::template I<U>` as a type is refused.
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

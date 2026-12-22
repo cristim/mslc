@@ -354,6 +354,9 @@ private:
 	// names a template parameter.
 	size_t _parameterBlock = SIZE_MAX;
 	std::set<std::string> _dependentParameters;
+	// The template parameters of the function template whose tokens are being read. A class template's read from
+	// there starts with none, and a member template does not count its class's: those members are not dependent.
+	std::set<std::string> _ownTemplateParameters;
 	// Class template instances over a template parameter that the signature being read names, by marker type.
 	std::map<std::string, DependentInstance> _dependentInstances;
 	bool namesDependentParameter(const std::string& name) const;
@@ -434,6 +437,7 @@ private:
 		std::string memberStruct;
 		size_t parameterBlock = SIZE_MAX;
 		std::set<std::string> dependentParameters;
+		std::set<std::string> ownTemplateParameters;
 		int switchDepth = 0;
 		std::vector<StatementPtr> declaratorTail;
 		bool noGreater = false;
@@ -896,6 +900,7 @@ private:
 	ExpressionPtr parseSizeof();
 	// "(type-id)" at the current "(", consumed through its ")"; nullopt, nothing consumed, when it is not one.
 	std::optional<Type> tryParseParenthesizedTypeId();
+	bool atDependentQualifiedName() const;
 	// The "alignas(...)" specifiers at the current token, read; their greatest alignment, or nullopt when there is none.
 	// An operand of 0 counts as given and has no effect.
 	std::optional<uint32_t> parseAlignasList();

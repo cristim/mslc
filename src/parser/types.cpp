@@ -607,6 +607,11 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 			_position = typenameAt;
 			throw CompileError("\"typename\" has to be followed by a qualified name, as in typename Traits<T>::Component");
 		}
+		for (size_t i = 1; i < nameTokens; ++i) {
+			if (lookahead(i).text == "template" && lookahead(i - 1).kind == TokenKind::ColonColon) {
+				throw CompileError("a member template named through \"template\" is not lowered as a type");
+			}
+		}
 		Type member;
 		if (!resolveTypeName(name, member)) {
 			throw CompileError("\"" + name.substr(name.rfind("::") + 2) + "\" is not a type in the one "
