@@ -872,6 +872,12 @@ through "this" and a class template instance. What is not lowered:
   evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
   with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
   where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
+- A `const thread T &` parameter, and the object of a `const` member function, is a copy, except where the function
+  has another parameter that can write a `thread T` (a non-const reference or pointer, or the object of a non-const
+  member function): then it is a pointer, and a whole variable or a reference parameter is passed itself (#574).
+  Anything else is still copied, so it does not see a write made through the other parameter during the call: a
+  member or element beside its object (`el(c.n, c)`, `c.go(c.seed)`, `f(a[1], a)`), `*p`, a reference bound to an
+  element, and a conditional or comma expression. Two mutable references have the same limit.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
