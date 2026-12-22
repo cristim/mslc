@@ -128,7 +128,8 @@ size_t Parser::headerEnd(TokenKind closer) const {
 // an attribute, two names side by side, or an initialised name after ">", "*" or "&". An expression taken for one
 // ("sizeof x") is still read as an expression.
 bool Parser::headerDeclares(size_t end) const {
-	if (atKeyword("alignas") || atKeyword("__attribute__")) {
+	if (atKeyword("alignas") || atKeyword("__attribute__")
+		|| (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
 		return true;
 	}
 	int depth = 0;
@@ -463,6 +464,11 @@ StatementPtr Parser::parseForStatement() {
 	std::vector<StatementPtr> extraDeclarators;
 	{
 		// Read ahead of the type test, as in parseStatement, so "alignas(16) return;" is refused, not misread.
+		std::string attributed;
+		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			attributed = std::string(lookahead(2).text);
+			skipStandardAttributes(AttributeTarget::Declaration);
+		}
 		const StructHead leading = parseAlignmentSpecifiers();
 		const std::optional<uint32_t> leadingAlignment = leading.requested;
 		uint32_t leadingAligned = leading.aligned;
@@ -487,6 +493,9 @@ StatementPtr Parser::parseForStatement() {
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
+		}
+		if (!attributed.empty() && (!looksLikeType || castExpressionAhead())) {
+			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to an expression");
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			statement->expression = parseExpression();

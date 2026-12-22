@@ -1070,7 +1070,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
 
 - `using T = S; T{1,2}`: an alias of a struct, scalar, vector, pointer (`using P = device float*;`) or array
   (`using A = float[4];`) works at file scope and in a function (it ends with its block). Still refused where Apple
-  accepts: an attribute (`using T [[maybe_unused]] = S;`), a function
+  accepts: a function
   alias that hides another declaration of its name, a `const` or address space written beside a pointer alias
   (`const P p`), a pointer or array of an array alias (`A x[2]`, `A*`), and an array alias as a struct member or a
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
@@ -1827,6 +1827,16 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## Standard attributes: where they are read, and what stays refused (#547)
+
+`[[maybe_unused]]` and `[[deprecated]]` (with or without a message) are read and dropped on variables, parameters,
+data members, functions, classes, enumerations, enumerators and type aliases; `[[nodiscard]]` on functions, classes and
+enumerations. No warning is given for a discarded result or a deprecated name. Refused although C++17 takes them: on
+a namespace, after the name of a member function or a function template, and on `template` itself ahead of an explicit
+instantiation. Not part of this: `[[likely]]`, `[[unlikely]]`, `[[unroll]]`, `[[clang::...]]`, `[[gnu::...]]` and
+`[[no_unique_address]]`; whether Apple takes them needs a Mac probe. Where C++17 forbids a standard attribute in type
+position (`uint [[maybe_unused]] x;`) mslc refuses without naming it.
 
 ## C++-spelled function attributes: what stays refused
 

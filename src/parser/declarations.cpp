@@ -63,13 +63,19 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 			const std::string scope = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
 			throw CompileError("an attribute namespace ("
 				+ (scope.empty() ? std::string("using") : "using " + scope + ":")
-				+ ") in [[...]] is not lowered; only [[maybe_unused]] is accepted and dropped");
+				+ ") in [[...]] is not lowered");
 		}
 		for (;;) {
 			if (kind() != TokenKind::Identifier || atKeyword("using")) {
 				throw CompileError("expected an attribute name in [[...]]");
 			}
 			std::string name(advance().text);
+			if (dropStandardAttribute(name, AttributeTarget::FunctionOrType)) {
+				if (!match(TokenKind::Comma)) {
+					break;
+				}
+				continue;
+			}
 			if (at(TokenKind::ColonColon)) {
 				if (forTemplateInstance) {
 					_position = start;
@@ -82,15 +88,15 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 					name += "::" + std::string(advance().text);
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used and [[maybe_unused]] are accepted and dropped");
+					"noinline, unused, used and the standard attributes are accepted and dropped");
 			}
-			if (name != "maybe_unused" && name != "visible" && name != "stitchable") {
+			if (name != "visible" && name != "stitchable") {
 				if (forTemplateInstance) {
 					_position = start;
 					return false;
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used, [[maybe_unused]], [[visible]] and [[stitchable]] are accepted and dropped");
+					"noinline, unused, used, [[visible]], [[stitchable]] and the standard attributes are accepted and dropped");
 			}
 			if (at(TokenKind::LParen)) {
 				throw CompileError("[[" + name + "]] takes no argument");
@@ -148,14 +154,10 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "invalid value for 'max_total_threads_per_threadgroup' attribute";
 					}
 					maxThreads = argument.value_or(1);
-				} else if (name == "maybe_unused") {
-					if (argument) {
-						problem = "[[maybe_unused]] takes no argument";
-					}
 				} else if (unknown.empty()) {
 					unknown = name;
 				}
-			});
+			}, AttributeTarget::FunctionOrType);
 		}
 	} catch (const CompileError&) {
 		if (mine) {
@@ -266,12 +268,30 @@ bool Parser::tryParseHelperFunction() {
 			throw;
 		}
 	}
+	// "uint f [[maybe_unused]] (uint x)".
+	size_t lists = 0;
+	while (const size_t list = attributeTokensAhead(lists)) {
+		lists += list;
+	}
+	if (!decl.name.empty() && !isHelper && at(TokenKind::LBracket) && lists != 0 && lookahead(lists).kind == TokenKind::LParen) {
+		skipStandardAttributes(AttributeTarget::FunctionOrType);
+		isHelper = true;
+	}
 	if (!isHelper) {
-		if (sawStandardAttribute) {
-			throw CompileError("[[maybe_unused]] at file or namespace scope is only lowered ahead of a helper function");
-		}
 		_position = start;
-		return false;
+		if (!sawStandardAttribute) {
+			return false;
+		}
+		skipStandardAttributes(AttributeTarget::Declaration);
+		if (matchIdentifier("typedef")) {
+			parseTypedef();
+		} else if (atFileScopeConstant()) {
+			parseGlobalDeclaration();
+		} else {
+			throw CompileError("an attribute at file or namespace scope goes ahead of a function, a constant or a "
+				"typedef; a struct or an enum takes it after its keyword");
+		}
+		return true;
 	}
 
 	advance();
@@ -463,6 +483,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		}
 		deduceLength = parseArrayDimensions(declaration.type);
 		declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
+		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
@@ -477,6 +498,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			}
 			declaration.functionConstantIndex = *argument;
 		});
+		skipStandardAttributes(AttributeTarget::Declaration);
 		const StructHead trailing = parseAlignmentSpecifiers();
 		declaration.alignment = std::max(declaration.alignment, trailing.requested.value_or(0));
 		declaration.gnuAligned = std::max(declaration.gnuAligned, trailing.aligned);
@@ -659,6 +681,7 @@ void Parser::parseTypedef() {
 	}
 
 	const std::string name = qualify(std::string(advance().text));
+	skipStandardAttributes(AttributeTarget::Declaration);
 	aligned = std::max(aligned, parseGnuAlignedList());
 	if (aligned) {
 		if (definedStruct) {

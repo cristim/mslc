@@ -95,7 +95,7 @@ uint32_t Parser::parseGnuAlignedList() {
 }
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
-// or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
+// or nothing.
 Parser::StructHead Parser::parseAlignmentSpecifiers() {
 	StructHead head;
 	for (;;) {
@@ -110,11 +110,9 @@ Parser::StructHead Parser::parseAlignmentSpecifiers() {
 }
 
 Parser::StructHead Parser::parseStructHeadAlignment() {
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	const StructHead head = parseAlignmentSpecifiers();
-	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
-			"write alignas(N) there");
-	}
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	return head;
 }
 
@@ -251,6 +249,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		return;
 	}
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	// "float x, y;" : each declarator after the first starts from the type
 	// before the first one's stars, and has its own attributes.
 	Type base;
@@ -270,6 +269,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		} else {
 			expectFieldName(field.name);
 		}
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 		if (field.name == "alignas" && at(TokenKind::LParen)) {
 			throw CompileError("alignas between the type and the name of a member of \"" + decl.name
 				+ "\"; write it before the type, or after the name and before any array length");
@@ -319,6 +319,9 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		// An attribute list and an array suffix both open with a bracket, but an
 		// attribute list opens with two, which is what tells them apart.
 		const bool arrayBeforeAttributes = field.type.arrayLength.has_value();
+		if (arrayBeforeAttributes) {
+			skipStandardAttributes(AttributeTarget::None, true);
+		}
 		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 			field.attributes = parseFieldAttributes();
 			// Apple's grammar puts the length of a [[clip_distance]] array after the attribute and
@@ -472,8 +475,12 @@ bool Parser::atStructMemberType() const {
 		return true;
 	}
 	// "enum E x;" is a field of an enum type; only a body declares the enum.
-	return atKeyword("enum") && (lookahead().kind == TokenKind::LBrace
-		|| (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LBrace));
+	if (!atKeyword("enum")) {
+		return false;
+	}
+	const size_t tag = 1 + alignasTokensAhead(1);
+	return lookahead(tag).kind == TokenKind::LBrace
+		|| (lookahead(tag).kind == TokenKind::Identifier && lookahead(tag + 1).kind == TokenKind::LBrace);
 }
 
 // "typedef T N;", "using N = T;" or "enum [E] { ... };" in a struct body. The names are the struct's own, declared
@@ -510,11 +517,14 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 	std::string name;
 	Type target;
 	if (alias) {
-		if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+		const bool named = kind() == TokenKind::Identifier;
+		if (named) {
+			name = std::string(advance().text);
+			skipStandardAttributes(AttributeTarget::Declaration);
+		}
+		if (!named || !match(TokenKind::Assign)) {
 			throw CompileError("expected \"name = type\" after \"using\" in the body of \"" + decl.name + "\"");
 		}
-		name = std::string(advance().text);
-		advance();
 		target = parseAliasTarget();
 	} else {
 		target = parseAliasTarget();
@@ -528,6 +538,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 		}
 		name = std::string(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
 	registerTypedef(prefix + name, target);

@@ -96,6 +96,7 @@ ExpressionPtr Parser::parsePostfix() {
 		}
 
 		if (at(TokenKind::LBracket)) {
+			skipStandardAttributes(AttributeTarget::None);
 			advance();
 			auto index = std::make_unique<Expression>();
 			index->kind = ExpressionKind::Index;
@@ -300,6 +301,7 @@ static ScalarKind integerLiteralKind(const Token& literal) {
 }
 
 ExpressionPtr Parser::parsePrimary() {
+	skipStandardAttributes(AttributeTarget::None);
 	// mslc lowers no string type, so a string in expression position is a
 	// rejection. Naming it as one is the whole point: read as a name, it
 	// reported a failed lookup for an identifier spelled with quotes.

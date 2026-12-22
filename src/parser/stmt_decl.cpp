@@ -285,6 +285,7 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
 		}
 		const std::string spelled(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 		expect(TokenKind::Semicolon, "after a typedef");
 		declareAlias(spelled, target);
 		statement->kind = StatementKind::ExpressionStatement;
@@ -381,6 +382,16 @@ StatementPtr Parser::parseStatement() {
 		return statement;
 	}
 
+	// "[[maybe_unused]] uint x;": only a declaration takes an attribute here.
+	std::string attributed;
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		attributed = std::string(lookahead(2).text);
+		skipStandardAttributes(AttributeTarget::Declaration);
+		if (atKeyword("typedef")) {
+			return parseStatement();
+		}
+	}
+
 	// A declaration statement starts with a type. Distinguish it from an
 	// expression by looking for a bare type name, a type qualifier or a known
 	// address space before anything that could begin an expression. A struct
@@ -421,6 +432,10 @@ StatementPtr Parser::parseStatement() {
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
+		}
+		if (!attributed.empty() && (!looksLikeType || castExpressionAhead())) {
+			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to a statement "
+				"or an expression");
 		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			// Falls through to the expression statement below.
@@ -471,6 +486,7 @@ StatementPtr Parser::parseStatement() {
 				}
 				deduceLength = parseArrayDimensions(declaration.type, &declaration.deferredLengths);
 				declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
+				skipStandardAttributes(AttributeTarget::None);
 				if (deduceLength && !at(TokenKind::Assign) && !at(TokenKind::LBrace)) {
 					throw CompileError("the array \"" + declaration.name + "\" has no size and needs an initialiser list");
 				}
@@ -599,6 +615,7 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 		}
 		deduceLength = parseArrayDimensions(another.type, &another.deferredLengths);
 		another.gnuAligned = std::max(another.gnuAligned, parseGnuAlignedList());
+		skipStandardAttributes(AttributeTarget::None);
 	}
 	parseLocalInitializer(another);
 	if (deduceLength) {

@@ -77,6 +77,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	Parameter param;
 	const bool helper = !helperName.empty();
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	param.type = parseType(true);
 
 	if (param.type.isStatic || param.type.isConstexpr) {
@@ -125,6 +126,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	if (!unnamed) {
 		param.name = std::string(advance().text);
 		declareLocal(param.name);
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 	}
 	if (arrayReference) {
 		expect(TokenKind::RParen, "to close the name of a reference to an array");
@@ -144,6 +146,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 					"which a helper function does not take yet");
 			}
 			parseArrayDimensions(param.type);
+			skipStandardAttributes(AttributeTarget::None, true);
 			param.type.arrayLength.reset();
 			param.type.isPointer = true;
 			if (param.type.addressSpace == AddressSpace::None) {
@@ -214,6 +217,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		advance();
 		expect(TokenKind::RBracket, "to close an array parameter");
 		param.arraySuffix = true;
+		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
 	if (at(TokenKind::LBracket)) {
@@ -476,7 +480,7 @@ FieldAttributes Parser::parseFieldAttributes() {
 }
 
 void Parser::parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-	std::optional<uint32_t>, const std::string&)>& visit) {
+	std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target) {
 	expect(TokenKind::LBracket, "to open an attribute list");
 	expect(TokenKind::LBracket, "to open an attribute");
 
@@ -491,6 +495,10 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 		}
 
 		const std::string name(advance().text);
+		if (dropStandardAttribute(name, target)) {
+			match(TokenKind::Comma);
+			continue;
+		}
 
 		// [[user]], [[depth]], [[sample_mask]], [[point_size]] and the interpolation
 		// attributes say more than once in their own words, where the field is parsed.
@@ -541,6 +549,55 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
+}
+
+static bool isStandardAttribute(std::string_view name) {
+	return name == "maybe_unused" || name == "nodiscard" || name == "deprecated";
+}
+
+// C++17 [dcl.attr]: these change nothing mslc emits, so the name and the message of deprecated are read and dropped.
+bool Parser::dropStandardAttribute(const std::string& name, AttributeTarget target) {
+	if (!isStandardAttribute(name)) {
+		return false;
+	}
+	if (target == AttributeTarget::None || (name == "nodiscard" && target != AttributeTarget::FunctionOrType)) {
+		throw CompileError("the attribute [[" + name + "]] does not apply here");
+	}
+	if (match(TokenKind::LParen)) {
+		if (name != "deprecated") {
+			throw CompileError("[[" + name + "]] takes no argument");
+		}
+		if (kind() != TokenKind::StringLiteral) {
+			throw CompileError("the argument of [[deprecated]] has to be a string literal");
+		}
+		while (kind() == TokenKind::StringLiteral) {
+			advance();
+		}
+		expect(TokenKind::RParen, "to close the argument of [[deprecated]]");
+	}
+	return true;
+}
+
+void Parser::skipStandardAttributes(AttributeTarget target, bool leaveOthers) {
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		if (leaveOthers) {
+			int depth = 0;
+			for (size_t i = 2; lookahead(i).kind != TokenKind::EndOfFile
+				&& !(depth == 0 && lookahead(i).kind == TokenKind::RBracket); ++i) {
+				if (depth == 0 && lookahead(i).kind == TokenKind::Identifier
+					&& (i == 2 || lookahead(i - 1).kind == TokenKind::Comma) && !isStandardAttribute(lookahead(i).text)) {
+					return;
+				}
+				depth += lookahead(i).kind == TokenKind::LParen ? 1 : lookahead(i).kind == TokenKind::RParen ? -1 : 0;
+			}
+		}
+		std::set<std::string> seen;
+		parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t>, const std::string&) {
+			throw CompileError("the attribute \"" + name
+				+ (at(TokenKind::ColonColon) ? "::" + std::string(lookahead().text) : std::string())
+				+ "\" cannot be written here; only [[maybe_unused]], [[nodiscard]] and [[deprecated]] are dropped");
+		}, target);
+	}
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant

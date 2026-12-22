@@ -796,9 +796,16 @@ private:
 
 	// One [[...]] attribute list, handing each attribute's name and its optional
 	// constant integer argument to visit. Parameters and struct fields spell the
-	// list the same way, so they share the scanner.
+	// list the same way, so they share the scanner. The standard attributes are dropped here, not visited.
+	// What C++17 lets stand where a list is: no standard attribute; maybe_unused and deprecated; or those
+	// and nodiscard, which a function, a class and an enum take.
+	enum class AttributeTarget { None, Declaration, FunctionOrType };
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-		std::optional<uint32_t>, const std::string&)>& visit);
+		std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target = AttributeTarget::Declaration);
+	bool dropStandardAttribute(const std::string& name, AttributeTarget target);
+	// Every [[...]] list at the current token where no Metal attribute can stand: anything but a standard
+	// attribute the target takes is refused. With leaveOthers, a list naming anything else is left unread.
+	void skipStandardAttributes(AttributeTarget target, bool leaveOthers = false);
 
 	// Statements
 	StatementPtr parseStatement();
