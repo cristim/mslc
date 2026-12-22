@@ -25,8 +25,8 @@ What follows from that lowering:
   addresses. Threads that pass different arguments each get their own matrix, which Apple does not define.
 - Apple needs whole simdgroups: with 8 or 16 threads in a threadgroup its product is partial (measured, wrong
   values). mslc gives the whole product for any group size.
-- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform in
-  every kernel of a file that names `simdgroup_load` or `simdgroup_store` anywhere (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
+- Capabilities: Int64 whenever load or store is used (the stride and origin are `ulong`), GroupNonUniform when
+  a kernel reaches a `simdgroup_load` or `simdgroup_store` (to read `SubgroupSize`), Float16 for a half matrix, and GLSL.std.450 `Fma`. No `SPV_KHR_cooperative_matrix`: lavapipe has no f32 shape, a device need not
   have one, and its multiply-add leaves the order and fusing to the driver.
 - `simdgroup_float8x8 m;` is zero. On Apple it is uninitialised (a store of it writes nothing).
 - An all-half product is a chain of half `Fma` instructions, which is what Apple computes (the same bits on an
@@ -141,6 +141,9 @@ partial last threadgroup differs. Same for `dispatch_simdgroups_per_threadgroup`
 Apple's rule that `[[thread_position_in_grid]]` and its siblings agree in width ("all scalar or all vectors of the same
 size") is not checked by mslc.
 
+A scalar `ushort` built-in input is a 16-bit value in the module and declares `Int16`, so a device without
+`shaderInt16` rejects the shader. This holds for an unused one too, except a compute id (`thread_position_in_grid`).
+
 ## simd_* reductions, scans, votes and broadcasts
 
 `simd_sum`, `simd_product`, `simd_min`, `simd_max`, `simd_and`, `simd_or`, `simd_xor`, the four `simd_prefix_*` forms,
@@ -182,8 +185,8 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
 
 - Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
-  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
-  to the interface of an entry point whose module calls one of these. A modulo has to be a power of two, as Apple's
+  shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are in
+  the interface of each entry point that reaches a read of them. A modulo has to be a power of two, as Apple's
   is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
 - `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
@@ -208,10 +211,7 @@ to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `O
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
 `uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
-`thread auto& r = vote;` is refused as an auto reference to an enum. `declareSubgroupLaneInputs` does not scan
-instantiated template bodies, so a subgroup builtin that needs `SubgroupSize` or `SubgroupLocalInvocationId` (`simd_vote.all()`,
-`quad_shuffle`) and is called only inside a function template yields a module that fails `spirv-val`; call it from the kernel
-or a non-template helper as well.
+`thread auto& r = vote;` is refused as an auto reference to an enum.
 
 ## Texture atomics
 
@@ -255,15 +255,20 @@ parameter is copied in and out, and refused where another argument reaches `s` o
 A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
 Among overloads, an atomic member passed to an atomic reference parameter (`f(c->n)`, `f(c->lanes[i])`) is
 refused.
-A `const thread T&` parameter is passed by value, so it does not see a write the helper makes to the same
-variable through another parameter (`f(&x, x)`, as `f(x, x)` with `T&` first).
+A `const thread T&` parameter beside one that can write a `thread T` is a pointer (#574), but a member or an element
+given to it is still copied, so it does not see a write made through the other parameter (`f(c.n, &c.n)` gives 1,
+C++ 2).
 Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
 2D row kept in a local, `&s.m` of a threadgroup struct as a helper argument, a thread pointer local given to a member
 function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
 selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
-a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
+a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated). The value of an assignment to a
+thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
+in a condition, and mslc refuses it. Assign it in a statement of its own (#549).
+
+a `bool` pointee on a buffer pointer local, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
 ## Casts to device and constant pointers (#483)
 
@@ -454,10 +459,29 @@ the same group count on both sides, so it cannot catch this.
 
 `[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the
 same one `[[sample_perspective]]` varyings already declared; both now share one `OpCapability`). A Vulkan
-device must enable the `sampleRateShading` feature when creating the device, and the pipeline needs
-`sampleShadingEnable` for the fragment to run per sample. diffcheck's graphics pairs do not cover
+device must enable the `sampleRateShading` feature when creating the device; a pipeline whose fragment
+function has the input then runs it per sample without `sampleShadingEnable`. diffcheck's graphics pairs do not cover
 multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
 same sources, not by produced values.
+
+## [[position]] when the fragment function runs per sample (#516)
+
+Apple's `[[position]]` stays at the pixel centre in x, y and z when the function runs per sample (measured on a
+Mac, 4 samples). Vulkan's `FragCoord.xy` is then the sample's location. In a function that takes
+`[[sample_id]]` or has a `sample_perspective` or `sample_no_perspective` input, mslc replaces x and y with
+`floor + 0.5`. What still differs:
+
+- `position.z` and `.w` are what the driver's `FragCoord` holds, which on a per-sample invocation is typically
+  the value at the sample, not at the centre (`w` was not measured on Apple). Vulkan has no exact way back:
+  derivatives have implementation-defined precision, and the `InterpolateAt*` instructions are specified for
+  interpolated inputs, not for `FragCoord`. A depth the function writes from `position.z` differs
+  accordingly.
+- A pipeline with `sampleShadingEnable` (`minSampleShading`) runs any fragment function per sample, which the
+  module cannot see: a function with none of the inputs above then gets the sample's location in x and y.
+- A custom sample location (`VK_EXT_sample_locations`) on a pixel's right or bottom edge, coordinate 1.0, would
+  give the neighbouring pixel's centre.
+- A `[[color(n)]]` function may also run per sample in Metal (MSL 5.5). mslc reads a single-sampled input attachment, which does
+  not make Vulkan do so.
 
 ## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
 
@@ -1227,8 +1251,15 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   reference parameter (`thread T&`, `const thread T&`) given an lvalue in device, constant or threadgroup
   memory makes Apple deduce `T = device float` and bind it, where a function taking `thread float&` cannot
   bind that lvalue. mslc has no qualified `T`. A by-value `T x` is unaffected (T is `float`).
-- Partial ordering is not modelled: two templates that rank alike are reported ambiguous even where C++
-  prefers the more specialised one.
+- Partial ordering covers values, pointers, vectors, class template instances and the `const` of a reference.
+  Reported ambiguous even where C++ prefers one: a value beside a reference (`B<T>` or `vec<T, 3>` by value beside
+  `const thread T &`, `T` beside `const thread B<T> &`, `vec<T, 3>` beside `const thread vec<T, N> &`), arrays. If either
+  of two templates cannot be read without the call's explicit arguments, both are compared with them put in, which
+  can leave a call ambiguous that C++ resolves, accept one that C++ calls ambiguous, or silently pick another
+  template than C++: `f(C<T, N>, R)` beside `f(C<T, 3>, U)`, with R and N explicit, takes the first. Some calls with an
+  explicit const argument are ambiguous too: `f(const thread T &, thread T &)` beside
+  `f(thread T &, const thread U &)` called `f<const uint>(c, c)` (clang++ picks the first; the preference for
+  `const` is applied per parameter).
 - The result type of `f(x)` is known only once T is deduced, so `f(s).field` on a struct result is refused
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
@@ -1296,8 +1327,8 @@ below the template that rebinds a name, and a later overload found by argument-d
   Refused: `Box<T>*` or an array of instances as a parameter; a constant parameter deduced through an instance
   (`Vn<T, N>`, which Apple accepts); an instance that leaves an argument to its default while a parameter is still
   to be deduced (`D<T>` for `D<T, U = int>`); an instance over a deduced parameter in a return type used as
-  `make(x).field` (`f(x).field` is refused for every template). `f(Box<T>)` beside `f(T)` is an ambiguity here and
-  Apple picks the first by partial ordering (not modelled).
+  `make(x).field` (`f(x).field` is refused for every template). `f(Box<T>)` beside `f(T)` takes the first, as in
+  C++.
 - Every member function of an instance is read when the instance is made, so an unused member whose body does
   not compile for that argument is an error here and not in Apple. Apple reads a member only when it is used.
 - Member functions count as declared where the template is. Clang instantiates at the end of the file, where an
@@ -1360,8 +1391,7 @@ receiver, and `Box<T>` members: no value differed.
   template returns its own parameter (it reads as a swizzle), as for a function template. A result that does not
   name a template parameter (`P f(U) const`) is a struct value as usual.
 - An instance of another class template that names the member template's parameter (`Box<U>` inside it) works (slice 5d, see above).
-- Overload resolution among member templates is the function templates': partial ordering is not modelled, so
-  `f(U, U)` beside `f(U, int)` called with two ints is reported ambiguous where Apple prefers the second.
+- Overload resolution among member templates is the function templates', partial ordering included.
 - A member template of a class template instance is subject to the class template's late-declaration rules (see
   above), so a function or constant declared below the class template that its body names is refused.
 - `v.f<float>(x)` is read as template arguments only when some struct declares a member template `f` and a `>(` closes
@@ -1913,7 +1943,8 @@ them, alone or after `metal::`. Any other argument (`uniform<S>`, `uniform<float
 `uniform<array<..>>`, a typedef name) stops the parse, as Apple rejects those too. A variable named
 `uniform` is never read as the template, and a user-defined `make_uniform` is kept.
 
-mslc accepts what Apple rejects around it: `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
+mslc accepts what Apple rejects around it: an implicit conversion from T, `uniform<int> b = z` with `z` an `int`
+that is not a constant (Apple needs `make_uniform(z)`), `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
 access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma expression becomes `(n, 1)`),
 and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
 and `is_uniform_v` are not lowered.
@@ -2170,8 +2201,6 @@ mslc is stricter than Apple, each with a loud error:
   `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
-- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
-  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
   without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
   `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
@@ -2240,3 +2269,41 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Vertex and instance ids and bases (#530)
+
+MSL 5.2.3.1 wants `[[vertex_id]]` and `[[base_vertex]]` of one type, and `[[instance_id]]` and `[[base_instance]]`
+likewise. mslc does not check it, so a `uint` id beside a `ushort` base is accepted. What Apple's compiler does with
+that was not measured.
+
+
+## Array parameters of entry points (#545)
+
+`T v[]` and `T v[4]` are lowered as `T *v` (C++17 [dcl.fct]/5), so `sizeof(v)` is 8. Apple's compiler (Metal 4.0)
+refuses `T v[] [[buffer(n)]]` ("'buffer' attribute cannot be applied to types"), so portable sources write `T *v`;
+its warning about `sizeof(v)` speaks of the pointer too. Refused: a parameter `v[2][3]` or `v[][3]`, which C++
+accepts, with a message about an attribute; a named parameter whose type is itself an array (`float4[4] v`, or
+through an alias), an array of textures or samplers, and an unnamed `constant float []` in an explicit instantiation,
+which C++ accepts.
+
+## Where a constexpr sampler's bias is refused (#569)
+
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` where the derivatives
+give the level; the reflection's sampler carries none. Refused, because MSL does not say whether the bias is added
+there: a `level` or gradients at the call, a kernel or vertex function, `gather` and `gather_compare`,
+`calculate_clamped_lod`, and a `coord::pixel` sampler. Nothing here is compared with Apple's GPU: support depends on the
+GPU family, and the virtual GPU of the CI's Mac does not apply the bias at all.
+Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
+function whatever it is given. A file-scope sampler named in a helper works, but not
+in a function template, which reaches none.
+With `mip_filter::none` every sample reads level 0, as MSL says; where `min_filter` and `mag_filter` differ, the bias can
+still move the choice between them, which MSL does not settle.
+The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.
+
+## A literal NAN lane in a vector conversion to int is undefined on Apple (#506)
+
+mslc converts every NaN to the integer 0 (MSL 8.6). Measured on an Apple GPU, the same in safe and fast math mode: a
+NaN read from a buffer and a scalar literal `NAN` also give 0, but in `int4(float4(a, b, NAN, -3.5f))` the third lane
+of thread n held n. Apple's value for that form is undefined, so `tests/diffcheck/kernel/float_to_int_nan.metal`
+leaves it out.
