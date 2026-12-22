@@ -208,8 +208,8 @@ subgroup capability) and constant `false` in vertex and kernel functions, matchi
 `discard_fragment()` lowers to `OpDemoteToHelperInvocation`: the fragment runs on as a helper and its later stores and atomics
 have no effect. Vulkan leaves the value an atomic returns to a helper undefined, so a loop that only an atomic result can end
 (a compare-exchange retry loop) may not terminate if it runs after `discard_fragment()`; what Apple returns there is not measured.
-A loop whose only exit was the discard does not exit. A helper function that runs off its end after a discard returns an
-undefined value.
+A loop whose only exit was the discard does not exit. A helper function that runs off its end after a discard returns
+zero.
 
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
