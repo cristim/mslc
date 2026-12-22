@@ -1,0 +1,3 @@
+// MS-17: a matrix
+struct P { uint a; uint b; }; struct Q { P p; uint2 v; float2x2 m; bool f; uint n[2]; }; struct W { P x[2]; thread P &operator[](uint i) thread { return x[i]; } }; thread P &pick(thread P &p) { return p; }
+kernel void k(device uint *o [[buffer(0)]], device Q *d [[buffer(1)]], constant P &c [[buffer(2)]]) { float2x2 m(1.0f); auto [x, y] = m; o[0] = uint(x.x); }
