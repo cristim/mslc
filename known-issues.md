@@ -410,9 +410,9 @@ kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` fun
 does, one ULP away from the correctly rounded quotient the other unpack functions give. `pack_*_to_snorm10a2` and
 `unpack_snorm10a2_*` are Metal 4 and stay refused.
 
-The pack functions round the exact product `f * max`. That is measured on Apple's GPU for `unorm4x8`, `snorm4x8` and
-stores to pixel data types with 2, 8, 10 and 16-bit fields; for the 16-bit, sRGB alpha, 10a2 and 565 pack functions it
-is inferred, and 5 and 6-bit fields have no measurement at all.
+The pack functions round the exact product `f * max`, except `pack_float_to_unorm565`, which rounds the float product.
+Both are measured on Apple's GPU, for each function and field width, on inputs where the two differ (for a half they
+differ only in 16-bit fields). Stores to pixel data types round the exact product, measured for 2, 8, 10 and 16-bit fields.
 
 Gaps left in these: `constexpr int c =
 ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.

@@ -1054,8 +1054,8 @@ Id Emitter::roundProduct(Id f, const std::vector<uint32_t>& maxima) {
 }
 
 // The stored field of each float component (Table 8.7, and 8.7.7 for sRGB), in the low "bits" bits of a uint.
-// The exact product with the largest field is rounded, not the float one: measured on Apple's GPU for unorm4x8, snorm4x8
-// and stores to pixel data types of 2, 8, 10 and 16-bit fields.
+// The exact product with the largest field is rounded, not the float one: measured on Apple's GPU for every such pack
+// function and for stores to the pixel data types.
 Id Emitter::packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n) {
 	constexpr uint32_t kPow = 26;
 	constexpr uint32_t kNClamp = 81;
@@ -1143,8 +1143,22 @@ Id Emitter::packFields(const FieldPackBuiltin& builtin, Id floats) {
 		shifts.push_back(shift);
 	}
 	// NClamp turns a NaN into the lower bound, 0.
-	const Id rounded = roundProduct(glslInstruction(kNClamp, floatVector, { floats,
-		packFloatConstant(floatVector, 0.0f), packFloatConstant(floatVector, 1.0f) }), maxima);
+	const Id clamped = glslInstruction(kNClamp, floatVector, { floats,
+		packFloatConstant(floatVector, 0.0f), packFloatConstant(floatVector, 1.0f) });
+	// Measured on Apple's GPU: unorm10a2 rounds the exact product, unorm565 the float one.
+	Id rounded;
+	if (n == 3) {
+		std::vector<uint32_t> scales;
+		for (const uint32_t max: maxima) {
+			const float scale = float(max);
+			std::memcpy(&scales.emplace_back(), &scale, sizeof scale);
+		}
+		constexpr uint32_t kRoundEven = 2;
+		rounded = glslInstruction(kRoundEven, floatVector, { _builder.emitTyped(spirv::OpFMul, floatVector,
+			{ clamped, packConstantVector(ScalarKind::Float, scales) }) });
+	} else {
+		rounded = roundProduct(clamped, maxima);
+	}
 	const Id placed = _builder.emitTyped(spirv::OpShiftLeftLogical, uintVector,
 		{ _builder.emitTyped(spirv::OpConvertFToU, uintVector, { rounded }), packConstantVector(ScalarKind::UInt, shifts) });
 	Id word = _builder.emitTyped(spirv::OpCompositeExtract, uintType, { placed, 0 });
