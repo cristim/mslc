@@ -39,6 +39,8 @@ int classify(const std::vector<Token>& tokens, size_t first, size_t last, const 
 	bool memberTypes, bool& takesSelf) {
 	bool depends = false;
 	bool unknown = false;
+	// Whether a type has been written, which makes a last identifier the parameter's name.
+	bool typed = false;
 	for (size_t i = first; i < last; ++i) {
 		if (tokens[i].kind != TokenKind::Identifier) {
 			continue;
@@ -48,9 +50,13 @@ int classify(const std::vector<Token>& tokens, size_t first, size_t last, const 
 		}
 		takesSelf = takesSelf || tokens[i].text == declaration.spelled;
 		depends = depends || tokens[i].text == declaration.spelled;
+		if (isTypeQualifier(tokens[i].text) || addressSpaceFor(tokens[i].text)) {
+			continue;
+		}
 		// Behind a member type a parameter may hide, so only builtin names are certain not to.
-		unknown = unknown || (i + 1 != last && !isTypeName(tokens[i].text) && !isIntegerSpecifier(tokens[i].text)
-			&& !isTypeQualifier(tokens[i].text) && !addressSpaceFor(tokens[i].text));
+		unknown = unknown || (!(typed && i + 1 == last) && !isTypeName(tokens[i].text)
+			&& !isIntegerSpecifier(tokens[i].text));
+		typed = true;
 	}
 	if (!depends) {
 		return memberTypes && unknown ? kUnsupported : kNotDeducing;
@@ -153,6 +159,12 @@ Constructors constructorsOf(const ClassTemplate& declaration) {
 		int depth = 0;
 		for (size_t j = first; j <= close; ++j) {
 			const TokenKind kind = tokens[j].kind;
+			if (assign && kind == TokenKind::Less && tokens[j - 1].kind == TokenKind::Identifier) {
+				if (const size_t closing = closingAngle(tokens, j)) {
+					j = closing;
+					continue;
+				}
+			}
 			if (j < close && !(kind == TokenKind::Comma && depth == 0)) {
 				depth += kind == TokenKind::LParen || kind == TokenKind::LBrace || kind == TokenKind::LBracket ? 1 : 0;
 				depth -= kind == TokenKind::RParen || kind == TokenKind::RBrace || kind == TokenKind::RBracket ? 1 : 0;
@@ -180,6 +192,22 @@ Constructors constructorsOf(const ClassTemplate& declaration) {
 	return found;
 }
 
+// Whether an object of class type is a temporary, whose copy C++17 elides.
+bool isPrvalue(const Expression& expression) {
+	switch (expression.kind) {
+	case ExpressionKind::Call:
+	case ExpressionKind::Construct:
+	case ExpressionKind::InitList:
+		return true;
+	case ExpressionKind::Comma:
+		return isPrvalue(*expression.right);
+	case ExpressionKind::Conditional:
+		return isPrvalue(*expression.arguments[0]) && isPrvalue(*expression.arguments[1]);
+	default:
+		return false;
+	}
+}
+
 } // namespace
 
 bool Parser::isDeducedClass(const Type& type) const {
@@ -202,7 +230,7 @@ ExpressionPtr Parser::constructDeduced(const ClassTemplate& primary, std::vector
 			? _unit.findStruct(given->namedType) : nullptr;
 		if (instance && instance->classTemplate == primary.name) {
 			type.namedType = instance->name;
-			if (!constructors.takesSelf) {
+			if (!constructors.takesSelf || isPrvalue(*arguments.front())) {
 				return std::move(arguments.front());
 			}
 		}
@@ -315,6 +343,9 @@ void Parser::parseDeducedInitializer(VariableDeclaration& declaration) {
 		}
 	} else if (at(TokenKind::LBrace)) {
 		arguments = parseBracedArguments();
+	} else if (at(TokenKind::LParen) && lookahead().kind == TokenKind::RParen) {
+		throw CompileError("\"" + declaration.name + "()\" declares a function in C++, one that would return the class "
+			"template \"" + primary->name + "\" without its arguments; write \"" + declaration.name + "{}\"");
 	} else if (match(TokenKind::LParen)) {
 		arguments = parseArgumentList("to close a constructor's argument list");
 	}

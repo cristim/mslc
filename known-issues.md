@@ -507,7 +507,7 @@ Everything else (a function or method call, an `auto` local, a member of `this`,
 write the arguments, as in `P<float>`. A constructor parameter deduces as `T`, `const T` or `thread const T &`;
 pointer, array, `vec<T, N>` and nested forms are refused, as are deduction guides, constructor templates, two
 constructors that both take the arguments, several declarators, a for-loop initialiser, a file-scope object, and
-`P(object)` inside an expression. An aggregate has no deduction in C++17. A constructor whose parameters all have
+`P(object)` inside an expression. Empty parentheses after the name declare a function and are refused. An aggregate has no deduction in C++17. A constructor whose parameters all have
 defaults is not called with none (as for an explicit instance). `explicit` and the narrowing rule of braces are
 not checked.
 

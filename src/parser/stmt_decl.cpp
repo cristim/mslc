@@ -47,7 +47,8 @@ bool Parser::parensDeclareFunction() {
 		const bool localHidesStruct = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon
 			&& isLocal(name);
 		if (!named || objectHidesTag(name)
-			|| !(resolveTypeName(name, probe) || (_unit.findStruct(name) != nullptr && !localHidesStruct))
+			|| !(resolveTypeName(name, probe)
+				|| ((_unit.findStruct(name) != nullptr || _classTemplates.count(name)) && !localHidesStruct))
 			|| lookahead(typeTokens).kind != TokenKind::LParen) {
 			declares = false;
 			break;
