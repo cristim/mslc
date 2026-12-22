@@ -382,14 +382,18 @@ constexpr PackBuiltin kPackBuiltins[] = {
 };
 
 constexpr FieldPackBuiltin kFieldPackBuiltins[] = {
-	{ "pack_float_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
-	{ "pack_half_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
-	{ "pack_float_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
-	{ "pack_half_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
-	{ "unpack_unorm10a2_to_float", false, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
-	{ "unpack_unorm10a2_to_half", false, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
-	{ "unpack_unorm565_to_float", false, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
-	{ "unpack_unorm565_to_half", false, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+	{ "pack_float_to_unorm10a2", true, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "pack_half_to_unorm10a2", true, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "pack_float_to_snorm10a2", true, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "pack_half_to_snorm10a2", true, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "pack_float_to_unorm565", true, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "pack_half_to_unorm565", true, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+	{ "unpack_unorm10a2_to_float", false, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "unpack_unorm10a2_to_half", false, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "unpack_snorm10a2_to_float", false, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "unpack_snorm10a2_to_half", false, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "unpack_unorm565_to_float", false, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "unpack_unorm565_to_half", false, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
 };
 
 const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name) {

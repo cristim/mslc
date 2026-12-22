@@ -173,11 +173,12 @@ struct PackBuiltin {
 	ScalarKind floatKind;
 };
 
-// The packed formats whose fields differ in width: unorm10a2 (10, 10, 10, 2 bits in a uint) and unorm565
-// (5, 6, 5 bits in a ushort). The first component is in the lowest bits.
+// The packed formats whose fields differ in width: unorm10a2 and snorm10a2 (10, 10, 10, 2 bits in a uint) and
+// unorm565 (5, 6, 5 bits in a ushort). The first component is in the lowest bits.
 struct FieldPackBuiltin {
 	const char* name;
 	bool pack;
+	PackEncoding encoding;
 	uint32_t count;
 	uint32_t bits[4];
 	ScalarKind floatKind;
