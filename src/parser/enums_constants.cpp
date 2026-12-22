@@ -155,7 +155,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 
 // The type two operands are brought to by the usual arithmetic conversions ([expr.arith.conv]), each being an
 // int, uint, long or ulong: a long holds every uint, so it wins over one.
-static ScalarKind commonKind(ScalarKind a, ScalarKind b) {
+ScalarKind commonKind(ScalarKind a, ScalarKind b) {
 	const auto rank = [](ScalarKind kind) {
 		return kind == ScalarKind::ULong ? 3 : kind == ScalarKind::Long ? 2 : kind == ScalarKind::UInt ? 1 : 0;
 	};

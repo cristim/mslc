@@ -492,6 +492,8 @@ private:
 	// Appends the defaults of the parameters that the arguments leave out.
 	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
 		std::vector<TemplateArgument>& arguments);
+	// The type of an expression, where the parser is certain of it; nothing otherwise.
+	std::optional<Type> argumentType(const Expression& expression) const;
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.

@@ -38,6 +38,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/stmt_control.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/stmt_decl.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/structs.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_argument_type.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_class.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_decl.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_inst.cpp
