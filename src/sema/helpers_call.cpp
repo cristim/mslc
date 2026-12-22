@@ -2279,7 +2279,11 @@ bool Emitter::isTemporaryChoice(const Expression& expression) {
 	}
 	const Expression& whenTrue = *expression.arguments[0];
 	const Expression& whenFalse = *expression.arguments[1];
-	if (isTemporaryChoice(whenTrue) || isTemporaryChoice(whenFalse) || enumOf(whenTrue) != enumOf(whenFalse)) {
+	// enumOf does not know every form (a step, for one), which says nothing about the arm's type.
+	const auto trueEnum = enumOf(whenTrue);
+	const auto falseEnum = enumOf(whenFalse);
+	if (isTemporaryChoice(whenTrue) || isTemporaryChoice(whenFalse)
+		|| (trueEnum && falseEnum && *trueEnum != *falseEnum)) {
 		return true;
 	}
 	Id trueType = InvalidId;
