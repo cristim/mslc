@@ -221,7 +221,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 
 	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
-	if (!unnamed && param.type.arrayLength) {
+	if (!unnamed && param.type.arrayLength && param.type.resource == ResourceKind::None) {
 		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
 			"lowered; write a pointer to the element");
 	}
