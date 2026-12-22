@@ -1,6 +1,7 @@
 // EXPECT: valid
 // DISASM-NOT: HelperInvocation
 // DISASM: OpConstantFalse
+// DISASM-NOT: DemoteToHelperInvocation
 // Apple accepts quad_is_helper_thread outside a fragment function; no thread there is a helper, so it is false.
 #include <metal_stdlib>
 using namespace metal;

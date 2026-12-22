@@ -1,9 +1,8 @@
 // EXPECT: valid
-// DISASM-MATCH: OpKill
+// DISASM-MATCH: OpDemoteToHelperInvocation
 // DISASM-MATCH: OpLoopMerge
 //
-// A discard inside a loop body ends that block for good, so the body's branch
-// to the continue block is unreachable after it and must not be emitted.
+// discard_fragment() does not end its block, so the loop goes on after it.
 // Apple accepts a discard inside a for loop.
 #include <metal_stdlib>
 using namespace metal;
