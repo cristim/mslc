@@ -9,8 +9,7 @@ namespace mslc {
 // function has none, so it samples level 0 with an explicit lod, and so does a
 // sampler with pixel coordinates, which Vulkan does not allow an implicit lod on.
 // In a vertex or kernel function bias(b) lowers to explicit Lod b and min_lod_clamp
-// without gradients is dropped, matching Apple GPU; an offset has to be a vector of
-// integer literals (ConstOffset).
+// without gradients is dropped, matching Apple GPU; a constant offset is ConstOffset.
 // The comparison value of sample_compare and gather_compare, a float.
 Id Emitter::compareValue(const Expression& argument, const std::string& callName) {
 	const Id value = emitNonComponent(argument, callName);
@@ -59,7 +58,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		: isCubeKind(kind) ? "gradientcube" : "gradient2d";
 
 	Id lod = InvalidId, bias = InvalidId, minLod = InvalidId, gradientX = InvalidId, gradientY = InvalidId, offset = InvalidId;
-	Id variableOffset = InvalidId;  // an offset that is not a literal, on a 2D texture
+	Id variableOffset = InvalidId;  // an offset that is not a constant, on a 2D texture
 	int stage = 0;  // the option, then min_lod_clamp, then the offset, in this order
 	for (size_t i = fixed; i < arguments.size(); ++i) {
 		const Expression& option = *arguments[i];
@@ -106,7 +105,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			}
 			stage = 3;
 			const uint32_t offsetWidth = kind == ResourceKind::Texture3D ? 3 : 2;
-			offset = literalOffset(option, offsetWidth);
+			offset = constantOffset(option, offsetWidth);
 			if (offset == InvalidId && kind == ResourceKind::Texture2D) {
 				// Vulkan takes a constant texel offset only, so an offset that is computed (a loop variable, say) moves the
 				// coordinate instead, below.
@@ -115,8 +114,8 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 					throw CompileError("the offset of sample has to be an int2");
 				}
 			} else if (offset == InvalidId) {
-				throw CompileError("the offset of sample has to be written as an int" + std::to_string(offsetWidth)
-					+ " of integer literals: Vulkan takes a constant texel offset");
+				throw CompileError("the offset of sample has to be a constant int" + std::to_string(offsetWidth)
+					+ " from -8 to 7: Vulkan takes a constant texel offset");
 			}
 		}
 	}
