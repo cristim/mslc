@@ -1841,7 +1841,8 @@ are refused, also when `--stage` selects only one of them, which refuses a verte
 called `main0`; that follows MSL 5.1.10, and whether Apple refuses it for plain functions of different stages is not
 measured. MSL 1.5.1 says that graphics and kernel functions cannot be overloaded; Apple's compiler (Metal 4.0)
 accepts overloads with host names across stages, in a namespace and with one overload that has none, and mslc does
-too. A call of an entry point is refused. The name takes only the
+too. `volatile` tells two overloads apart on a pointer or reference, not on a parameter `T v[]`. A call of an entry
+point is refused. The name takes only the
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
 visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
 keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
