@@ -2322,19 +2322,34 @@ vector holds it), and binding a constant to a local reference (`constant int& r 
 binding indices and gates on `[[stage_in]]` members are not lowered. A gate on a parameter of a helper or function
 template is accepted and dropped, like that parameter's other attributes, whatever constant it names. A computed
 constant's values were not compared with Apple's GPU: the diffcheck hosts set no function constants.
-## bfloat is a scalar only, and part of it is refused (#521)
 
-A `bfloat` is lowered as a struct of one `ushort`, so it needs no `SPV_KHR_bfloat16` and no float instruction
-takes it by mistake. Arithmetic is done in float and rounded to nearest even, which is correctly rounded for one
-`+ - * /`. It does not follow that a chain is: each operator rounds, so `a * b + c` is not a fused `fma`. A float
-operation on bfloat subnormals is a float operation on float subnormals, which a driver may flush to zero (the
-loads, stores and conversions work on bits and keep them).
+## bfloat and its vectors are lowered in part (#521)
+
+A `bfloat` is lowered as a struct of one `ushort`, and a `bfloatN` as an array of N of them, so it needs no
+`SPV_KHR_bfloat16` and no float or vector instruction takes it by mistake. Arithmetic is done in float and rounded to
+nearest even, which is correctly rounded for one `+ - * /`. It does not follow that a chain is: each operator rounds,
+so `a * b + c` is not a fused `fma`. A float operation on bfloat subnormals is a float operation on float subnormals,
+which a driver may flush to zero (the loads, stores and conversions work on bits and keep them).
+
+A `bfloat` converts implicitly to `float`, and to `floatN` by replication; a `bfloatN` converts to nothing without a
+constructor, such as `float3(x)` (MSL 2.24).
+
+The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
+and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
+6.6 say half or float), so they are refused until a Mac probe shows what Apple's headers declare; convert with
+`float(x)` or `float3(x)`. That probe is open.
 
 Refused, each with a diagnostic:
 
-- `bfloat2`-`4`, `packed_bfloat2`-`4` and `vec<bfloat, N>`, and bfloat matrices.
-- Math, relational, `select`, SIMD-group and quad-group functions given a bfloat.
-- A bfloat function constant, `numeric_limits<bfloat>` and a template constant parameter of the type.
+- bfloat matrices.
+- Every common, math, geometric, SIMD-group and quad-group function given a bfloat, `abs`, `min`, `clamp`, `sqrt` and
+  `dot` among them; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
+- A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
+  bfloat vector.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
+
+A `device` or `constant` bfloat pointer parameter of a helper function is refused too. The same parameter of a bool
+or bool vector is not: any argument gives a module that `spirv-val` rejects, because the buffer holds another type
+(cristim/mslc#522).

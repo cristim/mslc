@@ -506,6 +506,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			&& !(parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread)
 			? exact(qualification) : none;
 	}
+	if (_types.isBFloatVector(from)) {
+		return none;
+	}
 	const std::optional<ScalarKind> fromKind = _types.scalarKindOf(from);
 	if (!fromKind) {
 		return none;
@@ -514,7 +517,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return none;
 	}
 	if (_types.vectorWidth(to) > 1) {
-		return _types.scalarKindOf(_types.componentOf(to)) ? ConversionCost { kSplat, -1 } : none;
+		const std::optional<ScalarKind> lane = _types.scalarKindOf(_types.componentOf(to));
+		return lane && !isRefusedBFloatConversion(*fromKind, *lane) ? ConversionCost { kSplat, -1 } : none;
 	}
 	const std::optional<ScalarKind> toKind = _types.scalarKindOf(to);
 	if (!toKind) {
@@ -890,6 +894,11 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
 				// The parameter is a pointer to one element, so p[i] is a byte step
 				// from the argument's element 0 or n.
+				if (parameter.type.scalar == ScalarKind::BFloat && parameter.type.namedType.empty()) {
+					// The buffer holds ushorts, which a pointer to the value type cannot point at.
+					throw CompileError("a bfloat pointer parameter of a helper function (\"" + parameter.name
+						+ "\") is not lowered yet");
+				}
 				helper.parameterTypes.push_back(_types.pointer(
 					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
 			} else {

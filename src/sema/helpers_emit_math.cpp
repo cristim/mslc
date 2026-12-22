@@ -538,10 +538,22 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		throw StageError(name + " is only available in fragment functions");
 	}
 
+	size_t bfloats = 0;
 	std::vector<Id> values;
 	for (const ExpressionPtr& argument: arguments) {
-		const Id value = emitNonComponent(*argument, name);
-		const Id type = _builder.typeOf(value);
+		Id value = emitNonComponent(*argument, name);
+		Id type = _builder.typeOf(value);
+		// The specification names bfloat for the relational functions (MSL 6.5) and for no math or common one
+		// (6.3, 6.6). A bfloat widens exactly, with float's exponent range, so they are answered on the float.
+		if (_types.holdsBFloat(type)) {
+			if (floatVariant || builtin.shape != MathShape::Classify) {
+				throw CompileError(std::string(name) + " of a bfloat is not lowered; convert the argument, "
+					"as float(x) or float3(x)");
+			}
+			value = widenBFloat(value);
+			type = _builder.typeOf(value);
+			++bfloats;
+		}
 		if (_types.matrixInfo(type)) {
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
@@ -553,6 +565,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			throw CompileError(name + " takes numeric scalars or vectors");
 		}
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
+	}
+	if (bfloats != 0 && bfloats != values.size()) {
+		throw CompileError("the arguments of " + std::string(name) + " have to be all bfloat or none");
 	}
 
 	if (isDerivative) {

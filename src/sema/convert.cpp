@@ -77,6 +77,11 @@ std::vector<uint32_t> Emitter::alignedOperands(Id pointer, Id pointeeType) const
 }
 
 Id Emitter::packedVectorAddress(Id storageAddress, Id vectorType) {
+	// A packed bfloat vector keeps its array of ushort: there is no vector of bfloat to view it as.
+	if (_types.isBFloatVector(vectorType)) {
+		_packedAddresses.insert(storageAddress);
+		return boolAddress(storageAddress, vectorType);
+	}
 	const Id address = _builder.emitTyped(spirv::OpBitcast,
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, vectorType), { storageAddress });
 	_packedAddresses.insert(address);
@@ -101,6 +106,14 @@ Id Emitter::boolFromStorage(Id bytes, Id boolType) {
 	if (_types.isBFloat(boolType)) {
 		return bfloatFromBits(bytes);
 	}
+	if (_types.isBFloatVector(boolType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < _types.vectorWidth(boolType); ++lane) {
+			lanes.push_back(bfloatFromBits(_builder.emitTyped(spirv::OpCompositeExtract,
+				_types.scalar(ScalarKind::UShort), { bytes, lane })));
+		}
+		return _builder.emitTyped(spirv::OpCompositeConstruct, boolType, lanes);
+	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	if (width == 1) {
 		return convert(bytes, _builder.typeOf(bytes), boolType);
@@ -123,6 +136,14 @@ Id Emitter::boolToStorage(Id value) {
 	const Id boolType = _builder.typeOf(value);
 	if (_types.isBFloat(boolType)) {
 		return bfloatBits(value);
+	}
+	if (_types.isBFloatVector(boolType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < _types.vectorWidth(boolType); ++lane) {
+			lanes.push_back(bfloatBits(_builder.emitTyped(spirv::OpCompositeExtract,
+				_types.scalar(ScalarKind::BFloat), { value, lane })));
+		}
+		return _builder.emitTyped(spirv::OpCompositeConstruct, _types.boolStorage(boolType), lanes);
 	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	const Id byteType = _types.scalar(ScalarKind::UChar);
@@ -303,7 +324,7 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 		return value;
 	}
 
-	if (_types.isBFloat(fromType) || _types.isBFloat(toType)) {
+	if (_types.holdsBFloat(fromType) || _types.holdsBFloat(toType)) {
 		return convertBFloat(value, fromType, toType);
 	}
 
@@ -453,12 +474,8 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 // until it is written as one.
 Id Emitter::convertImplicit(Id value, Id toType) {
 	Id fromType = _builder.typeOf(value);
-	if (_types.isBFloat(fromType) && _types.vectorWidth(toType) > 1) {
-		value = bfloatToFloat(value);
-		fromType = _builder.typeOf(value);
-	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
-		&& _types.bitWidth(fromType) != 0) {
+		&& (_types.bitWidth(fromType) != 0 || _types.isBFloat(fromType))) {
 		return broadcast(value, toType);
 	}
 

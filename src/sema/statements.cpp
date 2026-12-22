@@ -163,11 +163,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 		const Id lanesType = _types.withWidth(vectorType, count);
 		const Id current = count == 1
 			? _builder.emitTyped(spirv::OpCompositeExtract, component, { old, lanes[0] })
-			: _builder.emitTyped(spirv::OpVectorShuffle, lanesType, [&] {
-				std::vector<uint32_t> operands = { old, old };
-				operands.insert(operands.end(), lanes.begin(), lanes.end());
-				return operands;
-			}());
+			: shuffle(lanesType, old, old, lanes);
 		value = emitCompoundOperation(*compound, current, value);
 	}
 	const Id valueType = _builder.typeOf(value);
@@ -190,7 +186,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 
 		// Lane j keeps the old vector's component unless the swizzle names it,
 		// in which case it takes the matching component of the value.
-		std::vector<uint32_t> operands = { old, value };
+		std::vector<uint32_t> sources;
 		for (uint32_t lane = 0; lane < _types.vectorWidth(vectorType); ++lane) {
 			uint32_t source = lane;
 			for (uint32_t k = 0; k < count; ++k) {
@@ -198,9 +194,9 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 					source = _types.vectorWidth(vectorType) + k;
 				}
 			}
-			operands.push_back(source);
+			sources.push_back(source);
 		}
-		updated = _builder.emitTyped(spirv::OpVectorShuffle, vectorType, operands);
+		updated = shuffle(vectorType, old, value, sources);
 	}
 
 	if (inBuffer) {
