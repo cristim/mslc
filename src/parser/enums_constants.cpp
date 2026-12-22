@@ -4,6 +4,7 @@ namespace mslc {
 
 std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope) {
 	const auto declared = [&](const std::string& name) { return scope.empty() ? qualify(name) : scope + "::" + name; };
+	const size_t keyword = _position;
 	expectKeyword("enum", "to start an enum");
 
 	const bool scoped = atKeyword("class") || atKeyword("struct");
@@ -81,6 +82,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	int64_t lowest = 0;
 	int64_t highest = 0;
 	std::vector<std::string> names;
+	const std::string owner = tag.empty() ? declared(kUnnamedEnum + std::to_string(keyword) + ">") : tag;
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		if (kind() != TokenKind::Identifier) {
 			throw CompileError("expected an enumerator name, found " + std::string(tokenKindName(kind())));
@@ -110,7 +112,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		}
 
 		declareName(name, "enum constant");
-		_enumConstants[name] = {value, kind, tag.empty() ? std::string("<anonymous>") : tag};
+		_enumConstants[name] = {value, kind, owner};
 		names.push_back(name);
 		lowest = std::min(lowest, value);
 		highest = std::max(highest, value);

@@ -443,7 +443,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			target = place->enumName;
 		}
 	}
-	if (target && *target != "<anonymous>") {
+	if (target && !isUnnamedEnum(*target)) {
 		if (!target->empty() && compound) {
 			throw CompileError("a compound assignment does not apply to the enum " + *target
 				+ "; Apple does not convert the integer result back to it");

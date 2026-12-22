@@ -94,7 +94,7 @@ class Parser {
 	struct EnumConstant {
 		int64_t value;
 		ScalarKind kind; // the underlying type of the enum it belongs to
-		std::string owner; // the tag of that enum, or "<anonymous>" when it has none
+		std::string owner; // the tag of that enum, one made up for it when it has none (isUnnamedEnum)
 	};
 	std::map<std::string, EnumConstant> _enumConstants;
 

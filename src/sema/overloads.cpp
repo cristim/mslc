@@ -55,7 +55,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 				throw CompileError("an unqualified call has a conditional expression as an argument, whose "
 					"namespace argument-dependent lookup would search; that is not lowered yet");
 			}
-			type = tag && *tag != "<anonymous>" ? *tag : std::string();
+			type = tag ? *tag : std::string();
 		}
 		if (type.empty()) {
 			continue;
@@ -396,7 +396,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const std::vector<Parameter>* list: lists) {
 		for (const Parameter& parameter: *list) {
 			enumParameter = enumParameter || !parameter.type.enumName.empty();
-			if (parameter.type.enumName == "<anonymous>") {
+			if (isUnnamedEnum(parameter.type.enumName)) {
 				throw CompileError("an overload of \"" + name + "\" takes a parameter of an anonymous enum, "
 					"which cannot be told from another anonymous enum here; that is not lowered yet");
 			}
@@ -421,7 +421,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		// Whether an argument is an enum decides its rank, and enumOf only knows what it can see.
 		argument.tag = enumOf(*argument.expression);
-		if (enumParameter && (!argument.tag || *argument.tag == "<anonymous>")) {
+		if (enumParameter && (!argument.tag || isUnnamedEnum(*argument.tag))) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
 				+ "\" is not known to be a particular enum, and an overload takes an enum; that is not "
 				"lowered yet");

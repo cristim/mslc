@@ -927,6 +927,8 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
   nothing valid is lost today), and a friend function defined in a struct (not parsed). The
   enclosing namespace of an inline one, and the inline members of a namespace, are followed. A
   struct the emitter cannot name before evaluating adds nothing.
+  A typedef of an unnamed enum is a plain int here (#560), so a variable, member or result of that type adds
+  nothing; an enumerator of it, or a conditional of two from it, does add the enum's namespace.
   The passes that run before emission (the import scan, the reservation of file-scope samplers) read a
   call's names from the source and do not see what lookup adds: a function declared and defined
   elsewhere that only argument-dependent lookup reaches is refused, and a file-scope sampler
