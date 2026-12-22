@@ -77,8 +77,6 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
   across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
   argument-dependent lookup refusal.
 - `using metal::simdgroup_matrix;` and then the unqualified template-id.
-- `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
-  constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
 - `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
 
 - An offset from a conditional pointer, `g((c ? w : r) + 1)`, where `g` is overloaded: Apple ranks it by the arms'
@@ -94,11 +92,25 @@ in threadgroup memory; a threadgroup scalar of any struct with a defaulted const
 way), `device simdgroup_float8x8*` as a buffer, and `m.__elements` (Apple's storage
 member is private). `alignof(simdgroup_float8x8)` is 4 here and 256 on Apple; `sizeof` agrees (256, half 128).
 
+## Constructors: what is not lowered (#558)
+
+A struct's constructors are one overload set, ranked as overloaded functions are. Refused with a diagnostic:
+
+- A copy constructor beside another constructor that does anything, and a deleted copy constructor: a copy does
+  not run a declared copy constructor everywhere yet (#559).
+- A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
+  an array element or member `{a, b}`), and one with a nested bare list.
+- A delegating constructor template, and `member{...}` in an initialiser list.
+- An array of a struct whose default constructor does something, unless every element is given.
+
+Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
+
 ## Found while lowering simdgroup_matrix, not fixed (#477)
 
 - A member's constructor is not run when the enclosing struct is default-constructed:
   `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
   Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
+  A constructor of `B` that leaves `a` out of its initialiser list does not run `A()` either.
 - `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
   parameter. spirv-val accepts the duplicate.
 
@@ -1232,7 +1244,7 @@ below the template that rebinds a name, and a later overload found by argument-d
 
 - Refused, with a diagnostic naming the template and the arguments: partial and explicit specialisation,
   `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
-  plain struct), overloaded constructors (also refused in a plain struct),
+  plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that
