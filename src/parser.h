@@ -740,6 +740,9 @@ private:
 	bool _inEnableIf = false;
 	bool _dependentCondition = false;
 	size_t _functionOrder = 0;
+
+	// "-> T" after the parameters of a function declared auto ([dcl.fct]/2).
+	void parseTrailingReturnType(FunctionDecl& decl, const std::string& quoted, bool allowStdArray, bool checkLowered = true);
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();

@@ -690,7 +690,12 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	if (!isFunction) {
 		try {
 			_position = start + ahead;
-			parseType();
+			// "auto f(...) -> T": parseStructMember reads the type after the parameters.
+			if (atKeyword("auto") && lookahead().kind == TokenKind::Identifier) {
+				advance();
+			} else {
+				parseType();
+			}
 			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier && lookahead().text == "operator") {
 				advance();
 			}
@@ -851,11 +856,12 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	const bool isConstructor = atKeyword(tag.c_str()) && lookahead().kind == TokenKind::LParen;
 	std::string memberName = tag;
 	bool referenceReturn = false;
+	const bool autoReturn = !isConstructor && atKeyword("auto");
 	if (isConstructor) {
 		fn.returnType = self;
 		advance();
 	} else {
-		fn.returnType = parseType();
+		fn.returnType = autoReturn ? deducedReturnType() : parseType();
 		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier
 			&& lookahead().text == "operator";
 		if (referenceReturn) {
@@ -947,6 +953,14 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		fn.parameters[0].type.isConst = sawConst;
 		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
 		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
+	}
+
+	if (autoReturn) {
+		if (!at(TokenKind::Arrow)) {
+			throw CompileError(quoted + " is declared auto with no trailing return type; mslc does not deduce a "
+				"member function's return type");
+		}
+		parseTrailingReturnType(fn, quoted, false);
 	}
 
 	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;

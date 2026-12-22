@@ -26,8 +26,8 @@ void Parser::skipFunctionAttribute() {
 	}
 }
 
-// "auto f(" ahead: a return type deduced from the function's return statements ([dcl.spec.auto]). Any other
-// declaration that starts with auto (auto&, auto*, a trailing return type) is refused.
+// "auto f(" ahead: a return type deduced from the function's return statements ([dcl.spec.auto]) or written after
+// the parameters. Any other declaration that starts with auto (auto&, auto*) is refused.
 bool Parser::deducedReturnAhead(const std::string& quoted) {
 	if (!atKeyword("auto")) {
 		return false;
@@ -36,7 +36,7 @@ bool Parser::deducedReturnAhead(const std::string& quoted) {
 		return true;
 	}
 	throw CompileError("the return type of " + quoted + " starts with auto and is not a plain auto, which mslc "
-		"deduces only as \"auto f(...)\" (not auto&, auto* or a trailing return type)");
+		"reads only as \"auto f(...)\" (not auto& or auto*)");
 }
 
 // The placeholder a deduced return type has until sema reads the first return statement.
@@ -295,6 +295,7 @@ bool Parser::tryParseHelperFunction() {
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);
 	parseHelperParameters(decl, quoted, false);
+	parseTrailingReturnType(decl, quoted, true);
 	if (isOperator) {
 		requireOperatorSignature(decl, quoted, false);
 	}

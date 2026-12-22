@@ -859,6 +859,10 @@ struct FunctionDecl {
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
 
+	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
+	// from this expression, read where the parameters are in scope.
+	std::shared_ptr<const Expression> decltypeReturn;
+
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };

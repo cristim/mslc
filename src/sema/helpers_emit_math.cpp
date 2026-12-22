@@ -120,6 +120,16 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		bindLocal(parameter.name, variable, type, parameter.type);
 	}
 
+	// decltype's operand is typed with the parameters alone in scope, and not evaluated.
+	if (definition.decltypeReturn) {
+		Type declared;
+		discardLifted([&] {
+			const Id value = emitExpression(*definition.decltypeReturn);
+			declared = deducedTypeOf(*definition.decltypeReturn, value, "\"" + definition.name + "\"");
+		});
+		_deducedReturns[&definition] = declared;
+	}
+
 	emitFunctionBody(*definition.body);
 	// An auto function no return gave a value to returns void.
 	if (returnTypeOf(definition).isAuto) {
@@ -237,6 +247,12 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 	if (_helper->returnType.isAuto && statement.expression
 		&& statement.expression->kind == ExpressionKind::InitList && !statement.expression->constructType) {
 		throw CompileError(quoted + " is declared auto, and a braced list deduces no return type");
+	}
+	// A decltype type is known before the body, and each return converts to it.
+	if (_helper->decltypeReturn && statement.expression) {
+		const Id value = emitExpression(*statement.expression);
+		terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(returnTypeOf(*_helper))) });
+		return;
 	}
 	if (returnTypeOf(*_helper).isAuto) {
 		if (!statement.expression) {

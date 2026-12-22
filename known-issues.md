@@ -1194,8 +1194,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
   anywhere else either.
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
-- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
-  types, default function arguments, enum-typed non-type parameters.
+- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
+  default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
   is accepted for a plain helper and for an instance, where Apple reports an undeclared identifier. This is
   older than templates (the file-scope constants a function sees are not limited to the ones above it).
@@ -1626,7 +1626,10 @@ body. Tests: `tests/probes/helpers/helper_auto_return_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- `auto&`, `const auto&`, `auto*`, `decltype(auto)` and a trailing return type (`auto f() -> T`).
+- `auto&`, `const auto&`, `auto*` and `decltype(auto)`.
+- A member function declared `auto` with no trailing return type.
+- A trailing return type that is a reference, `decltype((x))` included. `-> decltype(e)` takes the type of the
+  value `e` gives, so `e` is refused where a deduced return would be (an enum, an array, a pointer, a resource).
 - A deduced return of an enum value (Apple deduces the enum), an array, a pointer or a resource.
 - A member of the result of a call whose auto return type is not known before the call is emitted: a function
   template, an overloaded name, or a helper with a thread or threadgroup pointer parameter (`f(a).x` there; one

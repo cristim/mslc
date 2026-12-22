@@ -32,6 +32,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/expr_ops.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/expr_primary.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/functions.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/lambdas.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/lookup.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/names.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/scope.cpp
