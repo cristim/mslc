@@ -43,5 +43,12 @@ jobs:
           build/mslc-corpus tests/corpus.txt --spirv-val "$(command -v spirv-val)" | tail -1
           build/mslc-corpus tests/indium_corpus.txt --root "$PWD/indium-src" --spirv-val "$(command -v spirv-val)" | tail -1
 
+      - name: Review files
+        run: |
+          for f in proof-review/*.metal; do
+            echo "@@@ $f"
+            if build/mslc -V -o out.spv "$f" 2>&1; then spirv-dis --no-color --no-header out.spv; fi
+          done
+
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4 -LE slow
