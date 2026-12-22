@@ -972,6 +972,11 @@ uint32_t descriptorSet() const {
 	Id pixelLoad(Id pixel, const StructDecl& decl);
 	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
 	Id convertAssigned(Id value, Id toType);
+	// The packed float formats of 8.7.4 and 8.7.5, between a uint and a float3.
+	Id unpackRg11b10(Id word);
+	Id packRg11b10(Id value);
+	Id unpackRgb9e5(Id word);
+	Id packRgb9e5(Id value);
 	Id convertArray(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);
 	Id composeStruct(Id type, const std::vector<uint32_t>& parts);

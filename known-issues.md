@@ -2170,5 +2170,12 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 ## Pixel data types (MSL 2.7, #568)
 
 `r8unorm<T>` to `rgb9e5<T>` are lowered as structs of their stored bits, so they have table 2.6's size and
-alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. Every other use
-stops with a message naming the type.
+alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. An initializer or `=`
+converts a value of the ALU type into one and back by chapter 8, and `==` and `!=` with a value of the ALU type
+compare component by component. Everything else stops with a message naming the type, among it what Apple may
+accept and the specification does not say: a scalar or a value of another type assigned to one, a braced list,
+`T(v)`, a pixel type passed or returned as its ALU type, and comparing two pixel types.
+
+Where chapter 8 leaves a store open, mslc's choice is not yet checked against Apple: an `rg11b10f` store rounds a
+tie to even, turns what rounds past the largest finite value into infinity and writes one NaN pattern. The
+component order of `rgb10a2`, `rg11b10f` and `rgb9e5` (the first in the lowest bits) is not checked either.
