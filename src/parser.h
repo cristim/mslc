@@ -701,11 +701,11 @@ private:
 	void recordConstant(const VariableDeclaration& declaration, bool local);
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
 	void recordLocalDeclaration(const VariableDeclaration& declaration);
-	std::optional<Type> declaredObjectType(const Expression& operand) const;
+	std::optional<Type> declaredObjectType(const Expression& operand, bool instanced = false) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
 	// declaredObjectType, and a member of a declared struct value that is itself typed this way.
-	std::optional<Type> declaredPartType(const Expression& operand) const;
+	std::optional<Type> declaredPartType(const Expression& operand, bool instanced = false) const;
 	// The expression an array<T, N> member call is: a constant of the length for size(),
 	// max_size() and empty(), the element at 0 or N - 1 for front() and back(). Null when the
 	// receiver is not a declared array<T, N> or the call is another one; consumes the "()" if it

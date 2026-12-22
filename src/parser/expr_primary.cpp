@@ -2,9 +2,9 @@
 
 namespace mslc {
 
-std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
+std::optional<Type> Parser::declaredPartType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index && !operand.isDereference) {
-		std::optional<Type> base = declaredPartType(*operand.left);
+		std::optional<Type> base = declaredPartType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -19,9 +19,9 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 		return base;
 	}
 	if (operand.kind != ExpressionKind::Member) {
-		return declaredObjectType(operand);
+		return declaredObjectType(operand, instanced);
 	}
-	const std::optional<Type> owner = declaredPartType(*operand.left);
+	const std::optional<Type> owner = declaredPartType(*operand.left, instanced);
 	if (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow) {
 		return std::nullopt;
 	}

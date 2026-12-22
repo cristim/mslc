@@ -78,9 +78,6 @@ public:
 	~RestoreFlag() { _flag = _old; }
 };
 
-ScalarKind promotedKind(ScalarKind kind);
-// The type two integer operands are brought to by the usual arithmetic conversions.
-ScalarKind commonKind(ScalarKind a, ScalarKind b);
 bool isDeductionMarker(const Type& type);
 bool isScalarOrVector(const Type& type);
 bool sameTraitType(const Type& a, const Type& b);

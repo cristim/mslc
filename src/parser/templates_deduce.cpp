@@ -246,7 +246,9 @@ ExpressionPtr Parser::constructDeduced(const ClassTemplate& primary, std::vector
 			}
 			std::optional<Type> given = argumentType(*arguments[i]);
 			if (!given) {
-				throw CompileError("mslc cannot tell the type of " + which + " where it deduces" + write);
+				throw CompileError("mslc cannot tell the type of " + which + " where it deduces (it types an operator only "
+					"between two operands of one type: int, uint, long, ulong, float, half or a vector of those); write "
+					"the argument list, as in " + primary.spelled + "<float>");
 			}
 			if (given->isPointer || given->arrayLength || given->resource != ResourceKind::None || given->isAtomic
 				|| !given->enumName.empty() || isDeductionMarker(*given) || !given->vectorWidthParam.empty()) {

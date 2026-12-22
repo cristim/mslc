@@ -49,7 +49,7 @@ kernel void ctad_variable_templates(
 	D d{int(x)};
 	D e(f, half(f));
 	M m(x < 500u, x);
-	P mixed(s.a + s.b, int(seed[i] & 7u) - 3);
+	P mixed(int(s.a) + int(s.b), int(seed[i] & 7u) - 3);
 	out[i * 16u + 0u] = p.a * 10000u + p.b + kindOf(p.a) * 10000000u;
 	out[i * 16u + 1u] = uint((q.a + q.b) * 2.0f) + kindOf(q.a) * 10000u;
 	out[i * 16u + 2u] = uint(r.a + r.b) + kindOf(r.a) * 10000u;

@@ -155,7 +155,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 
 // The type two operands are brought to by the usual arithmetic conversions ([expr.arith.conv]), each being an
 // int, uint, long or ulong: a long holds every uint, so it wins over one.
-ScalarKind commonKind(ScalarKind a, ScalarKind b) {
+static ScalarKind commonKind(ScalarKind a, ScalarKind b) {
 	const auto rank = [](ScalarKind kind) {
 		return kind == ScalarKind::ULong ? 3 : kind == ScalarKind::Long ? 2 : kind == ScalarKind::UInt ? 1 : 0;
 	};
@@ -730,9 +730,9 @@ uint32_t Parser::declaredObjectAlignment(const Expression& operand) const {
 // finds says. Nothing else is typed here (a member, a call, a vector component), and a name whose
 // innermost declaration has no recorded type is not looked up further out, which would size a
 // variable that hides it wrongly.
-std::optional<Type> Parser::declaredObjectType(const Expression& operand) const {
+std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index) {
-		std::optional<Type> base = declaredObjectType(*operand.left);
+		std::optional<Type> base = declaredObjectType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -747,7 +747,7 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand) const 
 		}
 		return base;
 	}
-	if (operand.kind != ExpressionKind::Identifier || operand.templateDependent) {
+	if (operand.kind != ExpressionKind::Identifier || (operand.templateDependent && !instanced)) {
 		return std::nullopt;
 	}
 	if (_structBody) {

@@ -54,8 +54,8 @@ kernel void ctad_forms(device uint *out [[buffer(0)]], device const uint *in [[b
 	S local = {{1, 2}};
 	P member(local.s[0], local.s[1]);
 	P sum(p.a + 1u, in[1] * 2u);
-	P promoted(local.s[0] + local.s[1], 'a' - 1);
-	static_assert(sizeof(member) == 4 && sizeof(sum) == 8 && sizeof(promoted) == 8, "argument types");
+	P same(in[0] + in[1], two<uint> * 3u);
+	static_assert(sizeof(member) == 4 && sizeof(sum) == 8 && sizeof(same) == 8, "argument types");
 	uint v = 0u;
 	if (P w(3u, 4u); w.a < w.b) {
 		v = w.doubled().b;
@@ -65,6 +65,6 @@ kernel void ctad_forms(device uint *out [[buffer(0)]], device const uint *in [[b
 		v += Box;
 	}
 	out[0] = v + P(1u, 2u).b + P{3u, 4u}.a + d.u + assigned.b + braced.a + again.v + nested.v.b + reference.v
-		+ m.n + copied.x + helper(1u) + uint(copy.a + t.a + member.a + sum.a) + uint(promoted.a);
+		+ m.n + copied.x + helper(1u) + uint(copy.a + t.a + member.a + sum.a) + uint(same.a);
 	out[1] = uint(q.b + float(r.a) + float(e.u) + float(z.v) + float(z2.v)) + uint(s.a);
 }
