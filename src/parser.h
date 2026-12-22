@@ -709,7 +709,8 @@ private:
 	struct PendingEntryInstantiation {
 		size_t slotIndex = 0, line = 0;
 		Stage stage = Stage::None;
-		std::string hostName, spelled;
+		std::optional<std::string> hostName;
+		std::string spelled;
 		std::set<std::string> candidateNames;
 		Type returnType;
 		std::vector<TemplateArgument> explicitArgs;

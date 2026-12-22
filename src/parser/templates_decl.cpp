@@ -397,28 +397,34 @@ const FunctionDecl& Parser::functionTypedefSignature(FunctionTypedef& typedefini
 void Parser::parseExplicitInstantiation() {
 	const size_t startLine = line();
 	std::optional<std::string> hostName;
-	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		advance(); advance();
-		if (!at(TokenKind::RBracket)) {
-			do {
-				if (kind() != TokenKind::Identifier) { throw CompileError("expected an attribute name in an explicit template instantiation"); }
-				const std::string attr(advance().text);
-				if (attr != "host_name") { throw CompileError("attribute \"" + attr + "\" on an explicit template instantiation is not lowered"); }
-				if (hostName) { throw CompileError("attribute \"host_name\" cannot appear more than once"); }
-				expect(TokenKind::LParen, "after [[host_name");
-				hostName = parseAttributeString(attr);
-				expect(TokenKind::RParen, "to close [[host_name]]");
-			} while (match(TokenKind::Comma));
+	Stage stage = Stage::None;
+	const auto takeStage = [&](Stage named) {
+		if (stage != Stage::None && stage != named) {
+			throw CompileError("an explicit template instantiation names two stages");
 		}
-		expect(TokenKind::RBracket, "to close an attribute list"); expect(TokenKind::RBracket, "to close an attribute list");
+		stage = named;
+	};
+	std::set<std::string> seen;
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
+			if (name == "host_name") {
+				if (text.empty()) { throw CompileError("[[host_name]] needs a string literal argument"); }
+				hostName = text;
+			} else if (!argument && stageForKeyword(name) != Stage::None) {
+				takeStage(stageForKeyword(name));
+			} else {
+				throw CompileError("attribute \"" + name + "\" on an explicit template instantiation is not lowered");
+			}
+		});
 	}
-	const Stage stage = kind() == TokenKind::Identifier ? stageForKeyword(current().text) : Stage::None;
-	if (stage != Stage::None) {
+	if (const Stage keyword = kind() == TokenKind::Identifier ? stageForKeyword(current().text) : Stage::None;
+		keyword != Stage::None) {
+		takeStage(keyword);
 		advance();
-		if (!hostName) {
-			throw CompileError(at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket
-				? "an attribute list cannot appear after the stage keyword; write [[host_name(\"...\")]] before it"
-				: "an explicit template instantiation of an entry point needs [[host_name(\"...\")]]");
+	}
+	if (stage != Stage::None) {
+		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			throw CompileError("an attribute list cannot appear after the stage keyword; write it before the keyword");
 		}
 		if (atKeyword("inline") || atKeyword("static") || atKeyword("constexpr") || at(TokenKind::LBracket) || atKeyword("auto")) {
 			throw CompileError("invalid specifier or attribute in an explicit template instantiation");
@@ -463,9 +469,9 @@ void Parser::parseExplicitInstantiation() {
 				: "an attribute or trailing return type after an explicit template instantiation is not lowered");
 		}
 		expect(TokenKind::Semicolon, "after an explicit template instantiation");
-		_pendingEntryInstantiations.push_back({ _unit.functions.size(), startLine, stage, *hostName,
+		_pendingEntryInstantiations.push_back({ _unit.functions.size(), startLine, stage, hostName,
 			spelledText, std::move(candidateNames), returnType, std::move(explicitArgs), std::move(instParams), functionType });
-		_unit.functions.push_back({ stage, {}, std::move(*hostName), {}, {}, startLine });
+		_unit.functions.push_back({ stage, {}, hostName.value_or(std::string()), {}, {}, startLine });
 		return;
 	}
 	if (hostName) { throw CompileError("[[host_name]] is only supported on an explicit instantiation of an entry point"); }
@@ -497,7 +503,7 @@ void Parser::parseExplicitInstantiation() {
 	if (!_unit.functionTemplates.count(qualify(spelled)) && !_unit.functionTemplates.count(spelled)) {
 		if (_entryTemplateNames.count(qualify(spelled)) || _entryTemplateNames.count(spelled)) {
 			throw CompileError("an explicit template instantiation of entry-point template \"" + spelled
-				+ "\" needs its stage keyword and [[host_name(\"...\")]]");
+				+ "\" needs its stage keyword");
 		}
 		throw CompileError("an explicit instantiation of \"" + spelled + "\" does not name a function template");
 	}

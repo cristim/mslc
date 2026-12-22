@@ -775,11 +775,6 @@ void Parser::resolveEntryInstantiations() {
 			pending.returnType = signature.returnType;
 			pending.parameters = signature.parameters;
 		}
-		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].apiName() == pending.hostName) {
-				throw CompileError("two entry points are named \"" + pending.hostName + "\"; entry points are identified by name, so the names must differ");
-			}
-		}
 		FunctionDecl pendingSig { pending.stage, pending.returnType, {}, pending.parameters, nullptr, pending.line };
 		const FunctionTemplate* chosen = nullptr;
 		std::vector<TemplateArgument> chosenArgs;
@@ -830,7 +825,13 @@ void Parser::resolveEntryInstantiations() {
 					+ "\" at line " + std::to_string(pending.line) + " do not match the entry-point template");
 			}
 		}
-		instantiated.name = pending.hostName;
+		// MSL 5.1.11: without a host_name a specialization has the template's name, so only one can.
+		instantiated.name = pending.hostName.value_or(chosen->name);
+		for (size_t i = 0; i < _unit.functions.size(); ++i) {
+			if (i != pending.slotIndex && _unit.functions[i].apiName() == instantiated.name) {
+				throw CompileError("two entry points are named \"" + instantiated.name + "\"; entry points are identified by name, so the names must differ");
+			}
+		}
 		_unit.functions[pending.slotIndex] = std::move(instantiated);
 	}
 }
