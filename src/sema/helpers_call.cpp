@@ -1008,10 +1008,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	}
 	std::vector<Id> arrays(definition.parameters.size(), InvalidId);
 	std::vector<Id> offsets;
-	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays, offsets);
+	std::vector<std::pair<Id, Id>> copyOuts;
+	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays, offsets, copyOuts);
 
 	std::vector<uint32_t> operands { helperFunctionId(helper) };
-	std::vector<std::pair<Id, Id>> copyOuts;
 	std::vector<std::optional<StdlibOperand>> argumentOperands(call.arguments.size());
 	const auto stdlibArgumentOperand = [&](Id type) -> std::optional<StdlibOperand> {
 		const uint32_t width = _types.vectorWidth(type);
@@ -1633,7 +1633,7 @@ Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, 
 // takes &x, a + 1 and a pointer reassigned in the body; none of those is an
 // array the helper can name, so each is refused.
 Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, HelperFunction& generic,
-	size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets) {
+	size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets, std::vector<std::pair<Id, Id>>& copyOuts) {
 	const FunctionDecl& definition = *generic.definition;
 	offsets.assign(definition.parameters.size(), InvalidId);
 	std::vector<uint32_t> lengths(definition.parameters.size(), 0);
@@ -1687,6 +1687,10 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
+		if (isThreadMemberAddress(parameter, argument)) {
+			arrays[first + i] = referenceArgument(*argument.left, parameter, definition.name, i + 1, copyOuts);
+			continue;
+		}
 		const Binding* binding = findBinding(argument);
 		std::optional<ArrayPointerValue> value;
 		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength || binding->isAddress) {
@@ -1697,7 +1701,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array, "
 				"a pointer into one, or &x of a " + (threadgroup ? "threadgroup " : "") + "variable, since "
 				"parameter \"" + parameter.name + "\" is a " + (threadgroup ? "threadgroup " : "")
-				+ "pointer; a member and pointers into a buffer are not lowered yet");
+				+ "pointer; a threadgroup member and pointers into a buffer are not lowered yet");
 		}
 		const bool offset = value && value->offset
 			&& !(value->offset->kind == ExpressionKind::IntLiteral && value->offset->intValue == 0);
@@ -1751,6 +1755,12 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	return slot.first->second;
 }
 
+bool Emitter::isThreadMemberAddress(const Parameter& parameter, const Expression& argument) {
+	return parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread
+		&& parameter.type.innerArrayLengths.empty() && argument.kind == ExpressionKind::Unary
+		&& argument.unaryOperator == UnaryOperator::AddressOf && argument.left->kind == ExpressionKind::Member;
+}
+
 // An element, a member, or a reference local bound to one is passed through a
 // temporary copied back after the call, so a second reference argument naming
 // the same storage would have its write overwritten by the stale copy. Two
@@ -1787,6 +1797,8 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		if (definition.parameters[first + i].isMutableReference()) {
 			consider(*call.arguments[i]);
+		} else if (isThreadMemberAddress(definition.parameters[first + i], *call.arguments[i])) {
+			consider(*call.arguments[i]->left);
 		}
 	}
 
@@ -2066,13 +2078,23 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		};
 		for (size_t i = 0; i < call.arguments.size(); ++i) {
 			const Parameter& parameter = definition.parameters[first + i];
-			if (parameter.isMutableReference()) {
+			if (parameter.isMutableReference() || isThreadMemberAddress(parameter, *call.arguments[i])) {
 				continue;
 			}
 			std::set<std::string> names;
 			collectIdentifiers(*call.arguments[i], names, false);
-			const bool sharesRoot = std::any_of(names.begin(), names.end(),
+			bool sharesRoot = std::any_of(names.begin(), names.end(),
 				[&](const std::string& n) { return roots.count(n) > 0; });
+			// A pointer local names its array or variable under another name.
+			if (parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread) {
+				if (const auto value = arrayPointerValue(*call.arguments[i], false)) {
+					const Id base = _bindings.at(value->base).id;
+					sharesRoot = sharesRoot || std::any_of(roots.begin(), roots.end(), [&](const std::string& n) {
+						const auto found = _bindings.find(n);
+						return found != _bindings.end() && found->second.id == base;
+					});
+				}
+			}
 			if ((parameter.type.isPointer && sharesRoot) || mayWrite(mayWrite, *call.arguments[i])) {
 				throw CompileError("the call to \"" + definition.name + "\" passes an element or member through "
 					"a reference parameter, and another argument reads or writes the same storage "

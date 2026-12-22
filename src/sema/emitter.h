@@ -866,7 +866,9 @@ uint32_t descriptorSet() const {
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
 		size_t first, const Expression* receiver);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
-		size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets);
+		size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets, std::vector<std::pair<Id, Id>>& copyOuts);
+	// "&s.m" given to a thread pointer parameter, which is passed like a reference to s.m: copied in and out.
+	static bool isThreadMemberAddress(const Parameter& parameter, const Expression& argument);
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);

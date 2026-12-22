@@ -250,9 +250,15 @@ A `thread` or `threadgroup` pointer local into a one-dimensional local array, a 
 `auto q = &local[2];`, `p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`,
 `p->m`, `p->x = ...`) lowers as that array binding fixed at declaration plus an int offset variable
 (`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
-Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
-2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
-a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
+A pointer to a whole variable (`&x`: scalar, vector, matrix or struct) is a local or a helper argument too, reached
+as `*p`, `p[0]` or `p->m`. A helper takes a thread or threadgroup pointer as the array or variable plus an int
+offset, and is emitted once per array length and threadgroup variable (#517). `&s.m` given to a `thread` pointer
+parameter is copied in and out, and refused where another argument reaches `s` or the member or `s` is const.
+A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
+Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
+2D row kept in a local, `&s.m` of a threadgroup struct as a helper argument, a thread pointer local given to a member
+function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
+selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
