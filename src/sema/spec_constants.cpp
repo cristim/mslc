@@ -233,8 +233,8 @@ Id Emitter::emitIsFunctionConstantDefined(const Expression& call) {
 	return functionConstantValue(call.arguments[0]->name, true);
 }
 
-// What a float, half or vector initialiser computed from function constants may hold. It is evaluated where it
-// is read, so nothing in it may have an effect, and it calls nothing an ordinary constant's could not.
+// What a float, half or vector initialiser computed from function constants may hold. It is evaluated ahead of
+// the body of a function that reads it, so nothing in it may have an effect, and it calls nothing an ordinary constant's could not.
 static void requireComputable(const Expression& expression, const std::string& constant) {
 	bool allowed = expression.kind != ExpressionKind::Assign && expression.kind != ExpressionKind::Comma;
 	if (expression.kind == ExpressionKind::Unary) {
@@ -267,7 +267,7 @@ static void requireComputable(const Expression& expression, const std::string& c
 // A constant computed from function constants. A scalar bool, int or uint, "constant bool b = n > 0;", is a
 // specialization constant of its own, an OpSpecConstantOp over theirs, so it can gate. An OpSpecConstantOp
 // takes no floating-point operation in a shader, so a float, half or vector one is computed at run time,
-// where it is read.
+// by each function that reads it.
 void Emitter::declareDerivedFunctionConstant(const VariableDeclaration& declaration) {
 	const Type& type = declaration.type;
 	const bool computed = type.vectorWidth > 1 || type.scalar == ScalarKind::Float || type.scalar == ScalarKind::Half;
@@ -277,7 +277,7 @@ void Emitter::declareDerivedFunctionConstant(const VariableDeclaration& declarat
 		|| type.isMatrix() || type.isPointer || type.isPacked || type.isAtomic || type.arrayLength
 		|| !type.namedType.empty() || !type.enumName.empty() || !declaration.initializer) {
 		throw CompileError("the constant \"" + declaration.name + "\" is initialised from a function constant, and "
-			"mslc lowers such a constant only as a bool, an int, a uint, a float, a half or a vector");
+			"mslc lowers such a constant only as a bool, an int, a uint, a float, a half or a vector that is not packed");
 	}
 	if (computed) {
 		requireComputable(*declaration.initializer, declaration.name);
@@ -321,28 +321,30 @@ Id Emitter::gateValue(const std::string& name) {
 }
 
 // A gate is a bool fixed when the function is made, which a vector is not and a value computed at run time is not.
+void Emitter::requireScalarGate(const std::string& name) const {
+	const auto constant = _functionConstants.find(name);
+	if (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1) {
+		throw CompileError("the [[function_constant]] gate \"" + name + "\" is a vector; a gate is a scalar");
+	}
+	const auto derived = _derivedFunctionConstants.find(name);
+	if (derived != _derivedFunctionConstants.end() && derived->second.computed) {
+		throw CompileError("the [[function_constant]] gate \"" + name + "\" is a float, half or vector computed "
+			"from function constants; a gate is a bool");
+	}
+}
+
+// The gates the file declares. A function template's instance is checked when it is made.
 void Emitter::requireScalarGates() const {
-	const auto require = [&](const std::string& name) {
-		const auto constant = _functionConstants.find(name);
-		if (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1) {
-			throw CompileError("the [[function_constant]] gate \"" + name + "\" is a vector; a gate is a scalar");
-		}
-		const auto derived = _derivedFunctionConstants.find(name);
-		if (derived != _derivedFunctionConstants.end() && derived->second.computed) {
-			throw CompileError("the [[function_constant]] gate \"" + name + "\" is a float, half or vector computed "
-				"from function constants; a gate is a bool");
-		}
-	};
 	for (const std::vector<FunctionDecl>* functions: { &_unit.functions, &_unit.helpers }) {
 		for (const FunctionDecl& function: *functions) {
 			for (const Parameter& parameter: function.parameters) {
-				require(parameter.attributes.functionConstant);
+				requireScalarGate(parameter.attributes.functionConstant);
 			}
 		}
 	}
 	for (const StructDecl& decl: _unit.structs) {
 		for (const StructField& field: decl.fields) {
-			require(field.attributes.functionConstant);
+			requireScalarGate(field.attributes.functionConstant);
 		}
 	}
 }
@@ -350,29 +352,74 @@ void Emitter::requireScalarGates() const {
 // The initialiser as file-scope code in the function being emitted: a local or parameter is not in its scope.
 Id Emitter::computeDerivedConstant(const VariableDeclaration& declaration) {
 	const Expression& initializer = *declaration.initializer;
+	// The value is not in the constant address space the declaration names.
+	Type type = declaration.type;
+	type.addressSpace = AddressSpace::None;
 	const FileScopeView suspended(_fileScopeViews, true);
 	const BindingScope scope(_bindings);
 	_bindings = _fileScopeBound;
 	if (initializer.kind == ExpressionKind::InitList) {
-		return convertImplicit(emitInitListValue(declaration.type, initializer), declaredTypeOf(declaration.type));
+		return convertImplicit(emitInitListValue(type, initializer), declaredTypeOf(type));
 	}
 	requireEnumValue("", initializer, "the constant \"" + declaration.name + "\"");
-	return convertImplicit(emitExpression(initializer), declaredTypeOf(declaration.type));
+	return convertImplicit(emitExpression(initializer), declaredTypeOf(type));
+}
+
+// Puts the prologue ahead of the body that starts at `start` with the block `entry`: in a block of its own that
+// branches to it, so the body's phis keep naming the blocks they come from.
+void Emitter::placePrologue(size_t start, Id entry) {
+	if (_prologue.first != InvalidId) {
+		std::vector<spirv::Instruction> body = _builder.takeFunctionsFrom(start);
+		_builder.emit(spirv::OpLabel, { _prologue.first });
+		_builder.appendFunctions(std::move(_prologue.code));
+		_builder.emit(spirv::OpBranch, { entry });
+		_builder.appendFunctions(std::move(body));
+	}
+	_prologue = Prologue();
 }
 
 Id Emitter::derivedFunctionConstantValue(const std::string& name) {
 	DerivedFunctionConstant& derived = _derivedFunctionConstants.at(name);
+	std::set<std::string>& reads = _functionConstantReads[_helper ? _helper : _entryPoint];
+	reads.insert(derived.reads.begin(), derived.reads.end());
 	if (derived.computed) {
+		if (const auto known = _prologue.values.find(name); known != _prologue.values.end()) {
+			return known->second;
+		}
 		if (derived.emitting) {
 			throw CompileError("the constant \"" + name + "\" is initialised from itself");
 		}
+		struct Emitting {
+			bool& flag;
+			~Emitting() { flag = false; }
+		} emitting { derived.emitting };
 		derived.emitting = true;
+		// What it reads of the others goes into the prologue first, so reading them below emits nothing.
+		std::set<std::string> read;
+		collectIdentifiers(*derived.declaration->initializer, read);
+		for (const std::string& other: read) {
+			const auto found = _derivedFunctionConstants.find(other);
+			if (found != _derivedFunctionConstants.end() && found->second.computed) {
+				derivedFunctionConstantValue(other);
+			}
+		}
+		if (_prologue.first == InvalidId) {
+			_prologue.first = _prologue.last = _builder.nextId();
+		}
+		const size_t mark = _builder.functionsMark();
+		const Id block = std::exchange(_currentBlock, _prologue.last);
+		const bool terminated = std::exchange(_terminated, false);
+		const bool computing = std::exchange(_computingConstant, true);
 		const Id value = computeDerivedConstant(*derived.declaration);
-		derived.emitting = false;
+		std::vector<spirv::Instruction> code = _builder.takeFunctionsFrom(mark);
+		_prologue.code.insert(_prologue.code.end(), std::make_move_iterator(code.begin()),
+			std::make_move_iterator(code.end()));
+		_prologue.last = std::exchange(_currentBlock, block);
+		_terminated = terminated;
+		_computingConstant = computing;
+		_prologue.values[name] = value;
 		return value;
 	}
-	std::set<std::string>& reads = _functionConstantReads[_helper ? _helper : _entryPoint];
-	reads.insert(derived.reads.begin(), derived.reads.end());
 	if (derived.value == InvalidId) {
 		if (derived.emitting) {
 			throw CompileError("the constant \"" + name + "\" is initialised from itself");
@@ -606,7 +653,10 @@ void Emitter::declareGlobals() {
 					return functionConstantNamed(name) != nullptr || _derivedFunctionConstants.count(name);
 				});
 			if (constant != read.end()) {
-				if (isFunctionConstantDefinedAlias(global)) {
+				// A float, half or vector holding is_function_constant_defined(...) converts the bool: a computed one.
+				const bool computed = global.type.vectorWidth > 1 || global.type.scalar == ScalarKind::Float
+					|| global.type.scalar == ScalarKind::Half;
+				if (isFunctionConstantDefinedAlias(global) && !computed) {
 					declareFunctionConstantAlias(global);
 				} else {
 					declareDerivedFunctionConstant(global);
