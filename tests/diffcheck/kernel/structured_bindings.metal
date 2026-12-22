@@ -139,7 +139,7 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     const P held = { g, 3u };
     thread auto& [h0, h1] = held;
     constant auto& [k0, k1] = kP;
-    auto [y0, y1, y2] = kTable;
+    constant auto& [y0, y1, y2] = kTable;
     alignas(16) auto [al0, al1] = kP;
     al0 += g;
     out[27] = h0 + h1 * 100u + k0 * 1000u + k1 * 10000u;
