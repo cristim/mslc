@@ -1986,7 +1986,7 @@ above says of `vec<T, N>` holds for them, except:
 - A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
 - A function template takes a `packed_vec<T, n>` only where the argument is known to be written packed. With a
   `vec<T, N>` template of the same name, a packed argument fits both (see above) and the call is refused as
-  ambiguous, where Apple chooses `packed_vec`.
+  ambiguous. The two are distinct types (2.2.3), so C++ would choose `packed_vec`; not compared with Apple.
 - A partial specialization over them is refused, as over `vec<T, N>`.
 
 ## alignas (#497, #500)
