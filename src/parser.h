@@ -291,6 +291,8 @@ private:
 	bool skipMemberSpecifiers(bool& isStatic);
 	// A braced list for a struct that has constructors becomes a call of one; any other list is returned as it is.
 	ExpressionPtr constructFromList(const Type& type, ExpressionPtr list, bool copyList);
+	// "(value)" or "{list}" after a member's name in a constructor's initialiser list.
+	ExpressionPtr parseMemberInitialiser(const Type& type, const std::string& quoted);
 	std::map<std::string, ConstructorInfo> _constructors;
 
 	// Everything a name lookup reads, copied where a function template is declared, so that
@@ -405,7 +407,7 @@ private:
 		const StructDecl* structBody = nullptr;
 		std::vector<size_t> pendingMembers;
 		std::vector<FunctionTemplate> pendingMemberTemplates;
-		const std::set<std::string>* memberFields = nullptr;
+		const std::map<std::string, Type>* memberFields = nullptr;
 		std::map<std::string, bool> memberFunctions;
 		std::string memberStruct;
 		size_t parameterBlock = SIZE_MAX;
@@ -501,7 +503,7 @@ private:
 	std::vector<size_t> _pendingMembers;
 	// The fields of the struct whose member function is being parsed: a bare use of
 	// one means this.field.
-	const std::set<std::string>* _memberFields = nullptr;
+	const std::map<std::string, Type>* _memberFields = nullptr;
 	// The member functions of the struct being read, by name, and whether each is static.
 	std::map<std::string, bool> _memberFunctions;
 	std::string _memberStruct;

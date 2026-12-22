@@ -252,11 +252,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 					throw CompileError("the member \"" + field + "\" is initialised twice in " + quoted);
 				}
 			}
-			if (!match(TokenKind::LParen)) {
-				throw CompileError("only \"member(value)\" is lowered in the initialiser list of " + quoted);
-			}
-			ExpressionPtr value = parseAssignment();
-			expect(TokenKind::RParen, "to close a member initialiser");
+			ExpressionPtr value = parseMemberInitialiser(_memberFields->at(field), quoted);
 			initialisers.emplace_back(field, std::move(value));
 		} while (match(TokenKind::Comma));
 	}

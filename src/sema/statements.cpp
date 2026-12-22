@@ -284,6 +284,21 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		}
 	}
 
+	// "member{...}" of a C array: an array member is not otherwise written whole.
+	if (const std::optional<Type> target = expression.initialises ? placeType(*expression.left) : std::nullopt;
+			target && target->arrayLength && !target->isStdArray && expression.right->kind == ExpressionKind::InitList) {
+		const Expression& object = *expression.left->left;
+		const StructDecl& decl = *structOf(object);
+		std::string name;
+		const size_t field = fieldIndexOf(decl, expression.left->memberName, name);
+		const Id value = emitArrayListValue(*target, *expression.right);
+		const Id address = _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
+			{ findBinding(object)->id, constantU32(static_cast<uint32_t>(_types.storageLayoutFor(decl).memberOf[field])) });
+		_builder.emit(spirv::OpStore, { address, value });
+		return;
+	}
+
 	emitAssignment(*expression.left, *expression.right, expression.compoundOperator);
 }
 
