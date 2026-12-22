@@ -25,6 +25,7 @@ const FunctionDecl* Parser::ConstexprEvaluator::instance(size_t index, const std
 		FunctionTemplate replayed = declaration;
 		replayed.file = std::make_shared<const std::vector<Token>>(parser._tokens);
 		replayed.seeds = parser._seedList;
+		replayed.functionCopies = parser._sharedHelpers;
 		declaration.names = namesAt(replayed);
 	}
 	try {

@@ -166,6 +166,9 @@ size_t Parser::line() const {
 std::shared_ptr<const Parser::Names> Parser::namesAt(const FunctionTemplate& declaration) {
 	if (!declaration.names) {
 		Parser replay(*declaration.file);
+		if (declaration.functionCopies) {
+			replay._sharedHelpers = declaration.functionCopies;
+		}
 		replay._stopAt = declaration.endAt;
 		if (declaration.seeds) {
 			replay.setSeeds(*declaration.seeds);
@@ -260,6 +263,7 @@ TranslationUnit Parser::parse() {
 		for (FunctionTemplate& declaration: _unit.templates) {
 			declaration.file = file;
 			declaration.seeds = _seedList;
+			declaration.functionCopies = _sharedHelpers;
 		}
 		for (FunctionTemplate& declaration: _unit.entryTemplates) {
 			declaration.file = file;
@@ -1063,12 +1067,15 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->seedKeys = _seedKeys;
 	names->constantValues = _constantValues;
 	names->helpers = _carriedHelpers;
-	// Each function is copied once, but not while a class is read, which renames its members afterwards.
-	while (_classDepth == 0 && _sharedHelpers.size() < _unit.helpers.size()) {
-		_sharedHelpers.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[_sharedHelpers.size()]));
+	// Each function is copied once, also over the replays of the file that read the names at each template, but
+	// not while a class is read, which renames its members afterwards.
+	std::vector<std::shared_ptr<const FunctionDecl>>& copies = *_sharedHelpers;
+	while (_classDepth == 0 && copies.size() < _unit.helpers.size()) {
+		copies.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[copies.size()]));
 	}
-	names->helpers.insert(names->helpers.end(), _sharedHelpers.begin(), _sharedHelpers.end());
-	for (size_t i = _sharedHelpers.size(); i < _unit.helpers.size(); ++i) {
+	const size_t shared = std::min(copies.size(), _unit.helpers.size());
+	names->helpers.insert(names->helpers.end(), copies.begin(), copies.begin() + static_cast<std::ptrdiff_t>(shared));
+	for (size_t i = shared; i < _unit.helpers.size(); ++i) {
 		names->helpers.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[i]));
 	}
 	names->constantSteps = _constantSteps;

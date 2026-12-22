@@ -743,6 +743,8 @@ struct FunctionTemplate {
 	mutable std::shared_ptr<const void> names;
 	// The instances the file was parsed with, which the name state rebuilt at endAt has to make too.
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> seeds;
+	// The copies of the file's functions for constant evaluation, shared by the parsers that read it again.
+	std::shared_ptr<std::vector<std::shared_ptr<const struct FunctionDecl>>> functionCopies;
 
 	// A member function template of a struct: its name (the struct's), the fields and member functions
 	// the struct has (a bare name in the body means this.field or this.f(...)), and, for a member of a

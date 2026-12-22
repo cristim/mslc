@@ -695,7 +695,8 @@ private:
 	mutable std::map<std::string, std::vector<const FunctionDecl*>> _carriedIndex;
 	mutable std::map<std::string, std::vector<size_t>> _helperIndex;
 	mutable size_t _indexedHelpers = 0;
-	mutable std::vector<std::shared_ptr<const FunctionDecl>> _sharedHelpers;
+	std::shared_ptr<std::vector<std::shared_ptr<const FunctionDecl>>> _sharedHelpers =
+		std::make_shared<std::vector<std::shared_ptr<const FunctionDecl>>>();
 	// What constant evaluation has spent of its step limit, over the whole file.
 	std::shared_ptr<uint32_t> _constantSteps = std::make_shared<uint32_t>(0);
 	std::vector<const FunctionDecl*> functionsNamed(const std::string& name) const;
