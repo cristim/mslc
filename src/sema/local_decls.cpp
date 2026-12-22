@@ -782,9 +782,8 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		throw CompileError("a local atomic_float \"" + declaration.name + "\" is not allowed: Metal 3 takes an "
 			"atomic_float in device memory only");
 	}
-	if (type.isAtomic && !type.isPointer
-		&& (type.addressSpace != AddressSpace::Threadgroup || !type.innerArrayLengths.empty()
-			|| declaration.isReference)) {
+	if (type.isAtomic && !type.isPointer && !declaration.isReference
+		&& (type.addressSpace != AddressSpace::Threadgroup || !type.innerArrayLengths.empty())) {
 		throw CompileError("a local atomic \"" + declaration.name + "\" is not allowed: an atomic lives in a "
 			"device buffer, and a function takes a pointer to it");
 	}

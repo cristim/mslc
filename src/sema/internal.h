@@ -300,6 +300,8 @@ struct Binding {
 	// and the int variable holding its element offset, and each use is rewritten into an access on them.
 	std::string pointerBase;
 	std::string pointerOffset;
+	// A reference to a device or threadgroup atomic: bound as the pointer to it, so &name is that pointer.
+	bool atomicReference = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the

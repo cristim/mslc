@@ -42,6 +42,14 @@ class Emitter {
 	uint32_t _arrayPointerLocals = 0;
 	std::deque<ExpressionPtr> _loweredPointerExpressions;
 	bool isPointerBaseArray(const Binding& binding) const;
+	bool isSingleVariable(const Binding& binding) const;
+	[[noreturn]] void rejectSinglePointerStep(const std::string& name);
+	void bindPointer(const std::string& name, const std::string& base, const Type& element, Id offset,
+		bool readOnly, bool pointerConst);
+	// &r of a reference to an atomic is the pointer r is bound as.
+	const Expression& withoutReference(const Expression& expression) const;
+	// The pointer to the atomic a place names, which a reference to it binds.
+	const Expression& atomicPointerTo(const Expression& place);
 	const Binding* arrayPointerBinding(const Expression& expression) const;
 	bool mentionsArrayPointer(const Expression& expression) const;
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);
@@ -262,6 +270,12 @@ class Emitter {
 		// each directly rather than taking a pointer: drivers mishandle a Workgroup pointer parameter (the
 		// NVIDIA one loses stores made through one), and glslang never emits one.
 		std::vector<Id> threadgroupVariables;
+		// The type each of those holds: a kernel argument's array is sized by a specialization constant, so it
+		// cannot be rebuilt from the parameter and a length.
+		std::vector<Id> threadgroupTypes;
+		// For a thread or threadgroup pointer parameter given a pointer into an array other than the array
+		// itself: an int parameter carries its element offset, after the definition's own parameters.
+		std::vector<bool> offsetParameters;
 		// For a resource struct parameter, the caller's struct (null for any other): the helper is emitted once
 		// per list of the descriptors their fields name, and the parameter is not passed.
 		std::vector<std::shared_ptr<Binding>> resourceStructs;
@@ -884,7 +898,9 @@ uint32_t descriptorSet() const {
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
 		size_t first, const Expression* receiver);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
-		size_t first, std::vector<Id>& arrays);
+		size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets, std::vector<std::pair<Id, Id>>& copyOuts);
+	// "&s.m" given to a thread pointer parameter, which is passed like a reference to s.m: copied in and out.
+	static bool isThreadMemberAddress(const Parameter& parameter, const Expression& argument);
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);

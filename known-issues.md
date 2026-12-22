@@ -65,10 +65,8 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
 - `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
 - `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
   parameter, a named constant): the template-id is resolved from its tokens.
-- `simdgroup_load` and `simdgroup_store` on a kernel's `threadgroup T* [[threadgroup(n)]]` argument: a helper's
-  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works, whole:
-  `simdgroup_load(m, tg + 8, 32)` and `&tg[8]` are refused (an offset into a local array is not a pointer argument
-  for any function). `matrix_origin` reaches the same elements: `simdgroup_load(m, tg, 32, ulong2(8, 0))`.
+- `simdgroup_load` and `simdgroup_store` take a threadgroup local array or a `[[threadgroup(n)]]` argument, whole or
+  from an element (`tg + 8`, `&tg[8]`, #517). A threadgroup array of matrices is refused.
 - A matrix reached by a computed index, `simdgroup_load(m[i + 1], a)`: the argument would be evaluated twice to
   choose the overload. `m[i]`, `m[2]`, `s.m`, `s.more[i]` and `ss[1].more[i]` work; an element of an array of
   vectors does not bind a reference among overloads either.
@@ -257,9 +255,15 @@ A `thread` or `threadgroup` pointer local into a one-dimensional local array, a 
 `auto q = &local[2];`, `p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`,
 `p->m`, `p->x = ...`) lowers as that array binding fixed at declaration plus an int offset variable
 (`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
-Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
-2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
-a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
+A pointer to a whole variable (`&x`: scalar, vector, matrix or struct) is a local or a helper argument too, reached
+as `*p`, `p[0]` or `p->m`. A helper takes a thread or threadgroup pointer as the array or variable plus an int
+offset, and is emitted once per array length and threadgroup variable (#517). `&s.m` given to a `thread` pointer
+parameter is copied in and out, and refused where another argument reaches `s` or the member or `s` is const.
+A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
+Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
+2D row kept in a local, `&s.m` of a threadgroup struct as a helper argument, a thread pointer local given to a member
+function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
+selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
@@ -731,10 +735,9 @@ order spelled as anything but `memory_order_relaxed`.
 
 Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
-atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below).
-Not supported: atomic pointers received as helper parameters, a pointer to a
-member kept in a local, a `device atomic_uint&` reference, pointer arithmetic on the
-atomic pointer, threadgroup atomic arrays, `atomic<uint>`, and an alias
+atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below), or a device atomic pointer
+parameter, local, reference or step (#517).
+Not supported: threadgroup atomic arrays, `atomic<uint>`, and an alias
 declared with `using A = atomic_uint` (a `typedef` alias is supported).
 
 ## Atomic members of structs (#429)
@@ -743,8 +746,8 @@ An `atomic_uint` or `atomic_int` member (or an array of them) of a struct is a p
 laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
 device buffer or a threadgroup struct. Compared with Apple by value (diffcheck). Matching Apple, a plain read, write
 or compound assignment of the member is refused, and so is a copy of a struct that holds an atomic (a local, a
-by-value parameter or a return type): Apple deletes its default and copy constructors. Not lowered: a pointer to an
-atomic member kept in a local (pointer locals are refused), an atomic member of a `constant` struct (every function on it is refused, a load included), and `atomic_float` (needs a float-atomics extension) and a threadgroup
+by-value parameter or a return type): Apple deletes its default and copy constructors. A pointer to a device
+struct's atomic member is also kept in a local or passed to a helper (#517). Not lowered: an atomic member of a `constant` struct (every function on it is refused, a load included), and `atomic_float` (needs a float-atomics extension) and a threadgroup
 `atomic_uint*` kernel argument, which `atomics.metal` of the shader corpus needs next.
 
 ## Threadgroup memory arguments (#373)
@@ -760,8 +763,9 @@ a `float3` element steps 16; a `packed_float3` or `bool` element may take more o
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
 A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
-Refused, though Apple accepts it: a reference (`threadgroup T &`), a `void` pointee, passing
-the argument to a helper function, and pointer arithmetic on it (`p + 1`, `*(p + 1)`). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
+The argument, `&p[i]` or `p + n` is passed to a `threadgroup T *` helper parameter (#517). Refused, though Apple
+accepts it: a reference (`threadgroup T &`) kernel argument, a `void` pointee, and `*(p + n)` written on the
+argument itself (a pointer local takes it). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
 `[[threadgroup]]`, an array-pointer pointee, and the argument in a vertex or fragment function.
 
 ## Implicit buffer indices are the lowest free index (#379)
@@ -1975,12 +1979,16 @@ fixing it is a probe rewrite of its own and is left to a separate change.
 elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
 refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
 bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
-type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+type, and a two-dimensional threadgroup atomic array.
+
+A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
+threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
+int offset.
+`sizeof` of an atomic reference parameter answers as for the pointer it is passed as. `alignof(T)` is not lowered for any type.
 
 Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
 `atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
-a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
-threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+a template parameter as T (and `atomic<T>` inside any template); helper functions that return an atomic pointer; and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
 
 

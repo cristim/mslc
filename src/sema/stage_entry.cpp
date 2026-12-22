@@ -505,6 +505,25 @@ void Emitter::checkStageInterfacesAgree() const {
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
 void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
+	if (declaration.type.isAtomic) {
+		// The reference is a const pointer to the atomic.
+		VariableDeclaration pointer;
+		pointer.type = declaration.type;
+		pointer.type.isPointer = true;
+		pointer.type.isPointerConst = true;
+		pointer.name = declaration.name;
+		pointer.initializer = cloneExpression(atomicPointerTo(*declaration.initializer));
+		if (pointer.type.addressSpace == AddressSpace::Device) {
+			declarePointerLocal(pointer, pointer.type);
+		} else if (pointer.type.addressSpace == AddressSpace::Threadgroup) {
+			declareArrayPointerLocal(pointer, pointer.type);
+		} else {
+			throw CompileError("the reference \"" + declaration.name + "\" to an atomic has to be in the device "
+				"or threadgroup address space");
+		}
+		_bindings[declaration.name].atomicReference = true;
+		return;
+	}
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
 	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,

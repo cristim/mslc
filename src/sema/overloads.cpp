@@ -387,6 +387,13 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const TemplateCandidate& candidate: patterns) {
 		lists.push_back(&candidate.pattern->parameters);
 	}
+	// A reference to an atomic takes the place's address, so it ranks as the pointer it is.
+	for (size_t i = objects; i < arguments.size(); ++i) {
+		if (std::any_of(lists.begin(), lists.end(), [&](const std::vector<Parameter>* list) {
+				return i < list->size() && (*list)[i].atomicReference; })) {
+			arguments[i] = classifyArgument(atomicPointerTo(*arguments[i].expression));
+		}
+	}
 	bool enumParameter = false;
 	for (const std::vector<Parameter>* list: lists) {
 		for (const Parameter& parameter: *list) {
