@@ -391,15 +391,37 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 	// "T::k" and "Box<T>::k": a member of the bound type is found by the type, as of the instantiation, and not
 	// among the names the template's definition can see.
 	if (name.parts.size() > 1) {
+		// A template parameter, or a typedef or using of a struct in scope, hides a namespace of its spelling:
+		// "T::name" is a member of that type or an error.
 		const std::string* bound = name.parts.size() == 2 && !name.global ? blockName(name.parts[0]) : nullptr;
-		const bool parameter = bound && bound->rfind("<template ", 0) == 0;
-		if (parameter || name.parts[name.parts.size() - 2].find('<') != std::string::npos) {
-			std::string owner;
-			if (parameter) {
-				if (Type type; resolveTypeName(*bound, type)) {
-					owner = type.namedType;
+		const bool alias = bound && std::any_of(_blocks.begin(), _blocks.end(),
+			[&](const BlockScope& block) { return block.aliases.count(name.parts[0]) != 0; });
+		if (Type type; bound && !alias && !bound->empty() && resolveTypeName(*bound, type) && type.enumName.empty()
+			&& !isDeductionMarker(type) && (!type.namedType.empty() || bound->rfind("<template ", 0) == 0)) {
+			const std::string member = type.namedType + "::" + last;
+			if (!type.namedType.empty() && const_cast<Parser&>(*this).findDependentMember(member)) {
+				dependentMember = true;
+				return member;
+			}
+			// A member enum's name is declared without being one of those, and is left to what follows.
+			if (type.namedType.empty() || !_declared.count(member)) {
+				const auto found = _structMembers->find(member);
+				const std::string what = "\"" + name.parts[0] + "::" + last + "\": \""
+					+ (type.namedType.empty() ? typeName(type) : type.namedType)
+					+ (found != _structMembers->end() && found->second.objectFunction
+						? "\" has a member function \"" + last + "\" that takes an object, and mslc calls only a static "
+							"one through the type"
+						: "\" has no static member, member type or enumerator named \"" + last + "\"");
+				// In a signature this takes the candidate out of the overload set.
+				if (_signatureOnly) {
+					throw SubstitutionFailure(what);
 				}
-			} else if (!name.instance.empty() && name.parts.back().find('<') == std::string::npos) {
+				throw CompileError(what);
+			}
+		}
+		if (name.parts[name.parts.size() - 2].find('<') != std::string::npos) {
+			std::string owner;
+			if (!name.instance.empty() && name.parts.back().find('<') == std::string::npos) {
 				owner = name.instance;
 			} else {
 				QualifiedName prefix = name;

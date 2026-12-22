@@ -489,9 +489,7 @@ Specializations are matched by exact arguments (explicit) or by concrete argumen
 refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
 instance a function template names is made where that function template ends, so a specialization declared
 after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
-using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
-`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
-ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
 fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
@@ -1563,8 +1561,10 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   pointer arithmetic (`(s+1)->k`). Write `S::k`.
 - Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
   is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
-- A member type `typename T::type` is found where `T` is bound to a struct; a member function `T::f()` and an
-  enumerator `T::e` are not (as before #532).
+- Through a template parameter `T` bound to a struct (#555), or a typedef or using of it, `T::k`, `typename
+  T::type`, a static `T::f()` and an enumerator `T::e` are found. Refused: a static member function that shares its
+  name with a non-static one, a member enum used as a type (`T::Mode`) or as a scope (`T::Mode::v`) where the struct
+  is declared below the template, and `T::e` in the signature of a template whose `T` is deduced.
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

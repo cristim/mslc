@@ -38,12 +38,23 @@ struct ConstantIntArray {
 	ScalarKind kind;
 };
 
-// A struct's static data member or member type, for a template that reaches the struct through a parameter and so
-// may have been written, and have its names, before the struct was.
+struct EnumConstant {
+	int64_t value;
+	ScalarKind kind; // the underlying type of the enum it belongs to
+	std::string owner; // the tag of that enum, or "<anonymous>" when it has none
+};
+
+// A struct's static data member, member type, member function or enumerator, for a template that reaches the
+// struct through a parameter and so may have been written, and have its names, before the struct was.
 struct StructMember {
 	std::optional<Type> alias;
 	std::optional<ConstantInt> value;
 	std::optional<ConstantIntArray> array;
+	std::optional<EnumConstant> enumerator;
+	// Member functions of this name: static ones, ones that take an object, and whether any is a template.
+	bool staticFunction = false;
+	bool objectFunction = false;
+	bool functionTemplate = false;
 };
 
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
@@ -109,11 +120,6 @@ class Parser {
 	std::map<std::string, TagAlignment> _tagAlignments;
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
-	struct EnumConstant {
-		int64_t value;
-		ScalarKind kind; // the underlying type of the enum it belongs to
-		std::string owner; // the tag of that enum, or "<anonymous>" when it has none
-	};
 	std::map<std::string, EnumConstant> _enumConstants;
 
 	// A const or constexpr integer whose initialiser folded, so an array length may name it.
@@ -127,8 +133,9 @@ class Parser {
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
 	// By qualified name, shared with every function template of the file.
 	std::shared_ptr<StructMembers> _structMembers = std::make_shared<StructMembers>();
-	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or a
-	// member type, declaring it here if the names this parser started from are older than the struct.
+	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or
+	// function, a member type or an enumerator, declaring it here if the names this parser started from are older
+	// than the struct.
 	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;

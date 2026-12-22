@@ -143,8 +143,7 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))
-				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
+			if (declaredBelow(*declaration) && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))) {
 				continue;
 			}
 			if (_unit.findFunction(declaration->name)) {
@@ -191,7 +190,8 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		const FunctionDecl& definition = *candidate->definition;
 		if (total > 1
 			&& (candidate->firstOrder > callerOrder()
-				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(), callerOrder()))) {
+				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(),
+					isMemberName(definition.name) ? SIZE_MAX : callerOrder()))) {
 			continue;
 		}
 		// Not deduced yet. The one function a call can name is emitted here to learn it; with overloads,
@@ -212,7 +212,7 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		consider(returnTypeOf(definition));
 	}
 	for (const FunctionTemplate* declaration: templates) {
-		if (total > 1 && declaration->order > callerOrder()) {
+		if (total > 1 && declaredBelow(*declaration)) {
 			continue;
 		}
 		std::vector<TemplateArgument> arguments;
@@ -311,7 +311,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		visible.push_back(entry);
 		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects,
-				viaAdl ? SIZE_MAX : callerOrder())) {
+				viaAdl || isMemberName(entry->definition->name) ? SIZE_MAX : callerOrder())) {
 			candidates.push_back(entry);
 		}
 	}

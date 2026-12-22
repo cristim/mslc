@@ -781,6 +781,11 @@ uint32_t descriptorSet() const {
 		const auto instance = _helper ? _instanceOf.find(_helper) : _instanceOf.end();
 		return instance == _instanceOf.end() ? callerOrder() : instance->second->rootOrder;
 	}
+	// Whether a template is declared too late for the caller. A struct's member template is not: it is visible
+	// wherever it can be named.
+	bool declaredBelow(const FunctionTemplate& declaration) const {
+		return declaration.memberOf.empty() && declaration.order > callerOrder();
+	}
 	void noteCall(const FunctionDecl& callee);
 	bool isPlainVariable(const Expression& expression) const;
 	bool isWholeVariable(const Expression& expression);

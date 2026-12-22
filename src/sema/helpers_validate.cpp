@@ -317,11 +317,14 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				continue;
 			}
 
-			if (declared->second->order > atOrder && !unit.sameClassTemplate(caller.name, name)) {
+			// A struct's member is visible wherever the parser could name it, as are its default arguments.
+			const size_t scope = name.rfind("::");
+			const size_t visibleTo = scope != std::string::npos && unit.findStruct(name.substr(0, scope)) ? SIZE_MAX : atOrder;
+			if (declared->second->order > visibleTo) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
-			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), atOrder)) {
+			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), visibleTo)) {
 				throw CompileError("call to \"" + name + "\" passes " + std::to_string(call->arguments.size())
 					+ " arguments, and it takes " + std::to_string(declared->second->parameters.size()));
 			}

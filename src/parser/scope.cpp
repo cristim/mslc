@@ -540,6 +540,10 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 			break;
 		}
 		++at;
+		// "T::template f<int>": C++ requires the keyword where T is a template parameter.
+		if (lookahead(at).text == "template" && lookahead(at + 1).kind == TokenKind::Identifier) {
+			++at;
+		}
 	}
 	out.tokens = at;
 	return !out.parts.empty();

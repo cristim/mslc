@@ -593,7 +593,17 @@ Type Parser::parseAliasTarget() {
 	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
 		throw CompileError("a type alias of a type with an address space is not supported");
 	}
-	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)) {
+	// "using U = T;" in an instance, T bound to a struct declared below the template.
+	const auto isBound = [&] {
+		for (auto entry = _typedefs.lower_bound("<template ");
+			entry != _typedefs.end() && entry->first.rfind("<template ", 0) == 0; ++entry) {
+			if (entry->second.namedType == target.namedType) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target) && !isBound()) {
 		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
 	}
 	return target;
@@ -926,6 +936,8 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 	}
 	parameter.hasDefault = true;
 	if (!_skipDefaults) {
+		// A default argument is not part of the signature a candidate is removed for.
+		const RestoreFlag value(_signatureOnly, false);
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		rejectParameterNames(*parameter.defaultValue, parameters, quoted);
 		return;
