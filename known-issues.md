@@ -1567,8 +1567,10 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   T::type`, a static `T::f()`, an enumerator `T::e` or `T::E::v`, and `T::I::f` through a member alias are found.
   Refused though C++ takes it: overloaded static member functions (as `S::f`), a name that is both static and not,
   `sizeof(T::field)` of a non-static field, a member enum used as a type (`T::Mode`), any `T::` name in the signature
-  of a template while `T` is deduced, and an unused default argument that names a member `T` lacks.
-  Accepted though clang refuses it: `T::template f(a)` without an argument list, and `T::h<3>(a)` without `template`.
+  of a template while `T` is deduced, an unused default argument that names a member `T` lacks, and a signature that
+  names through `T` a member it declares but mslc cannot use there (C++ keeps or drops the candidate; mslc stops).
+  Accepted though clang refuses it: `T::template f(a)` without an argument list, `T::h<3>(a)` without `template`,
+  and `T::f(a)` with `f` a member type alias and no `typename`.
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

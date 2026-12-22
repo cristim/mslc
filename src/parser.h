@@ -57,6 +57,10 @@ struct StructMember {
 	bool functionTemplate = false;
 };
 
+// Prefixes "S::name" in the struct member table to record that S declares the name, for one that is not otherwise
+// there (a field, a member enum) and that no lookup of the table then finds.
+inline constexpr const char* kMemberNameKey = "<member> ";
+
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
 // satisfied). During overload resolution it removes that template from the candidates, as in C++
 // (SFINAE); anywhere else it is an error like any other.

@@ -359,6 +359,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			}
 			field.alignment = std::max(field.alignment, field.type.aligned);
 		}
+		(*_structMembers)[kMemberNameKey + decl.name + "::" + field.name];
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -611,6 +612,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 		const std::string bare = key.substr(prefix.size());
 		_blocks.back().names[bare] = key;
 		names.emplace_back(bare, key);
+		(*_structMembers)[kMemberNameKey + key];
 	};
 	if (atKeyword("enum")) {
 		bool hadBody = false;

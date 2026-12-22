@@ -704,12 +704,18 @@ std::string Parser::dependentMemberOf(const QualifiedName& name, const std::stri
 			}
 		}
 	}
+	// The struct's own name is a member of it too.
+	const std::string& part = name.parts[next];
+	const bool declared = !owner.empty() && (part == unqualifiedName(owner.substr(0, owner.find('<')))
+		|| _structMembers->count(owner + "::" + part) || _structMembers->count(kMemberNameKey + owner + "::" + part));
 	const std::string what = "\"" + spelled + "\": \"" + (owner.empty() ? typeName(indirect ? target->second : type) : owner)
-		+ (takesObject ? "\" has a member function \"" + name.parts.back() + "\" that takes an object, and mslc calls "
+		+ (takesObject ? "\" has a member function \"" + part + "\" that takes an object, and mslc calls "
 			"only a static one through the type"
-			: "\" has no static member, member type or enumerator named \"" + name.parts.back() + "\"");
-	// In a signature this takes the candidate out of the overload set.
-	if (_signatureOnly) {
+			: declared ? "\" declares \"" + part + "\", which mslc cannot use in this way through the type"
+			: "\" has no static member, member type or enumerator named \"" + part + "\"");
+	// [temp.deduct]p8: in a signature only a name that is not there takes the candidate out of the overload set.
+	// One that mslc cannot use is an error, or another candidate would silently be chosen.
+	if (_signatureOnly && !declared) {
 		throw SubstitutionFailure(what);
 	}
 	throw CompileError(what);
