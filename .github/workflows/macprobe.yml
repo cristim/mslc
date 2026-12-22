@@ -1,6 +1,7 @@
-name: macprobe
+name: lane-proof
 
-# Proof branch only, not for a PR: asks Apple's compiler and GPU questions through the public API.
+# Proof branch only, not for a PR: builds and tests feature branches, and asks Apple's compiler and GPU
+# questions through the public API.
 on:
   push:
     branches: ['ci-proof/mslc-gpu']
@@ -9,6 +10,46 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [a, b, c]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install SPIRV-Tools
+        run: sudo apt-get update && sudo apt-get install -y spirv-tools
+
+      - name: Build and test each branch
+        run: |
+          mkdir -p out
+          while read -r group name commit; do
+            [ "$group" = "${{ matrix.group }}" ] || continue
+            echo "::group::$name $commit"
+            git worktree add -q --detach "../$name" "$commit"
+            r=ok
+            { cmake -S "../$name" -B "../b-$name" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+              && cmake --build "../b-$name" --parallel 4; } > "out/$name.build.log" 2>&1 || r=build-failed
+            if [ $r = ok ]; then
+              ctest --test-dir "../b-$name" --output-on-failure --parallel 4 -LE slow > "out/$name.ctest.log" 2>&1 || true
+              cp "../b-$name/mslc" "out/$name.mslc"
+              r=$(grep -E 'tests passed|tests failed' "out/$name.ctest.log")
+            fi
+            echo "::endgroup::"
+            echo "RESULT $name $commit $r" | tee -a out/results-${{ matrix.group }}.txt
+          done < tools/lane-branches.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: branches-${{ matrix.group }}
+          path: out
+
   macprobe:
     runs-on: macos-latest
     timeout-minutes: 30
