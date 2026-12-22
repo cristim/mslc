@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL specification 2.12.2 and 5.2.1: a struct of textures passed by value, each member at its own index.
 // REFLECT: "kind": "Texture", "metal_index": 3
-// REFLECT: "param_index": 1, "name": "f.b"
+// REFLECT: "param_index": 1, "name": "b"
 // DISASM: OpImageFetch
 #include <metal_stdlib>
 using namespace metal;

@@ -194,7 +194,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 				: entry.parameter->type.textureAccess == TextureAccess::Read ? "Read"
 				: entry.parameter->type.textureAccess == TextureAccess::ReadWrite ? "ReadWrite" : "Sample") + "\""
 			+ ", \"param_index\": " + std::to_string(entry.index)
-			+ ", \"name\": \"" + entry.parameter->name + "\" }");
+			+ ", \"name\": \"" + entry.parameter->reflectedName() + "\" }");
 	}
 
 	for (const Entry& entry: samplers) {
@@ -205,7 +205,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ std::to_string(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ ", \"param_index\": " + std::to_string(entry.index)
-			+ ", \"name\": \"" + entry.parameter->name + "\" }");
+			+ ", \"name\": \"" + entry.parameter->reflectedName() + "\" }");
 	}
 
 	declareTextureFlags(resources);

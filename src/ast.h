@@ -298,6 +298,10 @@ struct Parameter {
 	// Parameter names and types at the declaration that supplied this default, for unevaluated sizeof.
 	std::shared_ptr<const std::vector<std::pair<std::string, Type>>> defaultParameters;
 
+	// What reflection calls it: a member of a struct of resources, named by its dotted path, goes by its own name
+	// as it does in Apple's reflection.
+	std::string reflectedName() const { return name.substr(name.rfind('.') + 1); }
+
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
