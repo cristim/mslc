@@ -49,6 +49,10 @@ jobs:
             echo "@@@ $f"
             if build/mslc -V -o out.spv "$f" 2>&1; then spirv-dis --no-color --no-header out.spv; fi
           done
+          for f in proof-review/q*.metal; do
+            echo "@@@ kernel $f"
+            build/mslc --stage kernel -V -o out.spv "$f" 2>&1 && spirv-dis --no-color --no-header out.spv || true
+          done
           for f in proof-review/h*.metal; do
             echo "@@@ masked $f"
             if build/mslc --mask-grid-size -V -o out.spv "$f" 2>&1; then spirv-dis --no-color --no-header out.spv; fi

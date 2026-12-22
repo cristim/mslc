@@ -67,12 +67,14 @@ class Emitter {
 	// "constant bool b = is_function_constant_defined(c);": b, and the c it stands for.
 	std::map<std::string, std::string> _functionConstantDefinedAliases;
 	// A file-scope constant whose initialiser reads a function constant, as "constant bool b = n > 0;" with n
-	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read.
+	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read,
+	// or with computed, a float, half or vector evaluated at run time wherever it is read, with value unused.
 	// reads is every function constant under it, through other such constants too, for the reflection.
 	struct DerivedFunctionConstant {
 		const VariableDeclaration* declaration = nullptr;
 		Id value = InvalidId;
 		bool emitting = false;
+		bool computed = false;
 		std::set<std::string> reads;
 	};
 	std::map<std::string, DerivedFunctionConstant> _derivedFunctionConstants;
@@ -446,6 +448,8 @@ uint32_t descriptorSet() const {
 	Id functionConstantValue(const std::string& name, bool defined);
 	void declareDerivedFunctionConstant(const VariableDeclaration& declaration);
 	Id derivedFunctionConstantValue(const std::string& name);
+	Id computeDerivedConstant(const VariableDeclaration& declaration);
+	void requireScalarGates() const;
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);

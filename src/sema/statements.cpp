@@ -305,7 +305,8 @@ bool Emitter::readOnlyRoot(const Expression& root) {
 	if (const Binding* binding = findBinding(root)) {
 		return binding->readOnly;
 	}
-	return _constants.count(root.name) > 0 || functionConstantNamed(root.name) != nullptr;
+	return _constants.count(root.name) > 0 || functionConstantNamed(root.name) != nullptr
+		|| _derivedFunctionConstants.count(root.name) > 0;
 }
 
 // A store to something that is not a variable of the entry point: a literal,
@@ -321,7 +322,8 @@ void Emitter::requireStorable(const Expression& target) {
 	}
 	rejectPlaceThroughConditional(target, "assigning to");
 	if (root.kind == ExpressionKind::Identifier && !findBinding(root)
-		&& (_constants.count(root.name) || functionConstantNamed(root.name))) {
+		&& (_constants.count(root.name) || functionConstantNamed(root.name)
+			|| _derivedFunctionConstants.count(root.name))) {
 		throw CompileError("cannot store to \"" + root.name + "\", a constant declared at file scope");
 	}
 }
