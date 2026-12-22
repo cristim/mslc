@@ -845,7 +845,7 @@ Id Emitter::emitMatrixValueColumn(Id matrixValue, const TypeTable::MatrixInfo& m
 			{ matrixValue, static_cast<uint32_t>(*literal) });
 	}
 
-	const Id at = stepIndex(index, "matrix column");
+	const Id at = stepIndex(index, "matrix column", matrix.columns);
 	const Id matrixType = _builder.typeOf(matrixValue);
 	const Id copy = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, matrixType),
