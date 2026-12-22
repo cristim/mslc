@@ -2179,8 +2179,9 @@ void Emitter::checkReferenceWrites() {
 			|| writes(begin->second, end, [&](Id pointer) { return root(pointer) == parameter; });
 		return memo[{ function, index }] = written;
 	};
-	// Two reference parameters may name one variable of the caller. Each is a whole variable or a temporary of its
-	// own, so in thread memory only two of one type, or an array and a pointer into its elements, can.
+	// Any two reference parameters may name one variable: of different types too, where one is a member of the
+	// other. A const reference passed by pointer was a copy before (cristim/mslc#574), so where the returned
+	// reference is to one, only a thread parameter of its type, or an element pointer, counts.
 	const auto elementOf = [&](Id parameter) {
 		Id type = _types.pointeeOf(_builder.typeOf(parameter));
 		for (Id inner = _types.arrayElement(type); inner != InvalidId; inner = _types.arrayElement(inner)) {
@@ -2188,13 +2189,13 @@ void Emitter::checkReferenceWrites() {
 		}
 		return type;
 	};
-	const auto mayBeOne = [&](Id a, Id b) {
-		if (!parameters.count(a) || !parameters.count(b)) {
+	const auto mayBeOne = [&](Id stored, Id referred) {
+		if (!parameters.count(stored) || !parameters.count(referred)) {
 			return false;
 		}
-		const bool inThread = _types.storageClassOf(_builder.typeOf(a)) == spirv::StorageClass::Function
-			&& _types.storageClassOf(_builder.typeOf(b)) == spirv::StorageClass::Function;
-		return !inThread || elementOf(a) == elementOf(b);
+		return !_pointerConstReferences.count(referred)
+			|| (_types.storageClassOf(_builder.typeOf(stored)) == spirv::StorageClass::Function
+				&& elementOf(stored) == elementOf(referred));
 	};
 	std::string refused;
 	for (const ReferenceCheck& check: _referenceChecks) {
