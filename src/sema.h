@@ -378,7 +378,7 @@ struct ModuleOptions {
 // An entry point's argument buffer parameter adds { "kind": "ArgumentBuffer", "metal_index": n,
 // "param_index": i, "name": ..., "address_space": ..., "encoded_length": bytes, "alignment": a,
 // "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,
-// Sampler or Pointer. "requires", absent when empty, names what the host has to support beyond their
+// Sampler, Pointer or Data. "requires", absent when empty, names what the host has to support beyond their
 // descriptors: "buffer_memory" is that the shader reads the buffer's memory, bound as the Buffer entry
 // of the same metal_index. A host must refuse an ArgumentBuffer entry with a member kind or a
 // requirement it does not know.

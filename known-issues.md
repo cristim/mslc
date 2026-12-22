@@ -1543,7 +1543,7 @@ that is not a pointer makes the struct an argument buffer (next section).
 
 A `constant S&`, `device S&`, `constant S*` or `device S*` entry point parameter whose struct has a texture or
 sampler member, or a member with `[[id(n)]]`, is an argument buffer: each texture and sampler is a binding of its
-own, a pointer member is read from the buffer's memory, and the reflection's `ArgumentBuffer` entry says which
+own, a pointer or data member is read from the buffer's memory (and written where it is `device`), and the reflection's `ArgumentBuffer` entry says which
 `[[id]]` each member is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
 
 No host reads this entry today: a host has to provide the buffer and an encoder with this layout. Values are
@@ -1554,8 +1554,11 @@ handles and pointers.
 A struct of pointers only, with no `[[id]]`, is a plain buffer with no `ArgumentBuffer` entry, though the
 specification calls it an argument buffer.
 
-Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+A struct member of plain data is one `Data` entry at its first id: the ids 2.13 gives its own members are counted
+and not reflected.
+
+Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
+a nested struct with `[[id]]` members, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
 buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
 past element 0 (Tier 2), taking it by value, passing or copying it as a whole, storing into a texture or sampler
 member, shadowing its name with a local, a member in a union or with `[[function_constant]]`, a C array of textures

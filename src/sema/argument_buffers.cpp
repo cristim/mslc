@@ -26,6 +26,35 @@ void requireNoResourceMembers(const StructDecl& decl) {
 	}
 }
 
+namespace {
+
+// The ids a member takes (MSL 2.13): one, or those of its array elements and struct members one after another.
+uint64_t idsTaken(const Type& type, const TranslationUnit& unit) {
+	uint64_t count = 1;
+	const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : unit.findStruct(type.namedType);
+	if (nested) {
+		count = 0;
+		for (const StructField& field: nested->fields) {
+			if (field.attributes.id) {
+				throw CompileError("\"" + nested->name + "\" has [[id]] members and is nested in an argument buffer, "
+					"which is not lowered");
+			}
+			count += idsTaken(field.type, unit);
+		}
+		// An empty struct keeps an id, so that no two members share one.
+		count = std::max<uint64_t>(1, count);
+	}
+	if (type.arrayLength) {
+		count *= *type.arrayLength;
+		for (const uint32_t inner: type.innerArrayLengths) {
+			count *= inner;
+		}
+	}
+	return count;
+}
+
+}
+
 const StructDecl* Emitter::argumentBufferStructOf(const Type& type) const {
 	if (type.namedType.empty()) {
 		return nullptr;
@@ -82,7 +111,7 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 			}
 			if (!type.isTexture() && type.resource != ResourceKind::Sampler) {
 				throw CompileError(member + " is a " + typeName(type) + ", which mslc does not lower in an "
-					"argument buffer; it takes textures, samplers and pointers");
+					"argument buffer; it takes textures, samplers, pointers and data");
 			}
 		} else if (type.isPointer) {
 			if (type.addressSpace != AddressSpace::Device && type.addressSpace != AddressSpace::Constant) {
@@ -94,11 +123,9 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 			}
 		} else if (!type.namedType.empty() && argumentBufferStructOf(type)) {
 			throw CompileError(member + " is an argument buffer nested in an argument buffer, which is not lowered");
-		} else {
-			throw CompileError(member + " is a " + typeName(type) + ", a data member. Flattening gives it no "
-				"binding, so mslc lowers textures, samplers and pointers in an argument buffer");
 		}
-		if (type.arrayLength && (type.isPointer || !type.isStdArray || !type.innerArrayLengths.empty())) {
+		if (type.arrayLength && (type.isPointer
+				|| (type.resource != ResourceKind::None && (!type.isStdArray || !type.innerArrayLengths.empty())))) {
 			throw CompileError(member + " is " + (type.isPointer
 				? "an array of pointers, which is not lowered; a pointer member is one buffer"
 				: "a C array of textures or samplers; write array<T, N>") + "");
@@ -107,6 +134,9 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 		ArgumentMember entry;
 		entry.field = &field;
 		entry.length = type.arrayLength.value_or(1);
+		for (const uint32_t inner: type.innerArrayLengths) {
+			entry.length *= inner;
+		}
 		entry.isArray = type.arrayLength.has_value();
 		const int64_t id = field.attributes.id ? static_cast<int64_t>(*field.attributes.id) : previousMax + 1;
 		if (id <= previousMax) {
@@ -114,7 +144,7 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 				+ std::to_string(previousMax) + " before it; the ids of an argument buffer increase and none repeats");
 		}
 		entry.id = static_cast<uint32_t>(id);
-		previousMax = id + static_cast<int64_t>(entry.length) - 1;
+		previousMax = id + static_cast<int64_t>(idsTaken(type, _unit)) - 1;
 		entry.offset = layout.offsets[i];
 		entry.size = memberLayout(type, &_unit).size;
 		buffer.readsMemory = buffer.readsMemory || type.resource == ResourceKind::None;
@@ -136,7 +166,18 @@ void Emitter::declareArgumentBufferResources() {
 			const Type& type = member.field->type;
 			const std::string name = buffer.parameter->name + "." + member.field->name;
 			std::string json;
-			if (type.resource == ResourceKind::None) {
+			if (type.resource == ResourceKind::None && !type.isPointer) {
+				Type element = type;
+				element.arrayLength.reset();
+				element.innerArrayLengths.clear();
+				element.isConst = false;
+				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Data\", \"id\": "
+					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
+					+ ", \"type\": \"" + typeName(element) + "\""
+					+ (member.isArray ? ", \"array_stride\": " + std::to_string(arrayStrides(type, &_unit).back())
+						: std::string())
+					+ " }";
+			} else if (type.isPointer) {
 				const bool readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
 				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Pointer\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
