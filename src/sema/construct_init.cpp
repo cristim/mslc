@@ -420,6 +420,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	const size_t targets = _jumpTargets.size();
 	// what the lifted code reads is not read
 	const auto functionConstantReads = _functionConstantReads;
+	const Prologue prologue = _prologue;
 	const auto numSamplesReaders = _numSamplesReaders;
 	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
@@ -443,6 +444,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		}
 	}
 	_functionConstantReads = functionConstantReads;
+	_prologue = prologue;
 	_numSamplesReaders = numSamplesReaders;
 	for (auto& [function, reads]: keptReads) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());

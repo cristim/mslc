@@ -666,6 +666,9 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 	const std::vector<Parameter> primaryParameters = instance.decl.parameters;
 	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true)
 		: instantiateTemplate(declaration, instance.arguments, true);
+	for (const Parameter& parameter: instance.decl.parameters) {
+		requireScalarGate(parameter.attributes.functionConstant);
+	}
 	if (specialization) {
 		// A specialization gives no default of its own; it takes the primary template's ([temp.expl.spec]).
 		for (size_t i = 0; i < primaryParameters.size() && i < instance.decl.parameters.size(); ++i) {

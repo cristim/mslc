@@ -2270,9 +2270,13 @@ A vector function constant is reflected with a type such as `float4`, `component
 component, `spec_id` being the first) and one `defined_spec_id`. The host fills scalars only, so darling-metal
 reports a function that reads a vector one as unusable until it sets each listed SpecId from the component.
 
-A float, half or vector constant derived from function constants is computed at run time where it is read, so it
-cannot gate or size an array. Its initialiser takes operators, conversions, constructors and `as_type`, not calls.
+A float, half or vector constant derived from function constants is computed at run time, once at the start of
+each function that reads it, so it cannot gate or size an array. Its initialiser takes operators, conversions,
+constructors and `as_type`, not calls. In it an integer division or remainder by zero divides by one instead
+(an ordinary run-time division is not guarded, and `INT_MIN / -1` is not here either).
 A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` and is still refused when its
-initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Function constants as
-binding indices and gates on `[[stage_in]]` members are not lowered. A computed constant's values were not
-compared with Apple's GPU: the diffcheck hosts set no function constants.
+initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Also refused: binding
+a function constant or a constant derived from one to a `constant T &` parameter, and packed vector function
+constants and derived constants. Function constants as binding indices and gates on `[[stage_in]]` members are
+not lowered. A computed constant's values were not compared with Apple's GPU: the diffcheck hosts set no
+function constants.

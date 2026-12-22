@@ -46,7 +46,11 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		return;
 	}
 
-	beginBlock(_builder.nextId());
+	// A helper emitted to deduce its return type is emitted inside another's body, which keeps its own.
+	Prologue outer = std::exchange(_prologue, Prologue());
+	const Id entryBlock = _builder.nextId();
+	const size_t body = _builder.functionsMark();
+	beginBlock(entryBlock);
 	for (size_t i = 0; i < values.size(); ++i) {
 		const Parameter& parameter = definition.parameters[i];
 		if (parameter.name.empty()) {
@@ -145,6 +149,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			terminate(spirv::OpUnreachable, { });
 		}
 	}
+	placePrologue(body, entryBlock);
+	_prologue = std::move(outer);
 	_builder.emit(spirv::OpFunctionEnd, { });
 
 	_helper = nullptr;

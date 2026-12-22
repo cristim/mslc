@@ -36,7 +36,11 @@ bool Emitter::readsRuntimeValue(const Expression& expression) const {
 		case ExpressionKind::Identifier: {
 			const auto local = expression.fileScope ? _bindings.end() : _bindings.find(expression.name);
 			if (local == _bindings.end()) {
-				return false;
+				// A vector function constant and a computed one have no value until a function runs.
+				const auto constant = _functionConstants.find(expression.name);
+				const auto derived = _derivedFunctionConstants.find(expression.name);
+				return (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1)
+					|| (derived != _derivedFunctionConstants.end() && derived->second.computed);
 			}
 			return _localFolded.count(local->second.id) == 0 && !local->second.pointeeMsl.isConstexpr
 				&& !local->second.constantValue;

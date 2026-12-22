@@ -488,7 +488,7 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			|| !type.enumName.empty() || type.resource != ResourceKind::None || type.isAtomic
 			|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Double) {
 			throw CompileError(what + " has the type " + typeName(type) + ", and mslc lowers scalar and vector "
-				"function constants only");
+				"function constants only, none of them packed");
 		}
 		if (at(TokenKind::Assign) || at(TokenKind::LBrace)) {
 			throw CompileError(what + " has an initialiser, but its value is given when a function is made");
