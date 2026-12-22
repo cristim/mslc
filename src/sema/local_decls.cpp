@@ -216,6 +216,9 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		}
 		case ExpressionKind::Call: {
 			const Type* returnedType = nullptr;
+			if (const auto deduced = enumDeducedByCall(expression)) {
+				return deduced;
+			}
 			if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.enumName;
@@ -310,6 +313,50 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		default:
 			return std::nullopt;
 	}
+}
+
+// A template that returns its T returns the enum T is deduced from, which its pattern does not say.
+// Nothing for any other call.
+std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
+	std::vector<const FunctionTemplate*> templates;
+	size_t others = 0;
+	size_t objects = 0;
+	if (call.left->kind == ExpressionKind::Identifier) {
+		templates = templatesCalled(call);
+		others = helpersCalled(call).size();
+	} else if (call.left->kind == ExpressionKind::Member) {
+		if (const StructDecl* owner = structOf(*call.left->left)) {
+			templates = memberTemplatesOf(owner->name, call.left->memberName);
+			others = _helpers.count(owner->name + "::" + call.left->memberName);
+			objects = 1;
+		}
+	}
+	for (const FunctionTemplate* declaration: templates) {
+		std::vector<TemplateArgument> arguments;
+		const FunctionDecl* pattern = templatePattern(*declaration, call.left->templateArguments, arguments);
+		if (!pattern || !isTemplateMarker(pattern->returnType) || pattern->returnType.isVector()
+			|| pattern->returnType.isPointer) {
+			continue;
+		}
+		for (size_t i = objects; i < pattern->parameters.size() && i - objects < call.arguments.size(); ++i) {
+			const Type& parameter = pattern->parameters[i].type;
+			if (parameter.namedType != pattern->returnType.namedType || parameter.isPointer || parameter.arrayLength
+				|| parameter.isVector()) {
+				continue;
+			}
+			const auto tag = enumOf(*call.arguments[i - objects]);
+			if (!tag || tag->empty()) {
+				break;
+			}
+			if (templates.size() + others > 1) {
+				throw CompileError("an overload of \"" + declaration->name + "\" returns the enum of its argument, "
+					"and which one the call chooses is not known before its arguments are evaluated; assign the "
+					"call to a variable first");
+			}
+			return tag;
+		}
+	}
+	return std::nullopt;
 }
 
 std::string Emitter::scopedEnumOf(const Expression& expression) {

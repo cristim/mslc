@@ -559,8 +559,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						return std::nullopt;
 					}
 					OverloadArgument argInfo = classifyArgument(*expression.arguments[0]);
-					if (!arg->enumName.empty()) {
-						argInfo.tag = arg->enumName;
+					// An enumerator is typed here as its underlying integer; enumOf still knows its enum.
+					Type indexType = *arg;
+					if (indexType.enumName.empty()) {
+						indexType.enumName = enumOf(*expression.arguments[0]).value_or(std::string());
 					}
 					const auto indexTypeCost = [&](const OverloadArgument& argInfo, const Type& argType,
 						const Parameter& parameter) {
@@ -580,10 +582,6 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 									"one of which takes a constant reference; Apple binds it and errors, which is not modelled");
 							}
 							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant && sameShape ? exact(1) : none;
-						}
-						if (enumArgument && argType.scalar != ScalarKind::Int) {
-							throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
-								"lowered yet (it promotes to its own type)");
 						}
 						if (parameter.isMutableReference()) {
 							return argInfo.changeable && sameShape ? exact(0) : none;
@@ -605,7 +603,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 								? exact(qualification) : none;
 						}
 						if (!argType.isScalar() || argType.isMatrix() || !argType.namedType.empty()
-							|| (enumArgument && argType.enumName == "metal::component")) {
+							|| _unit.scopedEnums.count(argType.enumName)) {
 							return none;
 						}
 						if (type.isVector()) {
@@ -614,7 +612,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						if (type.isMatrix() || !type.namedType.empty() || !type.isScalar() || type.scalar == ScalarKind::Void) {
 							return none;
 						}
-						return scalarConversionCost(argType.scalar, type.scalar, enumArgument);
+						return scalarConversionCost(argType.scalar, type.scalar, argType.enumName);
 					};
 					std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>> viable;
 					for (HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
@@ -629,7 +627,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						if (idx.type.isPointer || idx.type.arrayLength || idx.type.resource != ResourceKind::None) {
 							return std::nullopt;
 						}
-						const ConversionCost aCost = indexTypeCost(argInfo, *arg, idx);
+						const ConversionCost aCost = indexTypeCost(argInfo, indexType, idx);
 						if (aCost.rank == kNoConversion) {
 							continue;
 						}

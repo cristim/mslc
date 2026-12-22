@@ -209,7 +209,7 @@ to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `O
 
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
-`uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
+`uint(simd_vote)`, `==` between votes).
 `thread auto& r = vote;` is refused as an auto reference to an enum. `declareSubgroupLaneInputs` does not scan
 instantiated template bodies, so a subgroup builtin that needs `SubgroupSize` or `SubgroupLocalInvocationId` (`simd_vote.all()`,
 `quad_shuffle`) and is called only inside a function template yields a module that fails `spirv-val`; call it from the kernel
@@ -1193,7 +1193,11 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
 - Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
   differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
   anywhere else either.
-- Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
+- Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused. An
+  overloaded call to a template that returns its own `T`, with an enum for `T`, is refused where its enum is
+  asked for before the arguments are evaluated (an argument of another overloaded call, an assignment to an enum).
+- Overload resolution refuses an unscoped enum whose underlying type is not int (a value past INT_MAX) when a
+  parameter is arithmetic.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
   types, default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
