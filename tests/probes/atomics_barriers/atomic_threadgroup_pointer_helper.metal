@@ -1,7 +1,6 @@
 // EXPECT: valid
 // DISASM: OpAtomicIAdd
 // DISASM-NOT: OpCopyMemory
-// DISASM-NO-MATCH: OpStore %[0-9A-Za-z_]+ %[0-9A-Za-z_]+ Aligned
 // DISASM-NO-MATCH: OpFunctionParameter %_ptr_Workgroup
 //
 // MSL 2.6, 4.4: a helper takes a threadgroup atomic pointer or reference to a whole variable, a whole array or

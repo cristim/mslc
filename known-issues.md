@@ -734,8 +734,9 @@ a `float3` element steps 16; a `packed_float3` or `bool` element may take more o
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
 A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
-Refused, though Apple accepts it: a reference (`threadgroup T &`), a `void` pointee, passing
-the argument to a helper function, and pointer arithmetic on it (`p + 1`, `*(p + 1)`). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
+The argument, `&p[i]` or `p + n` is passed to a `threadgroup T *` helper parameter (#517). Refused, though Apple
+accepts it: a reference (`threadgroup T &`) kernel argument, a `void` pointee, and `*(p + n)` written on the
+argument itself (a pointer local takes it). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
 `[[threadgroup]]`, an array-pointer pointee, and the argument in a vertex or fragment function.
 
 ## Implicit buffer indices are the lowest free index (#379)

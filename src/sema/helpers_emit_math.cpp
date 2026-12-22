@@ -116,9 +116,10 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			pointee.isPointer = false;
 			const bool direct = length && offsets[i] == InvalidId;
 			const std::string base = direct ? parameter.name : "<pointee of " + parameter.name + ">";
-			bindLocal(base, values[i], length ? arrayTypeOf(pointee) : declaredTypeOf(pointee), pointee,
-				parameter.type.addressSpace == AddressSpace::Threadgroup
-					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
+			bindLocal(base, values[i], threadgroup ? helper.threadgroupTypes[i]
+					: length ? arrayTypeOf(pointee) : declaredTypeOf(pointee), pointee,
+				threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
 			if (!direct) {
 				Type element = pointee;
 				element.dropOuterDimension();

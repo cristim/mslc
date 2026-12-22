@@ -252,6 +252,9 @@ class Emitter {
 		// each directly rather than taking a pointer: drivers mishandle a Workgroup pointer parameter (the
 		// NVIDIA one loses stores made through one), and glslang never emits one.
 		std::vector<Id> threadgroupVariables;
+		// The type each of those holds: a kernel argument's array is sized by a specialization constant, so it
+		// cannot be rebuilt from the parameter and a length.
+		std::vector<Id> threadgroupTypes;
 		// For a thread or threadgroup pointer parameter given a pointer into an array other than the array
 		// itself: an int parameter carries its element offset, after the definition's own parameters.
 		std::vector<bool> offsetParameters;

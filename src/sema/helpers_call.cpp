@@ -1641,6 +1641,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	std::vector<std::shared_ptr<Binding>> resourceStructs(definition.parameters.size());
 	std::vector<Id> resourceLeaves;
 	std::vector<bool> offsetParameters(definition.parameters.size(), false);
+	std::vector<Id> types(definition.parameters.size(), InvalidId);
 	bool any = false;
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -1700,13 +1701,6 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		}
 		const bool offset = value && value->offset
 			&& !(value->offset->kind == ExpressionKind::IntLiteral && value->offset->intValue == 0);
-		// A kernel's [[threadgroup(n)]] argument is sized when the pipeline is made, so no helper
-		// specialised on a length can take it.
-		if (binding->pointeeMsl.arrayLength == UINT32_MAX) {
-			throw CompileError(what + " is a threadgroup argument of the kernel, whose length the pipeline "
-				"sets, and a threadgroup pointer parameter takes only a threadgroup local array yet");
-		}
-
 		const PointerFit fit = pointerFit(*binding, parameter.type);
 		const Type& element = fit.element;
 		const Type& wanted = fit.wanted;
@@ -1730,6 +1724,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		arrays[first + i] = binding->id;
 		if (threadgroup) {
 			variables[first + i] = binding->id;
+			types[first + i] = binding->pointeeType;
 		}
 		if (offset) {
 			offsetParameters[first + i] = true;
@@ -1750,6 +1745,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		slot.first->second.arrayLengths = lengths;
 		slot.first->second.threadgroupVariables = variables;
 		slot.first->second.offsetParameters = offsetParameters;
+		slot.first->second.threadgroupTypes = types;
 		slot.first->second.resourceStructs = resourceStructs;
 	}
 	return slot.first->second;
