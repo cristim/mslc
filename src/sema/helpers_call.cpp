@@ -2417,8 +2417,14 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 		Parameter parameter;
 		parameter.type = type;
 		parameter.name = declaration.name;
-		initial = bufferPointerArgument(*declaration.initializer, parameter,
-			"the initialiser of the pointer \"" + declaration.name + "\"");
+		// "T *p(q)" initialises as "T *p = q" does. A static_cast to another type stays as written.
+		const Expression* from = declaration.initializer.get();
+		if (from->kind == ExpressionKind::Construct && from->convertsOnly && !from->isPointerCast
+			&& from->constructType && from->constructType->isPointer && from->arguments.size() == 1
+			&& typeName(*from->constructType) == typeName(type)) {
+			from = from->arguments.front().get();
+		}
+		initial = bufferPointerArgument(*from, parameter, "the initialiser of the pointer \"" + declaration.name + "\"");
 	}
 	_bindings[declaration.name] = bound;
 	if (initial != InvalidId) {
