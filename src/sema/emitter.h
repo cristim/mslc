@@ -914,6 +914,7 @@ uint32_t descriptorSet() const {
 	const Type& returnTypeOf(const FunctionDecl& function) const;
 	void deduceReturnType(HelperFunction& helper);
 	Type deducedTypeOf(const Expression& returned, Id value, const std::string& quoted);
+	Type deducedShapeOf(const Expression& returned, Id value, const std::string& quoted);
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);

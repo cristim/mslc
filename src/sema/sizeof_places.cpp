@@ -703,8 +703,15 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					std::optional<Type> type;
 					discardLifted([&] {
 						const Id value = emitExpression(expression);
-						type = deducedTypeOf(expression, value, "sizeof of a lambda's call");
+						// Not deducedTypeOf, which asks for the type of this very call.
+						if (value != InvalidId) {
+							type = deducedShapeOf(expression, value, "sizeof of a lambda's call");
+						}
 					});
+					// A 3-component result may be packed, which the value does not tell.
+					if (type && type->vectorWidth == 3 && !type->isMatrix()) {
+						return std::nullopt;
+					}
 					return type;
 				}
 			}
