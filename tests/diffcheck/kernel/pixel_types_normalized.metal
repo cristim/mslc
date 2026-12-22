@@ -55,5 +55,5 @@ kernel void pixel_types_normalized(
     ((device rg11b10f<float3>*)(o + 1856))[i] = ((device const rg11b10f<float3>*)w)[i];
     e[i] = all(half4(f[i]) == ((device const rgba8unorm<half4>*)w)[i]) ? 1u : 0u;
     e[i + 64] = any(float4(f[i]) != ((device const rgba16unorm<float4>*)w)[i]) ? 1u : 0u;
-    e[i + 128] = 1.0h == ((device const r8unorm<half>*)w)[i] ? 1u : 0u;
+    e[i + 128] = 1.0h == half(((device const r8unorm<half>*)w)[i]) ? 1u : 0u;
 }
