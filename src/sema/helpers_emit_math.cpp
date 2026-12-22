@@ -487,8 +487,10 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		Id type = _builder.typeOf(value);
 		// The specification names bfloat for the relational functions (MSL 6.5) and for no math or common one
 		// (6.3, 6.6). A bfloat widens exactly, with float's exponent range, so they are answered on the float.
+		// Of the math functions, Apple takes a scalar bfloat only where its float overload wins, giving a float.
 		if (_types.holdsBFloat(type)) {
-			if (floatVariant || builtin.shape != MathShape::Classify) {
+			const bool asFloat = _types.isBFloat(type) && isBFloatToFloatBuiltin(builtin.name);
+			if (floatVariant || (builtin.shape != MathShape::Classify && !asFloat)) {
 				throw CompileError(std::string(name) + " of a bfloat is not lowered; convert the argument, "
 					"as float(x) or float3(x)");
 			}

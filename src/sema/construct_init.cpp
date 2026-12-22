@@ -177,7 +177,12 @@ Id Emitter::emitConstruct(const Expression& expression) {
 	const Id fromType = _builder.typeOf(value);
 
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1) {
-		// A constructor converts what an initialiser would not: bfloat3(1.5f), int3(b).
+		// A constructor converts what an initialiser would not: int3(b). No float or half splats into a bfloatN
+		// (Apple refuses bfloat3(f)).
+		if (_types.isBFloatVector(toType) && _types.isFloat(fromType)) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
+		}
 		return broadcast(_types.holdsBFloat(fromType) || _types.isBFloatVector(toType)
 			? castBFloat(value, fromType, _types.componentOf(toType)) : value, toType);
 	}

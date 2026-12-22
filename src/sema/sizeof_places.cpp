@@ -785,6 +785,14 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 					out.addressSpace = AddressSpace::None;
 					return out;
 				}
+				if (args.size() == 1 && !args[0].isVector() && args[0].scalar == ScalarKind::BFloat
+					&& isBFloatToFloatBuiltin(builtin->name)) {
+					Type out = args[0];
+					out.scalar = ScalarKind::Float;
+					out.isConst = false;
+					out.addressSpace = AddressSpace::None;
+					return out;
+				}
 				const size_t sharing = builtin->shape == MathShape::Refract ? 2 : args.size();
 				const bool takesIntegers = builtin->signedInstruction != kNoInstruction;
 				Type type = args[0];

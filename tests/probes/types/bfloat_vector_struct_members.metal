@@ -18,7 +18,7 @@ kernel void k(device S* s [[buffer(0)]], device bfloat3* b [[buffer(1)]], uint g
     s[g].p.x = local.r.w;
     s[g].q.yz = s[g].w;
     s[g].v = s[g].p + s[g].r.xyz;
-    b[g] = bfloat3((b + g)->x + third(s));
+    b[g] = bfloat3(bfloat((b + g)->x + third(s)));
     b[g + 1] = (b + g)->zyx;
     *(b + g) = *(b + g + 1);
     device bfloat3& ref = b[g];
