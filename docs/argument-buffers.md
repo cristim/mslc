@@ -9,12 +9,12 @@ buffer produces the same reflection and the same SPIR-V as before, byte for byte
 
 Per the MSL specification (section 2.13), a struct passed as `constant S& s [[buffer(n)]]` or
 `device S& s [[buffer(n)]]` is an argument buffer when it contains a texture, a sampler, or any member
-with `[[id(k)]]`. Members are textures, samplers, pointers (buffers), plain data, and arrays of those. Textures
+with `[[id(k)]]`. A struct nested in it by value counts. Members are textures, samplers, pointers (buffers), plain data, and arrays of those. Textures
 and samplers have no memory layout of their own: the app writes them into the buffer with an
 `MTLArgumentEncoder` (or `MTLResourceID` values), and the GPU reads them from it.
 
-mslc narrows that definition: a struct is an argument buffer when it has a texture or sampler member or any member
-with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
+mslc narrows that definition: a struct is an argument buffer when it has a texture or sampler member (its own or a
+nested struct's) or a member of its own with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
 existing lowering, in which the shader reads each pointer member's address from the buffer's memory (the
 host writes addresses at the layout's offsets, 8 bytes each). The spec counts such a struct as an
 argument buffer too, but a buffer of addresses needs no encoder and no flattening, and changing it would
@@ -55,7 +55,15 @@ assigned per entry point:
   one more than the largest id of the previous member (specification 2.13). An array member with id
   `k` and length `N` owns ids `k` to `k+N-1`; element `j` is id `k+j`. A matrix or vector takes one
   id. A struct member takes one per member, recursively, and an array of structs one per member of each
-  element; reflection lists the struct member once, with its first id, and not the ids inside it.
+  element. An `[[id]]` inside a nested struct counts from the id of the member (or array element) that holds
+  it, so `Bar { Foo foo1; Foo foo2; }` with ids 1 and 3 in `Foo` has ids 1, 3, 5 and 7.
+- **Nested structs.** A nested struct (or array of structs) that holds, at any depth, a texture, sampler,
+  pointer or `[[id]]` is flattened into its members: reflection lists one member per leaf, named by its path
+  (`foo2.t1`, `materials[1].tex`, each element of an array of structs apart), with its own id and offset in
+  the whole buffer. A nested struct of plain data is one `Data` member at its first id, and the ids inside it
+  are not listed. An argument buffer is limited to 4096 listed members. An array of structs is indexed by a
+  literal (a `constexpr` value is one) to reach a texture or sampler; any other index there is refused, since
+  it would need a descriptor stride a host does not know. Data and pointers in it take any index.
 
 The descriptor types follow the top-level parameter of the same type: `texture2d<T>` (access sample or
 read) is a `SampledImage`, `access::write` and `read_write` are a `StorageImage`, `texture_buffer` is
@@ -142,10 +150,11 @@ Apple rejects (mslc also rejects): the same `[[id]]` on two members, non-increas
 
 mslc refuses what Apple accepts:
 
-- A nested struct with `[[id]]` members, and a member in a union or with `[[function_constant]]`.
-- An argument buffer nested in another (struct member whose type is an argument buffer), a pointer
-  member to an argument buffer (`device Textures* textures`), an array of structs, and a C array of
-  pointers.
+- A member in a union or with `[[function_constant]]`.
+- A pointer member to an argument buffer (`device Textures* textures`), and a C array of pointers.
+- A texture or sampler in an array of structs indexed by a value that is not a literal (also a loop
+  variable or a function constant), and using a nested struct that holds textures, samplers, pointers or
+  `[[id]]` members as a value (copying it).
 - Indexing a pointer to an argument buffer past element 0 (`resArray[3]`, Tier 2 indexing), an argument
   buffer by value, or in `thread` or `threadgroup` space.
 - Using the argument buffer as a value: passing it to a helper function, copying the whole of it, or assigning into a texture or sampler member (`dst.a = src.d`).

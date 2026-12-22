@@ -400,7 +400,9 @@ uint32_t descriptorSet() const {
 	// Argument buffers (docs/argument-buffers.md): a descriptor per texture and sampler member, and the other
 	// members read from the buffer's memory.
 	struct ArgumentMember {
-		const StructField* field = nullptr;
+		// The member's name, or for one inside nested structs its path ("materials[1].tex").
+		std::string path;
+		Type type;
 		uint32_t id = 0;
 		uint32_t length = 1;
 		bool isArray = false;
@@ -421,6 +423,9 @@ uint32_t descriptorSet() const {
 	std::vector<ArgumentBuffer> _argumentBuffers;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	static constexpr size_t kMaxArgumentMembers = 4096;
+	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
+		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
 	void copyWrittenBuiltins();

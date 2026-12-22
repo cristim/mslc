@@ -1583,10 +1583,12 @@ textures and samplers only, which used to report 8 and the unrounded end. An `al
 reported.
 
 A struct member of plain data is one `Data` entry at its first id: the ids 2.13 gives its own members are counted
-and not reflected.
+and not reflected. Other nested structs are one entry per member, named by path, up to 4096 entries (#571).
 
 Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
-a nested struct with `[[id]]` members, an empty struct member, a union of textures or samplers, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+an empty struct member, a union of textures or samplers, a texture or sampler in an array of structs indexed by
+anything but a literal, copying a nested struct that holds textures, samplers, pointers or `[[id]]` members,
+an argument buffer behind a pointer member (of the argument buffer or of a plain
 buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
 past element 0 (Tier 2), taking it by value, passing or copying it as a whole, storing into a texture or sampler
 member, a cast, pointer local or helper parameter that points at a struct with textures or samplers, shadowing its name
