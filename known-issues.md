@@ -2166,3 +2166,12 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## A constexpr sampler's bias is lowered for implicit levels only (#569)
+
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` with no level or
+gradients, in a fragment function; the reflection's sampler carries none. Refused until Apple's answer is measured: a
+`level` or gradients through such a sampler, a kernel or vertex function, `gather`, `gather_compare`,
+`calculate_clamped_lod`, `coord::pixel`, and passing the sampler to a helper (also inside a struct). A file-scope
+sampler named in a helper works. The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.

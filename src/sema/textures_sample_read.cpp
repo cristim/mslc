@@ -1,5 +1,7 @@
 #include "sema/emitter.h"
 
+#include <cstring>
+
 namespace mslc {
 
 // sample(sampler, coordinate [, array index] [, option] [, min_lod_clamp(m)] [, offset]).
@@ -10,7 +12,8 @@ namespace mslc {
 // sampler with pixel coordinates, which Vulkan does not allow an implicit lod on.
 // In a vertex or kernel function bias(b) lowers to explicit Lod b and min_lod_clamp
 // without gradients is dropped, matching Apple GPU; an offset has to be a vector of
-// integer literals (ConstOffset).
+// integer literals (ConstOffset). The bias(b) of a constexpr sampler is added to
+// the Bias operand, in a fragment function only, and refused with level or gradients.
 // The comparison value of sample_compare and gather_compare, a float.
 Id Emitter::compareValue(const Expression& argument, const std::string& callName) {
 	const Id value = emitNonComponent(argument, callName);
@@ -121,6 +124,29 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		}
 	}
 
+	const bool library = _entryPoint == &_libraryScope;
+	// MSL 2.10 applies a sampler's bias "to the level of detail"; it does not say whether that includes a level or
+	// gradients given at the call, or a function with no derivatives, so only the implicit level takes it.
+	if (sampler.samplerBias != 0.0f) {
+		if (lod != InvalidId || gradientX != InvalidId) {
+			throw CompileError(callName + " with level(...) or gradients through a sampler with a bias is not "
+				"lowered: MSL does not say whether the sampler's bias applies to them");
+		}
+		if (library) {
+			throw StageError("a sample through a sampler with a bias in a library helper: its lowering depends on "
+				"the stage of the entry point that calls it, which a library does not know");
+		}
+		if (_entryPoint->stage != Stage::Fragment) {
+			throw CompileError("a sampler with a bias is lowered in a fragment function only: MSL does not say "
+				"what the bias does where there are no derivatives");
+		}
+		uint32_t word = 0;
+		std::memcpy(&word, &sampler.samplerBias, sizeof word);
+		const Id samplerBias = _builder.emitDeclTyped(spirv::OpConstant, floatType, { word });
+		bias = bias == InvalidId ? samplerBias
+			: _builder.emitTyped(spirv::OpFAdd, floatType, { bias, samplerBias });
+	}
+
 	const bool derivatives = bias != InvalidId || (lod == InvalidId && gradientX == InvalidId);
 	if (sampler.unnormalizedSampler && compare) {
 		throw CompileError("sample_compare through a coord::pixel sampler is not lowered: Vulkan allows no depth "
@@ -134,7 +160,6 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		throw CompileError("min_lod_clamp(...) with level(...) is not lowered: Vulkan takes MinLod with an "
 			"implicit lod or gradients only");
 	}
-	const bool library = _entryPoint == &_libraryScope;
 	if (derivatives && !sampler.unnormalizedSampler && (bias != InvalidId || minLod != InvalidId)) {
 		if (library) {
 			throw StageError("bias or min_lod_clamp without gradients in a library helper: their lowering depends on "

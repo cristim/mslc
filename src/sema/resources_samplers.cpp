@@ -471,6 +471,7 @@ Binding Emitter::embeddedSamplerBinding(const VariableDeclaration& declaration) 
 	bound.storageClass = spirv::StorageClass::UniformConstant;
 	bound.pointeeMsl = declaration.type;
 	bound.unnormalizedSampler = !declaration.sampler->normalizedCoordinates;
+	bound.samplerBias = declaration.sampler->bias;
 	bound.embeddedSampler = true;
 	return bound;
 }

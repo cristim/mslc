@@ -296,6 +296,8 @@ struct Binding {
 	std::string pointerOffset;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
+	// The bias(b) of a constexpr sampler, added to each sample that takes its level from derivatives.
+	float samplerBias = 0.0f;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;
