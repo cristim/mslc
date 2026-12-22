@@ -680,7 +680,6 @@ private:
 	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false, ExpressionPtr* waiting = nullptr);
 	void parseFunctionConstantArgument(std::optional<uint32_t>& index, std::string& gate);
 	FunctionDecl parseFunctionDeclaration(Stage stage);
-	void checkUniqueResourceSlots(const FunctionDecl& decl) const;
 	void parseEntryParameterList(std::vector<Parameter>& out, const std::string& quoted, bool allowUnnamed);
 	// A file-scope function that is not an entry point. False, with the position
 	// restored, when the tokens ahead are not a function's return type, name and

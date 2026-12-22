@@ -418,6 +418,13 @@ FieldAttributes Parser::parseFieldAttributes() {
 			}
 			checkAttributeIndex(name, *argument);
 			attributes.attributeIndex = argument;
+		} else if (name == "buffer" || name == "texture" || name == "sampler") {
+			if (!argument) {
+				throw CompileError("[[" + name + "]] needs an index");
+			}
+			checkAttributeIndex(name, *argument);
+			(name == "buffer" ? attributes.bufferIndex : name == "texture" ? attributes.textureIndex
+				: attributes.samplerIndex) = argument;
 		} else if (name == "id") {
 			if (!argument) {
 				throw CompileError("[[id]] needs an index: [[id(n)]]");
@@ -633,7 +640,29 @@ void Parser::parseEntryParameterList(std::vector<Parameter>& out, const std::str
 	expect(TokenKind::RParen, "to close a parameter list");
 }
 
-void Parser::checkUniqueResourceSlots(const FunctionDecl& decl) const {
+bool fitsNonTypeTemplateConstant(ScalarKind kind, int64_t value) {
+	if (kind == ScalarKind::Bool) { return value == 0 || value == 1; }
+	int64_t low = 0, high = 0;
+	return integerRange(kind, low, high) && value >= low && value <= high;
+}
+
+namespace {
+
+bool sameFullType(Type lhs, Type rhs, bool checkTopConst) {
+	if (!checkTopConst && !lhs.isPointer) { lhs.isConst = false; }
+	if (!checkTopConst && !rhs.isPointer) { rhs.isConst = false; }
+	return sameType(lhs, rhs) && lhs.isPointer == rhs.isPointer && lhs.addressSpace == rhs.addressSpace
+		&& lhs.resource == rhs.resource && lhs.textureAccess == rhs.textureAccess
+		&& lhs.isDepth == rhs.isDepth && lhs.isMultisampled == rhs.isMultisampled;
+}
+
+auto parameterAttributeKey(const ParameterAttributes& a) {
+	return std::tie(a.bufferIndex, a.threadgroupIndex, a.textureIndex, a.samplerIndex, a.builtin, a.stageIn, a.colorIndex, a.functionConstant);
+}
+
+}
+
+void checkUniqueResourceSlots(const FunctionDecl& decl) {
 	// Two parameters of one kind cannot take the same slot, unless every one of them but one is gated by
 	// [[function_constant]]. Apple's compiler accepts such a slot, as when a function takes its source as a
 	// texture2d or a texture2d_array at texture(0) and a function constant picks one (metal 32023.883, macOS 26);
@@ -655,28 +684,6 @@ void Parser::checkUniqueResourceSlots(const FunctionDecl& decl) const {
 			}
 		}
 	}
-}
-
-bool fitsNonTypeTemplateConstant(ScalarKind kind, int64_t value) {
-	if (kind == ScalarKind::Bool) { return value == 0 || value == 1; }
-	int64_t low = 0, high = 0;
-	return integerRange(kind, low, high) && value >= low && value <= high;
-}
-
-namespace {
-
-bool sameFullType(Type lhs, Type rhs, bool checkTopConst) {
-	if (!checkTopConst && !lhs.isPointer) { lhs.isConst = false; }
-	if (!checkTopConst && !rhs.isPointer) { rhs.isConst = false; }
-	return sameType(lhs, rhs) && lhs.isPointer == rhs.isPointer && lhs.addressSpace == rhs.addressSpace
-		&& lhs.resource == rhs.resource && lhs.textureAccess == rhs.textureAccess
-		&& lhs.isDepth == rhs.isDepth && lhs.isMultisampled == rhs.isMultisampled;
-}
-
-auto parameterAttributeKey(const ParameterAttributes& a) {
-	return std::tie(a.bufferIndex, a.threadgroupIndex, a.textureIndex, a.samplerIndex, a.builtin, a.stageIn, a.colorIndex, a.functionConstant);
-}
-
 }
 
 bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,

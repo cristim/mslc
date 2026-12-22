@@ -77,7 +77,7 @@ namespace {
 		mslc::addSimdgroupMatrixLibrary(preprocessed);
 		mslc::Parser parser(preprocessed.tokens);
 		parser.setSeeds(seeds);
-		const mslc::TranslationUnit unit = [&]() {
+		mslc::TranslationUnit unit = [&]() {
 			try {
 				return parser.parse();
 			} catch (const mslc::CompileError& error) {
@@ -85,6 +85,7 @@ namespace {
 					+ error.what());
 			}
 		}();
+		mslc::expandResourceParameters(unit);
 
 		mslc::spirv::Builder builder;
 		const bool declaresFunctions = !unit.functions.empty() || !unit.helpers.empty();
