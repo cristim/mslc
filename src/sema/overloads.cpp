@@ -399,6 +399,9 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	}
 	const bool reverseAssignArgs = !receiver && isAssignmentOperatorCall(call) && arguments.size() == 2;
 	bool anyEvaluated = false;
+	// A member call inside an argument evaluates a receiver of its own; this call's is put back after them.
+	const Id pendingObject = std::exchange(_pendingObject, InvalidId);
+	const Id pendingAddress = std::exchange(_pendingAddress, InvalidId);
 	for (size_t step = objects; step < arguments.size(); ++step) {
 		const size_t i = reverseAssignArgs ? (step == 0 ? 1 : 0) : step;
 		OverloadArgument& argument = arguments[i];
@@ -428,9 +431,11 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				+ "\" is an element or member that a mutable reference could bind, which is not lowered "
 				"when choosing among overloads (a vector component cannot be bound); name a local instead");
 		}
-		argument.value = emitExpression(*argument.expression);
+		argument.value = emitNamed(*argument.expression);
 		anyEvaluated = true;
 	}
+	_pendingObject = pendingObject;
+	_pendingAddress = pendingAddress;
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
 	if (anyEvaluated) {
 		prepared.clear();
