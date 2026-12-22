@@ -693,6 +693,8 @@ struct StructDecl {
 };
 
 // A template parameter: a type, or an integer constant of the given type.
+struct FunctionTemplate;
+
 struct TemplateParameter {
 	std::string name;
 	bool isType = true;
@@ -700,6 +702,9 @@ struct TemplateParameter {
 	// The tokens after "=" (ending in an end-of-file token), or none when it has no default.
 	bool hasDefault = false;
 	std::vector<Token> defaultTokens;
+	// A function template's default given on another declaration than the kept one: that declaration, where
+	// it is read, with the names it had there. defaultTokens is then empty.
+	std::shared_ptr<FunctionTemplate> defaultFrom;
 };
 
 struct ClassTemplate;

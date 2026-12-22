@@ -355,11 +355,11 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
 	const std::vector<TemplateArgument>& bound) {
 	const TemplateParameter& parameter = declaration.parameters.at(index);
+	if (parameter.defaultFrom) {
+		return templateDefault(*parameter.defaultFrom, index, bound);
+	}
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
-	if (isRefusedDefault(parameter.defaultTokens.front().text)) {
-		throw CompileError(std::string(parameter.defaultTokens.front().text.substr(2)));
-	}
 	Parser parser(parameter.defaultTokens);
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));

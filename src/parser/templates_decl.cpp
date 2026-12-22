@@ -1,5 +1,7 @@
 #include "parser/internal.h"
 
+#include <functional>
+
 namespace mslc {
 
 // The parameters of a template, from the "<" to the ">" that closes them.
@@ -203,13 +205,21 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 	return result;
 }
 
-// A dropped declaration's default, to be read where the kept one stands. Other names may mean something else
-// there, so only the declaration's template parameters (renamed to the kept one's), built-in types and keywords
-// are carried; a default with any other identifier is replaced by a refusal to use it.
+// A dropped declaration's function parameter default, to be read where the kept one stands. Other names may mean
+// something else there, so only the declaration's template parameters (renamed to the kept one's), keywords and
+// built-in types whose name nothing else has are carried; a default with any other identifier is replaced by a
+// refusal to use it.
 std::vector<Token> carriedDefault(std::vector<Token> tokens, FunctionTemplate& kept, const FunctionTemplate& dropped,
-	std::deque<std::string>& spellings) {
+	const std::function<bool(std::string_view)>& userName, std::deque<std::string>& spellings) {
 	static const std::set<std::string_view> keywords = { "sizeof", "alignof", "true", "false", "nullptr",
 		"static_cast", "const", "void" };
+	const auto builtinType = [&](std::string_view text) {
+		ScalarKind kind;
+		const auto named = [&](const auto& parameter) { return parameter.name == text; };
+		return (isScalarTypeName(text, kind) || isMetalBuiltinTypeName(text)) && !userName(text)
+			&& std::none_of(kept.parameters.begin(), kept.parameters.end(), named)
+			&& std::none_of(kept.parameterSpans.begin(), kept.parameterSpans.end(), named);
+	};
 	for (size_t i = 0; i < tokens.size(); ++i) {
 		const std::string_view text = tokens[i].text;
 		if (tokens[i].kind != TokenKind::Identifier || isRefusedDefault(text)
@@ -225,27 +235,31 @@ std::vector<Token> carriedDefault(std::vector<Token> tokens, FunctionTemplate& k
 				parameter.name = "#" + std::to_string(own - dropped.parameters.begin());
 			}
 			tokens[i].text = spellings.emplace_back(parameter.name);
-		} else if (!isTypeName(text) && !isIntegerSpecifier(text) && !keywords.count(text)
+		} else if (!builtinType(text) && !isIntegerSpecifier(text) && !keywords.count(text)
 			&& !(text == "metal" && i + 1 < tokens.size() && tokens[i + 1].kind == TokenKind::ColonColon)) {
 			Token refused = tokens[i];
 			refused.text = spellings.emplace_back("#!a default argument of the function template \"" + kept.name
 				+ "\" that is given on another declaration and names \"" + std::string(text)
 				+ "\" is not lowered; write it on the definition instead");
-			const size_t first = tokens.front().kind == TokenKind::Assign ? 1 : 0;
-			const size_t last = tokens.size() - (tokens.back().kind == TokenKind::EndOfFile ? 1 : 0);
-			tokens.erase(tokens.begin() + first, tokens.begin() + last);
-			tokens.insert(tokens.begin() + first, refused);
-			break;
+			// The "=" stays.
+			return { tokens.front(), refused };
 		}
 	}
 	return tokens;
 }
 
 // Gives the declaration that is kept the default arguments that only the dropped one has.
-void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped, std::deque<std::string>& spellings) {
+void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped,
+	const std::function<bool(std::string_view)>& userName, std::deque<std::string>& spellings) {
+	std::shared_ptr<FunctionTemplate> giver;
 	for (size_t i = 0; i < kept.parameters.size(); ++i) {
 		if (!kept.parameters[i].hasDefault && dropped.parameters[i].hasDefault) {
-			kept.parameters[i].defaultTokens = carriedDefault(dropped.parameters[i].defaultTokens, kept, dropped, spellings);
+			// One the dropped declaration took from an earlier one is still read there.
+			if (!dropped.parameters[i].defaultFrom && !giver) {
+				giver = std::make_shared<FunctionTemplate>(dropped);
+			}
+			kept.parameters[i].defaultFrom = dropped.parameters[i].defaultFrom
+				? dropped.parameters[i].defaultFrom : giver;
 			kept.parameters[i].hasDefault = true;
 		}
 	}
@@ -257,7 +271,7 @@ void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped, std:
 			continue;
 		}
 		const std::vector<Token> added = carriedDefault({ dropped.tokens.begin() + other.assign,
-			dropped.tokens.begin() + other.end }, kept, dropped, spellings);
+			dropped.tokens.begin() + other.end }, kept, dropped, userName, spellings);
 		kept.tokens.insert(kept.tokens.begin() + span.end, added.begin(), added.end());
 		span.assign = span.end;
 		span.end += added.size();
@@ -754,6 +768,17 @@ void Parser::parseTemplateDeclaration() {
 		? _unit.templates : _unit.entryTemplates;
 	declaration.endAt = _position;
 
+	// Whether something declared so far has the name, in any namespace.
+	const auto userName = [&](std::string_view name) {
+		for (const auto* names: { &_declared, &_declaredBesideTag }) {
+			for (const auto& entry: *names) {
+				if (unqualifiedName(entry.first) == name) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
 	// A prototype and its definition are one template, found at the prototype's place in the file.
 	for (FunctionTemplate& earlier: targetList) {
 		if (earlier.name != qualified || earlier.signature != declaration.signature) {
@@ -763,12 +788,12 @@ void Parser::parseTemplateDeclaration() {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
 		}
 		if (declaration.hasBody) {
-			mergeDefaults(declaration, earlier, *_spellings);
+			mergeDefaults(declaration, earlier, userName, *_spellings);
 			declaration.order = earlier.order;
 			earlier = std::move(declaration);
 			earlier.spellings = _spellings;
 		} else {
-			mergeDefaults(earlier, declaration, *_spellings);
+			mergeDefaults(earlier, declaration, userName, *_spellings);
 			earlier.spellings = _spellings;
 		}
 		return;
