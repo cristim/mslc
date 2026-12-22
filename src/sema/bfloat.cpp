@@ -37,6 +37,65 @@ Id Emitter::floatToBFloat(Id value) {
 	return bfloatFromBits(_builder.emitTyped(spirv::OpUConvert, _types.scalar(ScalarKind::UShort), { chosen }));
 }
 
+// The float that rounds to bfloat as the integer itself would. A float holds every integer up to 2^24; above
+// that, converting and then rounding can cross a tie, so the low bits are first folded into a sticky bit.
+Id Emitter::integerForBFloat(Id value, Id type) {
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	const uint32_t bits = _types.bitWidth(type);
+	if (bits < 32) {
+		return convert(value, type, floatType);
+	}
+	const bool wide = bits == 64;
+	const Id unsignedType = _types.scalar(wide ? ScalarKind::ULong : ScalarKind::UInt);
+	const auto emit = [&](uint16_t opcode, Id a, Id b) { return _builder.emitTyped(opcode, unsignedType, { a, b }); };
+	const auto select = [&](Id resultType, Id condition, Id yes, Id no) {
+		return _builder.emitTyped(spirv::OpSelect, resultType, { condition, yes, no });
+	};
+	const auto compare = [&](uint16_t opcode, Id a, Id b) { return _builder.emitTyped(opcode, _boolType, { a, b }); };
+	const auto constant = [&](uint64_t word) { return wide ? constantU64(word) : constantU32(static_cast<uint32_t>(word)); };
+	const auto floatConstant = [&](uint32_t word) {
+		return _builder.emitDeclTyped(spirv::OpConstant, floatType, { word });
+	};
+	// "low != 0 ? bit : 0"
+	const auto sticky = [&](Id word, uint64_t mask, uint64_t bit) {
+		return select(unsignedType, compare(spirv::OpINotEqual, emit(spirv::OpBitwiseAnd, word, constant(mask)),
+			constant(0)), constant(bit), constant(0));
+	};
+
+	Id magnitude = convert(value, type, unsignedType);
+	Id negative = InvalidId;
+	if (_types.isSignedInt(type)) {
+		negative = compare(spirv::OpSLessThan, value, _types.zero(type));
+		magnitude = select(unsignedType, negative, emit(spirv::OpISub, constant(0), magnitude), magnitude);
+	}
+	Id scale = floatConstant(0x3F800000);
+	if (wide) {
+		// Brought under 2^32, 16 bits at a time, and scaled back once it is a float.
+		for (const uint64_t limit: { uint64_t{ 1 } << 48, uint64_t{ 1 } << 32 }) {
+			const Id large = compare(spirv::OpUGreaterThanEqual, magnitude, constant(limit));
+			const Id shifted = emit(spirv::OpBitwiseOr, emit(spirv::OpShiftRightLogical, magnitude, constant(16)),
+				sticky(magnitude, 0xFFFF, 1));
+			magnitude = select(unsignedType, large, shifted, magnitude);
+			scale = _builder.emitTyped(spirv::OpFMul, floatType,
+				{ scale, select(floatType, large, floatConstant(0x47800000), floatConstant(0x3F800000)) });
+		}
+		magnitude = _builder.emitTyped(spirv::OpUConvert, _uintType, { magnitude });
+	}
+	const auto narrow = [&](uint16_t opcode, Id a, Id b) { return _builder.emitTyped(opcode, _uintType, { a, b }); };
+	const Id low = compare(spirv::OpINotEqual, narrow(spirv::OpBitwiseAnd, magnitude, constantU32(0xFF)),
+		constantU32(0));
+	const Id squeezed = narrow(spirv::OpBitwiseOr, narrow(spirv::OpBitwiseAnd, magnitude, constantU32(0xFFFFFF00)),
+		select(_uintType, low, constantU32(0x100), constantU32(0)));
+	magnitude = select(_uintType,
+		compare(spirv::OpUGreaterThanEqual, magnitude, constantU32(0x1000000)), squeezed, magnitude);
+	Id result = _builder.emitTyped(spirv::OpConvertUToF, floatType, { magnitude });
+	result = _builder.emitTyped(spirv::OpFMul, floatType, { result, scale });
+	if (negative != InvalidId) {
+		result = select(floatType, negative, _builder.emitTyped(spirv::OpFNegate, floatType, { result }), result);
+	}
+	return result;
+}
+
 // The implicit conversions: to float from a bfloat, and to a bfloat from an integer or a bool.
 Id Emitter::convertBFloat(Id value, Id fromType, Id toType) {
 	const Id floatType = _types.scalar(ScalarKind::Float);
@@ -45,7 +104,7 @@ Id Emitter::convertBFloat(Id value, Id fromType, Id toType) {
 	}
 	if (_types.isBFloat(toType) && _types.vectorWidth(fromType) <= 1 && _types.bitWidth(fromType) != 0
 		&& !_types.isFloat(fromType)) {
-		return floatToBFloat(convert(value, fromType, floatType));
+		return floatToBFloat(integerForBFloat(value, fromType));
 	}
 	throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
 		"only by a cast");
@@ -63,7 +122,8 @@ Id Emitter::castBFloat(Id value, Id fromType, Id toType) {
 	if (_types.vectorWidth(fromType) > 1 || _types.bitWidth(fromType) == 0) {
 		throw CompileError("a bfloat is constructed from a numeric scalar");
 	}
-	return floatToBFloat(convert(value, fromType, floatType));
+	return floatToBFloat(_types.isFloat(fromType)
+		? convert(value, fromType, floatType) : integerForBFloat(value, fromType));
 }
 
 void Emitter::rejectHalfBesideBFloat(Id left, Id right) const {
@@ -118,7 +178,8 @@ Id Emitter::emitBFloatOperation(BinaryOperator op, Id left, Id right) {
 		if (_types.vectorWidth(type) > 1) {
 			throw CompileError("an integer vector cannot be combined with a bfloat");
 		}
-		return convert(value, type, floatType);
+		// An integer is a bfloat before it is an operand: 257 is 256 there.
+		return bfloatToFloat(convert(value, type, _types.scalar(ScalarKind::BFloat)));
 	};
 	const Id wideLeft = asFloat(left);
 	const Id result = emitBinaryOperation(op, wideLeft, asFloat(right));

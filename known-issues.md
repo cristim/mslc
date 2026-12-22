@@ -2328,14 +2328,13 @@ A `bfloat` is lowered as a struct of one `ushort`, so it needs no `SPV_KHR_bfloa
 takes it by mistake. Arithmetic is done in float and rounded to nearest even, which is correctly rounded for one
 `+ - * /`. It does not follow that a chain is: each operator rounds, so `a * b + c` is not a fused `fma`. A float
 operation on bfloat subnormals is a float operation on float subnormals, which a driver may flush to zero (the
-loads, stores and conversions work on bits and keep them). An integer above 2^24 converted to bfloat rounds twice,
-through float.
+loads, stores and conversions work on bits and keep them).
 
 Refused, each with a diagnostic:
 
 - `bfloat2`-`4`, `packed_bfloat2`-`4` and `vec<bfloat, N>`, and bfloat matrices.
 - Math, relational, `select`, SIMD-group and quad-group functions given a bfloat.
-- A bfloat in a constant expression: a `constant` or `constexpr` bfloat, a function constant, `numeric_limits<bfloat>`
-  and a template constant parameter of the type.
+- A bfloat function constant, `numeric_limits<bfloat>` and a template constant parameter of the type.
+- `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.

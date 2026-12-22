@@ -95,6 +95,13 @@ uint32_t bfloatBitsOf(double value) {
 	return sign | (bits >> 16);
 }
 
+double bfloatValueOf(uint32_t bits) {
+	const uint32_t word = bits << 16;
+	float value = 0.0f;
+	std::memcpy(&value, &word, sizeof(value));
+	return value;
+}
+
 // The IEEE half nearest to a value, ties to even, as the bits OpConstant takes.
 // A finite value too large for a half becomes infinity.
 uint32_t halfBitsOf(double value) {
@@ -193,10 +200,7 @@ double roundedToKind(ScalarKind kind, double value) {
 	}
 
 	if (kind == ScalarKind::BFloat) {
-		const uint32_t bits = bfloatBitsOf(value) << 16;
-		float rounded = 0.0f;
-		std::memcpy(&rounded, &bits, sizeof(rounded));
-		return rounded;
+		return bfloatValueOf(bfloatBitsOf(value));
 	}
 
 	return kind == ScalarKind::Float ? static_cast<double>(static_cast<float>(value)) : value;
@@ -210,6 +214,20 @@ double integerAsKind(ScalarKind kind, ScalarKind from, uint64_t integer) {
 		return isSignedInteger(from)
 			? static_cast<double>(static_cast<float>(static_cast<int64_t>(integer)))
 			: static_cast<double>(static_cast<float>(integer));
+	}
+
+	// A double does not hold every 64-bit integer, and rounding twice can cross a bfloat tie: the low bits of a
+	// wide one are dropped into a sticky bit first.
+	if (kind == ScalarKind::BFloat) {
+		const bool negative = isSignedInteger(from) && static_cast<int64_t>(integer) < 0;
+		uint64_t magnitude = negative ? uint64_t{ 0 } - integer : integer;
+		int scale = 0;
+		while (magnitude >> 32 != 0) {
+			magnitude = (magnitude >> 16) | ((magnitude & 0xFFFF) != 0 ? 1 : 0);
+			scale += 16;
+		}
+		const double value = std::ldexp(static_cast<double>(magnitude), scale);
+		return roundedToKind(kind, negative ? -value : value);
 	}
 
 	return roundedToKind(kind, isSignedInteger(from)

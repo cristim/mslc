@@ -253,7 +253,7 @@ bool Emitter::canFoldExpression(const Expression& expression, const std::string&
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral: return true;
 		case ExpressionKind::FloatLiteral:
-			return !expression.floatIsBFloat && std::isfinite(foldExpression(expression).number);
+			return std::isfinite(foldExpression(expression).number);
 		case ExpressionKind::Identifier: {
 			if (expression.name == excluded && !expression.fileScope) { return false; }
 			const auto local = expression.fileScope ? _bindings.end() : _bindings.find(expression.name);

@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL 2.1, 2.24, 3.1: scalar bfloat in locals, helpers, overloads, struct members, references, threadgroup memory
 // and local arrays, with its operators, casts and the implicit conversions it has (to float, from an integer).
-// DISASM-MATCH: OpBitwiseXor %ushort %\w+ %ushort_32768
+// DISASM-MATCH: OpBitwiseXor %ushort %[0-9]+ %ushort_32768
 // DISASM-MATCH: OpFDiv %float
 // DISASM-MATCH: OpFOrdLessThan %bool
 struct S { bfloat a; bfloat b; float c; };
