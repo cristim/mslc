@@ -157,7 +157,9 @@ void rewriteTemplateId(PreprocessedSource& source, size_t at, bool& usesFloat, b
 		sizes.push_back(&tokens[end + 1]);
 		end += 2;
 	}
-	if (sizes.empty() || tokens[end].kind != TokenKind::Greater) {
+	// A ">>" closes this list and an outer one ([temp.names]/3); a call's "(" cannot follow that.
+	const bool doubled = tokens[end].kind == TokenKind::ShiftRight && !makeFilled;
+	if (sizes.empty() || (tokens[end].kind != TokenKind::Greater && !doubled)) {
 		fail(unresolved);
 	}
 	if (element.text == "bfloat") {
@@ -177,8 +179,14 @@ void rewriteTemplateId(PreprocessedSource& source, size_t at, bool& usesFloat, b
 	const bool isHalf = element.text == "half";
 	(isHalf ? usesHalf : usesFloat) = true;
 	tokens[at].text = makeFilled ? (isHalf ? kFilledHalf : kFilledFloat) : (isHalf ? kHalf : kFloat);
-	tokens.erase(tokens.begin() + at + 1, tokens.begin() + end + 1);
-	source.origins.erase(source.origins.begin() + at + 1, source.origins.begin() + end + 1);
+	if (doubled) {
+		// The outer list's ">" stays.
+		tokens[end].kind = TokenKind::Greater;
+		tokens[end].text = tokens[end].text.substr(1);
+	}
+	const size_t last = doubled ? end : end + 1;
+	tokens.erase(tokens.begin() + at + 1, tokens.begin() + last);
+	source.origins.erase(source.origins.begin() + at + 1, source.origins.begin() + last);
 }
 
 }
