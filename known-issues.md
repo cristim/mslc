@@ -2169,6 +2169,7 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 ## Array parameters of entry points (#545)
 
 `T v[]` and `T v[4]` are lowered as `T *v`, so `sizeof(v)` is 8. That follows from C++17 [dcl.fct]/5 and a 64-bit
-pointer; Apple's value is being asked for (MS-18/suffix_sizeof) and is not measured yet. Refused: a named parameter
+pointer; Apple's value is not measured yet. Refused: a parameter `v[2][3]` or `v[][3]`, which C++ accepts, with a
+message about an attribute; a named parameter
 whose type is itself an array (`float4[4] v`, or through an alias), an array of textures or samplers, and an unnamed
 `constant float []` in an explicit instantiation, which C++ accepts.
