@@ -290,6 +290,22 @@ ExpressionPtr Parser::parseSizeof() {
 			return expression;
 		}
 	}
+	// An enumerator, "S<T>::b" among them, is a constant here and has its enum's underlying type.
+	const Expression& operand = *expression->left;
+	const Expression& constant = operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::Negate
+		? *operand.left : operand;
+	const auto aligned = _enumAligned.find(constant.enumName);
+	if (constant.kind == ExpressionKind::IntLiteral && !constant.enumName.empty()
+		&& (aligned == _enumAligned.end() || !aligned->second)) {
+		Type type;
+		type.scalar = constant.intKind;
+		expression->kind = ExpressionKind::IntLiteral;
+		expression->intKind = ScalarKind::ULong;
+		expression->isSizeof = true;
+		expression->intValue = measureType(type);
+		expression->left.reset();
+		return expression;
+	}
 	// A declared name is sized here, where the scope that decides which declaration it finds is open.
 	if (const std::optional<Type> declared = declaredObjectType(*expression->left)) {
 		expression->kind = ExpressionKind::IntLiteral;
