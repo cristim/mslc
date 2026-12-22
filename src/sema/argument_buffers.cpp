@@ -245,6 +245,9 @@ struct Rewriter {
 		}
 		auto& mutableDeclared = const_cast<VariableDeclaration&>(*declared);
 		expression(mutableDeclared.*slot);
+		for (ExpressionPtr& length: mutableDeclared.deferredLengths) {
+			expression(length);
+		}
 	}
 
 	void expression(ExpressionPtr& node) const {
@@ -340,6 +343,7 @@ struct Rewriter {
 
 	void statement(Statement& node) const {
 		expression(node.expression);
+		expression(node.assertCondition);
 		expression(node.forCondition);
 		expression(node.forIncrement);
 		expression(node.whileCondition);
