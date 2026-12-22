@@ -163,12 +163,7 @@ void Emitter::resolveLambda(const Expression& list) {
 	for (const LambdaCapture& capture: info.captures) {
 		const auto binding = _bindings.find(capture.name);
 		if (capture.hidden && binding != _bindings.end()) {
-			// Without an id of its own a variable cannot be told from one that shadows it.
-			if (binding->second.id == InvalidId) {
-				throw CompileError("a lambda refers to \"" + capture.name + "\", which has no storage of its own; "
-					"that is not lowered");
-			}
-			home.captured[capture.name] = binding->second.id;
+			home.captured[capture.name] = variableKey(binding->second);
 		}
 	}
 }
@@ -203,7 +198,7 @@ std::vector<ExpressionPtr> Emitter::hiddenArguments(const StructDecl& closure, s
 		}
 		const auto binding = _bindings.find(capture.name);
 		const auto then = home->second.captured.find(capture.name);
-		if (binding == _bindings.end() || then == home->second.captured.end() || binding->second.id != then->second) {
+		if (binding == _bindings.end() || then == home->second.captured.end() || variableKey(binding->second) != then->second) {
 			throw CompileError("a lambda that refers to \"" + capture.name + "\" is called where that name is "
 				"another variable, which is not lowered");
 		}

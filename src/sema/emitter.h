@@ -883,9 +883,15 @@ uint32_t descriptorSet() const {
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
 	// The function a lambda was last created in and the variables its hidden captures named there.
+	// What tells a variable from another of its name: an entry point's buffer has no id, only its member of the
+	// block, and a thread pointer only the names it is rewritten into.
+	using VariableKey = std::tuple<Id, uint32_t, bool, std::string, const void*>;
+	static VariableKey variableKey(const Binding& binding) {
+		return { binding.id, binding.memberIndex, binding.isBuffer, binding.pointerBase, binding.resourceFields.get() };
+	}
 	struct LambdaHome {
 		const FunctionDecl* function = nullptr;
-		std::map<std::string, Id> captured;
+		std::map<std::string, VariableKey> captured;
 	};
 	std::map<std::string, LambdaHome> _lambdaHomes;
 	// Types a lambda's captures, at the initialiser that creates it; nothing for any other expression.
