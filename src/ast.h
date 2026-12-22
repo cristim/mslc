@@ -681,6 +681,8 @@ struct LambdaCapture {
 	// a parameter of operator(); any other is a field, which "local" names in the body.
 	bool hidden = false;
 	std::optional<VariableDeclaration> local;
+	// A hidden capture's parameter, for a generic lambda, whose instances' operator() each take it.
+	std::optional<Parameter> parameter;
 };
 
 struct LambdaInfo {
@@ -776,6 +778,10 @@ struct FunctionTemplate {
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+	// Set for a generic lambda's operator(), a member template of its closure: its captures, and the block
+	// scopes it is written in, which an instance is read in.
+	std::shared_ptr<LambdaInfo> lambda;
+	std::shared_ptr<const void> lambdaBlocks;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R
@@ -896,6 +902,7 @@ struct FunctionDecl {
 struct LambdaDecls {
 	std::deque<StructDecl> structs;
 	std::deque<FunctionDecl> helpers;
+	std::deque<FunctionTemplate> templates;
 };
 
 // Two declarations of one function name take the same parameters: a redeclaration,
@@ -934,10 +941,10 @@ struct TranslationUnit {
 
 	// The function templates themselves, in declaration order. A template is lowered only where
 	// a call instantiates it: instantiateTemplate re-parses its tokens with the arguments bound.
-	std::vector<FunctionTemplate> templates;
+	std::deque<FunctionTemplate> templates;
 	// Entry-point templates (kernel, vertex, fragment), instantiated by explicit instantiation
 	// with [[host_name("...")]] rather than by call lookup.
-	std::vector<FunctionTemplate> entryTemplates;
+	std::deque<FunctionTemplate> entryTemplates;
 
 	// The explicit specializations of function templates, in declaration order.
 	std::vector<ExplicitSpecialization> specializations;

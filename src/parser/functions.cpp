@@ -796,6 +796,9 @@ void Parser::resolveEntryInstantiations() {
 			for (FunctionDecl& call: instantiated.lambdas->helpers) {
 				_unit.helpers.push_back(std::move(call));
 			}
+			for (FunctionTemplate& call: instantiated.lambdas->templates) {
+				_unit.templates.push_back(std::move(call));
+			}
 			instantiated.lambdas.reset();
 		}
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {

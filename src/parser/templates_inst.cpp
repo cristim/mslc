@@ -6,11 +6,19 @@ namespace mslc {
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 	bool withBody) {
 	restoreNames(*namesAt(declaration));
+	// A generic lambda's instance is read where the lambda is written, its captures in the innermost block.
+	LambdaFrame frame;
+	if (declaration.lambda) {
+		_blocks = *std::static_pointer_cast<const std::vector<BlockScope>>(declaration.lambdaBlocks);
+		frame.base = _blocks.size() - 1;
+		frame.info = declaration.lambda.get();
+		_lambdaFrame = &frame;
+	}
 	const LocalScope templateScope(*this);
 	_inInstance = true;
 	_bodyOrder = declaration.bodyOrder;
 	_instanceGlobals = declaration.globalsBefore;
-	const bool member = !declaration.memberOf.empty();
+	const bool member = !declaration.memberOf.empty() && !declaration.lambda;
 	if (member) {
 		// The struct's own typedefs, usings and enumerators hide a file-scope name of the same spelling.
 		bindMemberTypes(declaration.memberOf);
@@ -144,7 +152,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	const LocalScope parameters(*this);
 	_parameterBlock = _blocks.size() - 1;
 	// The object is a first parameter, as in a member function.
-	const bool object = member && !declaration.staticMember && !declaration.constructorMember;
+	const bool object = declaration.lambda || (member && !declaration.staticMember && !declaration.constructorMember);
+	const bool isMutable = declaration.lambda && declaration.lambda->isMutable;
 	const size_t objectParameters = object ? 1 : 0;
 	if (object || declaration.constructorMember) {
 		declareLocal("this");
@@ -153,6 +162,11 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		Parameter self;
 		self.type.namedType = declaration.memberOf;
 		self.name = "this";
+		if (declaration.lambda) {
+			self.type.addressSpace = AddressSpace::Thread;
+			self.type.isConst = !isMutable;
+			self.isReference = isMutable;
+		}
 		decl.parameters.push_back(std::move(self));
 	}
 	const size_t parametersFrom = _position;
@@ -194,7 +208,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			_dependentParameters.insert(decl.parameters[index + objectParameters].name);
 		}
 	}
-	if (object && !matchIdentifier("const")) {
+	if (object && !isMutable && !matchIdentifier("const")) {
 		throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function that "
 			"could write it is not lowered (mark it const)");
 	}
@@ -237,6 +251,15 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	}
 	for (const Parameter& parameter: decl.parameters) {
 		declared(parameter.type);
+	}
+	// A lambda's hidden captures come ahead of the written parameters, as in a lambda that is not generic.
+	if (declaration.lambda) {
+		size_t hidden = 0;
+		for (const LambdaCapture& capture: declaration.lambda->captures) {
+			if (capture.parameter) {
+				decl.parameters.insert(decl.parameters.begin() + 1 + hidden++, *capture.parameter);
+			}
+		}
 	}
 	decl.dependentInstances = _dependentInstances;
 	skipAttributes();
@@ -284,6 +307,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	}
 	if (decl.lambdas) {
 		decl.lambdas->helpers = std::move(_unit.helpers);
+		decl.lambdas->templates = std::move(_unit.templates);
 	}
 	if (!at(TokenKind::EndOfFile)) {
 		throw CompileError("unexpected \"" + std::string(current().text) + "\" after the body of " + quoted);
@@ -375,7 +399,8 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + failure.what());
 	} catch (const CompileError& error) {
-		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
+		throw CompileError("in " + (declaration.lambda ? std::string("a generic lambda")
+				: "the function template \"" + declaration.name + "\"") + " (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());
 	}
 }

@@ -757,6 +757,8 @@ private:
 	// A name read in a lambda's body: captures it where the default allows, and gives the literal for a constant
 	// usable without capture, else null.
 	ExpressionPtr useInLambda(const std::string& name);
+	// A generic lambda's parameter list and body, after its "(": the operator() template of the closure.
+	FunctionTemplate readGenericLambda(const LambdaFrame& frame, const std::string& closure);
 	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
 	size_t _lambdaCount = 0;
 	// An instance being read: what tells its lambdas from those of another, and the globals above its template.

@@ -112,6 +112,104 @@ ExpressionPtr Parser::useInLambda(const std::string& name) {
 	return nullptr;
 }
 
+// A generic lambda's operator() is a member function template of its closure: one invented type parameter for
+// each "auto" ([dcl.fct]/18), its body read per instance in the scope the lambda is written in. Here the body is
+// only scanned, for what a capture default captures.
+FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::string& closure) {
+	FunctionTemplate declaration;
+	declaration.name = closure + "::operator()";
+	declaration.memberOf = closure;
+	declaration.signature = "a generic lambda";
+	declaration.hasBody = true;
+	declaration.line = line();
+	const auto spellings = std::make_shared<std::deque<std::string>>();
+	declaration.spellings = spellings;
+	const auto synthesize = [&](TokenKind kind, std::string_view text) {
+		Token token = current();
+		token.kind = kind;
+		token.text = text;
+		declaration.tokens.push_back(token);
+	};
+	synthesize(TokenKind::Identifier, "auto");
+	synthesize(TokenKind::Identifier, "operator()");
+	synthesize(TokenKind::LParen, "(");
+
+	// The parameters, each "auto" replaced by its type parameter's name.
+	std::set<std::string> parameterNames;
+	std::string last;
+	bool named = false;
+	int angles = 0;
+	for (int depth = 0; !at(TokenKind::EndOfFile) && !(at(TokenKind::RParen) && depth == 0); advance()) {
+		depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
+		// Angles only say which commas separate parameters; a "<" in a default is no bracket, so they end nothing.
+		angles += at(TokenKind::Less) ? 1 : at(TokenKind::Greater) ? -1 : at(TokenKind::ShiftRight) ? -2 : 0;
+		declaration.tokens.push_back(current());
+		if (atKeyword("auto")) {
+			TemplateParameter parameter;
+			spellings->push_back("auto:" + std::to_string(declaration.parameters.size() + 1));
+			parameter.name = spellings->back();
+			declaration.tokens.back().text = spellings->back();
+			declaration.parameters.push_back(std::move(parameter));
+		}
+		// The name is the last identifier before the ",", "=" or "[" that ends the declarator.
+		if (depth == 0 && angles <= 0 && (at(TokenKind::Comma) || at(TokenKind::Assign) || at(TokenKind::LBracket))) {
+			if (!named) {
+				parameterNames.insert(last);
+			}
+			named = !at(TokenKind::Comma);
+		} else if (kind() == TokenKind::Identifier) {
+			last = std::string(current().text);
+		}
+	}
+	if (!named) {
+		parameterNames.insert(last);
+	}
+	declaration.tokens.push_back(current());
+	expect(TokenKind::RParen, "to close a lambda's parameters");
+	for (const LambdaCapture& capture: frame.info->captures) {
+		if (parameterNames.count(capture.name)) {
+			throw CompileError("\"" + capture.name + "\" is both a capture and a parameter of a lambda");
+		}
+	}
+
+	if (atKeyword("mutable")) {
+		advance();
+		frame.info->isMutable = true;
+	} else {
+		synthesize(TokenKind::Identifier, "const");
+	}
+	if (atKeyword("constexpr") || atKeyword("noexcept")) {
+		throw CompileError("a lambda declared " + std::string(current().text) + " is not lowered yet");
+	}
+	// A trailing return type, then the body to its closing brace.
+	for (int parentheses = 0; !at(TokenKind::EndOfFile) && !(at(TokenKind::LBrace) && parentheses == 0); advance()) {
+		parentheses += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
+		declaration.tokens.push_back(current());
+	}
+	TokenKind before = TokenKind::EndOfFile;
+	for (int braces = 0; !at(TokenKind::EndOfFile);) {
+		braces += at(TokenKind::LBrace) ? 1 : at(TokenKind::RBrace) ? -1 : 0;
+		declaration.tokens.push_back(current());
+		const TokenKind here = kind();
+		if (here == TokenKind::Identifier && before != TokenKind::Dot && before != TokenKind::Arrow
+			&& before != TokenKind::ColonColon && lookahead().kind != TokenKind::ColonColon) {
+			const std::string used(current().text);
+			// Without a default only "this" and a member are looked for, which the instance's reader cannot see: a
+			// local that is not captured is refused there.
+			if (!parameterNames.count(used) && (used == "this" || frame.byDefault || !blockName(used))) {
+				useInLambda(used);
+			}
+		}
+		before = here;
+		advance();
+		if (braces == 0) {
+			break;
+		}
+	}
+	synthesize(TokenKind::EndOfFile, "");
+	return declaration;
+}
+
 // [expr.prim.lambda] as the struct C++ describes: an instance of a type of its own whose operator() is the body.
 // The type's name has a space and parentheses, so no source can spell it and every diagnostic says "lambda".
 ExpressionPtr Parser::parseLambda() {
@@ -208,6 +306,9 @@ ExpressionPtr Parser::parseLambda() {
 	const int outerSwitchDepth = _switchDepth;
 	std::vector<StatementPtr> outerTail = std::move(_declaratorTail);
 	_declaratorTail.clear();
+	bool generic = false;
+	FunctionTemplate genericCall;
+	std::vector<BlockScope> enclosing;
 	{
 		const LocalScope captures(*this);
 		frame.base = _blocks.size() - 1;
@@ -230,18 +331,22 @@ ExpressionPtr Parser::parseLambda() {
 					break;
 				}
 				depth += token == TokenKind::LParen ? 1 : token == TokenKind::RParen ? -1 : 0;
-				if (lookahead(i).text == "auto") {
-					throw CompileError("a generic lambda (an \"auto\" parameter) is not lowered");
-				}
+				generic = generic || lookahead(i).text == "auto";
 			}
-			parseHelperParameters(call, quoted);
+			if (generic) {
+				genericCall = readGenericLambda(frame, name);
+				enclosing = _blocks;
+				enclosing.pop_back();
+			} else {
+				parseHelperParameters(call, quoted);
+			}
 		}
 		for (size_t i = 1; i < call.parameters.size(); ++i) {
 			if (_blocks[frame.base].names.count(call.parameters[i].name)) {
 				throw CompileError("\"" + call.parameters[i].name + "\" is both a capture and a parameter of a lambda");
 			}
 		}
-		if (atKeyword("mutable")) {
+		if (!generic && atKeyword("mutable")) {
 			advance();
 			info->isMutable = true;
 			call.parameters[0].type.isConst = false;
@@ -250,8 +355,10 @@ ExpressionPtr Parser::parseLambda() {
 		if (atKeyword("constexpr") || atKeyword("noexcept")) {
 			throw CompileError(quoted + " declared " + std::string(current().text) + " is not lowered yet");
 		}
-		parseTrailingReturnType(call, quoted, false);
-		call.body = parseCompoundStatement(true);
+		if (!generic) {
+			parseTrailingReturnType(call, quoted, false);
+			call.body = parseCompoundStatement(true);
+		}
 	}
 	// An exception skips this and ends the parse, except where a caller backtracks over a type, which
 	// reads no lambda.
@@ -267,7 +374,19 @@ ExpressionPtr Parser::parseLambda() {
 	closure.name = name;
 	closure.lambda = info;
 	_unit.structs.push_back(std::move(closure));
-	_unit.helpers.push_back(std::move(call));
+	if (generic) {
+		genericCall.line = atLine;
+		genericCall.order = genericCall.bodyOrder = _bodyOrder;
+		genericCall.globalsBefore = call.globalsBefore;
+		genericCall.lambda = info;
+		genericCall.lambdaBlocks = std::make_shared<const std::vector<BlockScope>>(std::move(enclosing));
+		genericCall.names = captureNames();
+		// A class template instance its body asks for is made after the text that asks.
+		genericCall.endAt = _frozenAt ? _frozenAt : _position;
+		_unit.templates.push_back(std::move(genericCall));
+	} else {
+		_unit.helpers.push_back(std::move(call));
+	}
 
 	auto value = std::make_unique<Expression>();
 	value->kind = ExpressionKind::InitList;

@@ -696,6 +696,18 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Call: {
 			// The return type of the one function the name can find: any overload, template, library
 			// function beside it or argument-dependent lookup would need the arguments' types.
+			if (expression.left->kind == ExpressionKind::InitList
+				|| (expression.left->kind == ExpressionKind::Identifier && _bindings.count(expression.left->name))) {
+				// A lambda's call: its type is the one the call produces, read from code that is dropped.
+				if (const StructDecl* owner = structValueOf(*expression.left); owner && owner->lambda) {
+					std::optional<Type> type;
+					discardLifted([&] {
+						const Id value = emitExpression(expression);
+						type = deducedTypeOf(expression, value, "sizeof of a lambda's call");
+					});
+					return type;
+				}
+			}
 			if (expression.left->kind != ExpressionKind::Identifier
 				|| (!expression.left->fileScope && _bindings.count(expression.left->name) > 0)) {
 				return std::nullopt;

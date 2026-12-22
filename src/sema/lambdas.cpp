@@ -42,7 +42,8 @@ void Emitter::resolveLambda(const Expression& list) {
 		// The captured types are known only here, where the variables are: the struct gets its fields and
 		// operator() its hidden parameters before anything has asked for either.
 		StructDecl& fields = const_cast<StructDecl&>(*closure);
-		FunctionDecl& call = const_cast<FunctionDecl&>(*found);
+		// A generic lambda has no operator() yet: its instances take the parameters from the captures.
+		FunctionDecl* call = found == _unit.helpers.end() ? nullptr : &const_cast<FunctionDecl&>(*found);
 		size_t hidden = 0;
 		for (size_t i = 0; i < info.captures.size(); ++i) {
 			LambdaCapture& capture = info.captures[i];
@@ -150,9 +151,14 @@ void Emitter::resolveLambda(const Expression& list) {
 					fields.fields.push_back(std::move(field));
 				}
 			}
-			if (capture.hidden) {
+			if (!capture.hidden) {
+				continue;
+			}
+			if (call) {
 				// Ahead of the written parameters, whose trailing ones may have defaults.
-				call.parameters.insert(call.parameters.begin() + 1 + hidden++, std::move(parameter));
+				call->parameters.insert(call->parameters.begin() + 1 + hidden++, std::move(parameter));
+			} else {
+				capture.parameter = std::move(parameter);
 			}
 		}
 	}
@@ -226,6 +232,19 @@ void Emitter::adoptLambdas(TemplateInstance& instance) {
 				if (call.name == operatorName) {
 					unit.helpers.push_back(std::move(call));
 				}
+			}
+			for (FunctionTemplate& call: instance.decl.lambdas->templates) {
+				if (call.name == operatorName) {
+					unit.templates.push_back(std::move(call));
+				}
+			}
+		}
+		for (size_t i = 0; i < unit.templates.size(); ++i) {
+			if (unit.templates[i].name == operatorName) {
+				_templatesByName[operatorName] = { &unit.templates[i] };
+				_templateIndex.try_emplace(&unit.templates[i], i);
+				_memberTemplateNames.insert("operator()");
+				_declaresOperators = true;
 			}
 		}
 		for (const FunctionDecl& call: unit.helpers) {

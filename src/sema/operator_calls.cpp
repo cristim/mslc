@@ -149,6 +149,8 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			const size_t tail = helper.name.rfind("::");
 			const size_t first = tail == std::string::npos ? 0 : tail + 2;
 			return helper.name.compare(first, 8, "operator") == 0 && helper.name.compare(first, 10, "operator[]") != 0;
+		}) || std::any_of(_unit.templates.begin(), _unit.templates.end(), [](const FunctionTemplate& declaration) {
+			return declaration.lambda != nullptr;
 		});
 	}
 	if (!*_declaresOperators) {
@@ -161,7 +163,8 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Assign && owner && owner->lambda) {
 		throw CompileError("a lambda cannot be assigned: its type's copy assignment is deleted");
 	}
-	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	const bool member = owner && (!helpersNamed(owner->name + "::" + name).empty()
+		|| (owner->lambda && !memberTemplatesOf(owner->name, name).empty()));
 	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
 		&& !second->constructType) {
 		throw CompileError("assigning a braced list to a struct with " + name + " is not lowered yet; "
