@@ -1,8 +1,9 @@
 // EXPECT: valid
-// The level comes from the coordinate without the layer, and so do the derivatives.
-// DISASM-MATCH: OpImageQueryLod %v2float
-// DISASM-MATCH: OpDPdx %v2float
-// DISASM-MATCH: OpDPdy %v2float
+// The level and the derivatives come from the unmoved coordinate without its layer.
+// DISASM-CAPTURE: OpImageQueryLod %v2float %[0-9A-Za-z_]+ (%[0-9A-Za-z_]+)
+// DISASM-MATCH-CAPTURED: $1 = OpVectorShuffle %v2float %[0-9A-Za-z_]+ %[0-9A-Za-z_]+ 0 1
+// DISASM-MATCH-CAPTURED: OpDPdx %v2float $1
+// DISASM-MATCH-CAPTURED: OpDPdy %v2float $1
 // DISASM-MATCH: OpImageSampleExplicitLod .* Grad
 #include <metal_stdlib>
 using namespace metal;
