@@ -1517,19 +1517,19 @@ struct of resources when it is taken by value (below).
 
 ## Structs of resources passed by value (MSL 2.12.2, #510)
 
-An entry point's by-value parameter that is a struct, or nested struct, of device and constant pointers, textures
-and samplers is one parameter per member, in declaration order, with the member's `[[buffer]]`, `[[texture]]` or
-`[[sampler]]`. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected name is
-its dotted path (`s.a`). A helper takes a struct of textures and samplers only, emitted once per set of
-descriptors, as a struct of texture pointers is. Tests: `tests/probes/struct_params/`,
-`tests/equivalence/struct_of_resources_*`.
+A by-value parameter of an entry point or helper that is a struct, or nested struct, of device and constant
+pointers, textures and samplers is one parameter per member, in declaration order; at an entry point each has the
+member's `[[buffer]]`, `[[texture]]` or `[[sampler]]`. A call passing such a struct, or a struct in it, to a helper
+passes the members. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected
+name is its dotted path (`s.a`). Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
 
-Apple accepts, and mslc refuses (each a loud error): a struct with a buffer member used as a whole (copied, or
-passed to a helper; pass its members), an array of textures or samplers as a member, a member of a local struct
-assigned twice or under a condition, and assigning a member of a by-value struct parameter. A member's
-`[[buffer]]`, `[[texture]]` or `[[sampler]]` is refused in a struct that is laid out in memory or flattened as an
-argument buffer, also when the same struct is passed by value elsewhere. A struct with `[[id]]` is not expanded. Visible and stitchable functions
-taking such a struct are not lowered.
+Apple accepts, and mslc refuses (each a loud error): such a struct copied into a local, assigned, or bound to a
+reference; passed to a function template, a member function or a helper that takes a reference; declared as a local
+whose members are assigned; built by an expression that is passed on (only a parameter, or a struct in one, is
+passed); an array of textures or samplers as a member; and a visible or stitchable function taking one. Two helper
+overloads whose structs have the same member types clash, since they flatten to one signature. `[[buffer]]`,
+`[[texture]]` or `[[sampler]]` is refused in a struct that is laid out in memory or flattened as an argument buffer,
+also when the same struct is passed by value elsewhere. A struct with `[[id]]` is not expanded.
 
 ## Argument buffers (#450)
 

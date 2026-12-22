@@ -91,16 +91,6 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 				argument.binding = &field->second;
 			}
 		}
-	} else if (expression.kind == ExpressionKind::Member && !expression.isArrow && expression.left) {
-		// "s.texture" for a struct of textures and samplers by value: the descriptor itself.
-		if (const Binding* aggregate = resourceAggregate(*expression.left)) {
-			const auto field = aggregate->resourceFields->find(expression.memberName);
-			if (field != aggregate->resourceFields->end() && !field->second.resourcePointer
-				&& field->second.pointeeMsl.resource != ResourceKind::None) {
-				argument.kind = OverloadArgument::Kind::Resource;
-				argument.binding = &field->second;
-			}
-		}
 	}
 	if (const Binding* aggregate = resourceAggregate(expression)) {
 		argument.resourceStruct = aggregate->resourceStruct;

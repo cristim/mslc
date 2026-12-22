@@ -836,9 +836,6 @@ struct FunctionDecl {
 	Type returnType;
 	std::string name;
 	std::vector<Parameter> parameters;
-	// An entry point's struct-of-resources parameters, replaced in "parameters" by one per member (expandResourceParameters):
-	// the structs and nested structs of textures and samplers only, by the dotted name a use of one now has.
-	std::vector<std::pair<std::string, const StructDecl*>> resourceAggregates;
 	// Null for a prototype, which declares a helper function and defines nothing.
 	StatementPtr body;
 	size_t line = 0;

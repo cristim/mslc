@@ -227,8 +227,6 @@ constexpr uint32_t kFunctionConstantDefinedSpecializationID = 0x20000;
 // lowered only as an argument buffer or struct-of-resources parameter, argument_buffers.cpp), or with a member
 // bound by [[buffer]], [[texture]] or [[sampler]].
 void requireNoResourceMembers(const StructDecl& decl);
-// A struct whose members are all textures and samplers by value, or such structs: names for descriptors.
-bool isValueResourceStruct(const TranslationUnit& unit, const StructDecl& decl, unsigned depth = 0);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);
