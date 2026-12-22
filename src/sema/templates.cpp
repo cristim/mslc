@@ -429,7 +429,8 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
 				// The value does not say whether it is packed. A vec<T, N> takes no packedness from its argument.
 				if (argument.expression && !parameter.type.isVector() && parameter.type.vectorWidthParam.empty()
-					&& readWrittenPacking(value, *argument.expression, argument.value)) {
+					&& readWrittenPacking(value, *argument.expression, argument.value)
+					&& readsPackedCall(*argument.expression)) {
 					throw refuse(i, "which may or may not be a packed vector (assign it to a local of its type first)");
 				}
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.

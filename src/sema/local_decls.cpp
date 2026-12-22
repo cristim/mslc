@@ -668,12 +668,13 @@ bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer, I
 	while (source->kind == ExpressionKind::Comma) {
 		source = source->right.get();
 	}
-	const bool call = source->kind == ExpressionKind::Call;
-	const bool computed = source->kind == ExpressionKind::Binary || source->kind == ExpressionKind::Unary;
+	const ExpressionKind kind = source->kind;
 	// as_type to the operand's own type hands the operand's value on, which says nothing of its result.
-	const bool reinterpreted = call && source->left->kind == ExpressionKind::Identifier
+	const bool reinterpreted = kind == ExpressionKind::Call && source->left->kind == ExpressionKind::Identifier
 		&& source->left->name == kAsTypeCallee;
-	if ((call || computed || source->kind == ExpressionKind::Index) && !reinterpreted) {
+	// The kinds a helper call is written as: a call, or an operator.
+	if (!reinterpreted && (kind == ExpressionKind::Call || kind == ExpressionKind::Index
+		|| kind == ExpressionKind::Binary || kind == ExpressionKind::Unary)) {
 		if (const auto found = _callPacking.find(value); found != _callPacking.end()) {
 			deduced.isPacked = found->second;
 			return false;
@@ -681,9 +682,19 @@ bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer, I
 	}
 	const std::optional<Type> written = loweredExpressionType(*source);
 	deduced.isPacked = written && written->isPacked;
-	// A value no helper returned is a builtin's or an operator's, which is not packed.
-	const bool builtin = value != InvalidId && (computed || (call && !_referenceCalls.count(source)));
-	return !written && !builtin && mayBePacked(*source);
+	return !written && mayBePacked(*source);
+}
+
+// Whether an expression reads the result of a call that returned a packed vector, directly or through an auto whose
+// packing is not known.
+bool Emitter::readsPackedCall(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		const Binding* binding = findBinding(expression);
+		return binding && binding->fromPackedCall;
+	}
+	const auto any = [&](const ExpressionPtr& child) { return child && readsPackedCall(*child); };
+	return _packedCalls.count(&expression) || any(expression.left) || any(expression.right)
+		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
@@ -747,6 +758,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	emitValueDeclaration(declaration, type, value, false);
 	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
 		binding->second.packedUnknown = true;
+		binding->second.fromPackedCall = readsPackedCall(initializer);
 	}
 }
 

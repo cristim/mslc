@@ -1224,7 +1224,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	}
 
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
-	_callPacking[result] = returnTypeOf(definition).isPacked;
+	if ((_callPacking[result] = returnTypeOf(definition).isPacked)) {
+		_packedCalls.insert(&written);
+	}
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
 		_builder.emit(spirv::OpStore, { place, loadFrom(temporary, type) });

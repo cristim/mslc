@@ -272,6 +272,8 @@ struct Binding {
 	uint32_t alignment = 0;
 	// An auto local that may be a packed vector, which its value does not say: sizeof and alignof of it are refused.
 	bool packedUnknown = false;
+	// Of a packedUnknown binding: the value it was read from involved a call returning a packed vector.
+	bool fromPackedCall = false;
 	spirv::StorageClassValue storageClass = spirv::StorageClass::Function;
 	const StructDecl* structType = nullptr;
 	Type pointeeMsl;
