@@ -496,6 +496,17 @@ fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
 
+## Variable templates: what is not lowered (#553)
+
+A program-scope `template <...> constant T name = ...;` of a scalar or vector type, with type, integer and bool
+parameters and defaults, is lowered: each use is the initialiser read with the arguments bound and converted to the
+declared type, and an integer one folds to a constant. Refused: explicit and partial specializations, arrays,
+matrices, structs and enums, a function call in the initialiser (sema would see overloads declared after the
+template), and a use in a function template's signature that depends on its parameters. So a template that recurses
+on its argument does not end and stops at a depth of 64. The initialiser is checked only where the template is used.
+An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
+rejects the implicit conversion.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or
