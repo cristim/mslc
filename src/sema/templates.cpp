@@ -295,9 +295,8 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 		const OverloadArgument& argument = arguments[i];
 		// "T (&a)[K]" takes K from the length of the array or array reference given.
 		if (!parameter.referencedLengthParam.empty()) {
-			const Binding* given = argument.kind == OverloadArgument::Kind::Array || argument.buffer()
-				? argument.binding : nullptr;
-			const uint32_t length = given ? given->arrayElements() : 0;
+			const uint32_t length = argument.kind == OverloadArgument::Kind::Array || argument.buffer()
+				? argument.arrayElements() : 0;
 			size_t k = deduced.size();
 			for (size_t j = 0; j < declaration.parameters.size(); ++j) {
 				if (!declaration.parameters[j].isType
@@ -305,7 +304,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 					k = j;
 				}
 			}
-			if (!length || length == UINT32_MAX || k >= deduced.size()
+			if (!length || k >= deduced.size()
 				|| !fitsTemplateConstant(declaration.parameters[k].kind, length)
 				|| (!deduced[k].unbound && deduced[k].value != static_cast<int64_t>(length))) {
 				return false;

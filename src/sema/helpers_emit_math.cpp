@@ -105,6 +105,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bindLocal(parameter.name, values[i], arrayTypeOf(array), array,
 				parameter.type.addressSpace == AddressSpace::Threadgroup
 					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
+			_bindings[parameter.name].referencedLength = parameter.referencedLength;
 			continue;
 		}
 

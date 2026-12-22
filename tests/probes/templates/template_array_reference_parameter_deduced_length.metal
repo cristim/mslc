@@ -1,5 +1,5 @@
 // EXPECT: valid
-// MSL 2.8: the length of a referenced array is deduced, from a local array and from a buffer declared with it; each
+// MSL 2.12.1.3, C++17: the length of a referenced array is deduced, from a local array and from a buffer declared with it; each
 // length is an instance of its own.
 // DISASM: OpTypeArray %float %uint_7
 // DISASM: OpTypeArray %float %uint_9

@@ -298,9 +298,16 @@ struct Binding {
 	bool unnormalizedSampler = false;
 	// The N of a buffer parameter written "T (&a)[N]".
 	uint32_t referencedLength = 0;
-	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter, an array's length, or 0.
+	// A helper's pointer parameter, bound like the caller's array but a pointer all the same.
+	bool pointerParameter = false;
+	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter or an array's length. 0 for
+	// a pointer, for metal::array, which is a class, and for a kernel's [[threadgroup(n)]] argument.
 	uint32_t arrayElements() const {
-		return referencedLength ? referencedLength : pointeeMsl.arrayLength.value_or(0);
+		if (referencedLength) {
+			return referencedLength;
+		}
+		const uint32_t length = pointeeMsl.arrayLength.value_or(0);
+		return pointerParameter || !pointerBase.empty() || pointeeMsl.isStdArray || length == UINT32_MAX ? 0 : length;
 	}
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.

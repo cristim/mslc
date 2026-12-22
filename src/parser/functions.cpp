@@ -317,15 +317,32 @@ Type Parser::parseReferencedArray(Parameter& param, bool helper) {
 		throw CompileError("expected '[' after a parameter \"(&" + param.name + ")\"; a reference to a function is not lowered");
 	}
 	// "[K]" with K still to deduce from the argument's length: only the constant's name alone deduces ([temp.deduct.type]).
+	// The marker of the constant a name stands for while that constant is still to deduce, else nothing.
+	const auto unbound = [&](std::string_view name) {
+		for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
+			const auto found = block->names.find(std::string(name));
+			if (found != block->names.end()) {
+				return found->second.rfind("<template ", 0) == 0 && !_enumConstants.count(found->second)
+					? found->second : std::string();
+			}
+		}
+		return std::string();
+	};
 	std::string deduced;
 	if (_signatureOnly && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RBracket) {
-		for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
-			const auto found = block->names.find(std::string(lookahead().text));
-			if (found != block->names.end()) {
-				if (found->second.rfind("<template ", 0) == 0 && !_enumConstants.count(found->second)) {
-					deduced = found->second;
-				}
+		deduced = unbound(lookahead().text);
+	}
+	if (_signatureOnly && deduced.empty()) {
+		int depth = 0;
+		for (size_t i = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+			const TokenKind token = lookahead(i).kind;
+			if (depth == 0 && token != TokenKind::LBracket) {
 				break;
+			}
+			depth += token == TokenKind::LBracket ? 1 : token == TokenKind::RBracket ? -1 : 0;
+			if (token == TokenKind::Identifier && !unbound(lookahead(i).text).empty()) {
+				throw CompileError(what + " whose length names the template parameter \""
+					+ std::string(lookahead(i).text) + "\" other than alone in its only dimension, which is not lowered");
 			}
 		}
 	}

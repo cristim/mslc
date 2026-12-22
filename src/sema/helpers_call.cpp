@@ -357,7 +357,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
-		if (parameter.referencedLength && (!argument.binding || argument.binding->arrayElements() != parameter.referencedLength)) {
+		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
 			return none;
 		}
 		const bool buffer = argument.buffer();
@@ -1641,6 +1641,16 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		if (parameter.referencedLength) {
 			const Binding* named = findBinding(argument);
 			if (!named || named->arrayElements() != parameter.referencedLength) {
+				if (named && named->pointeeMsl.isStdArray) {
+					throw CompileError(what + " is a metal::array, a class, which parameter \"" + parameter.name
+						+ "\", a reference to a built-in array, does not bind");
+				}
+				const std::optional<Type> type = argument.kind == ExpressionKind::Index
+					|| argument.kind == ExpressionKind::Member ? sizeofExpressionType(argument) : std::nullopt;
+				if (type && !type->isStdArray && type->arrayLength == parameter.referencedLength) {
+					throw CompileError(what + " is a row of an array or an array member, which parameter \""
+						+ parameter.name + "\", a reference to an array, does not bind yet; name a whole array");
+				}
 				throw CompileError(what + " is not an array of " + std::to_string(parameter.referencedLength)
 					+ " elements, and parameter \"" + parameter.name + "\" is a reference to one");
 			}

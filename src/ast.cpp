@@ -353,15 +353,19 @@ std::string parameterSignature(const Parameter& parameter) {
 	if (!type.enumName.empty()) {
 		type.namedType = type.enumName;
 	}
-	if (parameter.referencedLength) {
+	const bool arrayReference = parameter.referencedLength || !parameter.referencedLengthParam.empty();
+	if (arrayReference) {
 		type.isPointer = false;
 	}
 	std::string name = typeName(type);
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
 	}
-	if (parameter.referencedLength) {
-		return name + " (&)[" + std::to_string(parameter.referencedLength) + "]";
+	if (arrayReference) {
+		// The deduced length is the constant's marker, "<template N>".
+		const std::string& marker = parameter.referencedLengthParam;
+		return name + " (&)[" + (marker.empty() ? std::to_string(parameter.referencedLength)
+			: marker.substr(10, marker.size() - 11)) + "]";
 	}
 	return parameter.isReference ? name + "&" : name;
 }

@@ -1,5 +1,5 @@
 // EXPECT: valid
-// MSL 2.8: a helper's reference to a thread or threadgroup array, also of two dimensions, writes the caller's array
+// MSL 2.12.1.3, C++17: a helper's reference to a thread or threadgroup array, also of two dimensions, writes the caller's array
 // and passes it on; sizeof is 24 (the array bound is 24 / 4 + 5).
 // DISASM: OpTypeArray %uint %uint_11
 // DISASM: OpFunctionCall

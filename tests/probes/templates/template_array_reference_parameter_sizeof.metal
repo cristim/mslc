@@ -1,5 +1,5 @@
 // EXPECT: valid
-// MSL 2.8: sizeof of a referenced array in a template is the array's, with the length deduced or written, in a helper
+// MSL 2.12.1.3, C++17: sizeof of a referenced array in a template is the array's, with the length deduced or written, in a helper
 // and in an entry point's own parameter (bounds 12 / 4 + 4 and 4 + 4 + 5).
 // DISASM: OpTypeArray %uint %uint_7
 // DISASM: OpTypeArray %uint %uint_13

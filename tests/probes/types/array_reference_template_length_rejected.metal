@@ -1,5 +1,5 @@
 // EXPECT: error candidates: template h(thread uint (&)[3])
-// MSL 2.8: an explicit template argument fixes the length.
+// MSL 2.12.1.3, C++17: an explicit template argument fixes the length.
 #include <metal_stdlib>
 using namespace metal;
 template <int N> static uint h(thread uint (&a)[N]) { return a[0]; }

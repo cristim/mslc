@@ -1,5 +1,5 @@
 // EXPECT: valid
-// MSL 2.8, 4: "T (&a)[N]" in constant and device memory binds as the pointer does, sizeof is the array's (7 elements
+// MSL 2.12.1.3 and 4, C++17: "T (&a)[N]" in constant and device memory binds as the pointer does, sizeof is the array's (7 elements
 // here: 16 / 4 + 3 and 2 * 8 / 4 + 5), and a helper takes it as a reference or a pointer.
 // DISASM: OpTypeArray %uint %uint_7
 // DISASM: OpTypeArray %uint %uint_9

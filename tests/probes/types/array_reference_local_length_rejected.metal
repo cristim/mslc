@@ -1,5 +1,5 @@
 // EXPECT: error is not an array of 4 elements
-// MSL 2.8: a reference to an array binds an array of its length.
+// MSL 2.12.1.3, C++17: a reference to an array binds an array of its length.
 #include <metal_stdlib>
 using namespace metal;
 static uint h(thread uint (&a)[4]) { return a[0]; }
