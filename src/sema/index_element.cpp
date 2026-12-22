@@ -192,7 +192,7 @@ void Emitter::prepareIndexReceiver(const Expression& receiver) {
 	const Expression& root = storeRoot(*place);
 	if (root.kind != ExpressionKind::Identifier) {
 		if (pointerMemberType(root) || root.kind == ExpressionKind::Conditional) {
-			_pendingObject = emitExpression(*place);
+			_pendingObject = emitNamed(*place);
 		}
 		return;
 	}

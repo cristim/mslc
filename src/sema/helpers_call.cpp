@@ -1009,28 +1009,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	const size_t first = receiver ? 1 : 0;
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
-	// C++ passes an object or a reference, so what an argument writes to it is what the callee sees. A copy made
-	// for one is taken after every argument when a later argument may write (a[0].add(a[0].bump(1))).
-	const auto writesFrom = [&](size_t i) {
-		for (; i < written.arguments.size() && i < call.arguments.size(); ++i) {
-			if (argumentMayWrite(*call.arguments[i])) {
-				return true;
-			}
-		}
-		return false;
-	};
-	std::vector<size_t> lateCopies;
-	std::vector<std::pair<size_t, Id>> lateLoads;
-	const auto passByReference = [&](const Expression& argument, const Parameter& parameter, size_t position,
-		size_t next, Id preAddress) {
-		const bool late = writesFrom(next);
-		const size_t before = copyOuts.size();
-		const Id ref = referenceArgument(argument, parameter, definition.name, position, copyOuts, preAddress, !late);
-		if (late && copyOuts.size() > before) {
-			lateCopies.push_back(before);
-		}
-		return ref;
-	};
+	std::map<uint32_t, ReadPlace> late; // operands to load again right before the call
 	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
 		const Parameter& parameter = definition.parameters[first + i];
 		std::optional<CallerOrderGuard> orderGuard;
@@ -1056,7 +1035,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			return convertImplicit(value, helper.parameterTypes[first + i]);
 		}
 		if (parameter.isMutableReference()) {
-			const Id ref = passByReference(*call.arguments[i], parameter, i + 1, i + 1, InvalidId);
+			const Id ref = referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts);
 			// An enum-typed parameter is an exact match for an enum argument, which beats the
 			// int promotion a library signature would need; leaving no operand reads as no
 			// match, same as any other type the library's signatures do not model.
@@ -1067,27 +1046,18 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 		requireEnumValue(parameter.type.enumName, *call.arguments[i],
 			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
-		// A const reference reads its object in the callee, after every argument.
-		if (parameter.isReference && parameter.type.isConst && !isAssignOp && writesFrom(i + 1)) {
-			const bool evaluated = !prepared.empty() && prepared[i] != InvalidId;
-			const Id address = lateReadPlace(*call.arguments[i], definition.name, InvalidId, evaluated);
-			if (address != InvalidId && valueTypeAt(address) == helper.parameterTypes[first + i]) {
-				if (parameter.type.enumName.empty()) {
-					argumentOperands[i] = stdlibArgumentOperand(helper.parameterTypes[first + i]);
-				}
-				lateLoads.emplace_back(operands.size(), address);
-				return InvalidId;
-			}
-			if (address != InvalidId) {
-				return convertImplicit(loadFrom(address, valueTypeAt(address)), helper.parameterTypes[first + i]);
-			}
-		}
-		const Id value = prepared.empty() ? emitExpression(*call.arguments[i]) : prepared[i];
+		const bool named = parameter.isReference && parameter.type.isConst;
+		const Id value = !prepared.empty() ? prepared[i]
+			: named ? emitNamed(*call.arguments[i]) : emitExpression(*call.arguments[i]);
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
 		try {
-			return convertImplicit(value, helper.parameterTypes[first + i]);
+			const Id converted = convertImplicit(value, helper.parameterTypes[first + i]);
+			if (const auto place = _readPlaces.find(value); named && place != _readPlaces.end()) {
+				late[converted] = place->second;
+			}
+			return converted;
 		} catch (const CompileError& error) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""
 				+ definition.name + "\" cannot be converted to the parameter type "
@@ -1180,30 +1150,33 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 				}
 				// When findHelper already loaded the receiver to find its struct, naming it again as a place
 				// would run a side-effecting index twice.
-				if (_pendingObject != InvalidId && !pure(pure, *place)) {
+				const Id preAddress = std::exchange(_pendingAddress, InvalidId);
+				if (_pendingObject != InvalidId && preAddress == InvalidId && !pure(pure, *place)) {
 					throw CompileError("the object \"" + definition.name + "\" writes is named by an expression with a "
 						"side effect, which is not lowered; name it with a variable first");
 				}
 				_pendingObject = InvalidId;
-				const Id preAddress = std::exchange(_pendingAddress, InvalidId);
-				operands.push_back(passByReference(*place, definition.parameters[0], 0, 0, preAddress));
+				operands.push_back(referenceArgument(*place, definition.parameters[0], definition.name, 0, copyOuts,
+					preAddress));
 			}
 		} else {
 			Id object = std::exchange(_pendingObject, InvalidId);
 			const Id preAddress = std::exchange(_pendingAddress, InvalidId);
-			// A const member function reads its object in the callee too (c.get(c.bump(1))).
-			const Id address = writesFrom(0)
-				? lateReadPlace(*receiver, definition.name, preAddress, object != InvalidId) : InvalidId;
-			if (address != InvalidId && valueTypeAt(address) == helper.parameterTypes[0]) {
-				lateLoads.emplace_back(operands.size(), address);
-				operands.push_back(InvalidId);
-			} else {
-				if (address != InvalidId) {
-					object = loadFrom(address, valueTypeAt(address));
-				} else if (object == InvalidId) {
-					object = emitExpression(*receiver);
+			if (object == InvalidId && preAddress == InvalidId) {
+				object = emitNamed(*receiver);
+			}
+			std::optional<ReadPlace> place;
+			if (preAddress != InvalidId) {
+				place = ReadPlace { valueTypeAt(preAddress), preAddress, InvalidId, {} };
+				if (object == InvalidId) {
+					object = loadPlace(*place);
 				}
-				operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+			} else if (const auto found = _readPlaces.find(object); found != _readPlaces.end()) {
+				place = found->second;
+			}
+			operands.push_back(convertImplicit(object, helper.parameterTypes[0]));
+			if (place) {
+				late[operands.back()] = *place;
 			}
 		}
 	}
@@ -1249,12 +1222,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 
-	for (const size_t i: lateCopies) {
-		const auto& [place, temporary] = copyOuts[i];
+	for (const auto& [place, temporary]: copyOuts) {
 		_builder.emit(spirv::OpStore, { temporary, loadFrom(place, valueTypeAt(place)) });
 	}
-	for (const auto& [operand, address]: lateLoads) {
-		operands[operand] = loadFrom(address, valueTypeAt(address));
+	for (size_t i = 1; i < operands.size(); ++i) {
+		if (const auto place = late.find(operands[i]); place != late.end()) {
+			operands[i] = convertImplicit(loadPlace(place->second), _builder.typeOf(operands[i]));
+		}
 	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
 	for (const auto& [place, temporary]: copyOuts) {
@@ -1758,112 +1732,79 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	return slot.first->second;
 }
 
-// The calls are matched by name alone, so this may say a harmless argument writes; that only moves a load.
-bool Emitter::argumentMayWrite(const Expression& argument) {
-	// Only a thread reference or pointer that is not const can reach a variable of the caller.
-	const auto takesAddress = [](const std::vector<Parameter>& parameters) {
-		return std::any_of(parameters.begin(), parameters.end(), [](const Parameter& p) {
-			return p.type.addressSpace != AddressSpace::Device && p.type.addressSpace != AddressSpace::Constant
-				&& (p.isMutableReference() || (p.type.isPointer && !p.type.isConst));
-		});
-	};
-	if (argument.kind == ExpressionKind::Assign
-		|| (argument.kind == ExpressionKind::Unary && isStep(argument.unaryOperator))) {
-		return true;
-	}
-	if (const Expression* call = operatorCall(argument); call && argumentMayWrite(*call)) {
-		return true;
-	}
-	std::string name;
-	if (argument.kind == ExpressionKind::Call && argument.left->kind == ExpressionKind::Identifier) {
-		name = argument.left->name;
-		const std::string library = builtinCalleeName(name);
-		if (library == "sincos" || library == "modf" || library == "frexp") {
-			return true;
+std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand) {
+	if (operand.kind == ExpressionKind::Conditional) {
+		if (hasSideEffects(operand)) {
+			return std::nullopt;
 		}
-	} else if (argument.kind == ExpressionKind::Call && argument.left->kind == ExpressionKind::Member) {
-		name = "::" + argument.left->memberName;
-	} else if (argument.kind == ExpressionKind::Index) {
-		if (const StructDecl* owner = indexOperatorOwner(argument)) {
-			name = owner->name + "::operator[]";
+		const auto whenTrue = stablePlace(*operand.arguments[0]);
+		const auto whenFalse = stablePlace(*operand.arguments[1]);
+		// A vector picks between vectors by component, which is not a choice of place.
+		if (!whenTrue || !whenFalse || whenTrue->type != whenFalse->type || _types.vectorWidth(whenTrue->type) > 1) {
+			return std::nullopt;
 		}
+		return ReadPlace { whenTrue->type, InvalidId, emitCondition(*operand.left), { *whenTrue, *whenFalse } };
 	}
-	if (!name.empty()) {
-		const bool member = name.compare(0, 2, "::") == 0;
-		const auto named = [&](const std::string& full) {
-			return member ? full.size() > name.size()
-				&& full.compare(full.size() - name.size(), name.size(), name) == 0 : full == name;
-		};
-		for (const auto& [full, helper]: _helpers) {
-			if (named(full) && takesAddress(helper.definition->parameters)) {
-				return true;
-			}
-		}
-		for (const auto& [full, set]: _overloads) {
-			if (named(full) && std::any_of(set.begin(), set.end(), [&](const HelperFunction* helper) {
-					return takesAddress(helper->definition->parameters); })) {
-				return true;
-			}
-		}
-		for (const auto& [full, templates]: _templatesByName) {
-			if (!named(full)) {
-				continue;
-			}
-			for (const FunctionTemplate* declaration: templates) {
-				std::vector<TemplateArgument> arguments;
-				const FunctionDecl* pattern = templatePattern(*declaration, argument.left->templateArguments, arguments);
-				if (pattern && takesAddress(pattern->parameters)) {
-					return true;
-				}
-			}
-		}
+	if ((operand.kind != ExpressionKind::Identifier && operand.kind != ExpressionKind::Index
+			&& operand.kind != ExpressionKind::Member) || isComputedValue(operand) || bindsTemporary(operand)
+		|| isVectorComponent(operand)) {
+		return std::nullopt;
 	}
-	for (const Expression* child: { argument.left.get(), argument.right.get() }) {
-		if (child && argumentMayWrite(*child)) {
-			return true;
-		}
+	if (operand.kind == ExpressionKind::Member && pointerMemberType(operand)) {
+		return std::nullopt;
 	}
-	return std::any_of(argument.arguments.begin(), argument.arguments.end(),
-		[&](const ExpressionPtr& a) { return argumentMayWrite(*a); });
-}
-
-// Where an object or a const reference operand is read from once every argument has run, or InvalidId when it is a
-// value nothing can write. Its address is taken now, so that a[i] names the element i named before the arguments.
-Id Emitter::lateReadPlace(const Expression& operand, const std::string& function, Id preAddress, bool evaluated) {
-	const Expression* place = &operand;
-	while (place->kind == ExpressionKind::Comma) {
-		place = place->right.get();
+	const Expression& root = storeRoot(operand);
+	if (&root != &operand && root.kind == ExpressionKind::Conditional) {
+		return std::nullopt;
 	}
-	const std::string what = "an argument of the call to \"" + function + "\" may write what another operand of it "
-		"reads, which is ";
-	if (place->kind == ExpressionKind::Conditional && !isComputedValue(*place)) {
-		throw CompileError(what + "a conditional expression, and that is not lowered; name it with a variable first");
-	}
-	if ((place->kind != ExpressionKind::Identifier && place->kind != ExpressionKind::Index
-			&& place->kind != ExpressionKind::Member) || isComputedValue(*place) || bindsTemporary(*place)
-		|| isVectorComponent(*place)) {
-		return InvalidId;
-	}
-	const Expression& root = storeRoot(*place);
 	if (root.kind == ExpressionKind::Identifier) {
 		const Binding* binding = findBinding(root);
-		if (!binding || !binding->isPointer) {
-			return InvalidId;
+		if (!binding || !binding->isPointer || (&root == &operand && binding->elementPointer)) {
+			return std::nullopt;
 		}
 	}
-	if (preAddress != InvalidId) {
-		return preAddress;
+	// Device and constant objects cannot be written by what a call here can pass.
+	if (!classifyArgument(operand).inThread) {
+		return std::nullopt;
 	}
-	if (evaluated && hasSideEffects(*place)) {
-		throw CompileError(what + "named by an expression with a side effect, and that is not lowered; name it "
-			"with a variable first");
+	const Id address = emitPlaceAddress(operand);
+	return ReadPlace { valueTypeAt(address), address, InvalidId, {} };
+}
+
+Id Emitter::loadPlace(const ReadPlace& place) {
+	if (place.arms.empty()) {
+		return loadFrom(place.address, place.type);
 	}
-	if (!evaluated) {
-		for (const Expression* node = &operand; node->kind == ExpressionKind::Comma; node = node->right.get()) {
-			emitExpression(*node->left);
-		}
+	const Id trueLabel = _builder.nextId();
+	const Id falseLabel = _builder.nextId();
+	const Id mergeLabel = _builder.nextId();
+	_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+	terminate(spirv::OpBranchConditional, { place.condition, trueLabel, falseLabel });
+	beginBlock(trueLabel);
+	const Id whenTrue = loadPlace(place.arms[0]);
+	const Id trueEnd = _currentBlock;
+	terminate(spirv::OpBranch, { mergeLabel });
+	beginBlock(falseLabel);
+	const Id whenFalse = loadPlace(place.arms[1]);
+	const Id falseEnd = _currentBlock;
+	terminate(spirv::OpBranch, { mergeLabel });
+	beginBlock(mergeLabel);
+	return _builder.emitTyped(spirv::OpPhi, _builder.typeOf(whenTrue), { whenTrue, trueEnd, whenFalse, falseEnd });
+}
+
+Id Emitter::emitNamed(const Expression& operand) {
+	const Expression* last = &operand;
+	while (last->kind == ExpressionKind::Comma) {
+		emitExpression(*last->left);
+		last = last->right.get();
 	}
-	return emitPlaceAddress(*place);
+	const auto place = stablePlace(*last);
+	if (!place) {
+		return emitExpression(*last);
+	}
+	const Id value = loadPlace(*place);
+	_readPlaces[value] = *place;
+	return value;
 }
 
 // An element, a member, or a reference local bound to one is passed through a

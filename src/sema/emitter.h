@@ -265,6 +265,19 @@ class Emitter {
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
 	Id _pendingAddress = InvalidId;
+	// An object or const reference operand names its object, so it is loaded again right before the call, from
+	// the place found before the arguments ran (c.get(c.bump(1))). A conditional one holds its arms' places.
+	struct ReadPlace {
+		Id type = InvalidId;
+		Id address = InvalidId;
+		Id condition = InvalidId;
+		std::vector<ReadPlace> arms;
+	};
+	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
+	std::optional<ReadPlace> stablePlace(const Expression& operand);
+	Id loadPlace(const ReadPlace& place);
+	// The value of an operand, remembering in _readPlaces where an object it names is.
+	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -851,9 +864,6 @@ uint32_t descriptorSet() const {
 	Id helperParameterType(const Type& type);
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
 		size_t first, const Expression* receiver);
-	// Whether evaluating an argument may store to a variable of the caller.
-	bool argumentMayWrite(const Expression& argument);
-	Id lateReadPlace(const Expression& operand, const std::string& function, Id preAddress, bool evaluated);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
@@ -876,8 +886,7 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
-		Id preAddress = InvalidId, bool copyIn = true);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
