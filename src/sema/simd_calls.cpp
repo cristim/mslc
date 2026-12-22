@@ -332,6 +332,17 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		// of the filling operand. M is a power of two, which Apple requires of a modulo.
 		Id width = InvalidId;
 		if (modulo) {
+			// A constant modulo has to be one the specification lists (MSL 6.10.2, 6.10.3). One held at run time
+			// cannot be checked here and is taken as it is.
+			if (canFoldExpression(*expression.arguments[3], std::string())) {
+				const FoldedConstant constant = foldExpression(*expression.arguments[3]);
+				const uint64_t m = constant.integer;
+				if (!constant.isComposite && !isFloatKind(constant.scalar)
+					&& m != 2 && m != 4 && (function.quad || (m != 8 && m != 16 && m != 32))) {
+					throw CompileError(name + " takes a modulo of " + (function.quad ? "2 or 4" : "2, 4, 8, 16 or 32")
+						+ ", and this one is " + integerText(constant));
+				}
+			}
 			const Id given = emitNonComponent(*expression.arguments[3], name);
 			width = convert(given, _builder.typeOf(given), _uintType);
 		} else if (function.quad) {
