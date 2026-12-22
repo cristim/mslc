@@ -523,6 +523,14 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			advance();
 			if (name == "host_name" || name == "user_annotation") {
 				identifier = parseAttributeString(name);
+			} else if (name == "required_threads_per_threadgroup") {
+				for (size_t i = 0; i < _threadgroupSize.size(); ++i) {
+					if (i != 0) {
+						expect(TokenKind::Comma, "between the three arguments of [[required_threads_per_threadgroup]]");
+					}
+					_threadgroupSize[i] = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
+				argument = _threadgroupSize[0];
 			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "

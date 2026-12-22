@@ -1839,9 +1839,12 @@ source name under two host names are refused (overloading an entry point is not 
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
 visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
 keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
-on a visible function, and an empty string is refused (Apple's behaviour is not measured). Still refused:
-`[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes it only at `-std=metal4.0`, and mslc has no
-language-version switch), a namespaced spelling such as
+on a visible function, and an empty string is refused (Apple's behaviour is not measured).
+`[[required_threads_per_threadgroup(x,y,z)]]` on a kernel is a literal `LocalSize`, and the reflection has
+`required_threads_per_threadgroup` (MSL 5.1.3; Apple takes it only at `-std=metal4.0`, and mslc has no
+language-version switch, so it is always accepted). Metal fails a dispatch or a pipeline of another size; mslc cannot,
+so the host has to. It is refused on an entry-point template or instantiation, and the size is not checked against
+`[[max_total_threads_per_threadgroup]]`. Still refused: a namespaced spelling such as
 `[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
 point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
 4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and

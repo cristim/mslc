@@ -2,6 +2,7 @@
 
 #include "lexer.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -867,6 +868,9 @@ struct FunctionDecl {
 
 	// [[user_annotation("...")]] on an entry point, for the reflection.
 	std::optional<std::string> userAnnotation;
+
+	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }

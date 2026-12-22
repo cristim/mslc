@@ -115,6 +115,7 @@ bool Parser::tryParseAttributedEntryPoint() {
 	std::optional<uint32_t> maxThreads;
 	std::optional<std::string> hostName;
 	std::optional<std::string> annotation;
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
 	const auto stageName = [](Stage stage) {
 		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
 	};
@@ -130,7 +131,7 @@ bool Parser::tryParseAttributedEntryPoint() {
 				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
 					|| text == "fragment" || text == "early_fragment_tests"
 					|| text == "max_total_threads_per_threadgroup" || text == "host_name"
-					|| text == "user_annotation"));
+					|| text == "user_annotation" || text == "required_threads_per_threadgroup"));
 			}
 			std::set<std::string> seen;
 			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
@@ -165,6 +166,15 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "[[user_annotation]] needs a string literal argument";
 					}
 					annotation = text;
+				} else if (name == "required_threads_per_threadgroup") {
+					if (requiredThreads) {
+						problem = "attribute 'required_threads_per_threadgroup' cannot appear more than once on a declaration";
+					} else if (!argument) {
+						problem = "'required_threads_per_threadgroup' attribute requires three arguments";
+					} else if (std::count(_threadgroupSize.begin(), _threadgroupSize.end(), 0u) != 0) {
+						problem = "invalid value for 'required_threads_per_threadgroup' attribute";
+					}
+					requiredThreads = _threadgroupSize;
 				} else if (name == "maybe_unused") {
 					if (argument) {
 						problem = "[[maybe_unused]] takes no argument";
@@ -197,6 +207,9 @@ bool Parser::tryParseAttributedEntryPoint() {
 				"on a kernel, vertex or fragment function and on an explicit instantiation of one; a visible function "
 				"gets no MTLFunction");
 		}
+		if (requiredThreads) {
+			throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
+		}
 		_position = start;
 		return false;
 	}
@@ -212,14 +225,17 @@ bool Parser::tryParseAttributedEntryPoint() {
 	}
 	if (!unknown.empty()) {
 		throw CompileError("the function attribute \"" + unknown + "\" is not lowered on an entry point; only [[kernel]], "
-			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]], [[user_annotation]] and "
-			"[[max_total_threads_per_threadgroup]] are accepted");
+			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]], [[user_annotation]], "
+			"[[max_total_threads_per_threadgroup]] and [[required_threads_per_threadgroup]] are accepted");
 	}
 	if (early && stage != Stage::Fragment) {
 		throw CompileError("the attribute \"early_fragment_tests\" only applies to fragment functions");
 	}
 	if (maxThreads && stage != Stage::Kernel) {
 		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions");
+	}
+	if (requiredThreads && stage != Stage::Kernel) {
+		throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
 	}
 	if (atKeyword(stageName(stage))) {
 		advance();
@@ -228,6 +244,7 @@ bool Parser::tryParseAttributedEntryPoint() {
 	_unit.functions.back().earlyFragmentTests = early;
 	_unit.functions.back().hostName = std::move(hostName);
 	_unit.functions.back().userAnnotation = std::move(annotation);
+	_unit.functions.back().requiredThreads = requiredThreads;
 	return true;
 }
 

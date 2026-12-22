@@ -378,6 +378,9 @@ struct ModuleOptions {
 // An entry has "user_annotation": "..." when its function, instantiation or template has
 // [[user_annotation("...")]] (MSL 5.1.12), and no such field otherwise. An entry's "name" is the function's
 // [[host_name]] where it has one (MSL 5.1.10).
+// A kernel with [[required_threads_per_threadgroup]] (MSL 5.1.3) has that size in "local_size" and in
+// "required_threads_per_threadgroup": [x, y, z]. It is a literal LocalSize, so specialization constants 0 to 2 do
+// not change it; Metal refuses any other size at dispatch or pipeline creation, which is the host's to do.
 // reflection_version stays 2 because bindings and entry fields are additive: a consumer switches
 // on "kind" and ignores kinds it does not know.
 //
