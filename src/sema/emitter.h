@@ -276,6 +276,10 @@ class Emitter {
 	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
 	std::optional<ReadPlace> stablePlace(const Expression& operand);
 	Id loadPlace(const ReadPlace& place);
+	// A conditional operand with no place to read again is evaluated before the arguments, which is only
+	// right when they write nothing.
+	bool onlyReads(const Expression& expression);
+	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
 	// The value of an operand, remembering in _readPlaces where an object it names is.
 	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;
