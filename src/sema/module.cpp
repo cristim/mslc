@@ -472,6 +472,7 @@ std::string Emitter::run() {
 		emitLibraryHelpers();
 	}
 	checkReferenceWrites();
+	checkAliasedArguments();
 
 	// After the library helpers, which can be the only code that declares half.
 	if (_types.declaresHalf()) {

@@ -19,6 +19,10 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 	_builder.emitDeclTypedAt(spirv::OpFunction, helper.returnType, function,
 		{ kFunctionControlNone, helper.type });
 
+	EmittedHelper& emitted = _emittedHelpers[function];
+	emitted.function = definition.name;
+	// The const references among the parameters, by their index in "values".
+	std::map<size_t, size_t> constReferences;
 	std::vector<Id> values;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
 		if (helper.parameterTypes[i] == InvalidId) {
@@ -26,6 +30,16 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 		values.push_back(_builder.emitTyped(spirv::OpFunctionParameter, helper.parameterTypes[i], { }));
+
+		// "this" of a const member function is one too.
+		const Parameter& declared = definition.parameters[i];
+		if ((declared.isReference || declared.name == "this") && declared.type.isConst && !declared.type.isPointer
+			&& declared.type.resource == ResourceKind::None && declared.type.addressSpace != AddressSpace::Constant
+			&& declared.type.addressSpace != AddressSpace::Device) {
+			constReferences[i] = emitted.names.size();
+			emitted.constReferences[emitted.names.size()] = InvalidId;
+		}
+		emitted.names.push_back(declared.name);
 
 		// SPV_KHR_physical_storage_buffer wants exactly one of Aliased or Restrict on a
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
@@ -118,6 +132,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 		_builder.emit(spirv::OpStore, { variable, values[i] });
 		bindLocal(parameter.name, variable, type, parameter.type);
+		if (const auto reference = constReferences.find(i); reference != constReferences.end()) {
+			emitted.constReferences[reference->second] = variable;
+		}
 	}
 
 	emitFunctionBody(*definition.body);

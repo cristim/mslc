@@ -295,6 +295,15 @@ class Emitter {
 	bool referredRoots(const Expression& expression, Referred& referred);
 	void copyReferred(const Expression& to, const Expression& from);
 	void checkReferenceWrites();
+	// The parameters of each emitted helper by position, and which of them are const references passed as
+	// copies, with the variable each copy is held in (InvalidId for a function another library defines).
+	struct EmittedHelper {
+		std::string function;
+		std::vector<std::string> names;
+		std::map<size_t, Id> constReferences;
+	};
+	std::map<Id, EmittedHelper> _emittedHelpers; // by the function's id
+	void checkAliasedArguments();
 	// A conditional operand with no place to read again is evaluated before the arguments, which is only
 	// right when they write nothing.
 	bool onlyReads(const Expression& expression);
