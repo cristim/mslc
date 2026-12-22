@@ -1153,6 +1153,12 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			}
 			if (std::count(helper.flagParameters.begin(), helper.flagParameters.end(), first + i)) {
 				const bool testsNull = _textureFlagNeeds.at(textureParameterKey(definition, first + i));
+				// Here or further down, the helper reads a flag by the index, which a function constant does not give.
+				if (named.indexFromConstant) {
+					throw CompileError("a texture whose [[texture]] index is a function constant is handed to \""
+						+ definition.name + "\", which calls is_null_texture on it or writes it as float or half; "
+						"that is not lowered, as the flags are found by the Metal index");
+				}
 				noteTextureFlagNeed(named, testsNull);
 				if (!isExported(definition)) {
 					textureIndices[first + i] = textureIndexArgument(named, testsNull);

@@ -278,6 +278,9 @@ struct Binding {
 	std::string textureParameter;
 	// metalIndexOffset is that parameter's Metal index, which may be one no texture has (kNoMetalIndex).
 	bool metalIndexPassed = false;
+	// The index is a function constant's, so no Metal index is known here and the per-draw flags, which are found
+	// by it, are out of reach: hasMetalIndex stays false.
+	bool indexFromConstant = false;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;

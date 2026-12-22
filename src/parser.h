@@ -106,6 +106,8 @@ class Parser {
 		ScalarKind kind;
 	};
 	std::map<std::string, ConstantInt> _constantInts;
+	// The file-scope constants that are or read a function constant, with the resource index each gives.
+	std::map<std::string, std::optional<FunctionConstantIndex>> _constantIndexes;
 	// The alignas of each file-scope variable declared with one, by qualified name.
 	std::map<std::string, uint32_t> _globalAlignments;
 	// A const or constexpr one-dimensional array of integers whose elements all folded, so a
@@ -313,6 +315,7 @@ private:
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
+		std::map<std::string, std::optional<FunctionConstantIndex>> constantIndexes;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -681,6 +684,10 @@ private:
 	ExpressionPtr foldStdArrayCall(ExpressionPtr& receiver);
 	// waiting: where an array length that only lacks the size of an expression is kept for lowering (then 1 is returned).
 	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false, ExpressionPtr* waiting = nullptr);
+	std::optional<FunctionConstantIndex> parseFunctionConstantIndex(const std::string& attribute);
+	bool readsFunctionConstant(const Expression& expression) const;
+	std::optional<FunctionConstantIndex> constantIndexOf(const Expression& expression) const;
+	void recordConstantIndex(const VariableDeclaration& global);
 	void parseFunctionConstantArgument(std::optional<uint32_t>& index, std::string& gate);
 	FunctionDecl parseFunctionDeclaration(Stage stage);
 	void parseEntryParameterList(std::vector<Parameter>& out, const std::string& quoted, bool allowUnnamed);
@@ -806,7 +813,8 @@ private:
 	// constant integer argument to visit. Parameters and struct fields spell the
 	// list the same way, so they share the scanner.
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-		std::optional<uint32_t>, const std::string&)>& visit);
+		std::optional<uint32_t>, const std::string&)>& visit,
+		std::optional<FunctionConstantIndex>* constantIndex = nullptr);
 	// Set while an entry-point template's lists are read: where parseAttributeList keeps the tokens of a
 	// max_total_threads_per_threadgroup argument instead of evaluating it.
 	std::vector<Token>* _deferredMaxThreads = nullptr;

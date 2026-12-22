@@ -1107,6 +1107,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
 	names->seedKeys = _seedKeys;
+	names->constantIndexes = _constantIndexes;
 	return names;
 }
 
@@ -1135,6 +1136,7 @@ void Parser::restoreNames(const Names& names) {
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;
 	_seedKeys = names.seedKeys;
+	_constantIndexes = names.constantIndexes;
 	_frozenClasses = true;
 }
 

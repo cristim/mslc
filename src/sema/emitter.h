@@ -422,8 +422,10 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldBinary(const Expression& expression);
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
+	// The reflection's "metal_index", or "metal_index_constant" for an index from a function constant.
+	std::string metalIndexJson(const ResourceIndex& index);
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
-	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex);
+	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
@@ -464,7 +466,7 @@ uint32_t descriptorSet() const {
 	struct ArgumentBuffer {
 		const Parameter* parameter = nullptr;
 		size_t index = 0;
-		uint32_t metalIndex = 0;
+		ResourceIndex metalIndex;
 		uint64_t encodedLength = 0;
 		uint32_t alignment = 1;
 		// The shader reads the buffer's memory, so it has a Buffer entry too.
@@ -473,7 +475,7 @@ uint32_t descriptorSet() const {
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
-	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
 	void localizeBuiltins();
@@ -518,6 +520,9 @@ uint32_t descriptorSet() const {
 	Id computeDerivedConstant(const VariableDeclaration& declaration);
 	void placePrologue(size_t start, Id entry);
 	void requireScalarGates() const;
+	// A gated argument's "function_constant" reflection field, empty for an ungated one. It lists the function
+	// constants behind the gate, which no code may read.
+	std::string gateJson(const std::string& gate);
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);
