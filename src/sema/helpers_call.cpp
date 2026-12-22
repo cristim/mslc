@@ -615,14 +615,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 
 	// The function was emitted returning void; its header takes the deduced type now.
 	helper.returnType = returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
-	std::vector<Id> signature { helper.returnType };
-	signature.insert(signature.end(), helper.parameterTypes.begin(), helper.parameterTypes.end());
-	signature.erase(std::remove(signature.begin() + 1, signature.end(), InvalidId), signature.end());
-	const auto slot = _functionTypes.emplace(signature, InvalidId);
-	if (slot.second) {
-		slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
-	}
-	helper.type = slot.first->second;
+	helper.type = helperFunctionType(helper);
 	if (body.empty() || body.front().opcode != spirv::OpFunction) {
 		throw CompileError("internal: the function emitted to deduce the return type of \"" + definition.name
 			+ "\" does not start with its header");
@@ -731,7 +724,7 @@ Id Emitter::resourcePointee(const Type& type, bool atomic) {
 // texture or sampler of the same kind as the parameter, since there is no
 // other way to hold one, and Apple finds no function for any other call.
 Id Emitter::resourceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& function) {
+	const std::string& function, Binding& named) {
 	const std::string what = "the argument for parameter \"" + parameter.name + "\" of \"" + function + "\"";
 	// An array of textures or samplers is passed whole: its variable, or the caller's parameter.
 	if (parameter.type.arrayLength) {
@@ -742,6 +735,7 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 			throw CompileError(what + " has to name an array of " + std::to_string(*parameter.type.arrayLength)
 				+ " textures or samplers of the parameter's type");
 		}
+		named = *array;
 		return array->id;
 	}
 	const std::optional<ResolvedResource> resolved = resourceOf(argument);
@@ -770,6 +764,7 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 			"Vulkan forbids an implicit-lod lookup through it");
 	}
 
+	named = *binding;
 	return binding->id;
 }
 
@@ -781,6 +776,26 @@ Type boundArray(const Type& parameter, uint32_t length) {
 	array.addressSpace = AddressSpace::None;
 	array.arrayLength = length;
 	return array;
+}
+
+// The OpTypeFunction of a helper: its return type, the parameters it has, and a uint per Metal index.
+Id Emitter::helperFunctionType(const HelperFunction& helper) {
+	std::vector<Id> signature { helper.returnType };
+	for (const Id parameter: helper.parameterTypes) {
+		if (parameter != InvalidId) {
+			signature.push_back(parameter);
+		}
+	}
+	if (!isExported(*helper.definition)) {
+		signature.insert(signature.end(), helper.flagParameters.size(), _uintType);
+	}
+
+	// One OpTypeFunction per distinct signature: a duplicate fails validation.
+	const auto slot = _functionTypes.emplace(signature, InvalidId);
+	if (slot.second) {
+		slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
+	}
+	return slot.first->second;
 }
 
 // The id the function is called by in the scope being emitted, with its type
@@ -803,7 +818,6 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 			rejectAtomicStructCopy(returnTypeOf(definition), "the return type of \"" + definition.name + "\"");
 		}
 		helper.returnType = deduce || returnsVoid(definition) ? _voidType : declaredTypeOf(returnTypeOf(definition));
-		std::vector<Id> signature { helper.returnType };
 		for (size_t i = 0; i < definition.parameters.size(); ++i) {
 			const Parameter& parameter = definition.parameters[i];
 			if ((i < helper.threadgroupVariables.size() && helper.threadgroupVariables[i] != InvalidId)
@@ -834,16 +848,15 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
 						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
-			signature.push_back(helper.parameterTypes.back());
 		}
 
-		// One OpTypeFunction per distinct signature: a duplicate fails validation.
-		const auto slot = _functionTypes.emplace(signature, InvalidId);
-		if (slot.second) {
-			slot.first->second = _builder.emitDecl(spirv::OpTypeFunction, signature);
+		for (size_t i = 0; definition.body && i < definition.parameters.size(); ++i) {
+			if (definition.parameters[i].type.isTexture()
+				&& _textureFlagNeeds.count(textureParameterKey(definition, i))) {
+				helper.flagParameters.push_back(i);
+			}
 		}
-
-		helper.type = slot.first->second;
+		helper.type = helperFunctionType(helper);
 	}
 
 	const auto slot = helper.ids.emplace(helperScope(helper), InvalidId);
@@ -861,13 +874,15 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 }
 
 // A helper with a body is emitted once per stage that reaches it, or once per entry point
-// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable. One the unit
+// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable, or reads
+// a texture parameter's flags from that entry point's push constants. One the unit
 // only declares, and one a library exports, belong to no stage.
 std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction& helper) const {
 	if (!helper.definition->body) {
 		return { Stage::None, nullptr };
 	}
-	return { _entryPoint->stage, _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
+	return { _entryPoint->stage,
+		_samplerDependent.count(helper.definition) || !helper.flagParameters.empty() ? _entryPoint : nullptr };
 }
 
 // A default names file-scope entities only, so its identifiers (not a callee's) are looked up there: a local of the
@@ -1028,6 +1043,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		return std::nullopt;
 	};
 	const size_t first = receiver ? 1 : 0;
+	std::vector<Id> textureIndices(definition.parameters.size(), InvalidId);
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
 	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
@@ -1040,7 +1056,16 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			return std::nullopt;
 		}
 		if (parameter.type.resource != ResourceKind::None) {
-			return resourceArgument(*call.arguments[i], parameter, definition.name);
+			Binding named;
+			const Id variable = resourceArgument(*call.arguments[i], parameter, definition.name, named);
+			if (std::count(helper.flagParameters.begin(), helper.flagParameters.end(), first + i)) {
+				const bool testsNull = _textureFlagNeeds.at(textureParameterKey(definition, first + i));
+				noteTextureFlagNeed(named, testsNull);
+				if (!isExported(definition)) {
+					textureIndices[first + i] = textureIndexArgument(named, testsNull);
+				}
+			}
+			return variable;
 		}
 		if (parameter.type.isPointer) {
 			return helper.parameterTypes[first + i] != InvalidId
@@ -1197,6 +1222,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			if (const std::optional<Id> arg = evaluateArgument(i)) {
 				operands.push_back(*arg);
 			}
+		}
+	}
+
+	// The Metal indices go after the definition's own parameters, in parameter order.
+	for (const Id index: textureIndices) {
+		if (index != InvalidId) {
+			operands.push_back(index);
 		}
 	}
 

@@ -250,6 +250,8 @@ bool Emitter::isExported(const FunctionDecl& helper) const {
 // or not anything in the unit calls it: another unit's call is what makes it live.
 void Emitter::emitLibraryHelpers() {
 	_entryPoint = &_libraryScope;
+	// The last entry point's push constants are not a library helper's.
+	_textureFlags = {};
 	for (const FunctionDecl& helper: _unit.helpers) {
 		if (!isExported(helper)) {
 			continue;
@@ -490,6 +492,31 @@ std::string Emitter::run() {
 	return document;
 }
 
+namespace {
+
+// Emits into a copy of the builder until no helper parameter is newly found to need a Metal index (most modules
+// need none, and are emitted once), and keeps the last copy. Returns the reflection document.
+std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
+	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options, TextureFlagNeeds& needs,
+	bool* sawDeadCode = nullptr) {
+	for (;;) {
+		const TextureFlagNeeds before = needs;
+		spirv::Builder attempt = builder;
+		TypeTable types(attempt, unit);
+		Emitter emitter(attempt, unit, entryPoints, options, types, needs);
+		std::string document = emitter.run();
+		if (needs == before) {
+			if (sawDeadCode) {
+				*sawDeadCode = emitter.sawDeadCode();
+			}
+			builder = std::move(attempt);
+			return document;
+		}
+	}
+}
+
+} // namespace
+
 std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options) {
 	validateHelpers(unit, options.linkageObject);
@@ -507,10 +534,9 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 			ModuleOptions probe = options;
 			probe.exportOnly = std::set<std::string> { helper.name };
 			spirv::Builder scratch;
-			TypeTable scratchTypes(scratch, unit);
-			Emitter attempt(scratch, unit, none, probe, scratchTypes);
+			TextureFlagNeeds needs;
 			try {
-				attempt.run();
+				emitSettled(scratch, unit, none, probe, needs);
 				exportable.insert(helper.name);
 			} catch (const CompileError&) {
 				if (entryPoints.empty()) {
@@ -520,15 +546,15 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 		}
 		chosen.exportOnly = std::move(exportable);
 	}
-	TypeTable types(builder, unit);
-	Emitter emitter(builder, unit, entryPoints, chosen, types);
-	std::string result = emitter.run();
-	if (emitter.sawDeadCode()) {
+	TextureFlagNeeds needs;
+	bool sawDeadCode = false;
+	std::string result = emitSettled(builder, unit, entryPoints, chosen, needs, &sawDeadCode);
+	if (sawDeadCode) {
 		// Apple type-checks code after a return, but lowering it would put its types and
 		// capabilities in the module, so it is lowered once more in a module that is dropped.
 		spirv::Builder scratch;
 		TypeTable scratchTypes(scratch, unit);
-		Emitter check(scratch, unit, entryPoints, chosen, scratchTypes);
+		Emitter check(scratch, unit, entryPoints, chosen, scratchTypes, needs);
 		check.lowerDeadCode();
 		check.run();
 	}

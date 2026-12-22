@@ -4,6 +4,11 @@
 
 namespace mslc {
 
+// The helper texture parameters whose body, or a helper it hands them to, reads the texture's flags, by
+// textureParameterKey; true when is_null_texture is among the reads. Each such parameter comes with the texture's
+// Metal index. It is known only once the bodies are emitted, so emitModule emits again until it stops growing.
+using TextureFlagNeeds = std::map<std::string, bool>;
+
 class Emitter {
 	spirv::Builder& _builder;
 	const TranslationUnit& _unit;
@@ -20,6 +25,7 @@ class Emitter {
 	FunctionDecl _libraryScope;
 	const ModuleOptions& _options;
 	TypeTable& _types;
+	TextureFlagNeeds& _textureFlagNeeds;
 
 	std::map<std::string, Binding> _bindings;
 	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
@@ -249,6 +255,10 @@ class Emitter {
 		// For a resource struct parameter, the caller's struct (null for any other): the helper is emitted once
 		// per list of the descriptors their fields name, and the parameter is not passed.
 		std::vector<std::shared_ptr<Binding>> resourceStructs;
+		// The texture parameters that read the texture's flags (TextureFlagNeeds). The helper is then emitted per
+		// entry point, whose push constants it reads, and unless it is exported takes a uint Metal index for each,
+		// after its own parameters.
+		std::vector<size_t> flagParameters;
 		// Where the first declaration of this signature sits (FunctionDecl::order):
 		// an overload is a candidate only from there down.
 		size_t firstOrder = 0;
@@ -282,9 +292,9 @@ class Emitter {
 public:
 	Emitter(spirv::Builder& builder, const TranslationUnit& unit,
 		const std::vector<const FunctionDecl*>& entryPoints,
-		const ModuleOptions& options, TypeTable& types):
+		const ModuleOptions& options, TypeTable& types, TextureFlagNeeds& textureFlagNeeds):
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
-		_options(options), _types(types) {
+		_options(options), _types(types), _textureFlagNeeds(textureFlagNeeds) {
 		for (const FunctionTemplate& declaration: unit.templates) {
 			_templatesByName[declaration.name].push_back(&declaration);
 			if (!declaration.memberOf.empty()) {
@@ -376,6 +386,12 @@ uint32_t descriptorSet() const {
 	void finishPushBlock();
 	std::string storageMipCountsJson() const;
 	Id textureFlagBit(const Binding& texture, bool srgbVector);
+	static std::string textureParameterKey(const FunctionDecl& function, size_t parameter);
+	// Records that the helper parameter a binding came from, if any, reads the texture's flags.
+	void noteTextureFlagNeed(const Binding& texture, bool testsNull);
+	// A parameter of the current helper that the next emission will give a Metal index.
+	bool awaitsTextureIndex(const Binding& texture) const;
+	Id textureIndexArgument(const Binding& texture, bool testsNull);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
@@ -847,6 +863,7 @@ uint32_t descriptorSet() const {
 		return _overloadedNames.count(helper.name) ? helperKey(helper, _overloadedNames) : helper.name;
 	}
 	Id helperFunctionId(HelperFunction& helper);
+	Id helperFunctionType(const HelperFunction& helper);
 	std::pair<Stage, const FunctionDecl*> helperScope(const HelperFunction& helper) const;
 	void emitLibraryHelpers();
 	void emitImports();
@@ -884,7 +901,7 @@ uint32_t descriptorSet() const {
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
 		Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function);
+		const std::string& function, Binding& named);
 	Id resourcePointee(const Type& type, bool atomic = false);
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
