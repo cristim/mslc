@@ -872,6 +872,14 @@ through "this" and a class template instance. What is not lowered:
   evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
   with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
   where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
+- A `const thread T &` parameter is passed as a copy. A call whose helper may write the same object through a pointer or
+  non-const reference parameter and read it afterwards, or whose later argument writes what the copy holds and the
+  helper reads, is refused (#574); copy the argument to a local first. Not seen, so mslc still reads the old value:
+  an argument that is not loaded from one place (a conditional, a reference returned by a call), a write the helper makes by another name than a parameter (a
+  threadgroup variable declared in the kernel), and a `const T &` of a user `operator[]` body, which is inlined.
+  Refused although nothing changes: a write the helper makes only on a path that the read is not on in that call,
+  two elements picked by unknown indices that differ at run time, and a whole object passed on in a loop to a
+  function that reads only other members of it.
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
