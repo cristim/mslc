@@ -2688,6 +2688,8 @@ Refused:
 - A matrix or scalar source (Apple refuses a matrix, measured), and tuple-like types of the program.
 - A reference to the components of a vector lvalue.
 - A struct with an anonymous union, or with a pointer, texture or sampler member.
+- A reference binding of an `atomic_bool` member, at the first use as an atomic place (#544).
+- A non-const `auto &r = *p` through a pointer-to-const local is refused as a store; C++ deduces `const` there.
 - By reference, an array in device or constant memory (a member or an element) that is not a one-dimensional array
   of scalars, vectors or matrices. A by-value binding of the same struct is taken.
 - A binding at program scope, a `static` or `constexpr` one, and a braced list as the source.
