@@ -191,6 +191,8 @@ void Parser::parseMemberTemplateArguments(Expression& member, bool keyword) {
 		}
 		if (at(TokenKind::Greater) && lookahead().kind == TokenKind::LParen) {
 			advance();
+			// "<>" too: it names the templates alone.
+			member.hasTemplateArguments = true;
 			member.templateArguments = std::move(arguments);
 			taken = true;
 		}

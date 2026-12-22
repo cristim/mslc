@@ -210,7 +210,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				if (want.value != got.value) {
 					return false;
 				}
-			} else if (want.type.isVector() && !pattern.dependentInstances.count(want.type.namedType)) {
+			} else if (want.type.isVector() && !want.type.arrayLength && !pattern.dependentInstances.count(want.type.namedType)) {
 				if (want.type.isConst != got.type.isConst) {
 					return false;
 				}

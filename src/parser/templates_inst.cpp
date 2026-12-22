@@ -446,7 +446,7 @@ TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 		// array<T, N> of a parameter still to deduce would be matched as T itself, and one of textures is only an
 		// argument buffer member.
 		const bool stdArray = allowStdArray && argument.type.isStdArray && !isDeductionMarker(argument.type)
-			&& argument.type.resource == ResourceKind::None;
+			&& argument.type.vectorWidthParam.empty() && argument.type.resource == ResourceKind::None;
 		if (argument.type.isPointer || (argument.type.arrayLength && !stdArray) || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "

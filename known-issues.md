@@ -1310,8 +1310,9 @@ receiver, and `Box<T>` members: no value differed.
 - One that is not `const` takes the object by reference, as a member function does (#548), with the same limits
   (above). It may return `thread C &`; the result is a copy, so a second call on it (`c.add(1).add(2)`) is refused.
 - A member function and a member template of one name are one overload set (#548). Refused: the two returning
-  different structs or enums, or a deduced or template-parameter type beside a concrete struct or enum, and a static
-  function beside a template.
+  different structs or enums, `auto` on either, a template-parameter return type (`T get(T)`) beside a plain
+  function returning anything, and a static function beside a template. The return types are compared for every
+  pair of the name, also where the number of arguments already decides, which C++ takes.
 - Refused, loudly: a static member template called through an object (`s.f(x)`; Apple takes it, call it as
   `S::f(x)`), a static and a non-static member template of one name, `explicit`, `virtual` and `friend`, an explicit
   specialisation or instantiation, an out-of-line definition (refused where it is written), a
@@ -1580,7 +1581,8 @@ Apple accepts, and mslc refuses (each is a loud error):
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
 - A class template takes `array<T,N>` as a type argument, and a function template deduces T as that array from a
-  `B<T>` parameter (#548). Refused: `B<array<T,2>>` in a function template signature with T to deduce, an array of
+  `B<T>` parameter (#548). Refused: `B<array<T,2>>` or `B<array<vec<float,N>,2>>` in a function template signature
+  with T or N to deduce, an array of
   textures or samplers, and an explicit specialization or a default argument naming an array.
 - `array<bool,N>` and `array<packed_float3,N>` as a member of a struct that lives in a buffer (the existing
   array-member layout limit; a struct used only as a local value with one compiles), an array

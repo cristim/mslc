@@ -1,4 +1,7 @@
 // EXPECT: valid
+// DISASM-CAPTURE: OpFunctionCall %void %[0-9]+ %([0-9]+) %uint_5(_[0-9]+)?
+// DISASM-MATCH-CAPTURED: OpLoad %_struct_[0-9]+ %$1[^%0-9]+OpStore %[0-9]+ %[0-9]+
+// DISASM-MATCH: OpFunctionCall %_struct_[0-9]+ %[0-9]+ %[0-9]+ %uint_3
 // Refs cristim/mslc#548: the object is an element or a member of a struct; the call comes from another member
 // function (bare and through this); a static member template and one that returns a reference stand beside them.
 // Values are compared by tests/diffcheck/kernel/class_template_gaps.metal.
