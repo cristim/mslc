@@ -492,6 +492,9 @@ uint32_t descriptorSet() const {
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
 	Id literalOffset(const Expression& expression, uint32_t width);
+	Id texelOffset(const Expression& expression, uint32_t width, const std::string& callName);
+	Id emitClampedRead(const Expression& call, const Binding& texture, const Binding& sampler);
+	Id emitTexelFetch(const Binding& texture, Id coordinate, Id lod);
 	Id layerIndex(const Expression& layer, const std::string& callName, const char* what = "array index");
 	Id appendLayers(Id coordinate, ResourceKind kind, const std::vector<ExpressionPtr>& arguments, size_t first,
 		const std::string& callName);

@@ -173,7 +173,15 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 	const size_t coordinateAt = store ? 1 : 0;
 	const size_t operands = function->kind == AtomicOp::Load ? 0 : function->kind == AtomicOp::CompareExchange ? 2
 		: store ? 0 : 1;
-	if (call.arguments.size() != coordinateAt + 1 + layers + operands) {
+	// Metal 4.1 (MSL 6.13 lines 11391 to 11399; 2D 11883 to 11952, 2D array 12120 to 12193, 3D 12320 to 12387): an
+	// int coordinate and, after the layer, an int offset, required, which tells the form from the uint one.
+	// A memory order in the last place is the extra argument Metal does not take, not the sign of an offset.
+	const bool offsets = (kind == ResourceKind::Texture2D || kind == ResourceKind::Texture2DArray
+		|| kind == ResourceKind::Texture3D) && call.arguments.size() == coordinateAt + 2 + layers + operands
+		&& !(call.arguments.back()->kind == ExpressionKind::Identifier
+			&& call.arguments.back()->name.find("memory_order") != std::string::npos);
+	const size_t operandAt = coordinateAt + 1 + layers + (offsets ? 1 : 0);
+	if (call.arguments.size() != operandAt + operands) {
 		throw CompileError(method + " takes " + std::string(store ? "the value, " : "") + "a uint" + suffix + " or ushort"
 			+ suffix + " coordinate" + (layers == 2 ? " and the face and array index" : kind == ResourceKind::TextureCube
 				? " and the face" : layers ? " and the layer" : "")
@@ -184,13 +192,26 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 
 	Id coordinate = emitExpression(*call.arguments[coordinateAt]);
 	const Id coordinateType = _builder.typeOf(coordinate);
-	const bool unsignedVector = _types.vectorWidth(coordinateType) == width && !_types.isFloat(coordinateType)
-		&& !_types.isSignedInt(coordinateType) && (_types.bitWidth(coordinateType) == 32 || _types.bitWidth(coordinateType) == 16);
-	if (!unsignedVector) {
-		throw CompileError("the coordinate of " + method + " has to be a uint" + suffix + " or a ushort" + suffix);
+	const bool wanted = offsets ? coordinateType == _types.vector(ScalarKind::Int, width)
+		: _types.vectorWidth(coordinateType) == width && !_types.isFloat(coordinateType)
+			&& !_types.isSignedInt(coordinateType) && (_types.bitWidth(coordinateType) == 32 || _types.bitWidth(coordinateType) == 16);
+	if (!wanted) {
+		throw CompileError("the coordinate of " + method + (offsets ? " with an offset has to be an int" + suffix
+			: " has to be a uint" + suffix + " or a ushort" + suffix));
 	}
 	coordinate = convert(coordinate, coordinateType, _types.vector(ScalarKind::UInt, width));
 	coordinate = appendLayers(coordinate, kind, call.arguments, coordinateAt + 1, method);
+	if (offsets) {
+		// The sum is not clamped: an atomic takes no sampler, so outside the texture it is as any coordinate there.
+		Id offset = texelOffset(*call.arguments[coordinateAt + 1 + layers], width, method);
+		uint32_t total = width;
+		if (layers) {
+			offset = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::UInt, ++total),
+				{ convert(offset, _types.vector(ScalarKind::Int, width), _types.vector(ScalarKind::UInt, width)),
+					constantU32(0) });
+		}
+		coordinate = _builder.emitTyped(spirv::OpIAdd, _types.vector(ScalarKind::UInt, total), { coordinate, offset });
+	}
 
 	const Id channel = _types.scalar(element);
 	const Id texelType = _types.vector(element, 4);
@@ -226,9 +247,9 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 		case AtomicOp::Fetch:
 		case AtomicOp::Exchange:
 			return oneChannelTexel(_builder.emitTyped(opcode, channel,
-				{ pointer, scope, semantics, operand(*call.arguments[coordinateAt + 1 + layers]) }));
+				{ pointer, scope, semantics, operand(*call.arguments[operandAt]) }));
 		case AtomicOp::CompareExchange: {
-			const Expression& expectedArgument = *call.arguments[coordinateAt + 1 + layers];
+			const Expression& expectedArgument = *call.arguments[operandAt];
 			const Expression* expected = expectedArgument.kind == ExpressionKind::Unary
 				&& expectedArgument.unaryOperator == UnaryOperator::AddressOf
 				&& expectedArgument.left->kind == ExpressionKind::Identifier ? expectedArgument.left.get() : nullptr;
@@ -236,10 +257,11 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 			if (!found || !found->isPointer || found->isBuffer || found->isAddress
 				|| found->storageClass != spirv::StorageClass::Function || found->bufferPointeeType != InvalidId
 				|| found->pointeeType != texelType || found->readOnly) {
+				static const char* const ordinals[] = { "second", "third", "fourth", "fifth" };
 				throw CompileError(method + " takes &expected, the address of a local " + scalarKindName(element)
-					+ "4 that is not const, as its " + (layers == 2 ? "fifth" : layers ? "fourth" : "third") + " argument");
+					+ "4 that is not const, as its " + ordinals[operandAt] + " argument");
 			}
-			const Id desired = operand(*call.arguments[coordinateAt + 2 + layers]);
+			const Id desired = operand(*call.arguments[operandAt + 1]);
 			const Id expectedValue = _builder.emitTyped(spirv::OpLoad, texelType, { found->id });
 			const Id comparator = _builder.emitTyped(spirv::OpCompositeExtract, channel, { expectedValue, 0u });
 			const Id old = _builder.emitTyped(opcode, channel,

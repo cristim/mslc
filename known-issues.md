@@ -241,6 +241,16 @@ Apple on a `texture_buffer`.
   disassembly, not by values. Several threads that compare-exchange one texel race, and Apple's lockstep order is
   not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
+- Metal 4.1's `(int coord [, array], int offset, ...)` atomics lower on texture2d, texture2d_array and texture3d (MSL
+  6.13 lines 11391 to 11399): the offset is added to the coordinate, a literal one outside -8 to 7 is refused, and the
+  sum is not clamped, since an atomic takes no sampler. What Apple does outside the texture has not been probed.
+
+## read with a sampler (Metal 4.1)
+
+`read(sampler, int coord [, face] [, array] [, offset] [, lod])` lowers as a fetch of `coord + offset` clamped to the
+edge of the level read (the face, array index and lod are not clamped). Refused: a sampler that is not a `constexpr`
+one with every address mode `clamp_to_edge`, since the text does not say what another mode does and a sampler
+argument's mode is the host's; multisampled textures; `sparse_read` and `block_read`. Not compared with Apple's GPU.
 
 ## Pointer locals: device, constant, thread and threadgroup
 
