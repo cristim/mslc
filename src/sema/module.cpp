@@ -379,6 +379,9 @@ std::string Emitter::run() {
 
 	for (size_t k = 0; k < _entryPoints.size(); ++k) {
 		_entryPoint = _entryPoints[k];
+		if (!_entryPoint->expansionError.empty()) {
+			throw CompileError(_entryPoint->expansionError);
+		}
 
 		// Per entry point rather than per module: a name bound in one
 		// function is not visible in another, the buffers are that entry
