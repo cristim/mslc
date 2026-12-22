@@ -868,11 +868,6 @@ void Parser::resolveEntryInstantiations() {
 		instantiated.name = pending.hostName.value_or(chosen->name);
 		// MSL 5.1.12: an instantiation inherits the template's annotation unless it has its own.
 		instantiated.userAnnotation = pending.userAnnotation ? pending.userAnnotation : chosen->userAnnotation;
-		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].apiName() == instantiated.name) {
-				throw CompileError("two entry points are named \"" + instantiated.name + "\"; entry points are identified by name, so the names must differ");
-			}
-		}
 		_unit.functions[pending.slotIndex] = std::move(instantiated);
 	}
 }
