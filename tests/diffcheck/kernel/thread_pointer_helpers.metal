@@ -7,6 +7,8 @@ void add(thread float* p, float v) { *p += v; }
 void nested(thread float* p) { add(p, 1.0f); }
 float walk(thread float* p) { p += 1; float a = *p++; return a + p[0] * 2.0f + p[-1]; }
 void fill(thread S* s, float v) { s->a = v; add(&s->b, v); }
+void addAfter(float v, thread float* p) { *p += v; }
+void addBefore(thread float* p, float v) { *p += v; }
 kernel void thread_pointer_helpers(device float* out [[buffer(0)]], const device float* in [[buffer(1)]],
     uint g [[thread_position_in_grid]])
 {
@@ -23,5 +25,8 @@ kernel void thread_pointer_helpers(device float* out [[buffer(0)]], const device
     thread float* q = a + 1;
     add(q, 5.0f);
     add(&a[3], 6.0f);
-    out[g] = x + y + s.a + s.b + walk(&a[0]) + q[0] + a[3];
+    S t = { x, y };
+    addAfter(t.a++, &t.a);
+    addBefore(&t.b, t.b++);
+    out[g] = x + y + s.a + s.b + walk(&a[0]) + q[0] + a[3] + t.a + t.b * 3.0f;
 }
