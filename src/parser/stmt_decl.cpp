@@ -785,7 +785,7 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 		};
 		static const std::set<std::string> known = {
 			"coord", "address", "s_address", "t_address", "r_address", "filter",
-			"mag_filter", "min_filter", "mip_filter", "compare_func", "max_anisotropy", "lod_clamp", "border_color",
+			"mag_filter", "min_filter", "mip_filter", "compare_func", "max_anisotropy", "lod_clamp", "border_color", "bias",
 		};
 		// weighted_average is the default reduction and what a Vulkan sampler without a reduction
 		// mode does, so it needs no state; minimum and maximum would be dropped silently.
@@ -806,13 +806,13 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 				"selects it with VkSamplerReductionMode (VK_EXT_sampler_filter_minmax) and the reflection's sampler "
 				"has no field for it, so it would be dropped silently; mslc lowers "
 				"coord, address, s_address, t_address, r_address, filter, mag_filter, min_filter, "
-				"mip_filter, compare_func, max_anisotropy, lod_clamp and border_color");
+				"mip_filter, compare_func, max_anisotropy, lod_clamp, border_color and bias");
 		}
 		if (!known.count(family)) {
 			throw CompileError("\"" + family + "\" is not a sampler option");
 		}
 
-		if (family == "max_anisotropy" || family == "lod_clamp") {
+		if (family == "max_anisotropy" || family == "lod_clamp" || family == "bias") {
 			// A call-like option: a number, or for lod_clamp the lower and upper bound.
 			expect(TokenKind::LParen, ("after \"" + family + "\"").c_str());
 			const auto number = [&]() {
@@ -836,6 +836,12 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 				}
 				if (assigned.insert("anisotropy").second) {
 					state.anisotropy = value == 0 ? 1 : static_cast<uint32_t>(value);
+				}
+			} else if (family == "bias") {
+				// MSL 2.10 gives a float and no range; a Vulkan device clamps it to maxSamplerLodBias.
+				const double value = number();
+				if (assigned.insert("bias").second) {
+					state.bias = static_cast<float>(value);
 				}
 			} else {
 				const double low = number();

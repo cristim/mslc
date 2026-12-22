@@ -144,8 +144,8 @@ bool Parser::headerDeclares(size_t end) const {
 			continue;
 		}
 		const TokenKind after = lookahead(i + 2).kind;
-		if (token == TokenKind::Identifier || ((token == TokenKind::Greater || token == TokenKind::Star
-				|| token == TokenKind::Ampersand) && (after == TokenKind::Assign || after == TokenKind::LBrace))) {
+		if (token == TokenKind::Identifier || ((token == TokenKind::Greater || token == TokenKind::ShiftRight
+				|| token == TokenKind::Star || token == TokenKind::Ampersand) && (after == TokenKind::Assign || after == TokenKind::LBrace))) {
 			return true;
 		}
 	}
