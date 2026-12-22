@@ -1190,9 +1190,10 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: an argument that may be a packed vector but whose type is not read from the declarations (a
-  member function's result, for one) deduces the unpacked type, so `sizeof(T)` there can be 16 where Apple's
-  is 12.
+- A template argument deduced from a helper call's result takes the packing of the function called. Refused, where
+  the packing is not read ("may or may not be a packed vector"): a conditional of such calls, a member or swizzle of
+  a method's or an overloaded function's result, a reference returned by such a call, and an `auto` local initialised
+  from one of these. Approximated: an `auto` return type taken from one of these is the unpacked vector.
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
   default function arguments, enum-typed non-type parameters.

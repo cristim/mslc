@@ -657,15 +657,33 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 		"a pointer, a texture or another type that is not lowered as a local value yet");
 }
 
-// The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
-// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
-bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
+// The value of a packed vector is the unpacked one, so an auto or a T deduced from it takes its packing from the call
+// that returned it, or else from the initialiser as written. True when that is not known. value is InvalidId for a
+// place that was not read.
+bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer, Id value) {
 	if (!deduced.isVector() || deduced.isMatrix()) {
 		return false;
 	}
-	const std::optional<Type> written = loweredExpressionType(initializer);
+	const Expression* source = &initializer;
+	while (source->kind == ExpressionKind::Comma) {
+		source = source->right.get();
+	}
+	const bool call = source->kind == ExpressionKind::Call;
+	const bool computed = source->kind == ExpressionKind::Binary || source->kind == ExpressionKind::Unary;
+	// as_type to the operand's own type hands the operand's value on, which says nothing of its result.
+	const bool reinterpreted = call && source->left->kind == ExpressionKind::Identifier
+		&& source->left->name == kAsTypeCallee;
+	if ((call || computed || source->kind == ExpressionKind::Index) && !reinterpreted) {
+		if (const auto found = _callPacking.find(value); found != _callPacking.end()) {
+			deduced.isPacked = found->second;
+			return false;
+		}
+	}
+	const std::optional<Type> written = loweredExpressionType(*source);
 	deduced.isPacked = written && written->isPacked;
-	return !written && mayBePacked(initializer);
+	// A value no helper returned is a builtin's or an operator's, which is not packed.
+	const bool builtin = value != InvalidId && (computed || (call && !_referenceCalls.count(source)));
+	return !written && !builtin && mayBePacked(*source);
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
@@ -725,7 +743,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (vote) {
 		type.enumName = *given;
 	}
-	const bool packedUnknown = readWrittenPacking(type, initializer);
+	const bool packedUnknown = readWrittenPacking(type, initializer, value);
 	emitValueDeclaration(declaration, type, value, false);
 	if (const auto binding = _bindings.find(declaration.name); packedUnknown && binding != _bindings.end()) {
 		binding->second.packedUnknown = true;

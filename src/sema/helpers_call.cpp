@@ -655,9 +655,7 @@ void Emitter::flushDeferredFunctions() {
 // close to it.
 Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::string& quoted) {
 	Type deduced = deducedShapeOf(returned, value, quoted);
-	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
-		deduced.isPacked = true;
-	}
+	readWrittenPacking(deduced, returned, value);
 	return deduced;
 }
 
@@ -1226,6 +1224,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	}
 
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
+	_callPacking[result] = returnTypeOf(definition).isPacked;
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
 		_builder.emit(spirv::OpStore, { place, loadFrom(temporary, type) });
