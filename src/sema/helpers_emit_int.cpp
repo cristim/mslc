@@ -457,4 +457,107 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 	throw CompileError(name + " is not lowered yet");
 }
 
+// interleave and deinterleave (MSL 6.4): the even bits of the wide value are the first operand or element, the
+// odd bits the second. Worked in 32-bit words, so only the uint pairs touch a ulong, by a bitcast from or to
+// its two words.
+Id Emitter::emitInterleaveBuiltin(const std::string& name, const std::vector<ExpressionPtr>& arguments) {
+	std::vector<Id> values;
+	std::vector<std::optional<StdlibOperand>> operands;
+	for (const ExpressionPtr& argument: arguments) {
+		values.push_back(emitNonComponent(*argument, name));
+		const Id type = _builder.typeOf(values.back());
+		const uint32_t width = _types.vectorWidth(type);
+		const std::optional<ScalarKind> kind = _types.scalarKindOf(width > 1 ? _types.componentOf(type) : type);
+		operands.push_back(kind ? std::optional<StdlibOperand>(StdlibOperand{ *kind, width }) : std::nullopt);
+	}
+	// No conversions: an int literal or two different types would be ambiguous or unlisted.
+	if (!isStdlibSignature(name, operands)) {
+		throw CompileError(name == "interleave"
+			? "interleave takes two uchar, ushort or uint values of one type, or one uchar2, ushort2 or uint2"
+			: "deinterleave takes one ushort, uint or ulong");
+	}
+
+	const ScalarKind kind = operands[0]->scalar;
+	const Id uintType = _types.scalar(ScalarKind::UInt);
+	const Id uintPair = _types.vector(ScalarKind::UInt, 2);
+	const auto constant = [&](uint32_t word) { return packConstantVector(ScalarKind::UInt, { word }); };
+	const auto op = [&](spirv::Opcode opcode, Id a, Id b) { return _builder.emitTyped(opcode, uintType, { a, b }); };
+	const auto extract = [&](Id vector, Id type, uint32_t index) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, type, { vector, index });
+	};
+
+	if (name == "interleave") {
+		// The low 16 bits of x moved to the even positions.
+		const auto spread = [&](Id x) {
+			const std::pair<uint32_t, uint32_t> steps[] = { { 8, 0x00FF00FFu }, { 4, 0x0F0F0F0Fu },
+				{ 2, 0x33333333u }, { 1, 0x55555555u } };
+			for (const auto& [shift, mask]: steps) {
+				x = op(spirv::OpBitwiseAnd, op(spirv::OpBitwiseOr, x,
+					op(spirv::OpShiftLeftLogical, x, constant(shift))), constant(mask));
+			}
+			return x;
+		};
+		const auto merge = [&](Id even, Id odd) {
+			const Id evenBits = spread(even);
+			const Id oddBits = spread(odd);
+			return op(spirv::OpBitwiseOr, evenBits, op(spirv::OpShiftLeftLogical, oddBits, constant(1)));
+		};
+		const Id element = _types.scalar(kind);
+		Id lanes[2];
+		for (uint32_t i = 0; i < 2; ++i) {
+			lanes[i] = convert(values.size() == 2 ? values[i] : extract(values[0], element, i), element, uintType);
+		}
+		if (kind != ScalarKind::UInt) {
+			const Id word = merge(lanes[0], lanes[1]);
+			return kind == ScalarKind::UShort ? word : convert(word, uintType, _types.scalar(ScalarKind::UShort));
+		}
+		const auto low = [&](Id x) { return op(spirv::OpBitwiseAnd, x, constant(0xFFFF)); };
+		const auto high = [&](Id x) { return op(spirv::OpShiftRightLogical, x, constant(16)); };
+		const auto mergeHalves = [&](const auto& part) {
+			const Id even = part(lanes[0]);
+			const Id odd = part(lanes[1]);
+			return merge(even, odd);
+		};
+		const Id lowWord = mergeHalves(low);
+		const Id highWord = mergeHalves(high);
+		const Id words = _builder.emitTyped(spirv::OpCompositeConstruct, uintPair, { lowWord, highWord });
+		return _builder.emitTyped(spirv::OpBitcast, _types.scalar(ScalarKind::ULong), { words });
+	}
+
+	// The even bits of x gathered into its low 16 bits.
+	const auto gather = [&](Id x) {
+		x = op(spirv::OpBitwiseAnd, x, constant(0x55555555u));
+		const std::pair<uint32_t, uint32_t> steps[] = { { 1, 0x33333333u }, { 2, 0x0F0F0F0Fu },
+			{ 4, 0x00FF00FFu }, { 8, 0x0000FFFFu } };
+		for (const auto& [shift, mask]: steps) {
+			x = op(spirv::OpBitwiseAnd, op(spirv::OpBitwiseOr, x,
+				op(spirv::OpShiftRightLogical, x, constant(shift))), constant(mask));
+		}
+		return x;
+	};
+	const auto odd = [&](Id x) { return op(spirv::OpShiftRightLogical, x, constant(1)); };
+	const ScalarKind half = kind == ScalarKind::UShort ? ScalarKind::UChar
+		: kind == ScalarKind::UInt ? ScalarKind::UShort : ScalarKind::UInt;
+	Id lanes[2];
+	if (kind != ScalarKind::ULong) {
+		const Id word = convert(values[0], _types.scalar(kind), uintType);
+		lanes[0] = convert(gather(word), uintType, _types.scalar(half));
+		lanes[1] = convert(gather(odd(word)), uintType, _types.scalar(half));
+	} else {
+		const Id words = _builder.emitTyped(spirv::OpBitcast, uintPair, { values[0] });
+		const Id low = extract(words, uintType, 0);
+		const Id high = extract(words, uintType, 1);
+		const auto join = [&](Id a, Id b) {
+			const Id lowBits = gather(a);
+			const Id highBits = gather(b);
+			return op(spirv::OpBitwiseOr, lowBits, op(spirv::OpShiftLeftLogical, highBits, constant(16)));
+		};
+		lanes[0] = join(low, high);
+		const Id oddLow = odd(low);
+		const Id oddHigh = odd(high);
+		lanes[1] = join(oddLow, oddHigh);
+	}
+	return _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(half, 2), { lanes[0], lanes[1] });
+}
+
 } // namespace mslc

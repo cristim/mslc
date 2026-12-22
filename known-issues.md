@@ -402,7 +402,7 @@ Still differing from Apple on half: `acosh` below 1 (mslc -inf, Apple NaN), and 
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
 types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `addsat`.
 
-`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/kernel/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared. On the Apple GPU a signed `extract_bits` with a literal zero width returned garbage in one run, against the spec's zero; mslc returns zero, so a diffcheck mismatch there is Apple's. `hadd`, `rhadd`, `mulhi` and `madhi` lower on every width too (`tests/diffcheck/kernel/mulhi_hadd*.metal` agree with an Apple GPU); a 64-bit `mulhi` is built from 32-bit extended multiplies. `rotate` and `madsat` lower on every width as well (`tests/diffcheck/kernel/rotate_madsat*.metal`, same Apple GPU agreement). `mul24`/`mad24` lower on 32-bit operands and on 8 and 16-bit scalars, which Apple promotes to int (the result is an int; `tests/diffcheck/kernel/mul24_mad24.metal` agrees with Apple). Narrow vectors have no overload on Apple and are refused, and 64-bit is ambiguous there too. Still refused: `interleave`/`deinterleave`.
+`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/kernel/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared. On the Apple GPU a signed `extract_bits` with a literal zero width returned garbage in one run, against the spec's zero; mslc returns zero, so a diffcheck mismatch there is Apple's. `hadd`, `rhadd`, `mulhi` and `madhi` lower on every width too (`tests/diffcheck/kernel/mulhi_hadd*.metal` agree with an Apple GPU); a 64-bit `mulhi` is built from 32-bit extended multiplies. `rotate` and `madsat` lower on every width as well (`tests/diffcheck/kernel/rotate_madsat*.metal`, same Apple GPU agreement). `mul24`/`mad24` lower on 32-bit operands and on 8 and 16-bit scalars, which Apple promotes to int (the result is an int; `tests/diffcheck/kernel/mul24_mad24.metal` agrees with Apple). Narrow vectors have no overload on Apple and are refused, and 64-bit is ambiguous there too. `interleave` and `deinterleave` lower for the three listed pairs (`tests/diffcheck/kernel/interleave_deinterleave.metal`, to be compared on an Apple GPU). `interleave` takes two values of one type and converts neither, so `interleave(x, 5)` or a `ushort` beside a `uchar` is refused, though C++ ranking would resolve a call where only one argument has a listed type. `using metal::interleave;` and `using metal::deinterleave;` are refused, because `src/stdlib_names.inc` is generated from headers that predate Metal 4.1.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
@@ -416,13 +416,18 @@ infinity INT_MAX, as Apple has it. `divide` is an exact `OpFDiv` where Apple's i
 a unit in the last place and is undefined for an infinity or a huge operand, so diffcheck holds it to 3 ULP and the
 kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` functions multiply by 1 / max as Apple
 does, one ULP away from the correctly rounded quotient the other unpack functions give. `pack_*_to_snorm10a2` and
-`unpack_snorm10a2_*` are Metal 4 and stay refused.
+`unpack_snorm10a2_*` (Metal 4) lower too, with the same component order, a NaN packing as 0 and the most negative
+field value unpacking to -1; `tests/diffcheck/kernel/pack_snorm10a2.metal` has not yet been compared on an Apple
+GPU, so the correctly rounded c / max on unpack is assumed from the other snorm functions.
 
 Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
 exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
-such values differ by one; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
+such values differ by one; snorm10a2 has the same form, e.g. `1.5f / 511.0f` packs as 2 where the exact product
+gives 1; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
 ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
-`fast::ilogb`, `precise::ilogb` and `sizeof(pack_*(..))` are refused, though Apple accepts them. A helper named `divide`,
+`sizeof(pack_*(..))` is refused, though Apple accepts it. `sizeof(ilogb(x))` of a half is 2 (the argument's size) where the result is
+an int. `fast::ilogb` and `precise::ilogb` lower like `ilogb`, converting a scalar to float as the other fast and
+precise functions do. A helper named `divide`,
 `ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
 
 That call-time check is not Apple's overload ranking, which it does not model. It accepts silently where Apple reports an
@@ -430,7 +435,7 @@ ambiguous call: `uint divide(uint, uint)` called as `divide(1, 2)` and `uint ilo
 because the check ranks int to uint above int to float. It refuses loudly where Apple resolves to one overload: a helper
 `float divide(float, float)` called with half arguments, a template helper `T divide(T, T)`, `int ilogb(float)` called with
 half, `int ilogb(int)` called with a float, a template `ilogb`, a helper `uint unpack_unorm*(uint2)` called with a scalar
-`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`, and a helper named `ilogb` beside a `fast::ilogb` call.
+`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`.
 
 ## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
 

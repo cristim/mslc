@@ -1065,9 +1065,10 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 	return word;
 }
 
-// The unorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
-// roundeven(clamp(f * max, 0, max)) per component, a NaN being 0, unpack the correctly rounded c / max
-// (normalizedQuotient, one scalar per field; unorm565 as Apple has it, c * (1 / max)). The result of a 565 pack is a ushort.
+// The unorm10a2, snorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
+// roundeven(clamp(f * max, lowest, max)) per component, a NaN being 0 and lowest 0 or, signed, -max; unpack is
+// the correctly rounded c / max (normalizedQuotient, one scalar per field; unorm565 as Apple has it,
+// c * (1 / max)), a signed field's most negative value giving -1. The result of a 565 pack is a ushort.
 Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments) {
 	const std::string name = builtin.name;
 	if (arguments.size() != 1) {
@@ -1077,6 +1078,8 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 	constexpr uint32_t kNClamp = 81;
 	const uint32_t n = builtin.count;
 	const bool isShort = n == 3;
+	const bool isSigned = builtin.encoding == PackEncoding::Snorm;
+	const Id intType = _types.scalar(ScalarKind::Int);
 	const Id floatType = _types.scalar(ScalarKind::Float);
 	const Id uintType = _types.scalar(ScalarKind::UInt);
 	const Id wordType = _types.scalar(isShort ? ScalarKind::UShort : ScalarKind::UInt);
@@ -1096,6 +1099,10 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 		const Id word = convert(value, valueType, uintType);
 		std::vector<Id> fields;
 		for (uint32_t i = 0; i < n; ++i) {
+			if (isSigned) {
+				fields.push_back(emitSignedFieldToFloat(word, builtin.bits[i], shifts[i]));
+				continue;
+			}
 			const Id field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
 				{ _builder.emitTyped(spirv::OpShiftRightLogical, uintType, { word, uintConstant(shifts[i]) }),
 					uintConstant((1u << builtin.bits[i]) - 1) });
@@ -1122,17 +1129,58 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 		if (builtin.floatKind != ScalarKind::Float) {
 			lane = convert(lane, _types.scalar(builtin.floatKind), floatType);
 		}
-		const float limit = float((1u << builtin.bits[i]) - 1);
-		const Id zero = packFloatConstant(floatType, 0.0f);
-		// NClamp turns a NaN into the lower bound, 0.
+		const uint32_t mask = (1u << builtin.bits[i]) - 1;
+		const float limit = float(isSigned ? mask >> 1 : mask);
+		if (isSigned) {
+			// NClamp alone would make a NaN -max.
+			lane = _builder.emitTyped(spirv::OpSelect, floatType, { _builder.emitTyped(spirv::OpIsNan, _boolType,
+				{ lane }), packFloatConstant(floatType, 0.0f), lane });
+		}
+		// Unsigned, NClamp turns a NaN into the lower bound, 0.
 		const Id clamped = glslInstruction(kNClamp, floatType, { _builder.emitTyped(spirv::OpFMul, floatType,
-			{ lane, packFloatConstant(floatType, limit) }), zero, packFloatConstant(floatType, limit) });
-		const Id field = _builder.emitTyped(spirv::OpConvertFToU, uintType,
-			{ glslInstruction(kRoundEven, floatType, { clamped }) });
+			{ lane, packFloatConstant(floatType, limit) }), packFloatConstant(floatType, isSigned ? -limit : 0.0f),
+			packFloatConstant(floatType, limit) });
+		const Id rounded = glslInstruction(kRoundEven, floatType, { clamped });
+		Id field;
+		if (isSigned) {
+			const Id integer = _builder.emitTyped(spirv::OpConvertFToS, intType, { rounded });
+			field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+				{ _builder.emitTyped(spirv::OpBitcast, uintType, { integer }), uintConstant(mask) });
+		} else {
+			field = _builder.emitTyped(spirv::OpConvertFToU, uintType, { rounded });
+		}
 		const Id placed = _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { field, uintConstant(shifts[i]) });
 		word = word == InvalidId ? placed : _builder.emitTyped(spirv::OpBitwiseOr, uintType, { word, placed });
 	}
 	return isShort ? convert(word, uintType, wordType) : word;
+}
+
+// The signed field of the given width at shift in word, over its largest value, at least -1.
+Id Emitter::emitSignedFieldToFloat(Id word, uint32_t width, uint32_t shift) {
+	constexpr uint32_t kSAbs = 5;
+	constexpr uint32_t kUMin = 38;
+	constexpr uint32_t kNMax = 80;
+	const Id uintType = _types.scalar(ScalarKind::UInt);
+	const Id intType = _types.scalar(ScalarKind::Int);
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	const auto uintConstant = [&](uint32_t value) { return packConstantVector(ScalarKind::UInt, { value }); };
+	const Id raised = _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { word, uintConstant(32 - width - shift) });
+	const Id field = _builder.emitTyped(spirv::OpShiftRightArithmetic, intType,
+		{ _builder.emitTyped(spirv::OpBitcast, intType, { raised }), uintConstant(32 - width) });
+	const uint32_t max = (1u << (width - 1)) - 1;
+	if (max == 1) {
+		// Over 1 there is nothing to divide.
+		return glslInstruction(kNMax, floatType, { _builder.emitTyped(spirv::OpConvertSToF, floatType, { field }),
+			packFloatConstant(floatType, -1.0f) });
+	}
+	const Id magnitude = glslInstruction(kUMin, uintType,
+		{ _builder.emitTyped(spirv::OpBitcast, uintType, { glslInstruction(kSAbs, intType, { field }) }),
+			uintConstant(max) });
+	const Id quotient = normalizedQuotient(magnitude, width - 1, 1);
+	const Id negative = _builder.emitTyped(spirv::OpSLessThan, _boolType,
+		{ field, packConstantVector(ScalarKind::Int, { 0u }) });
+	return _builder.emitTyped(spirv::OpSelect, floatType,
+		{ negative, _builder.emitTyped(spirv::OpFNegate, floatType, { quotient }), quotient });
 }
 
 // round(x): the whole number nearest x, a half going away from zero. Trunc
