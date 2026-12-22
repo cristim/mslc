@@ -194,9 +194,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			_dependentParameters.insert(decl.parameters[index + objectParameters].name);
 		}
 	}
-	if (object && !matchIdentifier("const")) {
-		throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function that "
-			"could write it is not lowered (mark it const)");
+	if (object) {
+		parseObjectQualifiers(decl.parameters.front(), quoted);
 	}
 	if (declaration.constructorMember && matchIdentifier("const")) {
 		throw CompileError(quoted + " is a constructor and cannot be declared const");

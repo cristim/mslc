@@ -485,6 +485,7 @@ private:
 	// "template <...> R f(...) const {...}" in a struct body: kept as tokens until the struct is complete,
 	// then declared as a function template whose first parameter is the object (see finishStructFunctions).
 	void parseMemberTemplate(StructDecl& decl);
+	void parseObjectQualifiers(Parameter& object, const std::string& quoted);
 	std::vector<FunctionTemplate> _pendingMemberTemplates;
 	// The names of the member function templates declared so far, so that "v.f<float>(x)" reads its arguments.
 	std::set<std::string> _memberTemplateNames;

@@ -751,17 +751,16 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				ownerName = *owner;
 			}
 		}
-		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
+		const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
+		if (const auto overloads = _overloads.find(ownerName + suffix);
+			templates.empty() && !ownerName.empty() && overloads != _overloads.end()) {
 			receiver = calledOn;
 			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
 		}
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
-		if (const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
-			!templates.empty()) {
-			if (found != _helpers.end()) {
-				throw CompileError("\"" + ownerName + suffix + "\" is both a member function and a member function "
-					"template, which Apple takes as one overload set and mslc does not lower yet");
-			}
+		if (!templates.empty()) {
+			const std::vector<HelperFunction*> plain = helpersNamed(ownerName + suffix);
+			requireInferableMix(ownerName + suffix, plain, templates, member.templateArguments);
 			if (std::any_of(templates.begin(), templates.end(), [](const FunctionTemplate* declaration) {
 					return declaration->staticMember;
 				})) {
@@ -776,7 +775,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 					"thread object); copy the object to a local first");
 			}
 			receiver = calledOn;
-			return resolveOverload(call, {}, templates, {}, prepared, receiver);
+			return resolveOverload(call, plain, templates, {}, prepared, receiver);
 		}
 		if (found != _helpers.end() && !member.templateArguments.empty()) {
 			throw CompileError("\"" + found->first + "\" is not a template, and the call gives it explicit template "

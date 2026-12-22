@@ -1867,7 +1867,9 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 						// A member function of something else may write what it is called on, unless it is const.
 						if (function.kind == ExpressionKind::Member && !ownMember) {
 							const std::optional<Type> object = typeOf(typeOf, *function.left);
+							// A member template may write as well, and is not read here.
 							const std::vector<HelperFunction*> methods = isStruct(object)
+								&& memberTemplatesOf(object->namedType, function.memberName).empty()
 								? helpersNamed(object->namedType + "::" + function.memberName) : std::vector<HelperFunction*>();
 							const bool allConst = !methods.empty() && std::none_of(methods.begin(), methods.end(),
 								[](const HelperFunction* method) { return method->definition->parameters[0].isMutableReference(); });
@@ -1889,6 +1891,9 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 						}
 						if (function.kind == ExpressionKind::Identifier || ownMember) {
 							const std::string& name = ownMember ? function.memberName : function.name;
+							if (!memberTemplatesOf(owner->name, name).empty()) {
+								return true;
+							}
 							std::vector<HelperFunction*> named = helpersNamed(owner->name + "::" + name);
 							if (named.empty() && !ownMember) {
 								named = helpersNamed(name);
