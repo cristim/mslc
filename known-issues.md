@@ -2183,3 +2183,4 @@ Refused, each with a diagnostic:
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
+- A `device` or `constant` bfloat pointer parameter of a helper function.
