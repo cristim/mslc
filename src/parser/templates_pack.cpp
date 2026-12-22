@@ -52,11 +52,14 @@ bool endsDeclarator(const Node& next) {
 }
 
 // The names declared as parameters or locals anywhere in "nodes", which hide a template of the same name.
-void declaredNames(const std::vector<Node>& nodes, std::set<std::string_view>& names) {
+// Also names some that a comma merely follows; that only refuses more.
+void declaredNames(const std::vector<Node>& nodes, std::set<std::string_view>& names, bool inside = false) {
 	for (size_t i = 0; i < nodes.size(); ++i) {
-		declaredNames(nodes[i].children, names);
-		if (nodes[i].identifier() && declarationBefore(nodes, i)
-				&& (i + 1 == nodes.size() || endsDeclarator(nodes[i + 1]))) {
+		declaredNames(nodes[i].children, names, true);
+		const bool ends = i + 1 == nodes.size() || endsDeclarator(nodes[i + 1])
+			|| (inside && nodes[i + 1].is(TokenKind::LParen));
+		if (nodes[i].identifier() && ends && (declarationBefore(nodes, i)
+				|| (i > 0 && i + 1 < nodes.size() && nodes[i - 1].is(TokenKind::Comma)))) {
 			names.insert(nodes[i].token.text);
 		}
 	}
@@ -91,7 +94,14 @@ void groupAngles(std::vector<Node>& nodes, const std::function<bool(std::string_
 	// Right to left, so that an inner list is a group before the one around it looks for its ">".
 	for (size_t i = nodes.size(); i-- > 1;) {
 		if (nodes[i].group || !nodes[i].is(TokenKind::Less) || !nodes[i - 1].identifier()
-				|| !isTemplate(nodes[i - 1].token.text) || parameters.count(nodes[i - 1].token.text)) {
+				|| !isTemplate(nodes[i - 1].token.text)) {
+			continue;
+		}
+		// A member or a name of another scope may be a template or a value, whatever is visible here.
+		const bool qualified = i >= 2 && (nodes[i - 2].is(TokenKind::Dot) || nodes[i - 2].is(TokenKind::Arrow)
+			|| (nodes[i - 2].is(TokenKind::ColonColon) && i >= 3 && nodes[i - 3].identifier()
+				&& !nodes[i - 3].word("metal")));
+		if (!qualified && parameters.count(nodes[i - 1].token.text)) {
 			continue;
 		}
 		const auto closes = [](const Node& node) {
@@ -104,12 +114,14 @@ void groupAngles(std::vector<Node>& nodes, const std::function<bool(std::string_
 		if (end == nodes.size() || nodes[end].is(TokenKind::Semicolon)) {
 			continue;
 		}
-		if (declared.count(nodes[i - 1].token.text)) {
-			for (size_t j = i; j < nodes.size() && !nodes[j].is(TokenKind::Semicolon); ++j) {
+		if (qualified || declared.count(nodes[i - 1].token.text)) {
+			const bool comma = std::any_of(nodes.begin() + i, nodes.begin() + end,
+				[](const Node& node) { return !node.group && node.is(TokenKind::Comma); });
+			for (size_t j = i; comma && j < nodes.size() && !nodes[j].is(TokenKind::Semicolon); ++j) {
 				if (nodes[j].is(TokenKind::Ellipsis)) {
-					throw CompileError("\"" + std::string(nodes[i - 1].token.text) + "\" is both a template and a "
-						"name declared here, so whether the \"<\" after it compares is not decided in a pack "
-						"expansion; rename one");
+					throw CompileError("whether the \"<\" after \"" + std::string(nodes[i - 1].token.text) + "\" compares "
+						"or opens a template argument list is not decided in a pack expansion; put the call or the "
+						"comparison in a function or a variable of its own");
 				}
 			}
 			continue;
@@ -374,6 +386,9 @@ class PackExpander {
 				}
 				append(std::move(copy));
 			}
+		}
+		if (elements.size() > 1 && written.size() == 1 && written[0].empty() && open.kind != TokenKind::LBrace) {
+			throw CompileError("an argument is missing beside the comma of a pack expansion");
 		}
 		const Node comma { made(TokenKind::Comma, ",", open), {}, {}, false, false };
 		nodes.clear();

@@ -2183,4 +2183,9 @@ instantiation stops at depth 64, so a recursion over a longer pack is refused.
 Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
 (`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
 template with a pack, a `<` opens an argument list only after the name of a template; after a parameter's name it
-compares, and where a local is named like a template and `...` follows in the statement, the template is refused.
+compares. Where a local is named like a template, or the name is a member or in another scope than `metal`
+(`s.m<1, 2>(xs)...`), a list with a comma is refused if `...` follows in the statement.
+
+Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
+fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
+`f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.
