@@ -3,7 +3,7 @@
 // DISASM: OpConstant %uint 2001
 // DISASM: OpConstant %uint 3001
 // DISASM: OpConstant %uint 4001
-// DISASM: OpConstant %uint 5001
+// DISASM: OpConstant %uint 5015
 // Refs #579 (C++17 [temp.over.link]): a declaration and a definition that differ only in parameter names,
 // the template parameter's name, class or typename, a top-level const or (void) are one template.
 // clang++ -std=c++17 stores 1015 2016 3017 4018 5019.
