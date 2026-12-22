@@ -2185,4 +2185,5 @@ and deducing T from a `device rgba8unorm<T> *` parameter.
 
 The values of loads and stores match Apple's for the inputs measured. `srgba8unorm` decodes through a table of
 multiples of 1/4095, as measured for all 256 bytes. `==` between two pixel data types compares the stored bits, so
-snorm8 -128 and -127 are not equal, as on Apple.
+snorm8 -128 and -127 are not equal, as on Apple. A load of an rg11b10f NaN keeps the field's mantissa bits in the float, where Apple gives
+0x7fc00000.

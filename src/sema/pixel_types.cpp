@@ -20,7 +20,7 @@ Id Emitter::pixelValue(Id value) {
 }
 
 // The linear value of srgba8unorm's four bytes. Apple's GPU decodes a colour byte to a multiple of 1/4095,
-// the nearest to 8.7.7's formula (measured on 12 bytes), so it is a table; alpha is c / 255.
+// the nearest to 8.7.7's formula (measured on all 256), so it is a table; alpha is c / 255.
 Id Emitter::srgbToLinear(Id bytes) {
 	const Id uintType = _types.scalar(ScalarKind::UInt);
 	const Id floatType = _types.scalar(ScalarKind::Float);
@@ -167,6 +167,7 @@ Id Emitter::unpackRg11b10(Id word) {
 Id Emitter::packRg11b10(Id value) {
 	constexpr uint32_t kRoundEven = 2;
 	constexpr uint32_t kUMin = 38;
+	constexpr uint32_t kNClamp = 81;
 	const Id uintType = _types.scalar(ScalarKind::UInt);
 	const Id uints = _types.vector(ScalarKind::UInt, 3);
 	const Id floats = _types.vector(ScalarKind::Float, 3);
@@ -190,8 +191,11 @@ Id Emitter::packRg11b10(Id value) {
 	const Id normal = glslInstruction(kUMin, uints, { rounded, largestFinite });
 	// Below 2^-14 the field is the value in units of 2^-20 or 2^-19.
 	const Id scales = packConstantVector(ScalarKind::Float, { 0x49800000u, 0x49800000u, 0x49000000u });
+	// Clamped first: OpConvertFToU of a NaN or an out of range value is undefined, even where not selected.
+	const Id clamped = glslInstruction(kNClamp, floats,
+		{ value, packFloatConstant(floats, 0.0f), packFloatConstant(floats, 0x1p-14f) });
 	const Id denormal = _builder.emitTyped(spirv::OpConvertFToU, uints, { glslInstruction(kRoundEven, floats,
-		{ _builder.emitTyped(spirv::OpFMul, floats, { value, scales }) }) });
+		{ _builder.emitTyped(spirv::OpFMul, floats, { clamped, scales }) }) });
 	const Id small = _builder.emitTyped(spirv::OpULessThan, bools,
 		{ bits, constant(113u << 23, 113u << 23, 113u << 23) });
 	const Id large = _builder.emitTyped(spirv::OpUGreaterThanEqual, bools,
