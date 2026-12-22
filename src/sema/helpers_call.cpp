@@ -1527,7 +1527,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 		&& argument.unaryOperator == UnaryOperator::AddressOf) {
 		const Expression& member = *argument.left;
 		if (member.kind == ExpressionKind::Member || (member.kind == ExpressionKind::Index && !member.isDereference
-				&& member.left->kind != ExpressionKind::Identifier)) {
+				&& member.left->kind != ExpressionKind::Identifier && !isBufferPointerMember(*member.left))) {
 			bool isSigned = false;
 			const Id address = atomicMemberAddress(member,
 				parameter.type.isConst ? std::string("atomic_load_explicit") : what, isSigned);
