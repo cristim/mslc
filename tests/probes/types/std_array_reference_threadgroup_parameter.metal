@@ -1,6 +1,8 @@
 // EXPECT: valid
 // A "threadgroup array<T, N>&" parameter is the caller's array.
-// DISASM-MATCH: OpStore %[0-9]+ %uint_2[^0-9]
+// DISASM-CAPTURE: (%[0-9]+) = OpAccessChain %_ptr_Workgroup_uint %[0-9]+ %int_1[^_0-9]
+// DISASM-CAPTURE: (%[0-9]+) = OpBitcast %uint %int_2[^_0-9]
+// DISASM-MATCH-CAPTURED: OpStore $1 $2[^0-9]
 // DISASM-NO-MATCH: OpVariable %_ptr_Function__arr_uint_uint_4
 #include <metal_stdlib>
 using namespace metal;

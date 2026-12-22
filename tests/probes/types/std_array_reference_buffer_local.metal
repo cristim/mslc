@@ -3,8 +3,9 @@
 // DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 1 Offset 4[^0-9]
 // DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 20[^0-9]
 // DISASM-MATCH: OpDecorate %[0-9A-Za-z_]+ ArrayStride 16[^0-9]
-// DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_1[_0-9]*[^0-9]
-// DISASM-MATCH: OpStore %[0-9]+ %uint_7[_0-9]* Aligned 4[^0-9]
+// DISASM-CAPTURE: (%[0-9]+) = OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_1[^_0-9]
+// DISASM-CAPTURE: (%[0-9]+) = OpBitcast %uint %int_7[^_0-9]
+// DISASM-MATCH-CAPTURED: OpStore $1 $2 Aligned 4[^0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct S { uint pad; array<uint, 4> v; array<array<uint, 4>, 2> m; };
