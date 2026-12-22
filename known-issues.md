@@ -318,13 +318,18 @@ compares every pair of special values with an Apple GPU).
 `atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
 Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
 disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
-emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+emit nothing. A scope held in a variable is refused; flags in a variable are taken as described below. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
-version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
-memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
-three.
+version). A `constant memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused;
+Apple takes the first.
+
+`mem_flags` is a scoped enum with `|`, so it can be held in a constant, a local, a parameter or a member. A constant is
+folded. Vulkan takes constant memory semantics, so for a value held at run time a barrier, a fence or an atomic orders
+every memory `mem_flags` can name (buffers, threadgroup memory and textures), and a `threadgroup_barrier` without a
+scope argument has Device scope: stronger than asked, never weaker. Casts between `mem_flags` and another type are
+refused, since the specification gives the flags no values.
 
 ## Missing math builtins found by the 2026-11-30 sweep
 
@@ -1841,8 +1846,7 @@ omitted `mem_flags` orders is open.
 
 Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
 `relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
-Metal 4.1 may accept more (a Mac probe is open); and
-`mem_flags` held in a variable or written as a cast.
+Metal 4.1 may accept more (a Mac probe is open).
 
 `threadgroup_barrier` and `simdgroup_barrier` take the Metal 4.1 forms of 6.10.1, `(flags, order)` and
 `(flags, order, scope)`, at any `-std`. The execution scope is the function's own and the memory scope is the argument;

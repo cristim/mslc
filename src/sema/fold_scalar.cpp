@@ -216,6 +216,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 			if (expression.kind == ExpressionKind::Call) {
 				break;
 			}
+			if (expression.constructType) {
+				requireMemFlagsCast(expression);
+			}
 			// (Mode)1, Mode(1) and static_cast<Mode>(1): the value converts to the
 			// enum's integer type, whatever enum or integer it was.
 			if (expression.constructType && !expression.constructType->enumName.empty()

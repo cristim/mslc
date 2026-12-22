@@ -94,6 +94,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 				"thread-private");
 	}
 
+	requireMemFlagsCast(expression);
 	const Id toType = declaredTypeOf(target);
 
 	// One vector per column, a single scalar for the diagonal, or one matrix of

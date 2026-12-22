@@ -488,8 +488,6 @@ inline bool isVoteType(const Type& type) {
 	return type.enumName == "metal::simd_vote" || type.enumName == "metal::quad_vote";
 }
 std::string builtinCalleeName(const std::string& name);
-void collectMemFlags(const Expression& flags, const std::string& function,
-	uint32_t& semantics, bool& crossesWorkgroup);
 bool isAsTypeCall(const Expression& call);
 std::string templateMarker(const TemplateParameter& parameter);
 bool isTemplateMarker(const Type& type);

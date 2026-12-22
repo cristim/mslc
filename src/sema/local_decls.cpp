@@ -149,6 +149,12 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		case ExpressionKind::FloatLiteral:
 		case ExpressionKind::BoolLiteral:
 		case ExpressionKind::Binary:
+			// The standard library's operator| on two mem_flags.
+			if (expression.binaryOperator == BinaryOperator::BitOr && enumOf(*expression.left) == kMemFlagsType
+				&& enumOf(*expression.right) == kMemFlagsType) {
+				return std::string(kMemFlagsType);
+			}
+			return std::string();
 		case ExpressionKind::Sizeof:
 			return std::string();
 		case ExpressionKind::Assign:
@@ -328,7 +334,8 @@ void Emitter::checkBinaryComponentOperands(BinaryOperator op, const Expression& 
 	if (leftScoped.empty() && rightScoped.empty()) {
 		return;
 	}
-	if (!(isComparisonOperator(op) && leftScoped == rightScoped)) {
+	const bool joinsFlags = op == BinaryOperator::BitOr && leftScoped == kMemFlagsType;
+	if (!((isComparisonOperator(op) || joinsFlags) && leftScoped == rightScoped)) {
 		// binaryOperatorSpelling only names the operators that have a compound form.
 		const bool spelled = !isComparisonOperator(op) && op != BinaryOperator::LogicalAnd
 			&& op != BinaryOperator::LogicalOr;

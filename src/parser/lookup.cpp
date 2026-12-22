@@ -585,9 +585,9 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		&& (parts.size() != 2 || last != "discard_fragment" || !found)) {
 		return joinParts(parts, 0, parts.size());
 	}
-	// mem_flags is an enum class of the standard library; the barrier lowering reads its enumerators.
+	// mem_flags::mem_device is taken without a using directive too.
 	if (!found && parts.size() == 2 && parts.front() == "mem_flags") {
-		return spelled;
+		return std::string(kStdlibNamespace) + "::" + spelled;
 	}
 	if (!found) {
 		throw CompileError("\"" + joinParts(parts, 0, parts.size() - 1) + "\" in \"" + spelled
