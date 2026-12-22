@@ -301,7 +301,7 @@ def check_file(opts, path, std=None, run=None):
     work = tempfile.mkdtemp(prefix="diffcheck-", dir=os.environ.get("TMPDIR"))
     try:
         needs = d.get("needs_metal")
-        if needs and not hosts.apple_has_metal(opts.metal, needs, work, std or opts.std):
+        if needs and not hosts.apple_has_metal(opts.metal, needs, path, work, std or opts.std):
             return [{"entry": opts.entry or "*", "status": "skipped", "cases": [], "needs_metal": True,
                      "reason": "needs Metal %d.%d, and Apple's compiler here is older" % needs}]
         vs, fs = opts.vertex or d["run"].get("vertex"), opts.fragment or d["run"].get("fragment")

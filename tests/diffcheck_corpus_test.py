@@ -189,6 +189,12 @@ class NeedsMetal(unittest.TestCase):
     def test_new_enough_compiler_changes_nothing(self):
         self.assertEqual(self.run_main(self.KERNEL, mock.Mock()), (diffcheck.SKIPPED, True))
 
+    def test_quoted_include_asks_xcrun_metal(self):
+        failed = mock.Mock(returncode=1, stderr="needs-metal.metal:3:2: error: NEEDS-METAL\n")
+        with mock.patch.object(hosts.subprocess, "run", return_value=failed) as run:
+            self.assertEqual(self.run_main('#include "a.h"\n' + self.KERNEL, mock.Mock()), (77, False))
+        self.assertEqual(run.call_args[0][0][:2], ["xcrun", "metal"])
+
     def test_another_compile_failure_stays_an_error(self):
         broken = mock.Mock(side_effect=hosts.HostError("apple: metalhost: Apple compile failed: other"))
         self.assertEqual(self.run_main(self.KERNEL, broken), (diffcheck.ERROR, False))
