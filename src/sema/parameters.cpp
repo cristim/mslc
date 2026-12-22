@@ -836,16 +836,33 @@ void Emitter::declareGridMaskInput() {
 		return;
 	}
 	for (const FunctionDecl& helper: _unit.helpers) {
-		if (helper.body && callsBarrier(*helper.body)) {
+		if ((helper.body && callsBarrier(*helper.body)) || std::any_of(helper.parameters.begin(), helper.parameters.end(),
+				[](const Parameter& parameter) { return parameter.defaultValue && callsBarrier(*parameter.defaultValue); })) {
+			return;
+		}
+	}
+	// A function another library defines may have one.
+	if (_options.linkageObject) {
+		std::set<std::string> defined;
+		for (const FunctionDecl& helper: _unit.helpers) {
+			if (helper.body) {
+				defined.insert(helperKey(helper, _overloadedNames));
+			}
+		}
+		if (std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& helper) {
+				return !helper.body && !defined.count(helperKey(helper, _overloadedNames)); })) {
 			return;
 		}
 	}
 	// An instance is made at its first call, after this, so a template counts by its tokens, called or not.
-	for (const FunctionTemplate& declaration: _unit.templates) {
-		if (std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
-				[](const Token& token) { return isBarrier(token.text); })) {
-			return;
-		}
+	const auto namesBarrier = [](const FunctionTemplate& declaration) {
+		return std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
+			[](const Token& token) { return isBarrier(token.text); });
+	};
+	if (std::any_of(_unit.templates.begin(), _unit.templates.end(), namesBarrier)
+		|| std::any_of(_unit.specializations.begin(), _unit.specializations.end(),
+			[&](const ExplicitSpecialization& specialization) { return namesBarrier(specialization.declaration); })) {
+		return;
 	}
 	_masksGridSize = true;
 
