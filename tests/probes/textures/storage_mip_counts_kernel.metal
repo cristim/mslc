@@ -9,6 +9,9 @@
 // DISASM-CAPTURE: OpMemberDecorate (%[0-9A-Za-z_]+) 0 Offset 64
 // DISASM-MATCH-CAPTURED: OpMemberDecorate $1 1 Offset 68
 // DISASM-NO-MATCH: OpMemberDecorate %[0-9A-Za-z_]+ 2 Offset 72
+// The first query, of index 3, loads the second member.
+// DISASM-CAPTURE: OpAccessChain %_ptr_PushConstant_uint %[0-9A-Za-z_]+ (%uint_[0-9_]+)
+// DISASM-MATCH-CAPTURED: $2 = OpConstant %uint 1
 // REFLECT: "storage_mip_counts": [{ "metal_index": 1, "push_constant_offset": 64 }, { "metal_index": 3, "push_constant_offset": 68 }],
 // REFLECT-NOT: texture_flags
 #include <metal_stdlib>

@@ -8,6 +8,9 @@
 // DISASM-CAPTURE: OpMemberDecorate (%[0-9A-Za-z_]+) 8 Offset 64
 // DISASM-MATCH-CAPTURED: OpMemberDecorate $1 0 Offset 0
 // DISASM-MATCH-CAPTURED: OpMemberDecorate $1 7 Offset 28
+// The count is asked first, so the first load from the block is member 8.
+// DISASM-CAPTURE: OpAccessChain %_ptr_PushConstant_uint %[0-9A-Za-z_]+ (%uint_[0-9_]+)
+// DISASM-MATCH-CAPTURED: $2 = OpConstant %uint 8
 // REFLECT: "texture_flags": { "push_constant_offset": 0, "push_constant_size": 32, "null_mask_offset": 0, "srgb_write_mask_offset": 16 }
 // REFLECT: "storage_mip_counts": [{ "metal_index": 2, "push_constant_offset": 64 }],
 #include <metal_stdlib>
