@@ -2166,3 +2166,18 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Parameter packs: what is not lowered (#552)
+
+A function template takes one pack, its last template parameter, of types or of integers or bools, and at most one
+function parameter pack, its last parameter. A pack is expanded in a call's or construction's arguments, a braced
+list, a template argument list, the parameter list and the four parenthesised folds; `sizeof...` is its size.
+
+Refused: packs of class templates, alias templates, member templates and entry-point templates; a pack that is not
+last (so no two packs, and no expansion of packs of different lengths); an explicit specialization of a function
+template with a pack; any other expansion (a lambda capture, a base list, an array bound written as
+`T (&... a)[N]`); a fold whose operand has an operator outside parentheses, a cast followed by a unary operator
+included; declaring the function pack's name in a `for`, `if` or `switch` header; more than 256 elements. Template
+instantiation stops at depth 64, so a recursion over a longer pack is refused. A `<` after a name that is not a
+template, a cast or a type trait is read as a comparison, so a member template named only through an object inside
+a pattern is not read as taking arguments.
