@@ -293,14 +293,20 @@ has a call of a program function, an atomic (free or a texture method), `++`, `-
 `*r++ += *r`, `base[bump(c)] = bump(c)`, `v[0].yz += (v--)->xw` and `r[... t.atomic_fetch_add ...] = t.atomic_fetch_add(...)`
 match Apple by value (`tests/diffcheck/kernel/pointer_local_order*.metal`, `tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
 An assignment without such a side effect keeps its operand order, which nothing can observe. The value of an assignment to an element is read from the address the store used.
-## atomic_float needs VK_EXT_shader_atomic_float
+## Device atomic_float add needs VK_EXT_shader_atomic_float
 
 `device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
 memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
 `SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
 needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
-extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
-device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an
+`atomic_float` struct member, and min, max, and, or and xor, which Apple does not declare for it.
+
+A `threadgroup atomic_float` (variable, array, `[[threadgroup(n)]]` argument, helper pointer or reference) is its
+bits in a uint, and `fetch_add` and `fetch_sub` (Metal 4.1, 6.16.4.5) are compare-exchange loops, so it needs no
+float atomic feature (#524). The loop compares bits, so it ends for a NaN too; which NaN a sum of NaNs holds is the
+device's. Load and store of it are accepted at any `-std`, though 6.16.4.1 and 6.16.4.2 say they support
+`atomic_float` only in device memory and #524 asks for them.
 
 `atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
 the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
@@ -705,13 +711,14 @@ rejects), not miscompiles. `atomic_compare_exchange_strong_explicit` does not
 exist in Apple's toolchain and is rejected on purpose.
 
 Expected side (`&expected`): only the address of a plain local scalar of the
-atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`) is taken.
+atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`, `float` for `atomic_float`, `bool` for
+`atomic_bool`) is taken.
 Not supported: `&e[1]` (array element), `&e.y` (a struct member; a vector
 element is an error in Apple too), a `thread` pointer local passed as the
 expected argument, a builtin parameter, `&*&e`, and a `memory_order(0)` style
 order (see "Atomic memory orders").
 
-Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
+Atomic side: only a device `atomic_uint`/`atomic_int`/`atomic_float` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
 atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below), a device atomic pointer
 parameter, local, reference or step, or an element of a threadgroup atomic array or pointer into one (#517).
@@ -740,7 +747,7 @@ length per dispatch needs a pipeline per length (or a cache keyed by it). `eleme
 a `float3` element steps 16; a `packed_float3` or `bool` element may take more or fewer bytes in the
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
-A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
+A `threadgroup atomic_uint*`, `atomic_int*` or `atomic_float*` argument is lowered: the pointer itself and `&p[i]` name an element.
 The argument, `&p[i]` or `p + n` is passed to a `threadgroup T *` helper parameter (#517). Refused, though Apple
 accepts it: a reference (`threadgroup T &`) kernel argument, a `void` pointee, and `*(p + n)` written on the
 argument itself (a pointer local takes it). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with

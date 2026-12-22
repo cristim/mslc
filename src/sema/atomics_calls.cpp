@@ -311,14 +311,16 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 			"compare_exchange_weak for it");
 	}
 	const Id type = isBool ? _boolType : isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
-	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
+	// A threadgroup atomic_float is a uint already (declaredTypeOf); a device one is a float.
+	const bool inWorkgroup = _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup;
+	const Id scope = constantU32(inWorkgroup ? 2 : 1);
 	const Id semantics = atomicSemantics(ordering, count > expected ? expression.arguments.back().get() : nullptr,
 		name);
 
 	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
 	// atomic feature; only the add does (atomicFloatOperation). An atomic_bool is already a uint.
 	const bool onBits = isBool || (isFloat && (isLoad || isStore || name == "atomic_exchange_explicit"));
-	const Id bitsAddress = onBits && isFloat
+	const Id bitsAddress = onBits && isFloat && !inWorkgroup
 		? _builder.emitTyped(spirv::OpBitcast,
 			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address })
 		: address;
@@ -367,14 +369,20 @@ Id Emitter::atomicFromBits(Id bits, Id type) {
 		: _builder.emitTyped(spirv::OpBitcast, type, { bits });
 }
 
-// The read-modify-write functions of an atomic_float that need a float atomic: add and sub. Add is
-// OpAtomicFAddEXT (VK_EXT_shader_atomic_float, shaderBufferFloat32AtomicAdd), sub the add of the negated
-// value. Apple does not declare min, max, and, or or xor for it.
+// The read-modify-write functions of an atomic_float: add and sub, the only ones Metal has (MSL 6.16.4.5).
+// Sub is the add of the negated value. A device one is OpAtomicFAddEXT (VK_EXT_shader_atomic_float,
+// shaderBufferFloat32AtomicAdd). A threadgroup one would need shaderSharedFloat32AtomicAdd, so it is a
+// compare-exchange loop on the bits instead, which needs no feature.
 Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value) {
 	const Id type = _types.scalar(ScalarKind::Float);
 	if (name != "atomic_fetch_add_explicit" && name != "atomic_fetch_sub_explicit") {
 		throw CompileError(name + " does not take an atomic_float; Metal 3 has load, store, exchange, "
 			"compare_exchange_weak, fetch_add and fetch_sub for it");
+	}
+	const Id added = name == "atomic_fetch_sub_explicit"
+		? _builder.emitTyped(spirv::OpFNegate, type, { value }) : value;
+	if (_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup) {
+		return atomicFloatAddLoop(address, scope, semantics, added);
 	}
 	if (!_atomicFloatAddDeclared) {
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::AtomicFloat32AddEXT) });
@@ -383,9 +391,34 @@ Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, 
 		_builder.emit(spirv::OpExtension, extension);
 		_atomicFloatAddDeclared = true;
 	}
-	const Id added = name == "atomic_fetch_sub_explicit"
-		? _builder.emitTyped(spirv::OpFNegate, type, { value }) : value;
 	return _builder.emitTyped(spirv::OpAtomicFAddEXT, type, { address, scope, semantics, added });
+}
+
+// Loads the bits, and exchanges them for those of the sum until no other thread changed them in between.
+// Returns the float the atomic held.
+Id Emitter::atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added) {
+	const Id type = _types.scalar(ScalarKind::Float);
+	const Id header = _builder.nextId();
+	const Id body = _builder.nextId();
+	const Id next = _builder.nextId();
+	const Id merge = _builder.nextId();
+	terminate(spirv::OpBranch, { header });
+	beginBlock(header);
+	_builder.emit(spirv::OpLoopMerge, { merge, next, kLoopControlNone });
+	terminate(spirv::OpBranch, { body });
+	beginBlock(body);
+	const Id held = _builder.emitTyped(spirv::OpAtomicLoad, _uintType, { address, scope, semantics });
+	const Id old = _builder.emitTyped(spirv::OpBitcast, type, { held });
+	const Id sum = _builder.emitTyped(spirv::OpBitcast, _uintType,
+		{ _builder.emitTyped(spirv::OpFAdd, type, { old, added }) });
+	const Id seen = _builder.emitTyped(spirv::OpAtomicCompareExchange, _uintType,
+		{ address, scope, semantics, semantics, sum, held });
+	terminate(spirv::OpBranchConditional,
+		{ _builder.emitTyped(spirv::OpIEqual, _boolType, { seen, held }), merge, next });
+	beginBlock(next);
+	terminate(spirv::OpBranch, { header });
+	beginBlock(merge);
+	return old;
 }
 
 // bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, relaxed, relaxed).
@@ -417,7 +450,8 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	const Id type = held == ScalarKind::Int ? _intType : _uintType;
 	const Id valueType = isFloat ? _types.scalar(ScalarKind::Float) : isBool ? _boolType : type;
 	const std::string heldName = isFloat ? "float" : isBool ? "bool" : held == ScalarKind::Int ? "int" : "uint";
-	if (isFloat) {
+	const bool inWorkgroup = _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup;
+	if (isFloat && !inWorkgroup) {
 		// Metal compares an atomic_float with memcpy, so the exchange is on its bits.
 		address = _builder.emitTyped(spirv::OpBitcast,
 			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address });
@@ -454,7 +488,7 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	};
 	const Id desired = bits(convertImplicit(emitNonComponent(*expression.arguments[2], name), valueType));
 	const Id comparator = bits(emitExpression(*expected));
-	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
+	const Id scope = constantU32(inWorkgroup ? 2 : 1);
 	const Expression* flags = expression.arguments.size() == 6 ? expression.arguments.back().get() : nullptr;
 	const Id equal = atomicSemantics(onSuccess, flags, name);
 	const Id unequal = atomicSemantics(onFailure, flags, name);

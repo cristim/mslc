@@ -897,10 +897,6 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 		throw CompileError(what + " points at atomic_bool, whose size the host would have to know and the "
 			"specification does not state; declare a threadgroup atomic_bool in the kernel instead");
 	}
-	if (element.isAtomic && element.scalar != ScalarKind::UInt && element.scalar != ScalarKind::Int) {
-		throw CompileError(what + " points at an atomic mslc does not lower in threadgroup memory; "
-			"atomic_uint and atomic_int are the ones it does");
-	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {
 		throw CompileError(what + " has a pointee mslc cannot lay out in threadgroup memory; it takes a "

@@ -922,6 +922,7 @@ uint32_t descriptorSet() const {
 	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);
 	Id atomicToBits(Id value);
 	Id atomicFromBits(Id bits, Id type);
+	Id atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);

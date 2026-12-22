@@ -38,6 +38,11 @@ Id Emitter::declaredTypeOf(const Type& type) {
 		}
 		return _uintType;
 	}
+	// A threadgroup atomic_float is its bits in a uint: its add is a compare-exchange loop, which needs no
+	// float atomic feature, and Workgroup storage has no pointer bitcast to reach the float as a uint.
+	if (type.isAtomic && type.scalar == ScalarKind::Float && type.addressSpace == AddressSpace::Threadgroup) {
+		return _uintType;
+	}
 
 	if (!type.namedType.empty()) {
 		const Id id = _types.valueStruct(type.namedType);
