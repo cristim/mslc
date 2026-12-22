@@ -208,6 +208,19 @@ bool isPrvalue(const Expression& expression) {
 	}
 }
 
+// Whether a conditional takes one arm from an object and the other from a temporary: C++ copies only the object.
+bool mixesTemporary(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Comma) {
+		return mixesTemporary(*expression.right);
+	}
+	if (expression.kind != ExpressionKind::Conditional) {
+		return false;
+	}
+	const Expression& taken = *expression.arguments[0];
+	const Expression& other = *expression.arguments[1];
+	return isPrvalue(taken) != isPrvalue(other) || mixesTemporary(taken) || mixesTemporary(other);
+}
+
 } // namespace
 
 bool Parser::isDeducedClass(const Type& type) const {
@@ -230,6 +243,10 @@ ExpressionPtr Parser::constructDeduced(const ClassTemplate& primary, std::vector
 			? _unit.findStruct(given->namedType) : nullptr;
 		if (instance && instance->classTemplate == primary.name) {
 			type.namedType = instance->name;
+			if (constructors.takesSelf && mixesTemporary(*arguments.front())) {
+				throw CompileError("a conditional with one temporary arm is not lowered as the source of a class with "
+					"a copy constructor; use if and else");
+			}
 			if (!constructors.takesSelf || isPrvalue(*arguments.front())) {
 				return std::move(arguments.front());
 			}
