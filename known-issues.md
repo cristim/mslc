@@ -1523,13 +1523,18 @@ member's `[[buffer]]`, `[[texture]]` or `[[sampler]]`. A call passing such a str
 passes the members. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected
 name is its dotted path (`s.a`). Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
 
+A helper is expanded only when it has one definition and can be rewritten. It is left as written, and passing it
+such a struct is an error, when: it is an operator; another function or template has its unqualified name; its body
+uses the struct as below; or any call in the unit, in a function nothing calls too, passes it something other than
+a by-value struct-of-resources parameter or a struct in one.
+
 Apple accepts, and mslc refuses (each a loud error): such a struct copied into a local, assigned, or bound to a
 reference; passed to a function template, a member function or a helper that takes a reference; declared as a local
-whose members are assigned; built by an expression that is passed on (only a parameter, or a struct in one, is
-passed); an array of textures or samplers as a member; and a visible or stitchable function taking one. Two helper
-overloads whose structs have the same member types clash, since they flatten to one signature. `[[buffer]]`,
-`[[texture]]` or `[[sampler]]` is refused in a struct that is laid out in memory or flattened as an argument buffer,
-also when the same struct is passed by value elsewhere. A struct with `[[id]]` is not expanded.
+whose members are assigned; built by an expression that is passed on; a local that shadows the parameter's name; an
+attribute on the struct parameter itself; and, as a member, an array (of textures, samplers or pointers), a
+reference, a `threadgroup` pointer, `[[function_constant]]` or `[[id]]`. `[[buffer]]`, `[[texture]]` or
+`[[sampler]]` is refused in a struct that is laid out in memory or flattened as an argument buffer, also when the
+same struct is passed by value elsewhere. A struct with a direct `[[id]]` member is not expanded.
 
 ## Argument buffers (#450)
 

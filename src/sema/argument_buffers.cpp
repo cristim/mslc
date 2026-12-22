@@ -212,6 +212,8 @@ std::string dottedName(const Expression& expression) {
 using ResourceStructs = std::map<std::string, const StructDecl*>;
 // For each helper name, the argument positions at which it takes a struct of resources, and which.
 using ResourceCallees = std::map<std::string, std::set<std::pair<size_t, const StructDecl*>>>;
+// The helpers that take a struct of resources and are left as written, each with why.
+using ResourceRefusals = std::map<std::string, std::string>;
 
 // Turns uses of the members of a flattened parameter into the names of the bindings they were flattened to.
 struct Rewriter {
@@ -221,8 +223,15 @@ struct Rewriter {
 	// The dotted names of the members that are parameters of their own.
 	const std::set<std::string>& paths;
 	const ResourceCallees& callees;
+	const ResourceRefusals& refused;
+	// Null to rewrite. Otherwise nothing is changed, and the callees given something other than the struct they
+	// take are named here; what the rewrite would refuse is thrown either way.
+	std::set<std::string>* mismatched;
 
-	static void rename(ExpressionPtr& node, const std::string& name) {
+	void rename(ExpressionPtr& node, const std::string& name) const {
+		if (mismatched) {
+			return;
+		}
 		auto named = std::make_unique<Expression>();
 		named->kind = ExpressionKind::Identifier;
 		named->name = name;
@@ -274,7 +283,8 @@ struct Rewriter {
 			}
 		}
 		if (node->kind == ExpressionKind::Call && node->left && node->left->kind == ExpressionKind::Identifier) {
-			expandArguments(*node);
+			call(*node);
+			return;
 		}
 		if (node->kind == ExpressionKind::Member) {
 			const std::string path = dottedName(*node);
@@ -318,27 +328,70 @@ struct Rewriter {
 		}
 	}
 
-	// An argument that names a struct the function called takes there becomes its members.
-	void expandArguments(Expression& call) const {
+	// The names a call can denote: the parser's, and those argument-dependent lookup adds for a struct argument.
+	std::vector<std::string> namesOf(const Expression& call) const {
 		std::vector<std::string> names = call.left->overloadNames;
 		if (names.empty()) {
 			names.push_back(call.left->name);
 		}
-		std::vector<ExpressionPtr> expanded;
-		for (size_t i = 0; i < call.arguments.size(); ++i) {
-			const auto found = structs.find(dottedName(*call.arguments[i]));
-			const bool taken = found != structs.end() && std::any_of(names.begin(), names.end(),
-				[&](const std::string& name) {
-					const auto callee = callees.find(name);
-					return callee != callees.end() && callee->second.count({ i, found->second });
-				});
-			if (taken) {
-				members(found->first, *found->second, call.arguments[i]->line, expanded);
-			} else {
-				expanded.push_back(std::move(call.arguments[i]));
+		const std::string last = unqualifiedName(call.left->name);
+		for (const ExpressionPtr& argument: call.arguments) {
+			const auto found = structs.find(dottedName(*argument));
+			if (!call.left->unqualifiedCall || found == structs.end()) {
+				continue;
+			}
+			const size_t scope = found->second->name.rfind("::");
+			if (scope != std::string::npos) {
+				names.push_back(found->second->name.substr(0, scope + 2) + last);
 			}
 		}
-		call.arguments = std::move(expanded);
+		return names;
+	}
+
+	// An argument that names a struct the function called takes there becomes its members.
+	void call(Expression& node) const {
+		const std::vector<std::string> names = namesOf(node);
+		std::vector<ExpressionPtr> expanded;
+		for (size_t i = 0; i < node.arguments.size(); ++i) {
+			const auto found = structs.find(dottedName(*node.arguments[i]));
+			bool taken = false;
+			for (const std::string& name: names) {
+				if (const auto callee = callees.find(name); callee != callees.end()) {
+					for (const auto& [position, decl]: callee->second) {
+						if (position != i) {
+							continue;
+						}
+						if (found != structs.end() && found->second == decl) {
+							taken = true;
+							// Found through its argument's namespace: the members would not be, so name it.
+							if (!mismatched && node.left->overloadNames.empty()) {
+								node.left->name = name;
+							}
+						} else if (mismatched) {
+							mismatched->insert(name);
+						}
+					}
+				} else if (const auto why = refused.find(name); why != refused.end() && found != structs.end()) {
+					throw CompileError("\"" + name + "\" is passed the struct of resources \"" + found->first
+						+ "\", which mslc does not lower for it: " + why->second);
+				}
+			}
+			if (!taken) {
+				expression(node.arguments[i]);
+			}
+			if (mismatched) {
+				continue;
+			}
+			if (taken) {
+				members(found->first, *found->second, node.arguments[i]->line, expanded);
+			} else {
+				expanded.push_back(std::move(node.arguments[i]));
+			}
+		}
+		if (!mismatched) {
+			node.arguments = std::move(expanded);
+		}
+		expression(node.left);
 	}
 
 	void statement(Statement& node) const {
@@ -387,7 +440,8 @@ void Emitter::rewriteArgumentBufferUses() {
 	const ResourceStructs noStructs;
 	const std::set<std::string> noPaths;
 	const ResourceCallees noCallees;
-	Rewriter{ buffers, noStructs, noPaths, noCallees }.statement(body);
+	const ResourceRefusals noRefusals;
+	Rewriter{ buffers, noStructs, noPaths, noCallees, noRefusals, nullptr }.statement(body);
 }
 
 namespace {
@@ -405,11 +459,12 @@ const StructDecl* nestedStruct(const TranslationUnit& unit, const Type& type) {
 	return type.namedType.empty() || type.isPointer || type.arrayLength ? nullptr : unit.findStruct(type.namedType);
 }
 
-bool holdsResources(const TranslationUnit& unit, const StructDecl& decl, unsigned depth = 0) {
-	return depth <= 16 && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+// "seen" keeps a struct that contains itself from being walked again.
+bool holdsResources(const TranslationUnit& unit, const StructDecl& decl, std::set<const StructDecl*>& seen) {
+	return seen.insert(&decl).second && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
 		const StructDecl* nested = nestedStruct(unit, field.type);
 		return field.type.resource != ResourceKind::None || isBufferPointer(field.type)
-			|| (nested && holdsResources(unit, *nested, depth + 1));
+			|| (nested && holdsResources(unit, *nested, seen));
 	});
 }
 
@@ -423,15 +478,6 @@ bool isResourceStruct(const TranslationUnit& unit, const StructDecl& decl, unsig
 		});
 }
 
-// A struct of thread pointers to textures and samplers, which resource_structs.cpp lowers.
-bool holdsResourcePointers(const TranslationUnit& unit, const StructDecl& decl, unsigned depth = 0) {
-	return depth <= 16 && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
-		const StructDecl* nested = nestedStruct(unit, field.type);
-		return (field.type.resource != ResourceKind::None && field.type.isPointer)
-			|| (nested && holdsResourcePointers(unit, *nested, depth + 1));
-	});
-}
-
 // The struct of resources a parameter takes by value, or null. An entry point's is one that holds any resource, so
 // that a member that is none is reported; a helper's is one of nothing else, since other structs are values.
 const StructDecl* resourceParameterStruct(const TranslationUnit& unit, const Parameter& parameter, bool entry) {
@@ -440,11 +486,11 @@ const StructDecl* resourceParameterStruct(const TranslationUnit& unit, const Par
 	if (!decl || parameter.isReference || parameter.arraySuffix || parameter.hasDefault || parameter.attributes.stageIn
 		|| (type.addressSpace != AddressSpace::None && type.addressSpace != AddressSpace::Thread)
 		|| std::any_of(decl->fields.begin(), decl->fields.end(),
-			[](const StructField& field) { return field.attributes.id.has_value(); })
-		|| holdsResourcePointers(unit, *decl)) {
+			[](const StructField& field) { return field.attributes.id.has_value(); })) {
 		return nullptr;
 	}
-	return (entry ? holdsResources(unit, *decl) : isResourceStruct(unit, *decl)) ? decl : nullptr;
+	std::set<const StructDecl*> seen;
+	return (entry ? holdsResources(unit, *decl, seen) : isResourceStruct(unit, *decl)) ? decl : nullptr;
 }
 
 // One parameter per leaf member of "decl", in declaration order, named by its dotted path (MSL 2.12.2).
@@ -454,9 +500,16 @@ void flattenResources(const TranslationUnit& unit, const FunctionDecl& function,
 	if (depth > 16) {
 		throw CompileError("\"" + path + "\" nests structs of resources more than 16 deep");
 	}
-	structs[path] = &decl;
+	if (!path.empty()) {
+		structs[path] = &decl;
+	}
 	for (const StructField& field: decl.fields) {
-		const std::string name = path + "." + field.name;
+		// An unnamed parameter's members are unnamed too: no expression names them.
+		const std::string name = path.empty() ? path : path + "." + field.name;
+		if (field.attributes.id) {
+			throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" has [[id]], which numbers a "
+				"member of an argument buffer, not of a struct passed by value");
+		}
 		if (field.unionId == 0 && (isResourceValue(field.type) || isBufferPointer(field.type))) {
 			Parameter leaf;
 			leaf.type = field.type;
@@ -465,7 +518,9 @@ void flattenResources(const TranslationUnit& unit, const FunctionDecl& function,
 			leaf.attributes.textureIndex = field.attributes.textureIndex;
 			leaf.attributes.samplerIndex = field.attributes.samplerIndex;
 			out.push_back(std::move(leaf));
-			paths.insert(name);
+			if (!name.empty()) {
+				paths.insert(name);
+			}
 		} else if (const StructDecl* nested = nestedStruct(unit, field.type); nested && field.unionId == 0) {
 			flattenResources(unit, function, name, *nested, out, structs, paths, depth + 1);
 		} else {
@@ -476,17 +531,18 @@ void flattenResources(const TranslationUnit& unit, const FunctionDecl& function,
 	}
 }
 
-void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const ResourceCallees& callees) {
+// Flattens the struct-of-resources parameters of one function and rewrites its body. With "mismatched" the
+// function is only checked (Rewriter::mismatched).
+void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const ResourceCallees& callees,
+	const ResourceRefusals& refused, std::set<std::string>* mismatched) {
 	const bool entry = !function.isHelper();
-	// A member function's calls name its object first, which the positions below do not count.
-	if (!function.parameters.empty() && function.parameters[0].name == "this") {
-		return;
-	}
 	std::vector<Parameter> expanded;
 	ResourceStructs structs;
 	std::set<std::string> paths;
+	bool changed = false;
 	for (const Parameter& parameter: function.parameters) {
-		const StructDecl* decl = resourceParameterStruct(unit, parameter, entry);
+		const StructDecl* decl = entry || callees.count(function.name)
+			? resourceParameterStruct(unit, parameter, entry) : nullptr;
 		if (!decl) {
 			expanded.push_back(parameter);
 			continue;
@@ -498,18 +554,88 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 			throw CompileError("parameter \"" + parameter.name + "\" is a struct of resources taken by value, "
 				"which takes no attribute of its own; its members carry them");
 		}
+		changed = true;
 		flattenResources(unit, function, parameter.name, *decl, expanded, structs, paths, 0);
-	}
-	if (structs.empty()) {
-		return;
-	}
-	function.parameters = std::move(expanded);
-	if (entry) {
-		checkUniqueResourceSlots(function);
 	}
 	if (function.body) {
 		const std::map<std::string, const StructDecl*> noBuffers;
-		Rewriter{ noBuffers, structs, paths, callees }.statement(*function.body);
+		Rewriter{ noBuffers, structs, paths, callees, refused, mismatched }.statement(*function.body);
+	}
+	if (changed && !mismatched) {
+		function.parameters = std::move(expanded);
+		if (entry) {
+			checkUniqueResourceSlots(function);
+		}
+	}
+}
+
+bool isMemberFunction(const FunctionDecl& function) {
+	return !function.parameters.empty() && function.parameters[0].name == "this";
+}
+
+// The helpers that take a struct of resources: those to expand, which have one definition, and the rest.
+void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, ResourceRefusals& refused) {
+	for (const FunctionDecl& helper: unit.helpers) {
+		std::set<std::pair<size_t, const StructDecl*>> positions;
+		for (size_t i = 0; !isMemberFunction(helper) && i < helper.parameters.size(); ++i) {
+			if (const StructDecl* decl = resourceParameterStruct(unit, helper.parameters[i], false)) {
+				positions.insert({ i, decl });
+			}
+		}
+		if (positions.empty()) {
+			continue;
+		}
+		const std::string last = unqualifiedName(helper.name);
+		const bool overloaded = std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& other) {
+				return !isMemberFunction(other) && unqualifiedName(other.name) == last
+					&& (other.name != helper.name || !sameParameterTypes(other, helper));
+			}) || std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
+				return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
+			});
+		// An expanded operator would take its members' operands, "pointer + int" among them.
+		if (helper.name.find("operator") != std::string::npos) {
+			refused[helper.name] = "it is an operator";
+		} else if (overloaded) {
+			refused[helper.name] = "it is overloaded";
+		} else {
+			callees[helper.name] = std::move(positions);
+		}
+	}
+}
+
+// Leaves as written each helper whose body cannot be rewritten, or that some call passes something other than a
+// struct it can be given the members of; the refusal is thrown only where such a struct is passed to it.
+void refuseUnexpandable(TranslationUnit& unit, ResourceCallees& callees, ResourceRefusals& refused) {
+	for (bool again = true; again;) {
+		again = false;
+		const auto refuse = [&](const std::string& name, const std::string& why) {
+			if (callees.erase(name)) {
+				refused[name] = why;
+				again = true;
+			}
+		};
+		for (FunctionDecl& helper: unit.helpers) {
+			std::set<std::string> mismatched;
+			try {
+				expandFunction(unit, helper, callees, refused, &mismatched);
+			} catch (const CompileError& error) {
+				refuse(helper.name, error.what());
+			}
+			for (const std::string& name: mismatched) {
+				refuse(name, "a call passes it something other than a by-value struct parameter");
+			}
+		}
+		for (FunctionDecl& function: unit.functions) {
+			std::set<std::string> mismatched;
+			try {
+				expandFunction(unit, function, callees, refused, &mismatched);
+			} catch (const CompileError&) {
+				// The rewrite proper throws it.
+			}
+			for (const std::string& name: mismatched) {
+				refuse(name, "a call passes it something other than a by-value struct parameter");
+			}
+		}
 	}
 }
 
@@ -519,19 +645,17 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 // reflection and SPIR-V are those of separate parameters. A struct with [[id]] is an argument buffer.
 void expandResourceParameters(TranslationUnit& unit) {
 	ResourceCallees callees;
-	for (const FunctionDecl& helper: unit.helpers) {
-		const bool member = !helper.parameters.empty() && helper.parameters[0].name == "this";
-		for (size_t i = 0; !member && i < helper.parameters.size(); ++i) {
-			if (const StructDecl* decl = resourceParameterStruct(unit, helper.parameters[i], false)) {
-				callees[helper.name].insert({ i, decl });
-			}
-		}
-	}
+	ResourceRefusals refused;
+	findResourceCallees(unit, callees, refused);
+	refuseUnexpandable(unit, callees, refused);
 	for (FunctionDecl& function: unit.functions) {
-		expandFunction(unit, function, callees);
+		expandFunction(unit, function, callees, refused, nullptr);
 	}
 	for (FunctionDecl& helper: unit.helpers) {
-		expandFunction(unit, helper, callees);
+		// One left as written is not rewritten: what it cannot do is reported where it is reached.
+		if (callees.count(helper.name)) {
+			expandFunction(unit, helper, callees, refused, nullptr);
+		}
 	}
 }
 
