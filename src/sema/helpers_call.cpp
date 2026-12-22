@@ -1392,8 +1392,8 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
 	if (argument.kind == ExpressionKind::Conditional) {
-		// Both arms are evaluated and one is selected as a 64-bit address, which
-		// is how a pointer is chosen without a variable pointer.
+		// A pointer is chosen as a 64-bit address, without a variable pointer: by a
+		// select when both arms can be evaluated, and by a branch and a phi otherwise.
 		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
@@ -1411,11 +1411,28 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 				default: return false;
 			}
 		};
-		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
-			throw CompileError(what + " is a conditional whose arms have side effects or can trap; "
-				"mslc evaluates both arms of a pointer conditional, so it is not lowered");
-		}
 		const Id condition = emitCondition(*argument.left);
+		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
+			// Only the chosen arm runs, as in p ? p->l : p->r: a load or a step in the other must not happen.
+			const Id u64 = _types.scalar(ScalarKind::ULong);
+			const Id labels[] = { _builder.nextId(), _builder.nextId() };
+			const Id mergeLabel = _builder.nextId();
+			_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+			terminate(spirv::OpBranchConditional, { condition, labels[0], labels[1] });
+			std::vector<uint32_t> incoming;
+			Id pointerType = InvalidId;
+			for (size_t arm = 0; arm < 2; ++arm) {
+				beginBlock(labels[arm]);
+				const Id value = bufferPointerArgument(*argument.arguments[arm], parameter, what);
+				pointerType = _builder.typeOf(value);
+				incoming.push_back(_builder.emitTyped(spirv::OpConvertPtrToU, u64, { value }));
+				incoming.push_back(_currentBlock);
+				terminate(spirv::OpBranch, { mergeLabel });
+			}
+			beginBlock(mergeLabel);
+			return _builder.emitTyped(spirv::OpConvertUToPtr, pointerType,
+				{ _builder.emitTyped(spirv::OpPhi, u64, incoming) });
+		}
 		const Id first = bufferPointerArgument(*argument.arguments[0], parameter, what);
 		const Id second = bufferPointerArgument(*argument.arguments[1], parameter, what);
 		const Id u64 = _types.scalar(ScalarKind::ULong);
