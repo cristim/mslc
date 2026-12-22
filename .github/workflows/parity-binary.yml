@@ -1,0 +1,113 @@
+# Tooling for the spec coverage map: builds the CLI on arm64 Linux and uploads it. Fork only, not for a PR.
+name: parity-binary
+
+on:
+  push:
+    branches: ['ci-proof/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install SPIRV-Tools
+        run: sudo apt-get update && sudo apt-get install -y spirv-tools
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: darlinghq/indium
+          path: indium-src
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DMSLC_INDIUM_DIR=$PWD/indium-src -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+
+      - name: Build
+        run: cmake --build build --parallel -- -k
+
+      - name: Package
+        run: tar czf mslc-arm64.tar.gz -C build mslc mslc-corpus
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mslc-arm64
+          path: mslc-arm64.tar.gz
+          if-no-files-found: error
+
+      - name: Corpus counts
+        run: |
+          build/mslc-corpus tests/corpus.txt --spirv-val "$(command -v spirv-val)" | tail -1
+          build/mslc-corpus tests/indium_corpus.txt --root "$PWD/indium-src" --spirv-val "$(command -v spirv-val)" | tail -1
+
+      - name: Review files
+        run: |
+          for f in proof-review/*.metal; do
+            echo "@@@ $f"
+            if build/mslc -V -o out.spv "$f" 2>&1; then spirv-dis --no-color --no-header out.spv; fi
+          done
+          for f in proof-review/q*.metal; do
+            echo "@@@ kernel $f"
+            build/mslc --stage kernel -V -o out.spv "$f" 2>&1 && spirv-dis --no-color --no-header out.spv || true
+          done
+          for f in proof-review/h*.metal; do
+            echo "@@@ masked $f"
+            if build/mslc --mask-grid-size -V -o out.spv "$f" 2>&1; then spirv-dis --no-color --no-header out.spv; fi
+          done
+          for f in proof-review/t*.metal; do
+            echo "@@@ mips $f"
+            if build/mslc --storage-mip-counts -V --reflect out.json -o out.spv "$f" 2>&1; then
+              grep -A1 -E 'storage_mip_counts|texture_flags' out.json || true
+              spirv-dis --no-color --no-header out.spv
+            fi
+          done
+
+      - name: Test
+        run: ctest --test-dir build --timeout 120 --output-on-failure --parallel 4 -LE slow
+
+  diffcheck:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Probe for Metal
+        id: metal
+        run: tools/diffcheck/ci-probe-metal.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        if: steps.metal.outputs.metal == 'yes'
+        run: brew install spirv-tools mesa vulkan-loader
+
+      - name: Configure
+        if: steps.metal.outputs.metal == 'yes'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DMSLC_DIFFCHECK=ON
+
+      - name: Build
+        if: steps.metal.outputs.metal == 'yes'
+        run: cmake --build build --parallel
+
+      - name: Self-tests and kernels
+        if: steps.metal.outputs.metal == 'yes'
+        run: ctest --test-dir build -R diffcheck --output-on-failure --output-log ctest-diffcheck.log
+
+      - name: Probe corpus
+        if: always() && steps.metal.outputs.metal == 'yes'
+        run: |
+          python3 tools/diffcheck/diffcheck.py --corpus tests/probe-run.txt --jobs 3 \
+            --mslc build/mslc --metalhost build/tools/diffcheck/diffcheck-metalhost \
+            --vkhost build/tools/diffcheck/diffcheck-vkhost --min-compared 1105 --report corpus-report.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diffcheck-reports
+          path: |
+            ctest-diffcheck.log
+            corpus-report.json
+          if-no-files-found: warn
