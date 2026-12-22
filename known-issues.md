@@ -2826,7 +2826,8 @@ template with a pack, a `<` opens an argument list only after the name of a temp
 of the function or a constant one of the template, it compares. Where the name can also be a value (a local, a
 file-scope variable or an enumerator has it, or it is a member or in another scope than `metal`), a list with a comma
 is refused if `...` follows in the statement, as in `g(s.m<1, 2>(xs)...)`; `s.template m<1, 2>(xs)...` is taken.
-Parentheses right after such a `>` are read as a call's, so `N::f<uint>(xs + ...)`, which C++ refuses, is refused.
+Parentheses right after such a `>` are read as a call's, so `N::f<uint>(xs + ...)`, which C++ refuses, is refused. So
+is `count < 2u || lim > (xs + ...)` where a value and a template are both named `count`; `((xs + ...))` is taken.
 
 Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
 fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
