@@ -2178,6 +2178,9 @@ last (so no two packs, and no expansion of packs of different lengths); an expli
 template with a pack; any other expansion (a lambda capture, a base list, an array bound written as
 `T (&... a)[N]`); a fold whose operand has an operator outside parentheses, a cast followed by a unary operator
 included; declaring the function pack's name in a `for`, `if` or `switch` header; more than 256 elements. Template
-instantiation stops at depth 64, so a recursion over a longer pack is refused. A `<` after a name that is not a
-template, a cast or a type trait is read as a comparison, so a member template named only through an object inside
-a pattern is not read as taking arguments.
+instantiation stops at depth 64, so a recursion over a longer pack is refused.
+
+Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
+(`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
+template with a pack, a `<` opens an argument list only after the name of a template; after a parameter's name it
+compares, and where a local is named like a template and `...` follows in the statement, the template is refused.
