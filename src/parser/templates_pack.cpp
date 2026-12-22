@@ -16,6 +16,8 @@ struct Node {
 	bool group = false;
 	// A name that is not the pack although it is spelled like it: a member, or a local that hides it.
 	bool hidden = false;
+	// A ">" left ungrouped that may close an argument list after all, so parentheses after it may be a call's.
+	bool closer = false;
 
 	bool is(TokenKind kind) const { return token.kind == kind; }
 	bool word(std::string_view text) const { return !group && is(TokenKind::Identifier) && token.text == text; }
@@ -48,7 +50,30 @@ bool declarationBefore(const std::vector<Node>& nodes, size_t i) {
 
 bool endsDeclarator(const Node& next) {
 	return next.is(TokenKind::Assign) || next.is(TokenKind::Semicolon) || next.is(TokenKind::LBracket)
-		|| next.is(TokenKind::LBrace) || next.is(TokenKind::Comma) || next.is(TokenKind::Colon);
+		|| next.is(TokenKind::LBrace) || next.is(TokenKind::Comma) || next.is(TokenKind::Colon)
+		|| next.word("__attribute__");
+}
+
+bool controlKeyword(const Node* node) {
+	return node && (node->word("if") || node->word("while") || node->word("for") || node->word("switch")
+		|| node->word("constexpr"));
+}
+
+// The name a parenthesised declarator declares, as in "(n)", "((n))" or "(&n)[2]"; empty for anything else.
+std::string_view parenthesizedName(const std::vector<Node>& inside) {
+	size_t i = 0;
+	while (i < inside.size() && (inside[i].is(TokenKind::Star) || inside[i].is(TokenKind::Ampersand)
+			|| inside[i].is(TokenKind::AndAnd))) {
+		++i;
+	}
+	if (i == inside.size() || (i + 1 < inside.size() && !inside[i + 1].is(TokenKind::LBracket))) {
+		return {};
+	}
+	if (inside[i].identifier()) {
+		return inside[i].token.text;
+	}
+	return inside[i].group && inside[i].is(TokenKind::LParen) ? parenthesizedName(inside[i].children)
+		: std::string_view();
 }
 
 // The names declared as parameters or locals anywhere in "nodes", which hide a template of the same name.
@@ -61,6 +86,12 @@ void declaredNames(const std::vector<Node>& nodes, std::set<std::string_view>& n
 		if (nodes[i].identifier() && ends && (declarationBefore(nodes, i)
 				|| (i > 0 && i + 1 < nodes.size() && nodes[i - 1].is(TokenKind::Comma)))) {
 			names.insert(nodes[i].token.text);
+		}
+		if (nodes[i].group && nodes[i].is(TokenKind::LParen) && ends && declarationBefore(nodes, i)
+				&& !controlKeyword(&nodes[i - 1])) {
+			if (const std::string_view name = parenthesizedName(nodes[i].children); !name.empty()) {
+				names.insert(name);
+			}
 		}
 	}
 }
@@ -93,7 +124,8 @@ struct AngleNames {
 };
 
 // Makes a group of each "<" ... ">" that is an argument list. The tokens keep their order either way; the groups
-// say which commas separate the elements of a list. A "<" after a parameter's name compares, and one after a name
+// say which commas separate the elements of a list. A "<" after the name of a parameter, the function's or a
+// constant one of the template, compares, and one after a name
 // that is only a template's opens a list. Where both can be, a list with a comma and a "..." after it is an error.
 void groupAngles(std::vector<Node>& nodes, const AngleNames& names) {
 	for (Node& node: nodes) {
@@ -132,12 +164,13 @@ void groupAngles(std::vector<Node>& nodes, const AngleNames& names) {
 			const bool comma = std::any_of(nodes.begin() + i, nodes.begin() + end,
 				[](const Node& node) { return !node.group && node.is(TokenKind::Comma); });
 			for (size_t j = i; comma && j < nodes.size() && !nodes[j].is(TokenKind::Semicolon); ++j) {
-				if (nodes[j].is(TokenKind::Ellipsis)) {
+				if (nodes[j].is(TokenKind::Ellipsis) && !nodes[j - 1].word("sizeof")) {
 					throw CompileError("whether the \"<\" after \"" + std::string(name) + "\" compares "
 						"or opens a template argument list is not decided in a pack expansion; put the call or the "
 						"comparison in a function or a variable of its own");
 				}
 			}
+			nodes[end].closer = true;
 			continue;
 		}
 		if (nodes[end].is(TokenKind::ShiftRight)) {
@@ -156,7 +189,8 @@ void groupAngles(std::vector<Node>& nodes, const AngleNames& names) {
 
 // The tokens of the function "function" as a tree of bracket groups.
 std::vector<Node> tokenTree(const std::vector<Token>& tokens, std::string_view function,
-	const std::function<bool(std::string_view)>& isTemplate, const std::function<bool(std::string_view)>& isValue) {
+	const std::function<bool(std::string_view)>& isTemplate, const std::function<bool(std::string_view)>& isValue,
+	const std::vector<TemplateParameter>& constants) {
 	std::vector<Node> stack(1);
 	const auto unbalanced = [] {
 		return CompileError("the brackets of a template with a parameter pack do not match");
@@ -191,7 +225,13 @@ std::vector<Node> tokenTree(const std::vector<Token>& tokens, std::string_view f
 	std::vector<Node> nodes = std::move(stack.front().children);
 	std::set<std::string_view> declared;
 	declaredNames(nodes, declared);
-	groupAngles(nodes, AngleNames { isTemplate, isValue, parameterNames(nodes, function), std::move(declared) });
+	std::set<std::string_view> parameters = parameterNames(nodes, function);
+	for (const TemplateParameter& constant: constants) {
+		if (!constant.isType) {
+			parameters.insert(constant.name);
+		}
+	}
+	groupAngles(nodes, AngleNames { isTemplate, isValue, std::move(parameters), std::move(declared) });
 	return nodes;
 }
 
@@ -213,11 +253,6 @@ bool isBinaryOperator(const Node& node) {
 		default:
 			return false;
 	}
-}
-
-bool controlKeyword(const Node* node) {
-	return node && (node->word("if") || node->word("while") || node->word("for") || node->word("switch")
-		|| node->word("constexpr"));
 }
 
 // Whether a "{" group after "before" is a braced list and not a block, which follows ")", ";", "}",
@@ -523,8 +558,10 @@ class PackExpander {
 			}
 			const Node* before = i ? &nodes[i - 1] : nullptr;
 			const bool control = controlKeyword(before);
+			// After a ">" that may close a list, "(xs + ...)" is not taken for a fold: C++ needs its own
+			// parentheses inside a call's.
 			const bool callee = before && !control && !before->word("return") && !before->word("else")
-				&& !before->word("do") && !before->word("case") && (before->identifier()
+				&& !before->word("do") && !before->word("case") && (before->identifier() || before->closer
 					|| (before->group && (before->is(TokenKind::Less) || before->is(TokenKind::LBracket))));
 			bool list = node.is(TokenKind::Less) || (node.is(TokenKind::LParen) && callee);
 			if (node.is(TokenKind::LParen) && !callee && !control && fold(node.children, node.token)) {
@@ -618,7 +655,7 @@ std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, con
 	}
 	// A declarator holds types, so every "<" after a name in it opens a list.
 	std::vector<Node> nodes = tokenTree(list, last, [](std::string_view) { return true; },
-		[](std::string_view) { return false; });
+		[](std::string_view) { return false; }, {});
 	const std::vector<Node>& parameters = parameterList(nodes, name, last)->children;
 	std::optional<size_t> found;
 	size_t index = 0;
@@ -690,7 +727,7 @@ std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& de
 	}
 	std::vector<Node> nodes = tokenTree(declaration.tokens, last, [&](std::string_view word) {
 		return words.count(word) > 0 || isResourceTypeName(word);
-	}, [&](std::string_view word) { return values.count(word) > 0; });
+	}, [&](std::string_view word) { return values.count(word) > 0; }, declaration.parameters);
 
 	auto spellings = std::make_shared<std::deque<std::string>>();
 	const TemplateParameter pack = declaration.parameters.back();
