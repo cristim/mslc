@@ -109,8 +109,9 @@ Id Emitter::integerForBFloat(Id value, Id type) {
 		negative = compare(spirv::OpSLessThan, value, _types.zero(type));
 		magnitude = select(unsignedType, negative, emit(spirv::OpISub, constant(0), magnitude), magnitude);
 	}
-	Id scale = floatConstant(0x3F800000);
+	Id scale = InvalidId;
 	if (wide) {
+		scale = floatConstant(0x3F800000);
 		// Brought under 2^32, 16 bits at a time, and scaled back once it is a float.
 		for (const uint64_t limit: { uint64_t{ 1 } << 48, uint64_t{ 1 } << 32 }) {
 			const Id large = compare(spirv::OpUGreaterThanEqual, magnitude, constant(limit));
@@ -130,7 +131,9 @@ Id Emitter::integerForBFloat(Id value, Id type) {
 	magnitude = select(_uintType,
 		compare(spirv::OpUGreaterThanEqual, magnitude, constantU32(0x1000000)), squeezed, magnitude);
 	Id result = _builder.emitTyped(spirv::OpConvertUToF, floatType, { magnitude });
-	result = _builder.emitTyped(spirv::OpFMul, floatType, { result, scale });
+	if (wide) {
+		result = _builder.emitTyped(spirv::OpFMul, floatType, { result, scale });
+	}
 	if (negative != InvalidId) {
 		result = select(floatType, negative, _builder.emitTyped(spirv::OpFNegate, floatType, { result }), result);
 	}
