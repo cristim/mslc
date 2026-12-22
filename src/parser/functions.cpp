@@ -226,7 +226,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	return param;
 }
 // thread and threadgroup position, index and size builtins a uint or ushort scalar or vector, and
-// [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
+// [[vertex_id]], [[instance_id]], [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
 
 // QUIRK: a parameter of a function that is not an entry point may carry the attributes an entry point's
 // parameter takes ([[buffer(n)]], [[texture(n)]], [[stage_in]], [[user(...)]], a builtin, ...), and they have no
@@ -266,9 +266,9 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer && !type.arrayLength
 			: name == "position" ? !place && !resource && type.namedType.empty() && type.scalar == ScalarKind::Float
 				&& type.vectorWidth == 4 && !type.isMatrix() && !type.arrayLength
-			: name == "base_vertex" || name == "base_instance" ? integerScalarType
-			: builtinFromName(name) && name != "front_facing" && name != "vertex_id" && name != "instance_id"
-				&& name != "frag_coord" ? integerBuiltinType
+			: name == "vertex_id" || name == "instance_id" || name == "base_vertex" || name == "base_instance"
+				? integerScalarType
+			: builtinFromName(name) && name != "front_facing" && name != "frag_coord" ? integerBuiltinType
 			: true;
 		if (!fits) {
 			wrong = name;
