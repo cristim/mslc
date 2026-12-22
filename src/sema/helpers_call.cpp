@@ -1231,7 +1231,8 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	for (const auto& [place, temporary]: copyOuts) {
 		_builder.emit(spirv::OpStore, { temporary, loadFrom(place, valueTypeAt(place)) });
 	}
-	for (size_t i = 1; i < operands.size(); ++i) {
+	// With one operand there is no other argument that could have written it.
+	for (size_t i = 1; operands.size() > 2 && i < operands.size(); ++i) {
 		if (const auto place = late.find(operands[i]); place != late.end()) {
 			operands[i] = convertImplicit(loadPlace(place->second), _builder.typeOf(operands[i]));
 		}
