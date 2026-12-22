@@ -29,8 +29,9 @@ std::string Emitter::descriptorJson(uint32_t binding) const {
 
 // A builtin parameter is a local of the entry point that starts as the builtin's value, so the body may store to
 // it ([dcl.fct]: a parameter is an ordinary variable). The Input variable cannot be written, so one the body
-// writes or binds a reference to is copied into a Function variable, converted as a read converts it.
-void Emitter::copyWrittenBuiltins() {
+// writes or binds a reference to is copied into a Function variable of the declared type, as is every scalar
+// ushort that is not a compute id.
+void Emitter::localizeBuiltins() {
 	ReferenceSlots references;
 	for (const FunctionDecl& function: _unit.helpers) {
 		// A member function's receiver is not among the call's arguments.
@@ -45,8 +46,14 @@ void Emitter::copyWrittenBuiltins() {
 	collectWritten(*_entryPoint->body, references, written);
 	for (const Parameter& parameter: _entryPoint->parameters) {
 		const auto binding = _bindings.find(parameter.name);
-		if (!parameter.attributes.builtin || !written.count(parameter.name) || binding == _bindings.end()
+		if (!parameter.attributes.builtin || binding == _bindings.end()
 			|| binding->second.storageClass != spirv::StorageClass::Input) {
+			continue;
+		}
+		// Vulkan supplies a uint: a ushort has to be a 16-bit value, so that it promotes to int.
+		// A compute id (leadingLanes) is already narrowed where it is read.
+		const bool narrowed = parameter.type.scalar == ScalarKind::UShort && !binding->second.leadingLanes;
+		if (!narrowed && !written.count(parameter.name)) {
 			continue;
 		}
 		Expression read;
@@ -514,6 +521,7 @@ Binding Emitter::embeddedSamplerBinding(const VariableDeclaration& declaration) 
 	bound.storageClass = spirv::StorageClass::UniformConstant;
 	bound.pointeeMsl = declaration.type;
 	bound.unnormalizedSampler = !declaration.sampler->normalizedCoordinates;
+	bound.samplerBias = declaration.sampler->bias;
 	bound.embeddedSampler = true;
 	return bound;
 }

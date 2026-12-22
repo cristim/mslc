@@ -85,7 +85,9 @@ typedef struct {
 	 * constants default to 0xFFFFFFFF, so a dispatch that does not set them runs every thread, and a
 	 * dispatch of a grid that is not a multiple of the threadgroup size sets them to the grid size
 	 * (Metal's dispatchThreads:). A kernel with a barrier has no such ids in its reflection: a thread that
-	 * returns before a barrier leaves the others waiting for it in Vulkan. */
+	 * returns before a barrier leaves the others waiting for it in Vulkan. All threads of such a kernel run,
+	 * those outside the grid too, and the host has to allow for what they write. A function template counts
+	 * whether it is used or not, and so does a function that a library declares and another one defines. */
 	uint32_t maskGridSize;
 
 	/* Non-zero makes get_num_mip_levels() on an access::write or access::read_write texture read the count
