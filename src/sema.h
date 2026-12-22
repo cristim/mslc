@@ -338,8 +338,8 @@ struct ModuleOptions {
 // program-scope constant's resolved name, "n::g" for one in namespace n, as "function_constants" spells it.
 // - A gate listed in the entry point's "function_constants" can be evaluated: it is on when the value the
 //   host gives it is nonzero, and off when it is zero or none is given.
-// - Any other gate (a constant computed from function constants, or one that holds
-//   is_function_constant_defined) cannot be evaluated from the reflection and counts as "may be on".
+// - Any other gate (a constant computed from function constants or from is_function_constant_defined, or a plain
+//   constant) cannot be evaluated from the reflection and counts as "may be on".
 // An entry without the field is on.
 //
 // A "Buffer", "ArgumentBuffer", "Texture", "TextureBuffer" or "Sampler" entry whose [[buffer]], [[texture]]
@@ -348,11 +348,13 @@ struct ModuleOptions {
 // "function_constants", and the index is (the value the host gives that constant + n) modulo 2^32. n may be
 // negative or above 2^31, so a sum in 64 bits has to be cut to its low 32. The module does not depend on the
 // index. The host resolves it when it makes the pipeline:
-// - an index constant without a value, for an entry not known to be off, fails the pipeline;
-// - so does an index out of range for its kind;
-// - "Buffer" and "ArgumentBuffer" share the buffer indices, "Texture" and "TextureBuffer" the texture ones.
-//   Two entries at one index are refused when both are known to be on. Otherwise the resource is bound to
-//   both, which is harmless because each has its own descriptor or address block member.
+// - An index constant without a value fails the pipeline for an entry known to be on. Any other entry is then
+//   unbound: a shader may gate it by is_function_constant_defined of that very constant.
+// - An index out of range for its kind fails the pipeline, except for an entry known to be off.
+// - Several entries can end up at one index ("Buffer" and "ArgumentBuffer" share the buffer indices, "Texture" and
+//   "TextureBuffer" the texture ones). The resource is bound to each of them, which is harmless: each has its own
+//   descriptor or address block member.
+// - An entry that is off or unbound stays in the module. Its descriptor is a null or a dummy one, its address 0.
 // A host that does not know the field finds no metal_index and has to fail.
 //
 // A gated "VertexInput" also has "type": the field's MSL type, "float4" or "ushort2" say. Its Input variable
