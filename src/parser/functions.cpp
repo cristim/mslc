@@ -23,16 +23,23 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	size_t parameters = 0;
 	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
 		parameters = 1;
-		for (size_t i = 1, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		// Angle brackets are counted outside parentheses only: inside them ">>" is a shift.
+		for (size_t i = 1, parentheses = 0, angles = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
 			const TokenKind token = lookahead(i).kind;
-			depth += token == TokenKind::LParen || token == TokenKind::Less;
-			if (token == TokenKind::RParen && depth == 0) {
+			if (token == TokenKind::RParen && parentheses == 0) {
 				break;
 			}
-			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
-				--depth;
+			if (token == TokenKind::LParen || token == TokenKind::RParen) {
+				parentheses += token == TokenKind::LParen ? 1 : -1;
+			} else if (parentheses == 0) {
+				angles += token == TokenKind::Less;
+				if (token == TokenKind::Greater && angles > 0) {
+					--angles;
+				} else if (token == TokenKind::ShiftRight && angles > 1) {
+					angles -= 2;
+				}
+				parameters += angles == 0 && token == TokenKind::Comma;
 			}
-			parameters += depth == 0 && token == TokenKind::Comma;
 		}
 	}
 	const bool isUnary = symbol != "=" && parameters == (member ? 0 : 1);
@@ -227,27 +234,44 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			"yet; mslc takes a texture or sampler by value");
 	}
 
-	// "float values[4]" is an array suffix, "[[buffer(0)]]" is an attribute
-	// list, and both start with a bracket, so the second one has to be
-	// checked before the first is consumed.
-	const bool arraySuffix = at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
-	if (arraySuffix) {
+	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
+	if (!unnamed && param.type.arrayLength) {
+		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
+			"lowered; write a pointer to the element");
+	}
+
+	// "float values[]" and "float values[4]" are "float *values" (C++17 [dcl.fct]/5). The suffix and
+	// "[[buffer(0)]]" both start with a bracket, so the second one has to be told apart first.
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
+		if (param.type.resource != ResourceKind::None) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of textures or samplers, which is "
+				"not lowered");
+		}
+		if (param.type.isPointer || param.isReference) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
+				"which is not lowered");
+		}
+		if (param.type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
+		// The size is dropped with the array.
+		if (!at(TokenKind::RBracket) && parseConstantIndex("an array length") <= 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
 		expect(TokenKind::RBracket, "to close an array parameter");
-		param.arraySuffix = true;
+		param.type.isPointer = true;
 	}
 
 	if (at(TokenKind::LBracket)) {
 		param.attributes = parseParameterAttributes();
 	}
 
-	if (!arraySuffix) {
-		recordObjectType(param.name, arrayReference ? referenced : param.type);
-	}
+	recordObjectType(param.name, arrayReference ? referenced : param.type);
 	return param;
 }
 // thread and threadgroup position, index and size builtins a uint or ushort scalar or vector, and
-// [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
+// [[vertex_id]], [[instance_id]], [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
 
 // QUIRK: a parameter of a function that is not an entry point may carry the attributes an entry point's
 // parameter takes ([[buffer(n)]], [[texture(n)]], [[stage_in]], [[user(...)]], a builtin, ...), and they have no
@@ -287,9 +311,9 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer && !type.arrayLength
 			: name == "position" ? !place && !resource && type.namedType.empty() && type.scalar == ScalarKind::Float
 				&& type.vectorWidth == 4 && !type.isMatrix() && !type.arrayLength
-			: name == "base_vertex" || name == "base_instance" ? integerScalarType
-			: builtinFromName(name) && name != "front_facing" && name != "vertex_id" && name != "instance_id"
-				&& name != "frag_coord" ? integerBuiltinType
+			: name == "vertex_id" || name == "instance_id" || name == "base_vertex" || name == "base_instance"
+				? integerScalarType
+			: builtinFromName(name) && name != "front_facing" && name != "frag_coord" ? integerBuiltinType
 			: true;
 		if (!fits) {
 			wrong = name;

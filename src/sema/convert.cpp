@@ -368,6 +368,14 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 
 	if (fromFloat && !toFloat) {
 		const bool toSigned = _types.isSignedInt(toType);
+		// MSL 8.6: a NaN converts to 0, where SPIR-V leaves the result undefined, so a NaN is replaced first
+		// unless the value is a constant that is not one. The entry point's SignedZeroInfNanPreserve keeps the test.
+		const bool half = _types.bitWidth(fromType) == 16;
+		const auto literal = _builder.literalOf(value);
+		if (!literal || (*literal & (half ? 0x7FFFu : 0x7FFFFFFFu)) > (half ? 0x7C00u : 0x7F800000u)) {
+			const Id isNan = _builder.emitTyped(spirv::OpIsNan, _types.vector(ScalarKind::Bool, fromWidth), { value });
+			value = _builder.emitTyped(spirv::OpSelect, fromType, { isNan, _types.zero(fromType), value });
+		}
 		return _builder.emitTyped(toSigned ? spirv::OpConvertFToS : spirv::OpConvertFToU, toType, { value });
 	}
 
