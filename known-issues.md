@@ -2799,10 +2799,11 @@ instantiation stops at depth 64, so a recursion over a longer pack is refused.
 
 Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
 (`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
-template with a pack, a `<` opens an argument list only after the name of a template; after a parameter's name it
-compares. Where the name can also be a value (a local, a file-scope variable or an enumerator has it, or it is a
-member or in another scope than `metal`), a list with a comma is refused if `...` follows in the statement, as in
-`g(s.m<1, 2>(xs)...)`; `s.template m<1, 2>(xs)...` is taken.
+template with a pack, a `<` opens an argument list only after the name of a template; after the name of a parameter,
+of the function or a constant one of the template, it compares. Where the name can also be a value (a local, a
+file-scope variable or an enumerator has it, or it is a member or in another scope than `metal`), a list with a comma
+is refused if `...` follows in the statement, as in `g(s.m<1, 2>(xs)...)`; `s.template m<1, 2>(xs)...` is taken.
+Parentheses right after such a `>` are read as a call's, so `N::f<uint>(xs + ...)`, which C++ refuses, is refused.
 
 Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
 fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
