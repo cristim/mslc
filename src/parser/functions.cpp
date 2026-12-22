@@ -206,23 +206,29 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			"yet; mslc takes a texture or sampler by value");
 	}
 
-	// "float values[4]" is an array suffix, "[[buffer(0)]]" is an attribute
-	// list, and both start with a bracket, so the second one has to be
-	// checked before the first is consumed.
-	const bool arraySuffix = at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
-	if (arraySuffix) {
+	// "float values[]" is "float *values" (C++17 [dcl.fct]/5). It and "[[buffer(0)]]" both start with a
+	// bracket, so the second one has to be told apart before the first is consumed. A texture or sampler
+	// keeps its type.
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
 		expect(TokenKind::RBracket, "to close an array parameter");
-		param.arraySuffix = true;
+		if (param.type.resource == ResourceKind::None) {
+			if (param.type.isPointer || param.isReference) {
+				throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
+					"which is not lowered");
+			}
+			if (param.type.addressSpace == AddressSpace::None) {
+				throw CompileError("pointer type must have explicit address space qualifier");
+			}
+			param.type.isPointer = true;
+		}
 	}
 
 	if (at(TokenKind::LBracket)) {
 		param.attributes = parseParameterAttributes();
 	}
 
-	if (!arraySuffix) {
-		recordObjectType(param.name, param.type);
-	}
+	recordObjectType(param.name, param.type);
 	return param;
 }
 // thread and threadgroup position, index and size builtins a uint or ushort scalar or vector, and
