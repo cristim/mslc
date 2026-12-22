@@ -279,6 +279,7 @@ class Emitter {
 	// A conditional operand with no place to read again is evaluated before the arguments, which is only
 	// right when they write nothing.
 	bool onlyReads(const Expression& expression);
+	bool isTemporaryChoice(const Expression& expression);
 	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
 	bool canSaveEffects(const Expression& place);
 	void saveEffects(ExpressionPtr& node, std::vector<std::string>& saved);
