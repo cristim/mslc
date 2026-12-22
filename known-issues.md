@@ -922,7 +922,8 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
   name instead of modelling the cut-off.
 - Argument-dependent lookup adds the same-named functions of the namespace of each struct or enum
   argument, found from the argument's type when it is a name, a member, an element, a call result,
-  a comma or a conditional whose arms agree (#306; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
+  a comma or a conditional whose arms agree (#306), and for a class template instance those of its type arguments
+  too (#561; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
   the pointee of a pointer argument (`g(&s)`; passing `&x` to a helper is refused on its own, so
   nothing valid is lost today), and a friend function defined in a struct (not parsed). The
   enclosing namespace of an inline one, and the inline members of a namespace, are followed. A
