@@ -7,6 +7,7 @@
 // DISASM: OpCapability StorageImageArrayNonUniformIndexing
 // DISASM: OpVectorExtractDynamic
 // DISASM: OpShiftLeftLogical
+// DISASM-MATCH: OpIAdd %uint %[0-9A-Za-z_]+ %uint_30
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device float* o [[buffer(0)]], array<texture2d<float, access::write>, 4> t [[texture(30)]],

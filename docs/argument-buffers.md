@@ -87,8 +87,8 @@ textures and samplers in `bindings`:
   (ids may be sparse; they name the slot, not the byte). Per member `offset` and `size` (bytes, `size` =
   8 * `array_length`; element j of an array is at `offset + 8 * j`); per argument buffer `encoded_length`
   (the sum of the sizes) and `alignment` (8).
-- A consumer that does not know `ArgumentBuffer` skips the entry (the existing contract), which leaves
-  the shader unbound rather than mis-bound. `reflection_version` stays 2.
+- A consumer that does not know `ArgumentBuffer` cannot bind the shader. darling-metal does not skip the entry: it
+  rejects a kind it does not know, and with it the whole library's reflection. `reflection_version` stays 2.
 - The host fills the address block: member `member` of the block holds the address of the pointer
   member's buffer, alongside the block members of the plain `Buffer` entries.
 
@@ -126,7 +126,8 @@ the same indexing rules, capabilities, device features and limits. The array tak
 `k+N-1`; without an attribute it takes the first run of N free ones.
 
 The reflection has one entry for the whole array, of a kind of its own, so that a host that binds one
-descriptor per entry refuses the function instead of building a layout the module does not fit:
+descriptor per entry refuses it instead of building a layout the module does not fit (darling-metal rejects the
+whole library's reflection, not only that function):
 
 ```json
 { "kind": "TextureArray", "array_length": 4, "metal_index": 0, "descriptor": { "set": 0, "binding": 1 },

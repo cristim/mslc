@@ -1,6 +1,7 @@
 // EXPECT: valid
 // MSL 5.2.1: the array takes N consecutive indices. b has index 1, so the array of four does not fit at 0 and
-// starts at 2, and c takes the free index 0.
+// starts at 2, and c takes the free index 0. That an array takes the first run of N free indices is inferred from
+// 5.2.1, not checked against Apple's compiler.
 // REFLECT: { "kind": "Texture", "metal_index": 1, "descriptor": { "set": 0, "binding": 1 }, "texture_access": "Sample", "param_index": 0, "name": "b" }
 // REFLECT: { "kind": "TextureArray", "array_length": 4, "metal_index": 2, "descriptor": { "set": 0, "binding": 2 }, "texture_access": "Sample", "param_index": 1, "name": "t" }
 // REFLECT: { "kind": "Texture", "metal_index": 0, "descriptor": { "set": 0, "binding": 3 }, "texture_access": "Sample", "param_index": 2, "name": "c" }

@@ -1555,11 +1555,19 @@ not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
 `array<texture2d<float>, N>` and `array<sampler, N>` are parameters of entry points and of helpers (by value or
 thread reference). An entry point's is one descriptor array with its own reflection kind
 (`docs/argument-buffers.md`). indium and darling-metal do not read those kinds yet, so such a function does not
-run until they do. Values are not compared with Apple's GPU: the diffcheck hosts bind no resource arrays.
+compile into a library until they do: darling-metal rejects a reflection with a kind it does not know, and with it
+every function of the library. Values are not compared with Apple's GPU: the diffcheck hosts bind no resource arrays.
 
 Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a function
 template deducing an array of them, `is_null_texture` in a helper, `array_ref<T>` and `make_array_ref`, a local
 array of textures or samplers, and a program scope array of samplers.
+
+An array without an attribute takes the first run of N free indices. That is our reading of MSL 5.2.1; it has not
+been checked against Apple's compiler.
+
+A write inside a helper to a texture it was passed is not sRGB encoded, silently, whether the helper was given one
+texture or an array and writes an element: only an entry point's parameter knows the Metal index whose flag bit
+says the texture is sRGB.
 
 A host also has to set the texture flag bits (null, sRGB write) of every element of an array, at
 `metal_index + j`; `is_null_texture(t[i])` reads the bit of the element picked.
