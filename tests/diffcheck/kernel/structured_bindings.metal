@@ -21,7 +21,7 @@ template <typename T> uint weigh(T value) { auto [x, y] = value; x += 1u; return
 kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buffer(1)]], device uint *o [[buffer(2)]],
     uint g [[thread_position_in_grid]], uint l [[thread_position_in_threadgroup]])
 {
-    device uint *out = o + g * 30u;
+    device uint *out = o + g * 31u;
 
     // Copy of a device struct, then a reference to it.
     auto [ca, cv, carr] = d[g];
@@ -69,11 +69,11 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
 
     // metal::array, and an array of structs.
     array<uint2, 2> pairs = { uint2(g, 2u), uint2(3u, g + 4u) };
-    auto [s0, s1] = pairs;
-    thread auto& [t0, t1] = pairs;
-    s0.x += 10u;
-    t1.yx = uint2(20u, 30u);
-    out[11] = pairs[0].x + s0.x * 100u + pairs[1].x * 1000u + s1.y * 100000u + t0.y;
+    auto [s] = pairs;
+    thread auto& [t] = pairs;
+    s[0].x += 10u;
+    t[1].yx = uint2(20u, 30u);
+    out[11] = pairs[0].x + s[0].x * 100u + pairs[1].x * 1000u + s[1].y * 100000u + t[0].y;
     P items[2] = { { g, 1u }, { 2u, g } };
     auto [i0, i1] = items;
     items[0].x += 9u;
@@ -82,8 +82,8 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     // Temporaries, direct and brace initialisation.
     auto [ma, mb] = make(g);
     const auto [na, nb](make(g + 1u));
-    const auto& [pa, pb]{P{ g, 8u }};
-    auto&& [fa, fb] = make(g + 2u);
+    const thread auto& [pa, pb]{P{ g, 8u }};
+    auto [fa, fb] = make(g + 2u);
     fa += 1u;
     out[13] = ma + mb * 10u + na * 100u + nb * 1000u;
     out[14] = pa + pb * 100u + fa * 1000u + fb * 100000u;
@@ -128,7 +128,7 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
 
     // What an operator[] refers to is bound, not copied.
     Cells cells = { { { g, 1u }, { 2u, g } } };
-    auto&& [m0, m1] = cells[0u];
+    thread auto& [m0, m1] = cells[0u];
     const thread auto& [q0, q1] = cells[1u];
     m0 += 70u;
     cells.x[0].x += 5u;
@@ -147,4 +147,13 @@ kernel void structured_bindings(device In *d [[buffer(0)]], constant In &c [[buf
     Boxed boxed = { { { uint2(g, 2u), uint2(3u, 4u) } }, 9u };
     thread auto& [bv, bz] = boxed;
     out[29] = ends(bv) + bz * 1000u;
+
+    // A vector and a packed vector, by component.
+    uint3 vec = uint3(g, 2u, 3u);
+    auto [v0, v1, v2] = vec;
+    v0 += 10u;
+    vec.y = 40u;
+    packed_uint3 packed = uint3(g + 1u, 5u, 6u);
+    const auto [w0, w1, w2] = packed;
+    out[30] = v0 + v1 * 100u + v2 * 1000u + vec.y * 10000u + (w0 + w1 * 10u + w2 * 100u) * 1000000u;
 }

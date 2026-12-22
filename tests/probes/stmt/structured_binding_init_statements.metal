@@ -12,6 +12,6 @@ kernel void structured_binding_init_statements(device uint *o [[buffer(0)]])
     if (auto [a, b] = items[0]; a < b) o[0] = b; else o[1] = a;
     switch (const auto [c, d] = items[1]; c) { case 3: o[2] = d; break; default: o[2] = c; }
     for (auto [i, n] = P{ 0u, 4u }; i < n; ++i) o[3] += i;
-    for (auto& [x, y] : items) x += y;
+    for (thread auto& [x, y] : items) x += y;
     for (auto [x, y] : items) o[4] += x + y;
 }

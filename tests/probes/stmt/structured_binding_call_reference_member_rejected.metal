@@ -8,5 +8,5 @@ struct Q { P p; };
 thread Q& pick(thread Q& q){ return q; }
 kernel void structured_binding_call_reference_member_rejected(device uint *o [[buffer(0)]])
 {
-    Q q = { { o[0], 2u } }; const auto& [a, b] = pick(q).p; q.p.a = 9u; o[1] = a + b;
+    Q q = { { o[0], 2u } }; const thread auto& [a, b] = pick(q).p; q.p.a = 9u; o[1] = a + b;
 }
