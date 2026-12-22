@@ -215,15 +215,63 @@ std::string builtinCalleeName(const std::string& name) {
 	return name;
 }
 
-// Apple accepts the one enumerator of metal::memory_order under any of its qualified spellings (the
-// enumeration's own name included) and rejects every other argument, a non-constant one among them.
-// A file-scope constant of the same qualified name shadows the enumerator, and Apple then rejects the
-// call. Implementation limit: a constant cast to memory_order, such as (memory_order)0, is rejected.
-static bool isRelaxedOrder(const Expression& order, bool shadowed) {
-	return order.kind == ExpressionKind::Identifier && !shadowed
-		&& (order.name == "memory_order_relaxed" || order.name == "metal::memory_order_relaxed"
-			|| order.name == "memory_order::memory_order_relaxed"
-			|| order.name == "metal::memory_order::memory_order_relaxed");
+// The memory order an argument names, as the SPIR-V semantics bits of its ordering. Only an enumerator of
+// metal::memory_order under one of its qualified spellings is one (a file-scope constant of the same name
+// shadows it, and Apple then rejects the call). A cast to memory_order, such as (memory_order)0, is not.
+static constexpr uint32_t kRelaxed = 0;
+static constexpr uint32_t kAcquire = 2;
+static constexpr uint32_t kRelease = 4;
+static constexpr uint32_t kAcquireRelease = 8;
+static constexpr uint32_t kSequentiallyConsistent = 16;
+
+static std::optional<uint32_t> memoryOrder(const Expression& order, bool shadowed) {
+	if (order.kind != ExpressionKind::Identifier || shadowed) {
+		return std::nullopt;
+	}
+	std::string name = order.name;
+	for (const std::string_view prefix : { std::string_view("metal::"), std::string_view("memory_order::") }) {
+		if (name.compare(0, prefix.size(), prefix) == 0) {
+			name.erase(0, prefix.size());
+		}
+	}
+	if (name == "memory_order_relaxed") return kRelaxed;
+	if (name == "memory_order_acquire") return kAcquire;
+	if (name == "memory_order_release") return kRelease;
+	if (name == "memory_order_acq_rel") return kAcquireRelease;
+	if (name == "memory_order_seq_cst") return kSequentiallyConsistent;
+	return std::nullopt;
+}
+
+// The order of an atomic function's argument, which has to be relaxed or one of allowed: acquire is an
+// operation of a load and release of a store (MSL 6.16.1, Table 6.26), the fetch functions take relaxed only
+// (6.16.4.5), and Vulkan has no SequentiallyConsistent.
+static uint32_t atomicOrder(const Expression& order, bool shadowed, const std::string& function,
+	const std::vector<uint32_t>& allowed, const std::string& role = "") {
+	const std::optional<uint32_t> named = memoryOrder(order, shadowed);
+	if (named && (*named == kRelaxed || std::find(allowed.begin(), allowed.end(), *named) != allowed.end())) {
+		return *named;
+	}
+	std::string takes = "memory_order_relaxed";
+	for (size_t i = 0; i < allowed.size(); ++i) {
+		takes += std::string(i + 1 == allowed.size() ? " or " : ", ") + (allowed[i] == kAcquire ? "memory_order_acquire"
+			: allowed[i] == kRelease ? "memory_order_release" : "memory_order_acq_rel");
+	}
+	throw CompileError(function + " takes " + takes + role + (named == kSequentiallyConsistent
+		? "; memory_order_seq_cst is refused because Vulkan disallows SequentiallyConsistent semantics" : ""));
+}
+
+// An order over the memory the mem_flags name (MSL 6.16.4, Metal 4.1). Without mem_flags the order covers all
+// the memory the thread wrote (6.16.1.2): buffers, threadgroup memory and textures. A relaxed operation, or
+// flags that name no memory, order nothing.
+Id Emitter::atomicSemantics(uint32_t order, const Expression* flags, const std::string& function) {
+	uint32_t memory = 0;
+	if (flags) {
+		bool crossesWorkgroup = false;
+		collectMemFlags(*flags, function, memory, crossesWorkgroup);
+	} else {
+		memory = 64 | 256 | 2048;  // UniformMemory, WorkgroupMemory, ImageMemory
+	}
+	return constantU32(order == kRelaxed || memory == 0 ? 0 : order | memory);
 }
 
 Id Emitter::emitAtomicCall(const Expression& expression) {
@@ -239,14 +287,17 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	}
 
 	const size_t expected = isLoad ? 2 : 3;
-	if (expression.arguments.size() != expected) {
+	const size_t count = expression.arguments.size();
+	if (count != expected && count != expected + 1) {
 		throw CompileError(name + " takes " + std::to_string(expected) + " arguments: the pointer, "
-			+ (isLoad ? "" : "the value, ") + "and memory_order_relaxed");
+			+ (isLoad ? "" : "the value, ") + "and the memory_order, and optionally the mem_flags");
 	}
-	const Expression& order = *expression.arguments.back();
-	if (!isRelaxedOrder(order, _constants.count(order.name) > 0)) {
-		throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
-	}
+	const Expression& order = *expression.arguments[expected - 1];
+	const std::vector<uint32_t> allowed = isLoad ? std::vector<uint32_t>{ kAcquire }
+		: isStore ? std::vector<uint32_t>{ kRelease }
+		: name == "atomic_exchange_explicit" ? std::vector<uint32_t>{ kAcquire, kRelease, kAcquireRelease }
+		: std::vector<uint32_t>{};
+	const uint32_t ordering = atomicOrder(order, _constants.count(order.name) > 0, name, allowed);
 
 	ScalarKind held = ScalarKind::UInt;
 	const Id address = atomicAddress(*expression.arguments[0], name, held);
@@ -261,7 +312,8 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	}
 	const Id type = isBool ? _boolType : isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
 	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
-	const Id semantics = constantU32(0);  // Relaxed
+	const Id semantics = atomicSemantics(ordering, count > expected ? expression.arguments.back().get() : nullptr,
+		name);
 
 	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
 	// atomic feature; only the add does (atomicFloatOperation). An atomic_bool is already a uint.
@@ -342,15 +394,20 @@ Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, 
 // is the same as Metal's write on failure.
 Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	const std::string name = "atomic_compare_exchange_weak_explicit";
-	if (expression.arguments.size() != 5) {
-		throw CompileError(name + " takes 5 arguments: the pointer, &expected, the desired value, and "
-			"memory_order_relaxed twice");
+	if (expression.arguments.size() != 5 && expression.arguments.size() != 6) {
+		throw CompileError(name + " takes 5 arguments: the pointer, &expected, the desired value, and the success "
+			"and failure memory_order, and optionally the mem_flags");
 	}
-	for (size_t i = 3; i < 5; ++i) {
-		const Expression& order = *expression.arguments[i];
-		if (!isRelaxedOrder(order, _constants.count(order.name) > 0)) {
-			throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
-		}
+	const Expression& success = *expression.arguments[3];
+	const Expression& failure = *expression.arguments[4];
+	uint32_t onSuccess = atomicOrder(success, _constants.count(success.name) > 0, name,
+		{ kAcquire, kRelease, kAcquireRelease }, " as its success order");
+	// A failed exchange only loads, so it has no release (C++17, which MSL 6.16 takes its atomics from).
+	const uint32_t onFailure = atomicOrder(failure, _constants.count(failure.name) > 0, name, { kAcquire },
+		" as its failure order");
+	// SPIR-V does not allow the failure order to be stronger than the success one; a stronger success is safe.
+	if (onFailure == kAcquire && onSuccess != kAcquire) {
+		onSuccess = onSuccess == kRelaxed ? kAcquire : kAcquireRelease;
 	}
 
 	ScalarKind held = ScalarKind::UInt;
@@ -398,9 +455,11 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	const Id desired = bits(convertImplicit(emitNonComponent(*expression.arguments[2], name), valueType));
 	const Id comparator = bits(emitExpression(*expected));
 	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
-	const Id semantics = constantU32(0);  // Relaxed
+	const Expression* flags = expression.arguments.size() == 6 ? expression.arguments.back().get() : nullptr;
+	const Id equal = atomicSemantics(onSuccess, flags, name);
+	const Id unequal = atomicSemantics(onFailure, flags, name);
 	const Id old = _builder.emitTyped(spirv::OpAtomicCompareExchange, type,
-		{ address, scope, semantics, semantics, desired, comparator });
+		{ address, scope, equal, unequal, desired, comparator });
 	_builder.emit(spirv::OpStore, { found->id,
 		isFloat || isBool ? atomicFromBits(old, valueType) : old });
 	if (isFloat) {
@@ -521,20 +580,20 @@ static std::string enumeratorOf(const Expression& argument, const std::string& e
 	return name;
 }
 
-// atomic_thread_fence(flags, order, scope = thread_scope_device), Metal 3.2. Apple declares only
-// memory_order_relaxed and memory_order_seq_cst. A relaxed fence orders nothing, so it emits
-// nothing, as does thread_scope_thread; a seq_cst one is OpMemoryBarrier with AcquireRelease, since Vulkan disallows
-// SequentiallyConsistent, over the memory the flags name.
+// atomic_thread_fence(flags, order, scope = thread_scope_device), MSL 6.16.3; acquire, release and acq_rel are
+// Metal 4.1. A relaxed fence orders nothing, so it emits nothing, as does thread_scope_thread. The others are an
+// OpMemoryBarrier over the memory the flags name; seq_cst is AcquireRelease, since Vulkan disallows
+// SequentiallyConsistent.
 void Emitter::emitFenceCall(const Expression& expression) {
 	const size_t count = expression.arguments.size();
 	if (count < 2 || count > 3) {
 		throw CompileError("atomic_thread_fence takes the mem_flags, a memory_order and optionally a "
 			"thread_scope");
 	}
-	const std::string order = enumeratorOf(*expression.arguments[1], "memory_order");
-	if (order != "memory_order_relaxed" && order != "memory_order_seq_cst") {
-		throw CompileError("atomic_thread_fence takes memory_order_relaxed or memory_order_seq_cst, the "
-			"two memory orders Metal declares");
+	const Expression& named = *expression.arguments[1];
+	const std::optional<uint32_t> order = memoryOrder(named, _constants.count(named.name) > 0);
+	if (!order) {
+		throw CompileError("atomic_thread_fence takes a memory_order enumerator as its order");
 	}
 	uint32_t scope = 1;  // Device
 	bool singleThread = false;
@@ -551,8 +610,9 @@ void Emitter::emitFenceCall(const Expression& expression) {
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
 	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
-	if (semantics != 0 && order == "memory_order_seq_cst" && !singleThread) {
-		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | 8) });
+	if (semantics != 0 && *order != kRelaxed && !singleThread) {
+		const uint32_t ordering = *order == kSequentiallyConsistent ? kAcquireRelease : *order;
+		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | ordering) });
 	}
 }
 

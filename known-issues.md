@@ -309,11 +309,10 @@ compares every pair of special values with an Apple GPU).
 
 ## atomic_thread_fence (#494)
 
-`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` with AcquireRelease over the memory the flags
-name (Vulkan disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order
-nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst` exist in Metal 3.2; the Metal 4.1
-`memory_order_acquire`, `release` and `acq_rel` are refused, and so are flags and scopes held in a variable rather
-than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
+Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
+disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
+emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
@@ -710,7 +709,7 @@ atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`) is taken.
 Not supported: `&e[1]` (array element), `&e.y` (a struct member; a vector
 element is an error in Apple too), a `thread` pointer local passed as the
 expected argument, a builtin parameter, `&*&e`, and a `memory_order(0)` style
-order spelled as anything but `memory_order_relaxed`.
+order (see "Atomic memory orders").
 
 Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
@@ -1823,18 +1822,30 @@ Apple accepts, and mslc refuses (each a loud error):
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
 
-## Atomic memory order spelled as a cast
+## Atomic memory orders (#524)
 
-`memory_order` has one enumerator, so Apple accepts any constant that evaluates to it as the order
-argument of an `atomic_*_explicit` function. mslc accepts the enumerator spelled `memory_order_relaxed`,
-`metal::memory_order_relaxed`, `memory_order::memory_order_relaxed` and
-`metal::memory_order::memory_order_relaxed`, and rejects the rest, including `(memory_order)0`,
-`memory_order(0)` and a `constexpr memory_order` constant. Apple rejects a non-constant order, a plain `0`
-and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order` does not parse yet.
+The atomic functions take `relaxed`; a load also `acquire`, a store `release`, an exchange `acquire`, `release` or
+`acq_rel`, and compare_exchange_weak those three as its success order and `acquire` as its failure order (MSL
+6.16.1). An `acquire` failure order strengthens a weaker success order, which SPIR-V requires. The optional
+`mem_flags` argument (6.16.4) selects the memory the order covers; without it the order covers buffers,
+threadgroup memory and textures, and `mem_none` orders nothing. The specification states no default, so a Mac
+comparison of the emitted AIR's behaviour has nothing to check this against but 6.16.1.2.
+
+Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
+`relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
+Metal 4.1 may accept more; `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
+`mem_flags` held in a variable or written as a cast.
+
+mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
+and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,
+which Apple accepts when it evaluates to an order the function takes. A local variable of type `memory_order`
+does not parse yet.
 
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+The acquire, release, `mem_flags` and `atomic_thread_fence` forms of Metal 4.1 are accepted at any `-std`.
 
 ## C++-spelled function attributes: what stays refused
 
