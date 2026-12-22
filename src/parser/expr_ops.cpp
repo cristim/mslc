@@ -568,6 +568,8 @@ ExpressionPtr Parser::parseNamedCast() {
 	}
 	if (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) {
 		parseSpecifierRun(type);
+	} else if (size_t vecTokens = 0; atLibraryVec(vecTokens)) {
+		type = parseType(false, false);
 	} else {
 		size_t nameTokens = 0;
 		auto target = peekCastTargetName(nameTokens);

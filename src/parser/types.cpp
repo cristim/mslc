@@ -477,7 +477,7 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	const bool matrix = written == "matrix";
 	const bool packed = written == "packed_vec";
 	const std::string form = written + (matrix ? "<T, C, R>" : "<T, N>");
-	const std::string arity = form + " takes " + (matrix ? "three" : "two") + " template arguments";
+	const std::string arity = form + " takes " + (matrix ? "two or three" : "two") + " template arguments";
 	for (size_t i = 0; i < nameTokens; ++i) {
 		advance();
 	}
@@ -525,16 +525,18 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 		const size_t lengthAt = _position;
 		const ExpressionPtr length = parseAdditive();
 		const size_t lengthEnd = _position;
-		if (at(last ? TokenKind::Comma : TokenKind::Greater) || (!last && at(TokenKind::ShiftRight))) {
+		const bool closes = at(TokenKind::Greater) || at(TokenKind::ShiftRight);
+		if (last && at(TokenKind::Comma)) {
 			throw CompileError(arity);
 		}
-		if (last ? !at(TokenKind::Greater) && !at(TokenKind::ShiftRight) : !at(TokenKind::Comma)) {
+		// A matrix's columns may end the list: "int Rows = Cols".
+		if (last ? !closes : !closes && !at(TokenKind::Comma)) {
 			throw CompileError("this " + written + (matrix ? " size" : " length") + " is not lowered: a constant that is more than an arithmetic "
 				"expression needs parentheses");
 		}
 		if (last) {
 			closeAngle("to close the template arguments of vec, packed_vec or matrix");
-		} else {
+		} else if (!closes) {
 			advance();
 		}
 		if (usesTemplateConstant(usesTemplateConstant, *length)) {
@@ -562,14 +564,19 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	};
 	uint32_t columns = 0;
 	std::string columnsParam;
+	bool square = false;
 	if (matrix) {
 		columns = readSize(false, columnsParam);
 		if (!refused.empty()) {
 			throw CompileError("matrix<T, C, R> takes 2, 3 or 4 columns, not " + refused);
 		}
+		square = at(TokenKind::Greater) || at(TokenKind::ShiftRight);
+		if (square) {
+			closeAngle("to close the template arguments of matrix");
+		}
 	}
-	std::string widthParam;
-	const uint32_t width = readSize(true, widthParam);
+	std::string widthParam = square ? columnsParam : std::string();
+	const uint32_t width = square ? columns : readSize(true, widthParam);
 	if (!refused.empty()) {
 		if (matrix) {
 			throw CompileError("matrix<T, C, R> takes 2, 3 or 4 rows, not " + refused);

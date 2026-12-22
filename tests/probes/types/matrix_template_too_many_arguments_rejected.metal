@@ -1,4 +1,4 @@
-// EXPECT: error matrix<T, C, R> takes three template arguments
+// EXPECT: error matrix<T, C, R> takes two or three template arguments
 // Too many arguments.
 #include <metal_stdlib>
 using namespace metal;

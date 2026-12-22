@@ -41,6 +41,10 @@ kernel void k(device float* out [[buffer(0)]], device const matrix<float, 2, 4>*
   packed_vec<float, 3> q = pass(packed_vec<float, 3>(float3(1, 2, 3)));
   P3 r = P3{4.0f, 5.0f, 6.0f};
   pv[i] = (packed_vec<float, 3>)float3(q);
+  pv[i] = static_cast<packed_vec<float, 3>>(float3(q));
+  d = static_cast<matrix<float, 3, 2> >(c);
+  float3 w = static_cast<vec<float, 3>>(float3(q)) + static_cast<metal::vec<float, 3>>(float3(1.0f));
+  pv[i + 1] = w;
   S s = { a, r };
   out[i] = pa[0][0] + d[2][1] + e[1][0] + q.y + s.p.z + s.m[0][1] + first(m, v, t)
     + float(size_of<matrix<float, 3, 2> >() + size_of<packed_vec<float, 3>>() + int(sizeof(S)));

@@ -3,13 +3,13 @@
 // the column count, the member offsets and the array stride in a buffer are those of the named types.
 // DISASM-MATCH: OpTypeMatrix %v2float 3
 // DISASM-MATCH: OpTypeMatrix %v3half 4
-// DISASM-MATCH: OpMemberDecorate %\S+ 0 Offset 0
-// DISASM-MATCH: OpMemberDecorate %\S+ 1 Offset 12
-// DISASM-MATCH: OpMemberDecorate %\S+ 2 Offset 24
-// DISASM-MATCH: OpMemberDecorate %\S+ 3 Offset 48
-// DISASM-MATCH: OpMemberDecorate %\S+ 4 Offset 80
-// DISASM-MATCH: OpMemberDecorate %\S+ 2 MatrixStride 8
-// DISASM-MATCH: OpMemberDecorate %\S+ 3 MatrixStride 8
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 0 Offset 0
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 1 Offset 12
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 2 Offset 24
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 3 Offset 48
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 4 Offset 80
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 2 MatrixStride 8
+// DISASM-MATCH: OpMemberDecorate %[^ ]+ 3 MatrixStride 8
 // DISASM-MATCH: ArrayStride 88
 #include <metal_stdlib>
 using namespace metal;
