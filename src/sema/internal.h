@@ -207,6 +207,11 @@ struct StdlibOperand {
 std::optional<StdlibOperand> stdlibOperand(const Parameter& parameter);
 bool isStdlibSignature(const std::string& name, const std::vector<std::optional<StdlibOperand>>& operands);
 
+// What a refusal of an enum without a cast advises: nothing for mem_flags, whose casts are refused too.
+inline std::string withoutCast(const std::string& enumName) {
+	return enumName == kMemFlagsType ? "" : " without a cast";
+}
+
 class StageError: public CompileError {
 public:
 	using CompileError::CompileError;
@@ -513,8 +518,6 @@ inline bool isVoteType(const Type& type) {
 	return type.enumName == "metal::simd_vote" || type.enumName == "metal::quad_vote";
 }
 std::string builtinCalleeName(const std::string& name);
-void collectMemFlags(const Expression& flags, const std::string& function,
-	uint32_t& semantics, bool& crossesWorkgroup);
 bool isAsTypeCall(const Expression& call);
 std::string templateMarker(const TemplateParameter& parameter);
 bool isTemplateMarker(const Type& type);

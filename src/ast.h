@@ -78,6 +78,12 @@ enum class TextureAccess { Sample, Write, Read, ReadWrite };
 // The MSL spelling of an access qualifier, such as "read_write".
 const char* textureAccessName(TextureAccess access);
 
+// metal::mem_flags and the bit each of its memories has here (see seedStdlibEnums).
+constexpr char kMemFlagsType[] = "metal::mem_flags";
+constexpr uint32_t kMemDevice = 1;
+constexpr uint32_t kMemThreadgroup = 2;
+constexpr uint32_t kMemTexture = 4;
+
 struct Type {
 	// Scalar base. For a named type, a pointer, or an array, the base is the
 	// element type and the wrappers below describe the rest.

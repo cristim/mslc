@@ -1,7 +1,7 @@
-// The quad-group functions on a quad of four threads: shuffles, rotates, fills, reductions, scans, votes.
+// The quad-group functions on two quads of four threads: shuffles, rotates, fills, reductions, scans, votes.
 #include <metal_stdlib>
 using namespace metal;
-// RUN: grid=4 local=4 seed=1 cases=6 elems=256
+// RUN: grid=8 local=8 seed=1 cases=6 elems=256
 
 kernel void quad_ops(
     device const int* a [[buffer(0)]], device int* o [[buffer(1)]],

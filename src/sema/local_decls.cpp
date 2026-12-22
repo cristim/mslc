@@ -153,6 +153,12 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		case ExpressionKind::FloatLiteral:
 		case ExpressionKind::BoolLiteral:
 		case ExpressionKind::Binary:
+			// The standard library's operator| on two mem_flags.
+			if (expression.binaryOperator == BinaryOperator::BitOr && enumOf(*expression.left) == kMemFlagsType
+				&& enumOf(*expression.right) == kMemFlagsType) {
+				return std::string(kMemFlagsType);
+			}
+			return std::string();
 		case ExpressionKind::Sizeof:
 			return std::string();
 		case ExpressionKind::Assign:
@@ -332,13 +338,14 @@ void Emitter::checkBinaryComponentOperands(BinaryOperator op, const Expression& 
 	if (leftScoped.empty() && rightScoped.empty()) {
 		return;
 	}
-	if (!(isComparisonOperator(op) && leftScoped == rightScoped)) {
+	const bool joinsFlags = op == BinaryOperator::BitOr && leftScoped == kMemFlagsType;
+	if (!((isComparisonOperator(op) || joinsFlags) && leftScoped == rightScoped)) {
 		// binaryOperatorSpelling only names the operators that have a compound form.
 		const bool spelled = !isComparisonOperator(op) && op != BinaryOperator::LogicalAnd
 			&& op != BinaryOperator::LogicalOr;
 		throw CompileError((spelled ? std::string("operator ") + binaryOperatorSpelling(op) : std::string("this operator"))
 			+ " does not accept a value of scoped enum " + (leftScoped.empty() ? rightScoped : leftScoped)
-			+ " without a cast");
+			+ withoutCast(leftScoped.empty() ? rightScoped : leftScoped));
 	}
 }
 
@@ -365,7 +372,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 	const auto given = enumOf(value);
 	if (target.empty()) {
 		if (given && _unit.scopedEnums.count(*given)) {
-			throw CompileError(what + " does not accept a value of scoped enum " + *given + " without a cast");
+			throw CompileError(what + " does not accept a value of scoped enum " + *given + withoutCast(*given));
 		}
 		return;
 	}
@@ -374,7 +381,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 	}
 	throw CompileError(what + " has the enum type " + target + ", and "
 		+ (given->empty() ? std::string("an integer") : "a value of the enum " + *given)
-		+ " does not convert to it; write a cast, as (" + target + ")value");
+		+ " does not convert to it" + (target == kMemFlagsType ? "" : "; write a cast, as (" + target + ")value"));
 }
 
 // The SPIR-V type of an array type, one array per dimension, outermost first.
