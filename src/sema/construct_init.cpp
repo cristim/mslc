@@ -524,7 +524,8 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 		const StructDecl* fieldDecl = field.namedType.empty() || field.arrayLength.has_value()
 			|| element.value->kind == ExpressionKind::InitList || !element.fieldName.empty()
 			? nullptr : _unit.findStruct(field.namedType);
-		if (fieldDecl && !fieldDecl->hasConstructors) {
+		// No brace elision into a pixel data type: the value would fill its stored bits.
+		if (fieldDecl && !fieldDecl->hasConstructors && !fieldDecl->pixel) {
 			Id sourceType = InvalidId;
 			const ExpressionKind kind = element.value->kind;
 			const bool literal = kind == ExpressionKind::IntLiteral || kind == ExpressionKind::FloatLiteral
