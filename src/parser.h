@@ -292,7 +292,7 @@ private:
 	// A braced list for a struct that has constructors becomes a call of one; any other list is returned as it is.
 	ExpressionPtr constructFromList(const Type& type, ExpressionPtr list, bool copyList);
 	// "(value)" or "{list}" after a member's name in a constructor's initialiser list.
-	ExpressionPtr parseMemberInitialiser(const Type& type, const std::string& quoted);
+	ExpressionPtr parseMemberInitialiser(const std::string& field, const std::string& quoted);
 	std::map<std::string, ConstructorInfo> _constructors;
 
 	// Everything a name lookup reads, copied where a function template is declared, so that

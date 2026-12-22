@@ -101,6 +101,11 @@ A struct's constructors are one overload set, ranked as overloaded functions are
 - A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
   an array element or member `{a, b}`), and one with a nested bare list.
 - A delegating constructor template.
+- A member initialiser list of more than one value that names the member being initialised or uses the whole
+  object (`a{x, a[0] + 1u}`): assign that element in the constructor's body (#564).
+- `a{x}` copying an `array<T, N>`, `f{9u}` for an enum class, `a{x, 2u}` for a `K a[2]` by implicit conversion,
+  `b{a2, 3.0f}` for a `float3`, and `p()` on an aggregate (#564).
+- Not refused: a local `P p = {x, p.a};` still silently reads the old value of `p.a`.
 - `S<T>(..)` and `S<T>{..}` as a delegating initialiser in a class template; write `S(..)` or `S{..}`.
 - `sizeof(S(1u))` of a struct with several constructors; write `sizeof(S)`.
 - A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
