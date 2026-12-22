@@ -363,10 +363,7 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 			{ vector, indices[0] });
 	}
 
-	std::vector<uint32_t> operands = { vector, vector };
-	operands.insert(operands.end(), indices.begin(), indices.end());
-	return _builder.emitTyped(spirv::OpVectorShuffle,
-		_types.withWidth(type, static_cast<uint32_t>(indices.size())), operands);
+	return shuffle(_types.withWidth(type, static_cast<uint32_t>(indices.size())), vector, vector, indices);
 }
 
 // The array member s.field[i][j] names, when the base of this index chain is a

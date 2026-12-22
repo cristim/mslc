@@ -303,7 +303,7 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 		return value;
 	}
 
-	if (_types.isBFloat(fromType) || _types.isBFloat(toType)) {
+	if (_types.holdsBFloat(fromType) || _types.holdsBFloat(toType)) {
 		return convertBFloat(value, fromType, toType);
 	}
 
@@ -445,12 +445,14 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 // until it is written as one.
 Id Emitter::convertImplicit(Id value, Id toType) {
 	Id fromType = _builder.typeOf(value);
-	if (_types.isBFloat(fromType) && _types.vectorWidth(toType) > 1) {
-		value = bfloatToFloat(value);
+	// A bfloat or bfloatN is a float or floatN where one is wanted, and no half.
+	if (_types.holdsBFloat(fromType) && _types.vectorWidth(toType) > 1
+		&& _types.componentOf(toType) == _types.scalar(ScalarKind::Float)) {
+		value = widenBFloat(value);
 		fromType = _builder.typeOf(value);
 	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
-		&& _types.bitWidth(fromType) != 0) {
+		&& (_types.bitWidth(fromType) != 0 || _types.isBFloat(fromType))) {
 		return broadcast(value, toType);
 	}
 

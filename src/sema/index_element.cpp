@@ -880,9 +880,19 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 		}
 
 		const ElementIndex index = elementIndex(*expression.arguments[0], _types.vectorWidth(type));
-		return index.constant
-			? _builder.emitTyped(spirv::OpCompositeExtract, component, { vector, *index.constant })
-			: _builder.emitTyped(spirv::OpVectorExtractDynamic, component, { vector, index.id });
+		if (index.constant) {
+			return _builder.emitTyped(spirv::OpCompositeExtract, component, { vector, *index.constant });
+		}
+		if (_types.isBFloatVector(type)) {
+			// An array has no run-time extract, so it goes through a variable.
+			const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+				_types.pointer(spirv::StorageClass::Function, type),
+				{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+			_builder.emit(spirv::OpStore, { variable, vector });
+			return loadFrom(_builder.emitTyped(spirv::OpAccessChain,
+				_types.pointer(spirv::StorageClass::Function, component), { variable, index.id }), component);
+		}
+		return _builder.emitTyped(spirv::OpVectorExtractDynamic, component, { vector, index.id });
 	}
 
 	if (base.kind == ExpressionKind::Member && !structOf(*base.left)) {

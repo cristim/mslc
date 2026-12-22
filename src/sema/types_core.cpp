@@ -69,11 +69,17 @@ Id TypeTable::vector(ScalarKind kind, uint32_t width) {
 		return cached->second;
 	}
 
-	if (kind == ScalarKind::BFloat) {
-		throw CompileError("bfloat vectors and matrices are not lowered yet");
-	}
 	const Id component = scalar(kind);
 
+	// OpTypeVector takes no struct, so a bfloatN is an array of N bfloats: OpCompositeExtract, OpCompositeConstruct,
+	// a lane access chain, OpPhi and a scalar OpSelect work on it as on a vector, and nothing else does.
+	if (kind == ScalarKind::BFloat) {
+		const Id length = _builder.emitDeclTyped(spirv::OpConstant, scalar(ScalarKind::UInt), { width });
+		const Id id = _builder.emitDecl(spirv::OpTypeArray, { component, length });
+		_vectors.emplace(key, id);
+		_widthOfVector.emplace(id, width);
+		return id;
+	}
 
 	// Declared at its true width. Metal pads a float3 to a vec4 register, but
 	// SPIR-V vectors may be 3 components, and Vulkan requires a builtin such as
@@ -93,6 +99,9 @@ Id TypeTable::matrix(ScalarKind kind, uint32_t columns, uint32_t rows) {
 		return cached->second;
 	}
 
+	if (kind == ScalarKind::BFloat) {
+		throw CompileError("bfloat matrices are not lowered yet");
+	}
 	const Id column = vector(kind, rows);
 	const Id id = _builder.emitDecl(spirv::OpTypeMatrix, { column, columns });
 	_matrices.emplace(key, id);
@@ -348,7 +357,7 @@ bool TypeTable::isFloat(spirv::Id type) const {
 	// scalar the vector was built from.
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
-			return isFloatKind(static_cast<ScalarKind>(key.first));
+			return isFloatKind(static_cast<ScalarKind>(key.first)) && static_cast<ScalarKind>(key.first) != ScalarKind::BFloat;
 		}
 	}
 
@@ -364,6 +373,16 @@ bool TypeTable::isBool(spirv::Id type) const {
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
 			return static_cast<ScalarKind>(key.first) == ScalarKind::Bool;
+		}
+	}
+
+	return false;
+}
+
+bool TypeTable::isBFloatVector(spirv::Id type) const {
+	for (const auto& [key, id]: _vectors) {
+		if (id == type) {
+			return static_cast<ScalarKind>(key.first) == ScalarKind::BFloat;
 		}
 	}
 
@@ -420,7 +439,9 @@ uint32_t TypeTable::bitWidth(spirv::Id type) const {
 	// one component at a time, so the component's width is what matters.
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
-			return scalarBitWidth(static_cast<ScalarKind>(key.first));
+			// 0 as for a scalar bfloat: no numeric instruction takes either.
+			const auto kind = static_cast<ScalarKind>(key.first);
+			return kind == ScalarKind::BFloat ? 0 : scalarBitWidth(kind);
 		}
 	}
 

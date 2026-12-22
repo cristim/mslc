@@ -451,6 +451,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			&& !(parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread)
 			? exact(qualification) : none;
 	}
+	if (_types.isBFloatVector(from)) {
+		return to == _types.vector(ScalarKind::Float, _types.vectorWidth(from)) ? ConversionCost { kConversion, -1 } : none;
+	}
 	const std::optional<ScalarKind> fromKind = _types.scalarKindOf(from);
 	if (!fromKind) {
 		return none;
@@ -459,7 +462,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return none;
 	}
 	if (_types.vectorWidth(to) > 1) {
-		return _types.scalarKindOf(_types.componentOf(to)) ? ConversionCost { kSplat, -1 } : none;
+		const std::optional<ScalarKind> lane = _types.scalarKindOf(_types.componentOf(to));
+		return lane && !isRefusedBFloatConversion(*fromKind, *lane) ? ConversionCost { kSplat, -1 } : none;
 	}
 	const std::optional<ScalarKind> toKind = _types.scalarKindOf(to);
 	if (!toKind) {

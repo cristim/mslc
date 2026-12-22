@@ -157,6 +157,8 @@ public:
 		const auto found = _scalars.find(static_cast<uint32_t>(ScalarKind::BFloat));
 		return found != _scalars.end() && found->second == type;
 	}
+	bool isBFloatVector(spirv::Id type) const;
+	bool holdsBFloat(spirv::Id type) const { return isBFloat(type) || isBFloatVector(type); }
 	// Whether a buffer holds this type as another one (boolStorage).
 	bool hasStorageForm(spirv::Id type) const { return isBool(type) || isBFloat(type); }
 	bool isSignedInt(spirv::Id type) const;

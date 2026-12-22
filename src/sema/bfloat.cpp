@@ -5,6 +5,47 @@
 
 namespace mslc {
 
+Id Emitter::perLane(Id value, Id toType, const std::function<Id(Id)>& lane) {
+	const Id type = _builder.typeOf(value);
+	const uint32_t width = _types.vectorWidth(type);
+	if (width == 1) {
+		return lane(value);
+	}
+	const Id component = _types.componentOf(type);
+	std::vector<uint32_t> lanes;
+	for (uint32_t i = 0; i < width; ++i) {
+		lanes.push_back(lane(_builder.emitTyped(spirv::OpCompositeExtract, component, { value, i })));
+	}
+	return _builder.emitTyped(spirv::OpCompositeConstruct, toType, lanes);
+}
+
+Id Emitter::widenBFloat(Id value) {
+	const uint32_t width = _types.vectorWidth(_builder.typeOf(value));
+	return perLane(value, _types.vector(ScalarKind::Float, width), [&](Id lane) { return bfloatToFloat(lane); });
+}
+
+Id Emitter::narrowBFloat(Id value) {
+	const uint32_t width = _types.vectorWidth(_builder.typeOf(value));
+	return perLane(value, _types.vector(ScalarKind::BFloat, width), [&](Id lane) { return floatToBFloat(lane); });
+}
+
+// OpVectorShuffle, or lane by lane for a bfloat vector, which is an array.
+Id Emitter::shuffle(Id type, Id first, Id second, const std::vector<uint32_t>& lanes) {
+	if (!_types.isBFloatVector(type)) {
+		std::vector<uint32_t> operands = { first, second };
+		operands.insert(operands.end(), lanes.begin(), lanes.end());
+		return _builder.emitTyped(spirv::OpVectorShuffle, type, operands);
+	}
+	const uint32_t width = _types.vectorWidth(_builder.typeOf(first));
+	const Id component = _types.componentOf(type);
+	std::vector<uint32_t> parts;
+	for (const uint32_t lane: lanes) {
+		parts.push_back(_builder.emitTyped(spirv::OpCompositeExtract, component,
+			{ lane < width ? first : second, lane < width ? lane : lane - width }));
+	}
+	return _builder.emitTyped(spirv::OpCompositeConstruct, type, parts);
+}
+
 Id Emitter::bfloatBits(Id value) {
 	return _builder.emitTyped(spirv::OpCompositeExtract, _types.scalar(ScalarKind::UShort), { value, 0u });
 }
@@ -96,8 +137,12 @@ Id Emitter::integerForBFloat(Id value, Id type) {
 	return result;
 }
 
-// The implicit conversions: to float from a bfloat, and to a bfloat from an integer or a bool.
+// The implicit conversions: to float from a bfloat (floatN from a bfloatN), and to a bfloat from an integer or a bool.
 Id Emitter::convertBFloat(Id value, Id fromType, Id toType) {
+	if (_types.isBFloatVector(fromType)
+		&& toType == _types.vector(ScalarKind::Float, _types.vectorWidth(fromType))) {
+		return widenBFloat(value);
+	}
 	const Id floatType = _types.scalar(ScalarKind::Float);
 	if (_types.isBFloat(fromType) && toType == floatType) {
 		return bfloatToFloat(value);
@@ -116,10 +161,19 @@ Id Emitter::castBFloat(Id value, Id fromType, Id toType) {
 		return value;
 	}
 	const Id floatType = _types.scalar(ScalarKind::Float);
+	const uint32_t width = _types.vectorWidth(fromType);
+	if (width != _types.vectorWidth(toType)) {
+		throw CompileError("a bfloat vector is cast to and from a vector of the same width only");
+	}
+	if (width > 1) {
+		const Id from = _types.componentOf(fromType);
+		const Id to = _types.componentOf(toType);
+		return perLane(value, toType, [&](Id lane) { return castBFloat(lane, from, to); });
+	}
 	if (_types.isBFloat(fromType)) {
 		return convert(bfloatToFloat(value), floatType, toType);
 	}
-	if (_types.vectorWidth(fromType) > 1 || _types.bitWidth(fromType) == 0) {
+	if (_types.bitWidth(fromType) == 0) {
 		throw CompileError("a bfloat is constructed from a numeric scalar");
 	}
 	return floatToBFloat(_types.isFloat(fromType)
