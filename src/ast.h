@@ -433,6 +433,8 @@ struct Expression {
 	// forbid an explicit constructor.
 	bool listInit = false;
 	bool copyListInit = false;
+	// Assign: a member initialiser, which initialises the member and runs no operator=.
+	bool initialises = false;
 
 	// InitList
 	std::vector<InitializerElement> elements;
@@ -550,6 +552,10 @@ struct VariableDeclaration {
 	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
 	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
 	std::vector<ExpressionPtr> deferredLengths;
+
+	// The object a constructor builds: its members not named here are default-initialised. The named ones are
+	// left for the initialiser list, which assigns them next.
+	std::optional<std::set<std::string>> listedMembers;
 };
 
 struct Statement {
@@ -681,6 +687,8 @@ struct StructDecl {
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;
+	// Two default constructors: one with nothing to do, and one all of whose parameters have defaults.
+	bool ambiguousDefault = false;
 	std::string name;
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
@@ -931,6 +939,8 @@ struct TranslationUnit {
 	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
 	// storage needs no constructor call, and S() and S{} are its zero value.
 	bool defaultConstructsTrivially(const StructDecl& decl) const;
+	// Whether default-initialising an object of this type runs a constructor somewhere inside it.
+	bool runsConstructor(const Type& type) const;
 	// Whether both functions are members of instances of one class template, which call each other in any order.
 	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };

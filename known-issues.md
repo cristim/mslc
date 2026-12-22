@@ -101,16 +101,22 @@ A struct's constructors are one overload set, ranked as overloaded functions are
 - A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
   an array element or member `{a, b}`), and one with a nested bare list.
 - A delegating constructor template, and `member{...}` in an initialiser list.
-- An array of a struct whose default constructor does something, unless every element is given.
+- A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
+  it, where `S` or a member has a default constructor that runs.
+- Default initialisation of a struct with a union beside a member that has such a constructor.
+- A `for` initialiser spelled `S s(..)` or `S s{..}`: only `S s;` and `S s = ..` are read there.
+- In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
+  constructor there.
+- A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a
+  constructor template taking `U &` would win.
+
+Still wrong: `T b = a;`, an argument, a return and a member copy do not run a declared copy constructor, of the
+struct or of a member (#559).
 
 Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
 
 ## Found while lowering simdgroup_matrix, not fixed (#477)
 
-- A member's constructor is not run when the enclosing struct is default-constructed:
-  `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
-  Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
-  A constructor of `B` that leaves `a` out of its initialiser list does not run `A()` either.
 - `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
   parameter. spirv-val accepts the duplicate.
 

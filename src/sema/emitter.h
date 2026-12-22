@@ -758,6 +758,12 @@ uint32_t descriptorSet() const {
 	HelperFunction* definedHelper(HelperFunction* entry);
 	// The argument of a constructor call that is the implicit copy constructor, or null.
 	const Expression* impliedCopy(const Expression& call);
+	// The value of an object with no initialiser: what its default constructor gives, or else each member and
+	// element by the same rule; zero where no constructor is involved.
+	Id emitDefaultValue(const Type& type);
+	Id emitDefaultMembers(const StructDecl& decl, const Type& type, const std::set<std::string>& listed);
+	// The constructor calls emitDefaultValue made, which outlive the emission as the parser's calls do.
+	std::vector<ExpressionPtr> _defaultCalls;
 	// What a call can denote before its arguments are known: every function of every name the
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);

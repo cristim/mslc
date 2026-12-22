@@ -240,6 +240,13 @@ bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
 	});
 }
 
+bool TranslationUnit::runsConstructor(const Type& type) const {
+	const StructDecl* decl = type.namedType.empty() || type.isPointer ? nullptr : findStruct(type.namedType);
+	return decl && ((decl->hasConstructors && !decl->trivialDefault)
+		|| std::any_of(decl->fields.begin(), decl->fields.end(),
+			[this](const StructField& field) { return runsConstructor(field.type); }));
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {
@@ -298,6 +305,7 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->constructorCall = expression.constructorCall;
 	copy->listInit = expression.listInit;
 	copy->copyListInit = expression.copyListInit;
+	copy->initialises = expression.initialises;
 	copy->binaryOperator = expression.binaryOperator;
 	copy->compoundOperator = expression.compoundOperator;
 	copy->unaryOperator = expression.unaryOperator;

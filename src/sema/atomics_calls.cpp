@@ -868,17 +868,58 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 }
 
 const Expression* Emitter::impliedCopy(const Expression& call) {
-	if (!call.constructorCall || call.arguments.size() != 1 || !templatesCalled(call).empty()) {
+	if (!call.constructorCall || call.arguments.size() != 1) {
 		return nullptr;
 	}
-	const StructDecl* source = adlStructOf(*call.arguments.front());
-	if (!source || source->name != call.constructType->namedType) {
+	const Expression& argument = *call.arguments.front();
+	// An array, a pointer, a texture or a bare list is no object of the class, and has no value to look at.
+	if (argument.kind == ExpressionKind::InitList && !argument.constructType) {
 		return nullptr;
 	}
+	const OverloadArgument form = classifyArgument(argument);
+	if (form.kind == OverloadArgument::Kind::Array || form.kind == OverloadArgument::Kind::Resource
+		|| form.pointerLike || form.resourceStruct) {
+		return nullptr;
+	}
+	// The type of the value decides: a call of a template or an overloaded function has none before emission.
+	Id value = InvalidId;
+	discardLifted([&] { value = emitExpression(argument); });
+	const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+	if (!source || *source != call.constructType->namedType) {
+		return nullptr;
+	}
+	const auto isDeclaredCopy = [](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); };
 	const std::vector<HelperFunction*> declared = helpersCalled(call);
-	const bool declaresCopy = std::any_of(declared.begin(), declared.end(),
-		[](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); });
-	return declaresCopy ? nullptr : call.arguments.front().get();
+	if (std::any_of(declared.begin(), declared.end(), isDeclaredCopy)) {
+		return nullptr;
+	}
+	// The implicit copy wins against a template that takes U or const U&, and loses to one that takes U&.
+	for (const FunctionTemplate* declaration: templatesCalled(call)) {
+		std::vector<TemplateArgument> given;
+		const FunctionDecl* pattern = templatePattern(*declaration, {}, given);
+		if (pattern && !pattern->parameters.empty() && pattern->parameters.front().isMutableReference()) {
+			return nullptr;
+		}
+	}
+	// The implicit copy copies each member by its own copy constructor, which is not run yet (#559).
+	const auto memberDeclaresCopy = [&](const auto& self, const std::string& owner) -> bool {
+		const StructDecl* decl = _unit.findStruct(owner);
+		return decl && std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
+			const std::string& name = field.type.namedType;
+			if (name.empty() || field.type.isPointer) {
+				return false;
+			}
+			const size_t tail = name.rfind("::");
+			const std::vector<HelperFunction*> own = helpersNamed(name + "::"
+				+ (tail == std::string::npos ? name : name.substr(tail + 2)));
+			return std::any_of(own.begin(), own.end(), isDeclaredCopy) || self(self, name);
+		});
+	};
+	if (memberDeclaresCopy(memberDeclaresCopy, *source)) {
+		throw CompileError("a copy of \"" + *source + "\", a member of which declares a copy constructor, is not "
+			"lowered yet");
+	}
+	return &argument;
 }
 
 // A function a call selects has to have a body here, or be one the unit imports.

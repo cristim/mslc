@@ -837,6 +837,7 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 	_position = resume;
 	const auto made = _constructors.find(decl.name);
 	decl.trivialDefault = made != _constructors.end() && made->second.hasDefault && !made->second.acceptsZero;
+	decl.ambiguousDefault = made != _constructors.end() && made->second.hasDefault && made->second.acceptsZero;
 }
 
 
@@ -1055,7 +1056,6 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
 	}
 
-	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;
 	if (match(TokenKind::Assign)) {
 		if (isConstructor && matchIdentifier("delete")) {
 			expect(TokenKind::Semicolon, "after \"= delete\"");
@@ -1068,7 +1068,6 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 				throw CompileError("only a default constructor may be \"= default\" (" + quoted + ")");
 			}
 			expect(TokenKind::Semicolon, "after \"= default\"");
-			constructors->hasDefault = true;
 			return;
 		}
 	}
@@ -1078,7 +1077,6 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			if (!fn.parameters.empty()) {
 				throw CompileError(quoted + " is declared and never defined");
 			}
-			constructors->hasDefault = true;
 			return;
 		}
 		fn.isLocal = true;
@@ -1130,6 +1128,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	object->declaration->type = self;
 	object->declaration->name = "this";
 	object->declaration->initializer = std::move(delegated);
+	object->declaration->listedMembers.emplace();
+	for (const auto& initialiser: initialisers) {
+		object->declaration->listedMembers->insert(initialiser.first);
+	}
 	wrapper->children.push_back(std::move(object));
 	for (const StructField& field: decl.fields) {
 		for (auto& [name, value]: initialisers) {
@@ -1138,6 +1140,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			}
 			auto assign = std::make_unique<Expression>();
 			assign->kind = ExpressionKind::Assign;
+			assign->initialises = true;
 			assign->line = fn.line;
 			assign->left = makeThisMember(name, fn.line);
 			assign->right = std::move(value);
