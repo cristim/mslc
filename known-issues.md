@@ -1669,6 +1669,12 @@ Apple accepts, and mslc refuses (each a loud error):
 - A lambda in a function template's parameter default or a constructor template's initialiser list.
 - A file-scope sampler named in a generic lambda, or in a lambda in a function template: pass it as an argument
   or capture a local one.
+- `decltype(x) y` for anything but a local or parameter declared with a value type, and `sizeof` of a lambda's
+  call that gives a 3-component vector.
+- Two captured members of one mutable lambda passed by reference to a lambda inside it ("may overlap").
+
+The body of a generic lambda that is never called is not checked, as for an unused template: mslc accepts an
+undeclared name there that Apple rejects.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 

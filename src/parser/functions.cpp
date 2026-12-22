@@ -190,6 +190,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			checkHelperParameterAttributes(param, what);
 		}
 		recordObjectType(param.name, param.type);
+		if (param.isReference && !_blocks.empty()) {
+			_blocks.back().references.insert(param.name);
+		}
 		return param;
 	}
 
@@ -222,6 +225,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	if (!arraySuffix) {
 		recordObjectType(param.name, param.type);
+	}
+	if (param.isReference && !_blocks.empty()) {
+		_blocks.back().references.insert(param.name);
 	}
 	return param;
 }

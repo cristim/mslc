@@ -17,7 +17,7 @@ kernel void k(device uint *o [[buffer(0)]]) {
 	bump(y, two);
 	o[0] = x;
 	o[1] = uint(y);
-	auto count = [n = 0u, seven](auto step) mutable { n += uint(step); auto g = [&] { return n + seven; }; return g(); };
+	auto count = [n = 0u, seven](auto step) mutable { n += uint(step); auto g = [&] { return n; }; return g() + seven; };
 	count(2u);
 	o[2] = count(4.0f);
 	o[3] = [=](auto v) { return v * two + seven; }(7u) + 1u;

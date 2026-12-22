@@ -163,6 +163,8 @@ class Parser {
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
+		// The objects above that are references.
+		std::set<std::string> references;
 		// The alignas of each object declared with one, for alignof of its name.
 		std::map<std::string, uint32_t> objectAlignments;
 		std::vector<std::string> directives;
@@ -667,6 +669,7 @@ private:
 	void recordConstant(const VariableDeclaration& declaration, bool local);
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
 	void recordLocalDeclaration(const VariableDeclaration& declaration);
+	Type parseDecltypeLocal();
 	std::optional<Type> declaredObjectType(const Expression& operand) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
