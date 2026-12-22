@@ -648,6 +648,11 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 				+ step.memberName + "\"");
 		}
 
+		if (decl->fields[field].type.resource != ResourceKind::None && !decl->fields[field].type.isPointer) {
+			throw CompileError("the member \"" + step.memberName + "\" of \"" + declName + "\" is a texture or sampler, "
+				"which is not read from memory; it is reached only as a member of the argument buffer parameter");
+		}
+
 		if (decl->fields[field].unionId != 0) {
 			const Type& member = decl->fields[field].type;
 			if (member.arrayLength || member.isPointer || member.isPacked || member.isMatrix() || !member.namedType.empty()

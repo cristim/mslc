@@ -220,7 +220,6 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		return false;
 	}
 
-	requireNoResourceMembers(*decl);
 	const StorageLayout placed = storageLayoutFor(*decl);
 
 	for (size_t index = 0; index < placed.members.size(); ++index) {
@@ -254,7 +253,10 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 
 		const uint32_t components = field.type.vectorWidth > 1 ? field.type.vectorWidth : 1;
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
-		Id valueType = structPointer ? scalar(ScalarKind::ULong)
+		// A texture or sampler in an argument buffer's memory is 8 bytes that are never read: its descriptor is
+		// bound apart. A struct nested in this one cannot hold one (valueStruct refuses it).
+		Id valueType = structPointer || (field.type.resource != ResourceKind::None && !field.type.isPointer)
+			? scalar(ScalarKind::ULong)
 			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)

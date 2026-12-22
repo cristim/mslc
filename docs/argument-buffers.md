@@ -1,8 +1,9 @@
 # Argument buffers
 
-Status: design, implemented in two stages (issue #450 flattening, issue #451 resource arrays). The
-reflection described here is additive: a shader without an argument buffer produces the same
-reflection and the same SPIR-V as before, byte for byte.
+Status: implemented in three stages (issue #450 flattening, issue #451 resource arrays, issue #525
+members read from memory). The reflection described here is additive: a shader without an argument
+buffer produces the same reflection and the same SPIR-V as before, byte for byte. No host reads the
+`ArgumentBuffer` entry yet: a host has to provide the buffer and an encoder with this layout.
 
 ## What an argument buffer is
 
@@ -12,24 +13,30 @@ with `[[id(k)]]`. Members are textures, samplers, pointers (buffers), and arrays
 and samplers have no memory layout of their own: the app writes them into the buffer with an
 `MTLArgumentEncoder` (or `MTLResourceID` values), and the GPU reads them from it.
 
-mslc narrows that definition: a struct is flattened when it has a texture or sampler member or any member
+mslc narrows that definition: a struct is an argument buffer when it has a texture or sampler member or any member
 with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
 existing lowering, in which the shader reads each pointer member's address from the buffer's memory (the
 host writes addresses at the layout's offsets, 8 bytes each). The spec counts such a struct as an
 argument buffer too, but a buffer of addresses needs no encoder and no flattening, and changing it would
-move existing shaders. Adding one `[[id]]` to it flattens it, and the host then binds the pointer by id.
+move existing shaders. Adding one `[[id]]` to it gives it an `ArgumentBuffer` entry, which tells the host the ids.
 
-## Decision: flatten
+## Decision: flatten the descriptors, read the rest from memory
 
-Vulkan has no such object, and the host (indium) already records what the app encodes. mslc therefore
-**flattens** an argument buffer: every member becomes its own discrete binding, exactly as if it had
-been declared as a top-level parameter. The shader never reads the argument buffer's memory. The host
-binds each member from the resource table its argument encoder recorded, keyed by `[[id]]`.
+Vulkan has no such object. mslc **flattens** textures and samplers: each becomes its own discrete
+binding, exactly as if it had been declared as a top-level parameter, and the host binds it from the
+resource its argument encoder recorded, keyed by `[[id]]`. Every other member (a pointer) is read from
+the argument buffer's memory, as a member of an ordinary buffer struct is, so the host also binds that
+memory. The access forms are those of an ordinary buffer struct: `constant S& s` with `s.m`, and
+`constant S* s` with `s->m`, `(*s).m` or `s[0].m`.
 
 ## (a) Binding assignment
 
-An argument buffer parameter takes no slot of its own: it does not become a member of the binding-0
-address block, and it has no `Buffer` reflection entry. Its members are assigned, per entry point:
+An argument buffer with only textures and samplers takes no slot of its own: it does not become a
+member of the binding-0 address block, and it has no `Buffer` reflection entry. One with any other
+member is also an ordinary buffer: it has one address block member and a `Buffer` entry with the same
+`metal_index`, `param_index` and `name` as its `ArgumentBuffer` entry. Its texture and sampler members
+are placeholders in the SPIR-V struct (a `ulong` each) that the shader never reads. Bindings are
+assigned per entry point:
 
 - **Order.** Argument buffer parameters in parameter order; within one, members in declaration order,
   which is ascending `[[id]]` order (Apple requires ids to increase monotonically).
@@ -38,10 +45,9 @@ address block, and it has no `Buffer` reflection entry. Its members are assigned
   next free binding after the top-level textures and samplers and before the constexpr samplers and
   framebuffer-fetch attachments, so the numbering of a shader without an argument buffer does not move.
   An array member is one binding with a descriptor count (stage 2).
-- **Pointer members.** A `device T*` or `constant T*` member is one member of the binding-0 address
-  block, exactly like a pointer parameter: its `member` index follows the parameter-order numbering
-  of every earlier buffer parameter and argument buffer pointer member. The host writes into that block
-  member the address of the buffer the app encoded at that `[[id]]`. Reflection says which block member.
+- **Pointer members.** A `device T*` or `constant T*` member is the 64-bit address at its offset in the
+  buffer's memory, followed as a pointer member of any buffer struct is. The app (or its encoder) writes
+  the address there.
 - **Ids.** `[[id]]` is the key the host uses to find the encoded resource. A member without one takes
   one more than the largest id of the previous member (specification 2.13). An array member with id
   `k` and length `N` owns ids `k` to `k+N-1`; element `j` is id `k+j`.
@@ -57,7 +63,7 @@ textures and samplers in `bindings`:
 
 ```json
 { "kind": "ArgumentBuffer", "metal_index": 1, "param_index": 1, "name": "material",
-  "address_space": "constant", "encoded_length": 24, "alignment": 8,
+  "address_space": "constant", "encoded_length": 24, "alignment": 8, "requires": [ "buffer_memory" ],
   "members": [
     { "name": "albedo", "kind": "Texture", "id": 0, "array_length": 1, "offset": 0, "size": 8,
       "descriptor": { "set": 1, "binding": 1 }, "descriptor_type": "SampledImage",
@@ -65,8 +71,7 @@ textures and samplers in `bindings`:
     { "name": "linear", "kind": "Sampler", "id": 2, "array_length": 1, "offset": 8, "size": 8,
       "descriptor": { "set": 1, "binding": 3 }, "descriptor_type": "Sampler" },
     { "name": "tints", "kind": "Pointer", "id": 3, "array_length": 1, "offset": 16, "size": 8,
-      "descriptor": { "set": 1, "binding": 0 }, "descriptor_type": "Address",
-      "member": 0, "access": "Read" }
+      "descriptor": { "set": 1, "binding": 0 }, "descriptor_type": "Address", "access": "Read" }
   ] }
 ```
 
@@ -78,19 +83,22 @@ textures and samplers in `bindings`:
   `descriptor` is `{set, binding}`; `descriptor_type` is `SampledImage`, `StorageImage`,
   `UniformTexelBuffer`, `StorageTexelBuffer`, `Sampler` or `Address`; a `Texture` carries
   `texture_access` (`Sample`, `Read`, `Write`, `ReadWrite`), as the top-level kind does; a `Pointer`
-  carries `member` (its index in the address block, whose descriptor is `{set, 0}`) and `access`
-  (`Read` for `constant` or `const` pointee, else `ReadWrite`).
-- **Memory layout.** The shader never reads the buffer, but the host writes it, so the layout is
-  reflected and follows Metal's `MTLArgumentEncoder` (checked against `newArgumentEncoderWithBufferIndex:`):
-  members are packed in declaration order, 8 bytes per element (a texture, sampler or pointer is 8 bytes
-  aligned to 8), an array member is `array_length` consecutive elements, and the offset is not `id * 8`
-  (ids may be sparse; they name the slot, not the byte). Per member `offset` and `size` (bytes, `size` =
-  8 * `array_length`; element j of an array is at `offset + 8 * j`); per argument buffer `encoded_length`
-  (the sum of the sizes) and `alignment` (8).
-- A consumer that does not know `ArgumentBuffer` skips the entry (the existing contract), which leaves
-  the shader unbound rather than mis-bound. `reflection_version` stays 2.
-- The host fills the address block: member `member` of the block holds the address of the pointer
-  member's buffer, alongside the block members of the plain `Buffer` entries.
+  carries `access` (`Read` for `constant` or `const` pointee, else `ReadWrite`); its `descriptor` is the
+  address block's `{set, 0}`, and it has no block member of its own.
+- **Memory layout.** The C layout of the struct, with a texture or sampler handle as 8 bytes aligned to
+  8 and an array of them as 8 bytes per element. The offset is not `id * 8` (ids may be sparse; they name
+  the slot, not the byte). Per member `offset` and `size` in bytes; per argument buffer `alignment` (the
+  largest member's) and `encoded_length` (the end of the last member rounded up to it). These are the
+  offsets the shader reads at, and `sizeof` and `alignof` in the shader give the same two numbers. The
+  specification does not define the layout; it has been compared with `MTLArgumentEncoder` for handles and
+  pointers only.
+- **`requires`** lists what a host must do beyond binding each member's descriptor. It is absent when
+  there is nothing. The one value is `buffer_memory`: allocate `encoded_length` bytes at `alignment`, bind
+  them as the `Buffer` entry of the same `metal_index`, and have every non-handle member written at its
+  `offset` (a pointer as the buffer's device address).
+- A host **must refuse** an `ArgumentBuffer` entry that has a member `kind` or a `requires` value it does
+  not know: binding only what it recognises would leave the shader reading wrong data. A consumer that
+  does not know `ArgumentBuffer` at all skips the entry. `reflection_version` stays 2.
 
 ## Stage 2: arrays of resources (descriptor indexing)
 
@@ -123,17 +131,15 @@ one binding, with descriptor count N. `array_length` is N in the reflection.
 Apple rejects (mslc also rejects): the same `[[id]]` on two members, non-increasing ids,
 "cannot assign resource locations".
 
-mslc refuses what Apple accepts, because flattening cannot express it:
+mslc refuses what Apple accepts:
 
-- A data member (scalar, vector, matrix, plain struct) in an argument buffer: there is no binding
-  to carry it, since the shader does not read the buffer's memory.
+- A data member (scalar, vector, matrix, plain struct) in an argument buffer.
 - An argument buffer nested in another (struct member whose type is an argument buffer), a pointer
   member to an argument buffer (`device Textures* textures`), an array of structs, and a C array of
   pointers.
-- A pointer parameter to an argument buffer (`constant Resources* resArray [[buffer(0)]]`, Tier 2
-  indexing), an argument buffer by value, or in `thread` or `threadgroup` space.
-- Using the argument buffer as a value: passing it to a helper function, copying it or a member out of
-  it, or assigning into it (`dst.a = src.d`).
+- Indexing a pointer to an argument buffer past element 0 (`resArray[3]`, Tier 2 indexing), an argument
+  buffer by value, or in `thread` or `threadgroup` space.
+- Using the argument buffer as a value: passing it to a helper function, copying the whole of it, or assigning into a texture or sampler member (`dst.a = src.d`).
 - A C array of textures or samplers (`texture2d<float> t[4]`; write `array<T, N>`), an array of
   pointers, and a resource member that is not a texture, a sampler, an `array<T, N>` of those, or a
   pointer in `device` or `constant` space.
