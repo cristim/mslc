@@ -125,8 +125,23 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 	Type referenced;
 	if (arrayReference) {
+		// An entry point's attribute stands after the name, "T (&a [[buffer(0)]])[4]": Apple refuses it after the
+		// length ("'buffer' attribute cannot be applied to types").
+		if (at(TokenKind::LBracket)) {
+			if (helper) {
+				throw CompileError("an attribute on a helper's reference to an array is not lowered");
+			}
+			param.attributes = parseParameterAttributes();
+		}
 		expect(TokenKind::RParen, "to close the name of a reference to an array");
 		referenced = parseReferencedArray(param, helper);
+		if (at(TokenKind::LBracket)) {
+			throw CompileError("an attribute cannot follow the length of a reference to an array; write it after "
+				"the name, \"T (&" + param.name + " [[buffer(n)]])[N]\"");
+		}
+		if (!_blocks.empty()) {
+			_blocks.back().arrayReferences.insert(param.name);
+		}
 	}
 
 	if (helper) {

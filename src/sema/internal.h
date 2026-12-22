@@ -298,6 +298,10 @@ struct Binding {
 	bool unnormalizedSampler = false;
 	// The N of a buffer parameter written "T (&a)[N]".
 	uint32_t referencedLength = 0;
+	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter, an array's length, or 0.
+	uint32_t arrayElements() const {
+		return referencedLength ? referencedLength : pointeeMsl.arrayLength.value_or(0);
+	}
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;

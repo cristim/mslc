@@ -10,7 +10,7 @@ template <uint N> static uint total(const thread uint (&x)[N]) {
 	for (uint i = 0; i < N; ++i) { s = s * 3 + x[i]; }
 	return s;
 }
-kernel void array_reference_parameters(device uint *o [[buffer(0)]], constant uint (&a)[4] [[buffer(1)]],
+kernel void array_reference_parameters(device uint *o [[buffer(0)]], constant uint (&a [[buffer(1)]])[4],
 	uint g [[thread_position_in_grid]])
 {
 	uint m[2][3] = { { a[0], a[1], a[2] }, { a[3], g, 7 } };

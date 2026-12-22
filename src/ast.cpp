@@ -321,6 +321,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const bool pointerY = y.isPointer || y.arrayLength.has_value();
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
+			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
 			|| x.innerArrayLengths != y.innerArrayLengths) {
 			return false;
 		}
@@ -355,6 +356,9 @@ std::string parameterSignature(const Parameter& parameter) {
 	std::string name = typeName(type);
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
+	}
+	if (parameter.referencedLength) {
+		return name + " (&)[" + std::to_string(parameter.referencedLength) + "]";
 	}
 	return parameter.isReference ? name + "&" : name;
 }

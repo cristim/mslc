@@ -357,6 +357,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
+		if (parameter.referencedLength && (!argument.binding || argument.binding->arrayElements() != parameter.referencedLength)) {
+			return none;
+		}
 		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
@@ -1637,9 +1640,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		// "T (&a)[N]" binds an array of N elements and nothing else: a buffer declared so, or an array.
 		if (parameter.referencedLength) {
 			const Binding* named = findBinding(argument);
-			const uint32_t given = !named ? 0 : named->referencedLength ? named->referencedLength
-				: named->pointeeMsl.arrayLength.value_or(0);
-			if (given != parameter.referencedLength) {
+			if (!named || named->arrayElements() != parameter.referencedLength) {
 				throw CompileError(what + " is not an array of " + std::to_string(parameter.referencedLength)
 					+ " elements, and parameter \"" + parameter.name + "\" is a reference to one");
 			}

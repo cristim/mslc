@@ -297,8 +297,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 		if (!parameter.referencedLengthParam.empty()) {
 			const Binding* given = argument.kind == OverloadArgument::Kind::Array || argument.buffer()
 				? argument.binding : nullptr;
-			const uint32_t length = !given ? 0 : given->referencedLength ? given->referencedLength
-				: given->pointeeMsl.arrayLength.value_or(0);
+			const uint32_t length = given ? given->arrayElements() : 0;
 			size_t k = deduced.size();
 			for (size_t j = 0; j < declaration.parameters.size(); ++j) {
 				if (!declaration.parameters[j].isType

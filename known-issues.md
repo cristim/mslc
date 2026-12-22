@@ -2164,18 +2164,20 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 
 ## References to arrays as parameters (#570)
 
-`T (&a)[N]` is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, and a
-call checks that the argument is an array of N elements. An entry point takes it in `device` and `constant` memory, a
-helper also in `thread` and `threadgroup` memory and with more than one dimension there, and a function template deduces
-a `[N]` written as a constant's name alone. Refused:
+`T (&a)[N]` is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a
+call checks that the argument is an array of N elements, and functions that differ only in N overload. An entry point
+takes it in `device` and `constant` memory, with the attribute after the name, `T (&a [[buffer(0)]])[N]` (Apple refuses
+it after the length); a helper also takes it in `thread` and `threadgroup` memory, with more than one dimension there.
+A function template deduces a `[N]` written as a constant's name alone. Refused:
 
 - arrays of more than one dimension in `device` or `constant` memory, and a `threadgroup` reference on an entry point;
-- references to arrays of pointers, references, textures, samplers or `array<T, N>`, `(&a)[]`, and `T (*a)[N]`;
+- references to arrays of pointers, references, textures, samplers or `array<T, N>`, `(&a)[]`, `T (*a)[N]`, and an
+  attribute inside a helper's `(&a ...)`;
 - what the pointer form refuses as an argument: a `constant` array of the file to a `constant` parameter, an array
-  member of a struct, `&a[0]`, and a kernel's `[[threadgroup(n)]]` argument;
-- two functions that differ only in N, or in pointer against reference to an array ("redefinition"); Apple overloads
-  them. A template chosen by overload ranking for an array of another length is refused at the call, where Apple finds
-  it not viable.
+  member of a struct, `&a[0]`, and a kernel's `[[threadgroup(n)]]` argument.
+
+A template chosen by overload ranking for an array of another length is refused at the call, where Apple finds it not
+viable.
 
 `enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500),
 although #570 asks for it. `__attribute__((aligned(N)))` on an enumeration works.
