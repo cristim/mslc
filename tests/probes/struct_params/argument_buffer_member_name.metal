@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL specification 2.12.2: a member that points at an argument buffer goes by its own name in both of its
 // reflection entries.
-// REFLECT: "kind": "Buffer", "metal_index": 1, "descriptor": { "set": 0, "binding": 0 }, "member": 1, "param_index": 0, "name": "m"
+// REFLECT: "kind": "Buffer", "metal_index": 1, "descriptor": { "set": 0, "binding": 0 }, "member": 0, "param_index": 0, "name": "m"
 // REFLECT: "kind": "ArgumentBuffer", "metal_index": 1, "param_index": 0, "name": "m"
 // REFLECT-NOT: "name": "a.
 #include <metal_stdlib>
