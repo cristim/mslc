@@ -276,20 +276,25 @@ class Emitter {
 	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
 	std::optional<ReadPlace> stablePlace(const Expression& operand);
 	Id loadPlace(const ReadPlace& place);
-	// What a returned reference may refer to: variables of the function being emitted, or anything.
+	// What a returned reference may refer to, and the calls that copied it (cristim/mslc#551): C++ would read
+	// it only later, so a write between such a call and what uses the copy is refused.
 	struct Referred {
 		std::set<Id> variables;
-		bool anywhere = false;
+		std::vector<Id> calls; // their result ids
 	};
-	// A value copied through a returned reference, which C++ would read only later (cristim/mslc#551).
-	struct ReferenceCopy {
-		size_t mark = 0; // where the code that runs after the copy begins
+	// "consumer" is the result id of what uses the copy. Looked into once every function has its body.
+	struct ReferenceCheck {
+		Id consumer = InvalidId;
 		Referred referred;
+		std::string what;
 	};
 	std::map<const Expression*, Referred> _referenceRoots; // by the call returning the reference
-	std::map<Id, ReferenceCopy> _referenceCopies; // by the value copied
+	std::map<Id, Referred> _referenceCopies; // by the value copied
+	std::vector<ReferenceCheck> _referenceChecks;
+	std::map<Id, Id> _copyPlaces; // by the temporary a reference argument is passed through
 	bool referredRoots(const Expression& expression, Referred& referred);
-	bool mayHaveWritten(const ReferenceCopy& copy, const Expression& call);
+	void copyReferred(const Expression& to, const Expression& from);
+	void checkReferenceWrites();
 	// A conditional operand with no place to read again is evaluated before the arguments, which is only
 	// right when they write nothing.
 	bool onlyReads(const Expression& expression);
@@ -694,6 +699,7 @@ uint32_t descriptorSet() const {
 	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
 	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
 	void rejectAtomicMemberUse(const Expression& place);
+	Id emitIndexValue(const Expression& expression, bool asAddress, bool allowVoid);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);

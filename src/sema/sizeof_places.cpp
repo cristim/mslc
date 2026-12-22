@@ -111,6 +111,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, type),
 		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+	_copyPlaces[temporary] = address;
 	copyOuts.emplace_back(address, temporary);
 	return temporary;
 }
