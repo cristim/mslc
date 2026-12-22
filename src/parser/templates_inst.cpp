@@ -169,8 +169,6 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		parseHelperParameters(decl, quoted);
 		_skipDefaults = false;
 	}
-	_deducingSignature = false;
-	_signatureOnly = false;
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{
 		size_t index = 0;
@@ -203,6 +201,24 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function that "
 			"could write it is not lowered (mark it const)");
 	}
+	if (at(TokenKind::Arrow)) {
+		try {
+			parseTrailingReturnType(decl, quoted, false, !deducing);
+		} catch (const DependentClassInstance&) {
+			if (!deducing) {
+				throw;
+			}
+			// The trailing type ends the declarator.
+			while (!at(TokenKind::LBrace) && !at(TokenKind::Semicolon) && !at(TokenKind::EndOfFile)) {
+				advance();
+			}
+			decl.returnType = Type();
+			decl.returnType.namedType = "<dependent return type>";
+			dependentReturn = true;
+		}
+	}
+	_deducingSignature = false;
+	_signatureOnly = false;
 	if (declaration.constructorMember && matchIdentifier("const")) {
 		throw CompileError(quoted + " is a constructor and cannot be declared const");
 	}
@@ -229,9 +245,6 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	skipAttributes();
 	if (at(TokenKind::LBracket)) {
 		throw CompileError("attributes on " + quoted + " are not lowered yet");
-	}
-	if (at(TokenKind::Arrow)) {
-		throw CompileError("a trailing return type on " + quoted + " is not lowered yet");
 	}
 	if (declaration.constructorMember && decl.parameters.empty()) {
 		throw CompileError("constructor template \"" + declaration.name + "\" takes no arguments, which is not lowered yet");

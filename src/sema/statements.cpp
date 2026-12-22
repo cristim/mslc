@@ -728,6 +728,10 @@ void Emitter::emitStatement(const Statement& statement) {
 		}
 		return;
 	}
+	resolveLambdas(statement.expression.get());
+	if (statement.declaration) {
+		resolveLambdas(statement.declaration->initializer.get());
+	}
 	switch (statement.kind) {
 		case StatementKind::Compound: {
 			const BindingScope scope(_bindings);
@@ -809,6 +813,7 @@ void Emitter::emitStatement(const Statement& statement) {
 			const bool isFor = statement.kind == StatementKind::For;
 
 			if (isFor && statement.forInitializer) {
+				resolveLambdas(statement.forInitializer->initializer.get());
 				emitVariableDeclaration(*statement.forInitializer);
 			} else if (isFor && statement.expression) {
 				emitExpressionStatement(*statement.expression);
@@ -816,6 +821,8 @@ void Emitter::emitStatement(const Statement& statement) {
 
 			const Expression* condition = isFor
 				? statement.forCondition.get() : statement.whileCondition.get();
+			resolveLambdas(condition);
+			resolveLambdas(statement.forIncrement.get());
 			const Id headerLabel = _builder.nextId();
 			const Id bodyLabel = _builder.nextId();
 			const Id continueLabel = _builder.nextId();

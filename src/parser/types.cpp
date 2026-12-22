@@ -622,6 +622,10 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		parseTraitType(library, type);
 	} else if (kind() == TokenKind::Identifier && current().text == "auto") {
 		if (!allowAuto) {
+			if (_blocks.empty() && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::Assign
+				&& lookahead(3).kind == TokenKind::LBracket) {
+				throw CompileError("a lambda at program scope is not lowered");
+			}
 			throw CompileError("\"auto\" is only lowered for a local variable, where the initialiser gives the type");
 		}
 		advance();

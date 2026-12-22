@@ -36,6 +36,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/expr_ops.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/expr_primary.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/functions.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/lambdas.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/lookup.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/names.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/scope.cpp
@@ -67,6 +68,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_emit_math.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_validate.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/index_element.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/lambdas.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/local_decls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/member_swizzle.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp

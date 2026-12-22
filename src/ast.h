@@ -742,7 +742,28 @@ struct StructField {
 	uint32_t unionAlignment = 0;
 };
 
+// What a lambda captures, in the order of the elements of the initialiser that creates it.
+struct LambdaCapture {
+	std::string name;
+	bool byReference = false;
+	// The captured variable's type where the parser knows it.
+	std::optional<Type> declared;
+	bool isInit = false; // [name = value]
+	// Set by sema at the first construction. A hidden capture (a reference, a pointer, a texture or a sampler) is
+	// a parameter of operator(); any other is a field, which "local" names in the body.
+	bool hidden = false;
+	std::optional<VariableDeclaration> local;
+};
+
+struct LambdaInfo {
+	std::vector<LambdaCapture> captures;
+	bool isMutable = false;
+	bool resolved = false;
+};
+
 struct StructDecl {
+	// Set for the type of a lambda, whose fields and hidden parameters sema adds.
+	std::shared_ptr<LambdaInfo> lambda;
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;
@@ -962,6 +983,10 @@ struct FunctionDecl {
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }
+
+	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
+	// from this expression, read where the parameters are in scope.
+	std::shared_ptr<const Expression> decltypeReturn;
 
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }

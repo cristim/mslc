@@ -844,6 +844,30 @@ private:
 	bool _inEnableIf = false;
 	bool _dependentCondition = false;
 	size_t _functionOrder = 0;
+
+	// "-> T" after the parameters of a function declared auto ([dcl.fct]/2).
+	void parseTrailingReturnType(FunctionDecl& decl, const std::string& quoted, bool allowStdArray, bool checkLowered = true);
+	// A lambda expression, at its "[": an instance of a struct of its own, whose call operator is a helper.
+	ExpressionPtr parseLambda();
+	// The lambda whose body is being read, the innermost one.
+	struct LambdaFrame {
+		size_t base = 0; // the index of the block that names its captures
+		char byDefault = 0; // '=', '&' or 0
+		LambdaInfo* info = nullptr;
+		std::vector<InitializerElement> values;
+		LambdaFrame* outer = nullptr;
+	};
+	// A name read in a lambda's body: captures it where the default allows, and gives the literal for a constant
+	// usable without capture, else null.
+	ExpressionPtr useInLambda(const std::string& name);
+	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
+	size_t _lambdaCount = 0;
+	// The order of the function whose body is being read, which a lambda in it takes.
+	size_t _bodyOrder = 0;
+	LambdaFrame* _lambdaFrame = nullptr;
+	// Inside a lambda's body: the members of the enclosing member function.
+	const std::set<std::string>* _lambdaMemberFields = nullptr;
+	std::map<std::string, bool> _lambdaMemberFunctions;
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();

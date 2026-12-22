@@ -1348,8 +1348,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   concrete type included.
 - Overload resolution refuses an unscoped enum whose underlying type is not int (a value past INT_MAX) when a
   parameter is arithmetic.
-- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
-  types, default function arguments, enum-typed non-type parameters.
+- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
+  default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
   is accepted for a plain helper and for an instance, where Apple reports an undeclared identifier. This is
   older than templates (the file-scope constants a function sees are not limited to the ones above it).
@@ -1878,7 +1878,10 @@ body. Tests: `tests/probes/helpers/helper_auto_return_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- `auto&`, `const auto&`, `auto*`, `decltype(auto)` and a trailing return type (`auto f() -> T`).
+- `auto&`, `const auto&`, `auto*` and `decltype(auto)`.
+- A member function declared `auto` with no trailing return type.
+- A trailing return type that is a reference, `decltype((x))` included. `-> decltype(e)` takes the type of the
+  value `e` gives, so `e` is refused where a deduced return would be (an enum, an array, a pointer, a resource).
 - A deduced return of an enum value (Apple deduces the enum), an array, a pointer or a resource.
 - A member of the result of a call whose auto return type is not known before the call is emitted: a function
   template, an overloaded name, or a helper with a thread or threadgroup pointer parameter (`f(a).x` there; one
@@ -1893,6 +1896,25 @@ Apple accepts, and mslc refuses (each a loud error):
 
 - `template float f<float>(int);` (a signature that matches no instance of `f`) is accepted and ignored; Apple
   rejects it. Only the name is checked, and nothing is emitted, so the result is harmless.
+
+## Lambdas
+
+A lambda is a struct of its own with an `operator()`. A capture by copy is a field. A capture by reference, and a
+captured buffer pointer, texture or sampler, is a parameter of `operator()` that each call passes. Tests:
+`tests/probes/lambdas/`, `tests/diffcheck/kernel/lambdas.metal`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- A lambda with such a parameter called anywhere but in the function that created it: passed to a function
+  template, called from another lambda, or returned. Passing one to a template needs the template's instance and
+  every call of it to take the same parameters.
+- Such a lambda called where a captured name is another variable.
+- A pointer that is not const captured by copy, an init-capture of a pointer, texture or sampler, and a captured
+  thread or threadgroup pointer, array, atomic or threadgroup variable.
+- A constant that is not an integer, such as a `const` enum, used without capturing it.
+- A reference into device memory captured by reference, `this`, an init-capture by reference.
+- An `auto` parameter, `constexpr` or `noexcept`, a lambda in a function template or at program scope, and
+  conversion to a function pointer.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 
