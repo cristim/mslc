@@ -609,7 +609,7 @@ Id Emitter::emitSelectCall(const Expression& expression) {
 
 	for (size_t i = 0; i < 2; ++i) {
 		const Id type = _builder.typeOf(values[i]);
-		if (_types.matrixInfo(type) || _types.bitWidth(type) == 0) {
+		if (_types.matrixInfo(type) || (_types.bitWidth(type) == 0 && !_types.holdsBFloat(type))) {
 			throw CompileError("select takes bool, numeric or vector operands");
 		}
 	}
@@ -651,6 +651,20 @@ Id Emitter::emitSelectCall(const Expression& expression) {
 		condition = values[2];
 	} else {
 		condition = asCondition(values[2]);
+	}
+
+	// OpSelect with a vector condition takes vectors only, so a bfloat vector is chosen lane by lane.
+	if (conditionWidth > 1 && _types.isBFloatVector(aType)) {
+		const Id component = _types.componentOf(aType);
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < width; ++lane) {
+			const auto extract = [&](Id vector, Id type) {
+				return _builder.emitTyped(spirv::OpCompositeExtract, type, { vector, lane });
+			};
+			lanes.push_back(_builder.emitTyped(spirv::OpSelect, component,
+				{ extract(condition, _boolType), extract(values[1], component), extract(values[0], component) }));
+		}
+		return _builder.emitTyped(spirv::OpCompositeConstruct, aType, lanes);
 	}
 
 	return _builder.emitTyped(spirv::OpSelect, aType, { condition, values[1], values[0] });

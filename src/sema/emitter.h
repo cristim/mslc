@@ -915,6 +915,7 @@ uint32_t descriptorSet() const {
 	// converted to float (see floatVariantResult).
 	Id emitMathBuiltin(const MathBuiltin& builtin, const std::vector<ExpressionPtr>& arguments,
 		const std::string* floatVariant = nullptr);
+	Id emitMathValues(const MathBuiltin& builtin, std::vector<Id> values, const std::string* floatVariant);
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);

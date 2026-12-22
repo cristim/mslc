@@ -460,6 +460,10 @@ Id Emitter::emitExponentBuiltin(const MathBuiltin& builtin, const std::vector<Ex
 		{ isInfinity(widened), widened, glslInstruction(kLdexp, wide, { widened, exponent }) }));
 }
 
+static bool isDerivativeShape(MathShape shape) {
+	return shape == MathShape::Fwidth || shape == MathShape::Dfdx || shape == MathShape::Dfdy;
+}
+
 Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 	const std::vector<ExpressionPtr>& arguments, const std::string* floatVariant) {
 
@@ -474,16 +478,29 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		return emitExponentBuiltin(builtin, arguments, floatVariant);
 	}
 
-	const bool isDerivative = builtin.shape == MathShape::Fwidth || builtin.shape == MathShape::Dfdx
-		|| builtin.shape == MathShape::Dfdy;
-	if (isDerivative && _entryPoint->stage != Stage::Fragment) {
+	if (isDerivativeShape(builtin.shape) && _entryPoint->stage != Stage::Fragment) {
 		throw StageError(name + " is only available in fragment functions");
 	}
 
+	// The relational functions (MSL 6.5) and the functions whose result on bfloats is exact, or a float
+	// result rounded once, take a bfloat: computed in float and, unless it is a bool, rounded back.
+	// fma and dot would round twice, nextafter needs a bfloat ulp and fract can round up to 1.
+	static const std::set<std::string_view> takeBFloat = { "abs", "fabs", "min", "max", "fmin", "fmax", "clamp",
+		"saturate", "step", "sign", "floor", "ceil", "trunc", "rint", "round", "sqrt", "isnan", "isinf", "isfinite",
+		"isnormal", "signbit", "isordered", "isunordered" };
+	size_t bfloats = 0;
 	std::vector<Id> values;
 	for (const ExpressionPtr& argument: arguments) {
-		const Id value = emitNonComponent(*argument, name);
-		const Id type = _builder.typeOf(value);
+		Id value = emitNonComponent(*argument, name);
+		Id type = _builder.typeOf(value);
+		if (_types.holdsBFloat(type)) {
+			if (floatVariant || takeBFloat.count(name) == 0) {
+				throw CompileError(name + " of a bfloat is not lowered");
+			}
+			value = widenBFloat(value);
+			type = _builder.typeOf(value);
+			++bfloats;
+		}
 		if (_types.matrixInfo(type)) {
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
@@ -497,7 +514,20 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
 	}
 
-	if (isDerivative) {
+	if (bfloats == 0) {
+		return emitMathValues(builtin, std::move(values), floatVariant);
+	}
+	if (bfloats != values.size()) {
+		throw CompileError("the arguments of " + name + " have to be all bfloat or none: mslc does not choose "
+			"between the bfloat function and the float one");
+	}
+	const Id result = emitMathValues(builtin, std::move(values), floatVariant);
+	return builtin.shape == MathShape::Classify ? result : narrowBFloat(result);
+}
+
+Id Emitter::emitMathValues(const MathBuiltin& builtin, std::vector<Id> values, const std::string* floatVariant) {
+	const std::string name = builtin.name;
+	if (isDerivativeShape(builtin.shape)) {
 		const spirv::Opcode opcode = builtin.shape == MathShape::Dfdx ? spirv::OpDPdx
 			: builtin.shape == MathShape::Dfdy ? spirv::OpDPdy : spirv::OpFwidth;
 		const Id type = _builder.typeOf(values[0]);

@@ -2167,19 +2167,31 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
 
-## bfloat is a scalar only, and part of it is refused (#521)
+## bfloat and its vectors are lowered in part (#521)
 
-A `bfloat` is lowered as a struct of one `ushort`, so it needs no `SPV_KHR_bfloat16` and no float instruction
-takes it by mistake. Arithmetic is done in float and rounded to nearest even, which is correctly rounded for one
-`+ - * /`. It does not follow that a chain is: each operator rounds, so `a * b + c` is not a fused `fma`. A float
-operation on bfloat subnormals is a float operation on float subnormals, which a driver may flush to zero (the
-loads, stores and conversions work on bits and keep them).
+A `bfloat` is lowered as a struct of one `ushort`, and a `bfloatN` as an array of N of them, so it needs no
+`SPV_KHR_bfloat16` and no float or vector instruction takes it by mistake. Arithmetic is done in float and rounded to
+nearest even, which is correctly rounded for one `+ - * /`. It does not follow that a chain is: each operator rounds,
+so `a * b + c` is not a fused `fma`. A float operation on bfloat subnormals is a float operation on float subnormals,
+which a driver may flush to zero (the loads, stores and conversions work on bits and keep them).
+
+A `bfloatN` converts implicitly to `floatN`, as a `bfloat` does to `float`, although MSL 2.24 lets no vector convert
+implicitly; a `halfN` does not convert to `floatN` here.
+
+The specification's common and math function tables (6.3, 6.4) name only half and float. `abs`, `min`, `max`,
+`clamp`, `saturate`, `step`, `sign`, `floor`, `ceil`, `trunc`, `rint`, `round`, `sqrt`, the relational functions and
+`select` take a bfloat or bfloatN and give one, which assumes Apple declares those overloads.
 
 Refused, each with a diagnostic:
 
-- `bfloat2`-`4`, `packed_bfloat2`-`4` and `vec<bfloat, N>`, and bfloat matrices.
-- Math, relational, `select`, SIMD-group and quad-group functions given a bfloat.
-- A bfloat function constant, `numeric_limits<bfloat>` and a template constant parameter of the type.
+- bfloat matrices.
+- Every other math, geometric, SIMD-group and quad-group function given a bfloat, `fma`, `nextafter`, `fract`, `exp`
+  and `dot` among them; a `metal::fast` or `metal::precise` call; and a call that mixes bfloat arguments with others.
+- A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
+  bfloat vector.
 - `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
+
+A device pointer to one element (`&b[i]`, `b + i`) passed to a helper's pointer parameter gives a module that
+`spirv-val` rejects, for bfloat, bool and their vectors, whose buffer form is another type. A whole buffer works.
