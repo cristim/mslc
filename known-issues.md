@@ -2169,13 +2169,16 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 
 ## Structured bindings (#537): what is not lowered
 
-`auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array or a
-`metal::array`, in a block, in the init statement of `if`, `switch` and `for`, and in a range-based `for`. Each
-name is a reference to a member or element of a hidden copy of `e`, or of `e` itself for a reference.
+`auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array, a
+vector (by component) or a `metal::array` (into its one member, the C array), in a block, in the init statement
+of `if`, `switch` and `for`, and in a range-based `for`. A reference form names an address space, as measured on
+Apple for `auto&` and `auto&&`; `auto&&` with one was not measured and is read as C++ reads it. A plain reference
+local (`auto& r = p`) is still accepted without one.
 
 Refused:
 
-- A vector, matrix or scalar source (not decomposable in C++17), and tuple-like types of the program.
+- A matrix or scalar source (Apple refuses a matrix, measured), and tuple-like types of the program.
+- A reference to the components of a vector lvalue.
 - A struct with an anonymous union, or with a pointer, texture or sampler member.
 - By reference, an array in device or constant memory (a member or an element) that is not a one-dimensional array
   of scalars, vectors or matrices. A by-value binding of the same struct is taken.
@@ -2185,9 +2188,11 @@ Refused:
 - A range-based for over a binding whose source's type the declarations do not give (the result of a call).
 - A reference binding to what a call returns by reference (a function, a method, an `operator[]` returning a
   const reference): mslc reads a returned reference as a value and has no address for it. A mutable
-  `operator[]` that mslc can inline is bound to the referred object.
-- A reference binding to `c ? p : q`, `(p, q)` or `(p = q)`.
+  `operator[]` that mslc can inline is bound to the referred object. Apple accepts `const thread auto&` on such a
+  call and aliases it (measured).
+- A reference binding to `c ? p : q`, `(p, q)` or `(p = q)`; Apple binds the chosen operand of `c ? p : q`
+  (measured).
 - An array binding is passed to a helper's pointer parameter no more than the member it names is, and a
   `metal::array` member bound through device or constant memory is not passed whole to a helper.
 - `alignas` on a binding is accepted and not checked against the type's alignment.
-- `decltype` of a binding is not looked at; it may name the type of the member as a reference local's would.
+- `decltype` of a binding is not lowered (Apple: `const uint` for a `const auto` one, measured).

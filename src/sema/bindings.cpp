@@ -182,15 +182,27 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 	const Type whole = held->pointeeMsl;
 	const bool readOnly = held->readOnly;
 
+	// As on Apple, a metal::array is one member, its C array, and a vector is taken apart by component.
+	const bool wrapped = whole.isStdArray && whole.arrayLength && !whole.isPointer;
+	const bool components = whole.isVector() && !whole.isMatrix() && !whole.arrayLength && !whole.isPointer
+		&& whole.namedType.empty();
+	if (components && reference) {
+		throw CompileError(quoted + " binds a reference to the components of a vector, which is not lowered; "
+			"declare the binding with auto to copy them");
+	}
 	const StructDecl* decl = nullptr;
 	size_t count = 0;
-	if (whole.arrayLength && !whole.isPointer) {
+	if (wrapped) {
+		count = 1;
+	} else if (components) {
+		count = whole.vectorWidth;
+	} else if (whole.arrayLength && !whole.isPointer) {
 		count = *whole.arrayLength;
 	} else {
 		decl = whole.isPointer || whole.namedType.empty() ? nullptr : _unit.findStruct(whole.namedType);
 		if (!decl) {
-			throw CompileError(quoted + " can only take apart an array or a struct, not "
-				+ (whole.isMatrix() ? "a matrix" : whole.isVector() ? "a vector" : "this type"));
+			throw CompileError(quoted + " can only take apart an array, a struct or a vector, not "
+				+ (whole.isMatrix() ? "a matrix" : "this type"));
 		}
 		if (decl->unionCount != 0) {
 			throw CompileError(quoted + " cannot take apart \"" + decl->name + "\", which has an anonymous union");
@@ -205,14 +217,29 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 	}
 	if (count != declaration.bindings.size()) {
 		throw CompileError(quoted + " has " + std::to_string(declaration.bindings.size()) + " names, but what it "
-			"takes apart has " + std::to_string(count) + (decl ? " members" : " elements"));
+			"takes apart has " + std::to_string(count)
+			+ (wrapped ? " (a metal::array is one member, its C array)" : decl ? " members" : " elements"));
 	}
 
 	for (size_t i = 0; i < count; ++i) {
 		VariableDeclaration part;
 		part.name = declaration.bindings[i];
+		if (components) {
+			// The hidden vector has no other name, so a copy of each component is the same object.
+			part.type = whole;
+			part.type.vectorWidth = 0;
+			part.type.isPacked = false;
+			part.type.isConst = part.type.isConst || readOnly;
+			part.initializer = elementOf(nameOf(holder, initializer.line), static_cast<uint32_t>(i));
+			emitValueDeclaration(part, part.type, InvalidId, false);
+			continue;
+		}
 		part.isReference = true;
-		if (decl) {
+		if (wrapped) {
+			part.type = whole;
+			part.type.isStdArray = false;
+			part.initializer = nameOf(holder, initializer.line);
+		} else if (decl) {
 			part.type = decl->fields[i].type;
 			auto member = std::make_unique<Expression>();
 			member->kind = ExpressionKind::Member;
@@ -228,6 +255,9 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		part.type.isConst = part.type.isConst || readOnly;
 		const Type type = part.type;
 		emitReferenceDeclaration(part, &type);
+		if (wrapped) {
+			_bindings[part.name].pointeeMsl.isStdArray = false;
+		}
 	}
 }
 

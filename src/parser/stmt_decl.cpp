@@ -45,6 +45,10 @@ VariableDeclaration Parser::parseBindingDeclaration() {
 	declaration.isForwarding = match(TokenKind::AndAnd);
 	declaration.isReference = declaration.isForwarding || match(TokenKind::Ampersand);
 	rejectLocalQualifiers(declaration.type, declaration.isReference, true);
+	// Apple's rule and wording; a plain reference local is still taken without one.
+	if (declaration.isReference && declaration.type.addressSpace == AddressSpace::None) {
+		throw CompileError("reference type must have explicit address space qualifier");
+	}
 	// parseType has refused static, as for any local.
 	if (declaration.type.isConstexpr) {
 		throw CompileError("a structured binding cannot be declared constexpr");
@@ -72,13 +76,20 @@ VariableDeclaration Parser::parseBindingDeclaration() {
 	if (const std::optional<Type> whole = declaredPartType(*declaration.initializer); whole && !whole->isPointer) {
 		const StructDecl* decl = whole->arrayLength ? nullptr : _unit.findStruct(whole->namedType);
 		for (size_t i = 0; i < declaration.bindings.size(); ++i) {
-			if (whole->arrayLength) {
-				Type element = *whole;
-				element.dropOuterDimension();
-				recordObjectType(declaration.bindings[i], element, 0);
+			Type part = *whole;
+			if (whole->isStdArray && whole->arrayLength) {
+				part.isStdArray = false;
+			} else if (whole->arrayLength) {
+				part.dropOuterDimension();
 			} else if (decl && i < decl->fields.size()) {
-				recordObjectType(declaration.bindings[i], decl->fields[i].type, 0);
+				part = decl->fields[i].type;
+			} else if (whole->isVector() && !whole->isMatrix()) {
+				part.vectorWidth = 0;
+				part.isPacked = false;
+			} else {
+				continue;
 			}
+			recordObjectType(declaration.bindings[i], part, 0);
 		}
 	}
 	return declaration;
