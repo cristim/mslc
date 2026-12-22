@@ -1,6 +1,6 @@
 // EXPECT: valid
 // A const on a by-value parameter is not part of the signature, so this declares one function.
-// DISASM-NO-MATCH: OpFunction .*OpFunction .*OpFunction 
+// DISASM-NO-MATCH: OpFunction %.*OpFunction %.*OpFunction %
 #include <metal_stdlib>
 using namespace metal;
 float f(array<texture2d<float>, 2> t);

@@ -1,7 +1,7 @@
 // EXPECT: valid
 // One helper, emitted once, called with two arrays.
-// DISASM-MATCH: OpFunctionCall .*OpFunctionCall 
-// DISASM-NO-MATCH: OpFunctionParameter .*OpFunctionParameter 
+// DISASM-MATCH: OpFunctionCall %.*OpFunctionCall %
+// DISASM-NO-MATCH: OpFunctionParameter %.*OpFunctionParameter %
 #include <metal_stdlib>
 using namespace metal;
 float f(array<texture2d<float>, 2> t) { return t[1].read(uint2(0)).x; }
