@@ -255,6 +255,10 @@ Not lowered, though Apple accepts them: an uninitialised thread/threadgroup poin
 a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
+a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated). The value of an assignment to a
+thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
+in a condition, and mslc refuses it. Assign it in a statement of its own (#549).
+
 a `bool` pointee on a buffer pointer local, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
 ## Casts to device and constant pointers (#483)
@@ -2151,8 +2155,6 @@ mslc is stricter than Apple, each with a loud error:
   `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
-- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
-  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
   without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
   `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
@@ -2221,6 +2223,37 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Vertex and instance ids and bases (#530)
+
+MSL 5.2.3.1 wants `[[vertex_id]]` and `[[base_vertex]]` of one type, and `[[instance_id]]` and `[[base_instance]]`
+likewise. mslc does not check it, so a `uint` id beside a `ushort` base is accepted. What Apple's compiler does with
+that was not measured.
+
+
+## Array parameters of entry points (#545)
+
+`T v[]` and `T v[4]` are lowered as `T *v` (C++17 [dcl.fct]/5), so `sizeof(v)` is 8. Apple's compiler (Metal 4.0)
+refuses `T v[] [[buffer(n)]]` ("'buffer' attribute cannot be applied to types"), so portable sources write `T *v`;
+its warning about `sizeof(v)` speaks of the pointer too. Refused: a parameter `v[2][3]` or `v[][3]`, which C++
+accepts, with a message about an attribute; a named parameter whose type is itself an array (`float4[4] v`, or
+through an alias), an array of textures or samplers, and an unnamed `constant float []` in an explicit instantiation,
+which C++ accepts.
+
+## Where a constexpr sampler's bias is refused (#569)
+
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` where the derivatives
+give the level; the reflection's sampler carries none. Refused, because MSL does not say whether the bias is added
+there: a `level` or gradients at the call, a kernel or vertex function, `gather` and `gather_compare`,
+`calculate_clamped_lod`, and a `coord::pixel` sampler. Nothing here is compared with Apple's GPU: support depends on the
+GPU family, and the virtual GPU of the CI's Mac does not apply the bias at all.
+Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
+function whatever it is given. A file-scope sampler named in a helper works, but not
+in a function template, which reaches none.
+With `mip_filter::none` every sample reads level 0, as MSL says; where `min_filter` and `mag_filter` differ, the bias can
+still move the choice between them, which MSL does not settle.
+The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.
 
 ## A literal NAN lane in a vector conversion to int is undefined on Apple (#506)
 
