@@ -1,7 +1,9 @@
 // EXPECT: valid
-// DISASM: OpConstant %uint 1001
-// DISASM: OpConstant %uint 2001
-// DISASM: OpConstant %uint 3001
+// DISASM: OpConstant %uint 1000
+// DISASM: OpConstant %uint 2000
+// DISASM: OpConstant %uint 3000
+// DISASM-MATCH: (%[0-9]+) = OpBitcast %uint %int_1[^0-9_][^%]*%[0-9]+ = OpFunctionCall %uint %[0-9]+ %uint_0[_0-9]* %[0-9]+
+// DISASM-MATCH: = OpUConvert %uint %ulong_4[^0-9_][^%]*%[0-9]+ = OpFunctionCall %uint %[0-9]+ %uint_0[_0-9]* %[0-9]+
 // Refs #579: the template parameter a default names is the definition's, also one it leaves unnamed
 // or one that swaps names. clang++ -std=c++17 stores 1001 2004 3004.
 #include <metal_stdlib>
