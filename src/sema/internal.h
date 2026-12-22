@@ -202,6 +202,11 @@ struct StdlibOperand {
 std::optional<StdlibOperand> stdlibOperand(const Parameter& parameter);
 bool isStdlibSignature(const std::string& name, const std::vector<std::optional<StdlibOperand>>& operands);
 
+// What a refusal of an enum without a cast advises: nothing for mem_flags, whose casts are refused too.
+inline std::string withoutCast(const std::string& enumName) {
+	return enumName == kMemFlagsType ? "" : " without a cast";
+}
+
 class StageError: public CompileError {
 public:
 	using CompileError::CompileError;

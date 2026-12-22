@@ -1,4 +1,4 @@
-// EXPECT: error a buffer cannot hold mem_flags
+// EXPECT: error cannot hold mem_flags, since
 // Nor in a member of a buffer struct, behind a member pointer included.
 #include <metal_stdlib>
 using namespace metal;

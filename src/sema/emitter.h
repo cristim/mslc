@@ -929,12 +929,13 @@ uint32_t descriptorSet() const {
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void declareSubgroupLaneInputs();
-	void checkModulo(const Expression& argument, const std::string& function, bool quad);
+	std::optional<uint32_t> checkModulo(const Expression& argument, const std::string& function, bool quad);
 	Id helperInvocationInput();
 	Id atomicSemantics(uint32_t order, uint32_t memory);
 	uint32_t atomicMemory(const Expression* flags, const std::string& function);
 	void memoryFlags(const Expression& flags, const std::string& function, uint32_t& semantics, bool& crossesWorkgroup);
 	void requireMemFlagsCast(const Expression& cast);
+	void requireNoMemFlags(const Type& type, const std::string& what);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

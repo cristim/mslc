@@ -341,7 +341,7 @@ void Emitter::checkBinaryComponentOperands(BinaryOperator op, const Expression& 
 			&& op != BinaryOperator::LogicalOr;
 		throw CompileError((spelled ? std::string("operator ") + binaryOperatorSpelling(op) : std::string("this operator"))
 			+ " does not accept a value of scoped enum " + (leftScoped.empty() ? rightScoped : leftScoped)
-			+ " without a cast");
+			+ withoutCast(leftScoped.empty() ? rightScoped : leftScoped));
 	}
 }
 
@@ -368,7 +368,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 	const auto given = enumOf(value);
 	if (target.empty()) {
 		if (given && _unit.scopedEnums.count(*given)) {
-			throw CompileError(what + " does not accept a value of scoped enum " + *given + " without a cast");
+			throw CompileError(what + " does not accept a value of scoped enum " + *given + withoutCast(*given));
 		}
 		return;
 	}
@@ -377,7 +377,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 	}
 	throw CompileError(what + " has the enum type " + target + ", and "
 		+ (given->empty() ? std::string("an integer") : "a value of the enum " + *given)
-		+ " does not convert to it; write a cast, as (" + target + ")value");
+		+ " does not convert to it" + (target == kMemFlagsType ? "" : "; write a cast, as (" + target + ")value"));
 }
 
 // The SPIR-V type of an array type, one array per dimension, outermost first.

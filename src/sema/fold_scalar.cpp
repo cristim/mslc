@@ -384,7 +384,7 @@ static FoldedConstant promotedBool(const FoldedConstant& value) {
 
 FoldedConstant Emitter::foldUnary(const Expression& expression) {
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + withoutCast(scoped));
 	}
 	FoldedConstant operand = foldExpression(*expression.left);
 

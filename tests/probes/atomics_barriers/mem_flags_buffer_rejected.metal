@@ -1,4 +1,4 @@
-// EXPECT: error a buffer cannot hold mem_flags
+// EXPECT: error cannot hold mem_flags, since
 // The host would see mslc's own values: the specification gives mem_flags none.
 #include <metal_stdlib>
 using namespace metal;

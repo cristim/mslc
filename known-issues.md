@@ -184,8 +184,9 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
   shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
   to the interface of an entry point whose module calls one of these. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
-  (6.10.2, 6.10.3); one known only at run time is not checked and has to be one of them.
-  An element of a constant array is not folded at the call, so it is not checked either.
+  (6.10.2, 6.10.3), after its conversion to `ushort`. Only a scalar constant is checked: a value known only at run time,
+  an element of a constant array, a component of a constant vector, a `constexpr` function call and a member of a
+  `const` struct are not, and have to be one of them.
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
 - `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
   sum, as on Apple (`quad_ops.metal` compares signed zeros).
@@ -197,6 +198,9 @@ moves the two 32-bit halves separately (a literal lane included, without the Qua
 `quad_product`, `quad_min`, `quad_max` and the bit reductions combine the four shuffled lanes over the active ones, as
 the scans do. They need `shaderInt64` and `GroupNonUniformShuffle`, and Ballot for the reductions and scans.
 `tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU yet.
+
+The quad base, `lane & ~3`, is 0 in a subgroup of four lanes (lavapipe on some hosts), so no value test there can show a
+wrong one; the probe `quad_shuffle_quad_base` pins it.
 
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
 values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
@@ -337,7 +341,8 @@ Apple takes the first.
 folded. Vulkan takes constant memory semantics, so for a value held at run time a barrier, a fence or an atomic orders
 every memory `mem_flags` can name (buffers, threadgroup memory and textures), and a `threadgroup_barrier` without a
 scope argument has Device scope: stronger than asked, never weaker. Casts between `mem_flags` and another type are
-refused, since the specification gives the flags no values. A buffer cannot hold a `mem_flags`, for the same reason.
+refused, since the specification gives the flags no values. For the same reason nothing an entry point takes or returns holds a `mem_flags` (buffers,
+threadgroup pointers, stage inputs and outputs, member pointers included), nor does the pointee of a pointer cast.
 
 Still refused with `mem_flags`: `auto f = ...`, a non-type template parameter of the type, deducing a type
 parameter from one, choosing among overloads by it, `|=` (write `f = f | g`), `&` and `~`.

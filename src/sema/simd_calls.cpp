@@ -333,8 +333,13 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		Id width = InvalidId;
 		if (modulo) {
 			const Id given = emitNonComponent(*expression.arguments[3], name);
+			// The parameter is a ushort: a wider argument is truncated to it.
 			width = convert(given, _builder.typeOf(given), _uintType);
-			checkModulo(*expression.arguments[3], name, function.quad);
+			if (const auto constant = checkModulo(*expression.arguments[3], name, function.quad)) {
+				width = constantOf(*constant);
+			} else if (_types.bitWidth(_builder.typeOf(given)) > 16) {
+				width = uintOp(spirv::OpBitwiseAnd, width, constantOf(0xFFFF));
+			}
 		} else if (function.quad) {
 			width = constantOf(4);
 		} else {
@@ -521,22 +526,26 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	return _builder.emitTyped(opcode, type, { scope, function.groupOperation, value });
 }
 
-// A constant modulo has to be one the specification lists (MSL 6.10.2, 6.10.3). One held at run time cannot be
-// checked here and is taken as it is.
-void Emitter::checkModulo(const Expression& argument, const std::string& function, bool quad) {
+// A constant modulo, converted to the ushort it is passed as, has to be one the specification lists (MSL 6.10.2,
+// 6.10.3): that value. Empty for one held at run time, which cannot be checked here.
+std::optional<uint32_t> Emitter::checkModulo(const Expression& argument, const std::string& function, bool quad) {
 	if (!canFoldExpression(argument)) {
-		return;
+		return std::nullopt;
 	}
 	const FoldedConstant constant = foldExpression(argument);
 	const bool isBool = constant.scalar == ScalarKind::Bool;
 	const bool isFloat = !isBool && isFloatKind(constant.scalar);
-	const double m = isBool ? 0 : isFloat ? constant.number : static_cast<double>(constant.integer);
+	// A float outside ushort's range has no conversion, and stays 0, which is refused.
+	const uint32_t m = isBool ? (constant.boolean ? 1 : 0)
+		: !isFloat ? static_cast<uint32_t>(constant.integer & 0xFFFF)
+		: constant.number >= 0 && constant.number < 65536 ? static_cast<uint32_t>(constant.number) : 0;
 	if (m != 2 && m != 4 && (quad || (m != 8 && m != 16 && m != 32))) {
-		std::string given = isBool ? (constant.boolean ? "true" : "false")
+		const std::string given = isBool ? (constant.boolean ? "true" : "false")
 			: isFloat ? std::to_string(constant.number) : integerText(constant);
 		throw CompileError(function + " takes a modulo of " + (quad ? "2 or 4" : "2, 4, 8, 16 or 32")
 			+ ", and this one is " + given);
 	}
+	return m;
 }
 
 // A subgroup builtin as a variable of its own, for the functions that need a lane's index or the subgroup's
