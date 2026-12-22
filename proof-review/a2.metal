@@ -1,6 +1,7 @@
-// EXPECT: valid; top-level const of a by-value parameter is not part of the signature
+// EXPECT valid: gradient path on arrays: both OpImageQuerySizeLod are v3uint, each shuffled to v2uint, OpFMul v2float, Grad v2float
 #include <metal_stdlib>
 using namespace metal;
-float f(array<texture2d<float>, 2> t);
-float f(const array<texture2d<float>, 2> t) { return t[1].read(uint2(0)).x; }
-kernel void k(device float* o [[buffer(0)]], array<texture2d<float>, 2> a) { o[0] = f(a); }
+kernel void k(texture2d_array<float> a [[texture(0)]], depth2d_array<float> d [[texture(1)]], sampler s [[sampler(0)]], constant int2& q [[buffer(0)]], constant float2& x [[buffer(1)]], device float4* o [[buffer(2)]]) {
+  o[0] = a.sample(s, x, 3u, gradient2d(x, x.yx), min_lod_clamp(1.0f), q);
+  o[1] = d.sample_compare(s, x, 3u, 0.5f, gradient2d(x, x.yx), q);
+}

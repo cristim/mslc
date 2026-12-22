@@ -1,10 +1,9 @@
-// EXPECT: valid; j++ is evaluated exactly once per use (o[1] == 3)
+// EXPECT valid: scalar coordinates are broadcast, a negative int layer converts through uint, integer textures, vertex stage reads level 0 or Lod bias
 #include <metal_stdlib>
 using namespace metal;
-float rd(texture2d<float> x) { return x.read(uint2(0)).x; }
-template <typename T> T rt(texture2d<T> x) { return x.read(uint2(0)).x; }
-kernel void k(device float* o [[buffer(0)]], array<texture2d<float>, 4> t) {
-    int j = 0;
-    float a = rd(t[j++]); a += rt(t[j++]); a += t[j++].read(uint2(0)).x;
-    o[0] = a; o[1] = j;
+struct V { float4 p [[position]]; };
+vertex V vs(uint i [[vertex_id]], texture2d_array<int> a [[texture(0)]], texture3d<uint> v [[texture(1)]], sampler s [[sampler(0)]], constant int& l [[buffer(0)]]) {
+  V o; int2 q = int2(int(i), -1);
+  o.p = float4(a.sample(s, 0.5f, l, q)) + float4(v.sample(s, 0.5f, bias(1), min_lod_clamp(2), int3(q, 1)));
+  return o;
 }

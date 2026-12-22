@@ -1,9 +1,9 @@
-// EXPECT: valid; index types ushort, uchar, long, bool, and depth, cube and multisampled elements with queries
+// EXPECT valid: a helper with array and 3D textures at level(l) and with gradient3d; layers and sizes as in a2 and a3, one OpImageQueryLevels per computed level
 #include <metal_stdlib>
 using namespace metal;
-kernel void k(device float* o [[buffer(0)]], array<depth2d<float>, 2> d, array<texturecube<float>, 2> c, array<texture2d_ms<float>, 2> m,
-              array<texture2d<float, access::read_write>, 2> w, array<sampler, 2> s, uint g [[thread_position_in_grid]]) {
-    ushort a = g & 1; uchar b = g & 1; long l = g & 1; bool z = g & 1;
-    o[0] = d[a].sample(s[z], float2(0)) + c[b].sample(s[l], float3(1)).x + m[l].read(uint2(0), 0).x + w[z].get_width() + m[a].get_num_samples();
-    w[b].write(w[a].read(uint2(0)), uint2(1));
+static float4 h(texture2d_array<float> a, texture3d<float> v, sampler s, float l, int2 q) {
+  return a.sample(s, float2(0.25f), 2u, level(l), q) + v.sample(s, float3(0.25f), gradient3d(float3(l), float3(0.1f)), int3(q, q.x));
+}
+fragment float4 f(float4 p [[position]], texture2d_array<float> t [[texture(0)]], texture3d<float> v [[texture(8)]], sampler s [[sampler(0)]], constant int2& q [[buffer(0)]]) {
+  return h(t, v, s, p.y, q) + t.sample(s, p.xy / 64.0f, 1u, q);
 }

@@ -1,7 +1,6 @@
-// EXPECT: valid; t[2] reads null word 1 bit 1 (index 33) and srgb word 5 mask 2; t[0] is word 0 bit 31
+// EXPECT valid: 3D implicit, bias and min_lod_clamp: OpDPdx/OpDPdy/OpVectorTimesScalar v3float, OpImageQueryLod with the unmoved v3float, Grad|MinLod
 #include <metal_stdlib>
 using namespace metal;
-kernel void k(device float* o [[buffer(0)]], array<texture2d<float, access::write>, 3> t [[texture(31)]]) {
-    if (!is_null_texture(t[2])) t[2].write(float4(0.5), uint2(0));
-    o[0] = is_null_texture(t[0]) ? 1 : 0;
+fragment float4 f(float4 p [[position]], texture3d<float> v [[texture(0)]], sampler s [[sampler(0)]], constant int3& q [[buffer(0)]]) {
+  return v.sample(s, p.xyz / 64.0f, q) + v.sample(s, p.xyz / 64.0f, bias(2), q) + v.sample(s, p.xyz / 64.0f, bias(2), min_lod_clamp(1), q);
 }

@@ -1,4 +1,6 @@
-// EXPECT: a loud error, or valid with the constant index inside bounds; constexpr index 7 is outside the 4 elements
+// EXPECT error the texel offset 8 is outside -8 to 7
 #include <metal_stdlib>
 using namespace metal;
-kernel void k(device float* o [[buffer(0)]], array<texture2d<float>, 4> t) { constexpr uint i = 7; o[0] = t[i].read(uint2(0)).x; }
+kernel void k(texture3d<float> v [[texture(0)]], sampler s [[sampler(0)]], device float4* o [[buffer(0)]]) {
+  o[0] = v.sample(s, float3(0.5f), level(0), int3(0, 0, 8));
+}
