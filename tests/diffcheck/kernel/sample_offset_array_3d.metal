@@ -13,8 +13,9 @@ kernel void k(texture2d_array<float> a [[texture(0)]],
 	constexpr sampler s(address::repeat, filter::nearest, mip_filter::nearest);
 	uint lod = i % 3u;
 	int2 off = int2(int(i % 5u) - 2, int(i % 7u) - 3);
-	float2 ua = 0.5f / float2(float(a.get_width(lod)), float(a.get_height(lod)));
-	oa[i] = a.sample(s, ua, i % a.get_array_size(), level(float(lod)), off);
-	float3 uv = 0.5f / float3(float(v.get_width(lod)), float(v.get_height(lod)), float(v.get_depth(lod)));
-	ov[i] = v.sample(s, uv, level(float(lod)), int3(off, int(i % 3u) - 1));
+	uint layer = (i / 3u) % a.get_array_size();
+	float2 ua = float2(0.5f, 1.5f) / float2(float(a.get_width(lod)), float(a.get_height(lod)));
+	oa[i] = a.sample(s, ua, layer, level(float(lod)), off);
+	float3 uv = float3(0.5f, 1.5f, 0.5f) / float3(float(v.get_width(lod)), float(v.get_height(lod)), float(v.get_depth(lod)));
+	ov[i] = v.sample(s, uv, level(float(lod)), int3(off, int((i / 9u) % 3u) - 1));
 }

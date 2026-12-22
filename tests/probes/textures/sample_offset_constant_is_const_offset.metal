@@ -1,6 +1,6 @@
 // EXPECT: valid
 // MSL 6.13: an offset is an int2 or int3 value. A constant one that is not written as literals is the ConstOffset
-// operand too, on the array and 3D textures that take no computed offset.
+// operand too, on array and 3D textures.
 // DISASM-MATCH: OpImageSampleExplicitLod .* Lod\|ConstOffset
 // DISASM-MATCH: OpImageSampleImplicitLod .* ConstOffset
 // DISASM-MATCH: ConstantComposite %v3int
