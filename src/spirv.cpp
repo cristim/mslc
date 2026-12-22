@@ -133,6 +133,16 @@ void Builder::emitNoResult(uint16_t opcode, std::vector<uint32_t> operands) {
 	_sections[pickSection(opcode)].push_back(std::move(instruction));
 }
 
+void Builder::appendEntryPointInterface(Id entryPointId, Id variable) {
+	for (Instruction& instruction: _sections[Section::EntryPoints]) {
+		if (instruction.opcode == OpEntryPoint && instruction.words.size() >= 2
+			&& instruction.words[1] == entryPointId) {
+			instruction.words.push_back(variable);
+			return;
+		}
+	}
+}
+
 Id Builder::emitTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> operands) {
 	// A value-producing instruction is laid out as
 	// [result type, result id, operands...]. Both leading words are needed:
@@ -243,6 +253,18 @@ void Builder::appendFunctions(std::vector<Instruction> instructions) {
 Id Builder::typeOf(Id value) const {
 	auto it = _valueTypes.find(value);
 	return it == _valueTypes.end() ? InvalidId : it->second;
+}
+
+std::optional<uint32_t> Builder::literalOf(Id value) const {
+	// An OpConstant is [result type, result id, literal words...].
+	if (const auto types = _sections.find(Section::TypesGlobals); types != _sections.end()) {
+		for (const Instruction& instruction: types->second) {
+			if (instruction.opcode == OpConstant && instruction.words.size() == 3 && instruction.words[1] == value) {
+				return instruction.words[2];
+			}
+		}
+	}
+	return std::nullopt;
 }
 
 void Builder::setType(Id value, Id type) {
