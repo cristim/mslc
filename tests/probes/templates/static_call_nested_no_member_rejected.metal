@@ -1,4 +1,4 @@
-// EXPECT: error "S" has no static member, member type or enumerator named "f"
+// EXPECT: error "S" has no static member, member type or enumerator named "I"
 // Refs #555. "T::I::f" for a T without I is an error, not the namespace T's I.
 #include <metal_stdlib>
 using namespace metal;
