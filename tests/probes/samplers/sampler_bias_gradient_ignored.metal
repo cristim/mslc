@@ -1,6 +1,6 @@
 // EXPECT: valid
 // MSL 2.10: gradients at the call give the level, and a sampler's bias is not added to it (measured on Apple's GPU).
-// DISASM-MATCH: OpImageSampleExplicitLod %v4float %[0-9A-Za-z_]+ %[0-9A-Za-z_]+ Grad 
+// DISASM-MATCH: OpImageSampleExplicitLod %v4float %[0-9A-Za-z_]+ %[0-9A-Za-z_]+ Grad %
 // DISASM-NOT: Bias
 // DISASM-NOT: OpFAdd
 #include <metal_stdlib>
