@@ -141,5 +141,58 @@ class CorpusGraphicsDiscovery(unittest.TestCase):
         self.assertEqual(stages, ["kernel"])
 
 
+class NeedsMetal(unittest.TestCase):
+    OLD = "apple: metalhost: Apple compile failed: program_source:2:2: error: NEEDS-METAL"
+    KERNEL = "// NEEDS-METAL: 4.1\nkernel void k() {}\n"
+
+    def run_main(self, text, run_metal, corpus=False):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.metal")
+            with open(path, "w") as f:
+                f.write(text)
+            args = [path]
+            if corpus:
+                with open(os.path.join(d, "list.txt"), "w") as f:
+                    f.write("a.metal\n")
+                args = ["--corpus", os.path.join(d, "list.txt")]
+            with mock.patch.object(hosts, "metalhost", return_value="metalhost"), \
+                    mock.patch.object(hosts, "vkhost", return_value="vkhost"), \
+                    mock.patch.object(diffcheck.hostenv, "find_lavapipe_icd", return_value="icd"), \
+                    mock.patch.object(hosts, "run_metal", run_metal), \
+                    mock.patch.object(hosts, "apple_reflection", self.reflect(run_metal)), \
+                    mock.patch.object(hosts, "run_mslc", return_value=(None, None, "refused")) as mslc:
+                return diffcheck.main(args), mslc.called
+
+    @staticmethod
+    def reflect(run_metal):
+        return lambda binary, lines, entry, work: run_metal(binary, lines)
+
+    def test_line_is_parsed_apart_from_run(self):
+        d = directives.parse("// RUN: grid=8\n// NEEDS-METAL: 4.1\n")
+        self.assertEqual((d["needs_metal"], d["run"]), ((4, 1), {"grid": 8}))
+        self.assertNotIn("needs_metal", directives.parse("kernel void k() {}\n"))
+
+    def test_malformed_line_is_an_error(self):
+        for bad in ("// NEEDS-METAL 4.1", "// NEEDS-METAL:", "// NEEDS-METAL: 4", "// NEEDS-METAL: 4.1 grid=8"):
+            with self.assertRaises(ValueError, msg=bad):
+                directives.parse(bad)
+            self.assertEqual(self.run_main(bad + "\n", mock.Mock())[0], diffcheck.ERROR, bad)
+
+    def test_older_compiler_exits_77_before_mslc_runs(self):
+        older = mock.Mock(side_effect=hosts.HostError(self.OLD))
+        self.assertEqual(self.run_main(self.KERNEL, older), (77, False))
+
+    def test_older_compiler_does_not_skip_a_whole_corpus(self):
+        older = mock.Mock(side_effect=hosts.HostError(self.OLD))
+        self.assertEqual(self.run_main(self.KERNEL, older, corpus=True), (diffcheck.SKIPPED, False))
+
+    def test_new_enough_compiler_changes_nothing(self):
+        self.assertEqual(self.run_main(self.KERNEL, mock.Mock()), (diffcheck.SKIPPED, True))
+
+    def test_another_compile_failure_stays_an_error(self):
+        broken = mock.Mock(side_effect=hosts.HostError("apple: metalhost: Apple compile failed: other"))
+        self.assertEqual(self.run_main(self.KERNEL, broken), (diffcheck.ERROR, False))
+
+
 if __name__ == "__main__":
     unittest.main()

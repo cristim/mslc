@@ -169,6 +169,20 @@ def apple_source_lines(source, work, includes, std, contract=False):
     return ["metallib " + lib]
 
 
+def apple_has_metal(binary, version, work, std):
+    """Whether Apple's compiler, as `std` selects it, compiles as Metal `version` (major, minor) or newer."""
+    source = os.path.join(work, "needs-metal.metal")
+    hostenv.write_text(source, "#if __METAL_VERSION__ < %d%d0\n#error NEEDS-METAL\n#endif\n" % version +
+                       "kernel void needs_metal(device uint* o [[buffer(0)]]) { o[0] = 0u; }\n")
+    try:
+        apple_reflection(binary, apple_source_lines(source, work, [], std), "needs_metal", work)
+    except HostError as e:
+        if "error: NEEDS-METAL" in str(e):
+            return False
+        raise
+    return True
+
+
 def apple_reflection(binary, source_lines, entry, work):
     out = os.path.join(work, "apple-reflection.json")
     path = os.path.join(work, "apple-reflect.txt")
