@@ -1212,15 +1212,15 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	return result;
 }
 
-// Whether an expression is a device or constant pointer into a buffer that
-// bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
-// step p + n or p - n, or a conditional of two of those.
 bool Emitter::isBufferPointerMember(const Expression& expression) {
 	const Type* type = pointerMemberType(expression);
 	return type && type->resource == ResourceKind::None
 		&& (type->addressSpace == AddressSpace::Device || type->addressSpace == AddressSpace::Constant);
 }
 
+// Whether an expression is a device or constant pointer into a buffer that
+// bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
+// step p + n or p - n, or a conditional of two of those.
 bool Emitter::pointerForm(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Member) {
 		return isBufferPointerMember(expression);
