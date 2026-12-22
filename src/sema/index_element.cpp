@@ -177,7 +177,7 @@ static bool hasIndexStep(const Expression& expression) {
 
 void Emitter::prepareIndexReceiver(const Expression& receiver) {
 	if (isComputedValue(receiver)) {
-		_pendingObject = emitExpression(receiver);
+		_pendingObject = emitNamed(receiver);
 		return;
 	}
 	const Expression* place = &receiver;
@@ -186,7 +186,7 @@ void Emitter::prepareIndexReceiver(const Expression& receiver) {
 		place = place->right.get();
 	}
 	if (isComputedValue(*place)) {
-		_pendingObject = emitExpression(*place);
+		_pendingObject = emitNamed(*place);
 		return;
 	}
 	const Expression& root = storeRoot(*place);
@@ -307,6 +307,8 @@ Id Emitter::emitConditionalIndex(const Expression& expression, bool allowVoid) {
 	}
 	terminate(spirv::OpBranch, { mergeLabel });
 	_builder.appendFunctions(std::move(falseBody));
+	copyReferred(expression, *trueExpr);
+	copyReferred(expression, *falseExpr);
 
 	beginBlock(mergeLabel);
 	return hasValue
@@ -546,7 +548,18 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	return address;
 }
 
+// An index into a copy taken through a returned reference reads the element after the index has run.
 Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVoid) {
+	const Id result = emitIndexValue(expression, asAddress, allowVoid);
+	Referred referred;
+	if (!asAddress && !indexOperatorOwner(expression) && referredRoots(*expression.left, referred)) {
+		_referenceChecks.push_back({ result, std::move(referred),
+			"the index on line " + std::to_string(expression.line) });
+	}
+	return result;
+}
+
+Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool allowVoid) {
 	if (!asAddress) {
 		rejectAtomicMemberUse(expression);
 	}
@@ -560,6 +573,7 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 		if (const Expression* object = bindIndexOperatorPlace(*expression.left, IndexPlace::Lowerable)) {
 			const Expression& call = withObject(expression, *object);
 			const Id value = emitIndex(call, false, allowVoid);
+			copyReferred(expression, call);
 			if (_referenceCalls.count(&call)) {
 				_referenceCalls.insert(&expression);
 			}

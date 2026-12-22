@@ -1047,8 +1047,16 @@ Compared with Apple by value (diffcheck) for a local, a member, an element with 
 through "this" and a class template instance. What is not lowered:
 
 - An object and a reference operand are found before the arguments run and loaded right before the call
-  (`c.get(c.bump(1))`, #550). The exception is an operand that is a reference returned by a call
-  (`ident(c, 1).get(c.bump(1))`), which is still copied before the arguments. A conditional's condition and indices are
+  (`c.get(c.bump(1))`, #550). A reference returned by a call is not a
+  place (#551): its value is copied at the call, so code that may then write what it refers to before the copy is
+  used is refused (`same(c).get(c.bump(1))`), where Apple reads the new value. The way round is to copy the result
+  to a local first, or to name the object itself. A helper's write is read from its body, but what it refers to is
+  the whole of any variable the returning function takes by reference or pointer, so these are refused although
+  nothing changes: a write of another member (`inner(h).get(h.other.bump(1))`), another element
+  (`same(a[0]).get(a[1].bump(1))`, also in a sum of two such calls, and `at(a, 0).get(a[1].bump(1))`), a reference
+  argument that is not the one returned (`second(c, d).get(c.bump(1))`), and two reference parameters of a helper,
+  which may name one variable (`same(c).get(d.bump(1))` inside `f(thread C &c, thread C &d)`). So is a write in a
+  branch that is not taken. A conditional's condition and indices are
   evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
   with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
   where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
