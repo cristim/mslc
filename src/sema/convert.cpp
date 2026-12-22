@@ -292,7 +292,8 @@ Id Emitter::composeStruct(Id type, const std::vector<uint32_t>& parts) {
 		: _builder.emitTyped(spirv::OpCompositeConstruct, type, parts);
 }
 
-// A pixel data type converts to and from its ALU type only where an initializer or "=" assigns it.
+// For a use that takes a pixel data type neither as its ALU value nor as itself. convertImplicit is what
+// stores a value into one.
 void Emitter::refusePixel(Id type) {
 	if (const StructDecl* decl = pixelOf(type)) {
 		throw CompileError("this use of " + decl->name + " is not lowered");

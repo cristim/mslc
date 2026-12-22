@@ -564,6 +564,21 @@ ExpressionPtr Parser::parsePrimary() {
 			return list;
 		}
 
+		// P(v), P() and T(v), where the name is a typedef or a template parameter of a pixel data type.
+		if (const StructDecl* decl = !tagHidden && (fileScoped || !isLocal(resolved)) ? _unit.findStruct(braced) : nullptr;
+			decl && decl->pixel && lookahead(spelledTokens).kind == TokenKind::LParen) {
+			auto expression = std::make_unique<Expression>();
+			expression->kind = ExpressionKind::Construct;
+			expression->line = line();
+			expression->constructType = Type();
+			expression->constructType->namedType = braced;
+			consumeName();
+			advance();
+			expression->arguments = parseArgumentList("to close a constructor's argument list");
+			measure(*expression);
+			return expression;
+		}
+
 		// A struct's name and an argument list call its constructor.
 		if (!tagHidden && (fileScoped || !isLocal(resolved)) && _constructors.count(braced) && lookahead(spelledTokens).kind == TokenKind::LParen) {
 			const size_t atLine = line();
