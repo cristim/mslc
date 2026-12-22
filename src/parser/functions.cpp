@@ -23,18 +23,23 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	size_t parameters = 0;
 	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
 		parameters = 1;
-		for (size_t i = 1, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		// Angle brackets are counted outside parentheses only: inside them ">>" is a shift.
+		for (size_t i = 1, parentheses = 0, angles = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
 			const TokenKind token = lookahead(i).kind;
-			depth += token == TokenKind::LParen || token == TokenKind::Less;
-			if (token == TokenKind::RParen && depth == 0) {
+			if (token == TokenKind::RParen && parentheses == 0) {
 				break;
 			}
-			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
-				--depth;
-			} else if (depth > 1 && token == TokenKind::ShiftRight) {
-				depth -= 2;
+			if (token == TokenKind::LParen || token == TokenKind::RParen) {
+				parentheses += token == TokenKind::LParen ? 1 : -1;
+			} else if (parentheses == 0) {
+				angles += token == TokenKind::Less;
+				if (token == TokenKind::Greater && angles > 0) {
+					--angles;
+				} else if (token == TokenKind::ShiftRight && angles > 1) {
+					angles -= 2;
+				}
+				parameters += angles == 0 && token == TokenKind::Comma;
 			}
-			parameters += depth == 0 && token == TokenKind::Comma;
 		}
 	}
 	const bool isUnary = symbol != "=" && parameters == (member ? 0 : 1);

@@ -177,8 +177,6 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				++depth;
 			} else if (token.kind == TokenKind::RParen || token.kind == TokenKind::RBracket || token.kind == TokenKind::Greater) {
 				--depth;
-			} else if (depth > 1 && token.kind == TokenKind::ShiftRight) {
-				depth -= 2;
 			}
 			if (token.kind == TokenKind::Comma && depth == 0) {
 				if (dependent && index + objectParameters < decl.parameters.size()) {

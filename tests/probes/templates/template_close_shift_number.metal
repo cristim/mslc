@@ -1,7 +1,7 @@
 // EXPECT: valid
 // Refs #535. MSL 1.5 (C++17 [temp.names]/3): ">>" closes two template argument lists, also after a number: in the
-// explicit arguments of a call, in a type, in array<T, N>, in a specialisation and in an explicit instantiation;
-// ">>>" closes three. A ">>" inside parentheses is a shift.
+// explicit arguments of a call, in a type, in a specialisation, in an explicit instantiation and in a deduced
+// parameter; ">>>" closes three. A ">>" inside parentheses is a shift.
 // DISASM-MATCH: OpTypeArray %float %uint_2(_[0-9]+)?
 // DISASM-MATCH: OpTypeArray %[0-9a-z_]+ %uint_3(_[0-9]+)?
 #include <metal_stdlib>
@@ -20,6 +20,9 @@ kernel void k(device int* o [[buffer(0)]]) {
 	shifted.held.v[0] = 4.0f;
 	three.held.held.v[0] = 1.0f;
 	nested[o[2]][0] = 3.0f;
+	Box<Op<int, 2>> four;
+	four.held.v[0] = o[3];
+	o[1] = sum<int>(four, 1);
 	o[0] = size<Op<float, 2>>() + size<Op<int, 5>>() + size<Box<Op<float, 2>>>() + number<(64 >> 1)>()
 		+ int(three.held.held.v[0] + nested[0][0]);
 }

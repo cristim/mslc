@@ -359,7 +359,10 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "
 			"atomic_bool, atomic_ulong and the other element types are not");
 	}
-	closeAngle("to close the template argument of atomic");
+	if (!at(TokenKind::Greater)) {
+		throw CompileError("expected '>' to close the template argument of atomic");
+	}
+	advance();
 	type.scalar = element.scalar;
 	type.vectorWidth = 0;
 	type.matrixColumns = 0;
