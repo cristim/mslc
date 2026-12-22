@@ -2240,6 +2240,21 @@ accepts, with a message about an attribute; a named parameter whose type is itse
 through an alias), an array of textures or samplers, and an unnamed `constant float []` in an explicit instantiation,
 which C++ accepts.
 
+## Where a constexpr sampler's bias is refused (#569)
+
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` where the derivatives
+give the level; the reflection's sampler carries none. Refused, because MSL does not say whether the bias is added
+there: a `level` or gradients at the call, a kernel or vertex function, `gather` and `gather_compare`,
+`calculate_clamped_lod`, and a `coord::pixel` sampler. Nothing here is compared with Apple's GPU: support depends on the
+GPU family, and the virtual GPU of the CI's Mac does not apply the bias at all.
+Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
+function whatever it is given. A file-scope sampler named in a helper works, but not
+in a function template, which reaches none.
+With `mip_filter::none` every sample reads level 0, as MSL says; where `min_filter` and `mag_filter` differ, the bias can
+still move the choice between them, which MSL does not settle.
+The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.
+
 ## A literal NAN lane in a vector conversion to int is undefined on Apple (#506)
 
 mslc converts every NaN to the integer 0 (MSL 8.6). Measured on an Apple GPU, the same in safe and fast math mode: a
