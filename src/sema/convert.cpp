@@ -465,6 +465,9 @@ Id Emitter::asCondition(Id value) {
 }
 
 Id Emitter::emitCondition(const Expression& expression) {
+	if (const std::optional<Id> truth = emitPointerTruth(expression)) {
+		return *truth;
+	}
 	if (const Expression* lowered = lowerArrayPointers(expression)) {
 		return emitCondition(*lowered);
 	}
@@ -502,6 +505,11 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 		if (isMSLBuiltinName(expression.name)) {
 			throw CompileError("builtin function \"" + expression.name
 				+ "\" is not supported yet");
+		}
+
+		if (isNullptr(expression)) {
+			throw CompileError("nullptr is used as a value in a form mslc does not lower; a device or constant "
+				"pointer takes it, and a condition or a comparison with a pointer");
 		}
 
 		throw CompileError("\"" + expression.name + "\" is not a parameter, local, constant "

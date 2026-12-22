@@ -657,15 +657,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return yes;
 			}
 			// A pointer beside a null pointer constant, a literal 0 or nullptr, is that pointer.
-			const auto null = [](const Expression& arm) {
-				return arm.kind == ExpressionKind::Identifier ? arm.name == "nullptr"
-					: arm.kind == ExpressionKind::IntLiteral && arm.intValue == 0 && !arm.isSizeof && arm.enumName.empty()
-						&& promotedKind(arm.intKind) == arm.intKind;
-			};
-			if (yes && yes->isPointer && !yes->arrayLength && null(*expression.arguments[1])) {
+			if (yes && yes->isPointer && !yes->arrayLength && isNullPointerConstant(*expression.arguments[1])) {
 				return yes;
 			}
-			if (no && no->isPointer && !no->arrayLength && null(*expression.arguments[0])) {
+			if (no && no->isPointer && !no->arrayLength && isNullPointerConstant(*expression.arguments[0])) {
 				return no;
 			}
 			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength

@@ -10,6 +10,11 @@ Id Emitter::emitUnary(const Expression& expression) {
 		throw CompileError("taking an address with '&' is not supported; only an atomic_*_explicit "
 			"function takes the address of an element");
 	}
+	if (expression.unaryOperator == UnaryOperator::Not) {
+		if (const std::optional<Id> truth = emitPointerTruth(*expression.left)) {
+			return _builder.emitTyped(spirv::OpLogicalNot, _boolType, { *truth });
+		}
+	}
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
 		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
 	}
@@ -383,10 +388,10 @@ Id Emitter::emitBinary(const Expression& expression) {
 		return emitCall(*call);
 	}
 	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
-	const Id left = emitExpression(*expression.left);
-
 	const bool isLogical = expression.binaryOperator == BinaryOperator::LogicalAnd
 		|| expression.binaryOperator == BinaryOperator::LogicalOr;
+	const std::optional<Id> truth = isLogical ? emitPointerTruth(*expression.left) : std::nullopt;
+	const Id left = truth ? *truth : emitExpression(*expression.left);
 	const Id leftType = _builder.typeOf(left);
 	if (isLogical && !_types.matrixInfo(leftType) && _types.vectorWidth(leftType) <= 1) {
 		return emitShortCircuit(expression.binaryOperator, left, *expression.right);
