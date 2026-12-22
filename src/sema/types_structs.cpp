@@ -230,7 +230,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			throw CompileError("struct \"" + decl->name + "\" contains itself (\"" + field.name + "\")");
 		}
 
-		if (field.type.arrayLength && (field.type.isPacked || field.type.scalar == ScalarKind::Bool)) {
+		if (field.type.arrayLength && (field.type.isPacked || field.type.storageScalar() == ScalarKind::Bool)) {
 			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name + "\" is an array of "
 				+ (field.type.isPacked ? "a packed vector" : "bool") + ", which mslc does not lay out yet");
 		}
@@ -255,7 +255,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: components > 1
 			? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		// A device or constant pointer member holds a buffer's GPU address, so it is
 		// the pointer a pointer parameter is: to the { T runtime_array[] } of its pointee.
 		if (field.type.isPointer) {
@@ -338,7 +338,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 		Id fieldType = !field.type.namedType.empty() ? valueStruct(field.type.namedType)
 			: field.type.isMatrix() ? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: field.type.vectorWidth > 1 ? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		if (fieldType == InvalidId) {
 			throw CompileError("undeclared type \"" + field.type.namedType + "\"");
 		}

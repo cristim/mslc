@@ -727,8 +727,8 @@ supported).
 
 ## Atomic members of structs (#429)
 
-An `atomic_uint` or `atomic_int` member (or an array of them) of a struct is a plain 4-byte `uint` or `int` in the
-laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
+An `atomic_uint`, `atomic_int` or `atomic_bool` member (or an array of them) of a struct is a plain 4-byte `uint`
+or `int` in the laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
 device buffer or a threadgroup struct. Compared with Apple by value (diffcheck). Matching Apple, a plain read, write
 or compound assignment of the member is refused, and so is a copy of a struct that holds an atomic (a local, a
 by-value parameter or a return type): Apple deletes its default and copy constructors. A pointer to a device
@@ -1921,13 +1921,20 @@ elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threa
 refused, with a diagnostic: `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element type, and a
 two-dimensional threadgroup atomic array.
 
-`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup variables, arrays, and helper pointers and
-references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a uint holding 0 or 1,
-since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
-could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
-`[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
-`sizeof`/`alignof`. A Mac probe of `sizeof(atomic_bool)`, `alignof(atomic_bool)` and the reflected threadgroup and
-buffer strides is needed to lower them.
+`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup and device variables, pointers, references,
+arrays and struct members (#524, #544): store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a
+uint holding 0 or 1, since SPIR-V has no atomic on OpTypeBool. It has size and alignment 4, as measured on Apple's
+compiler (Metal 4.0). `constant` ones are declared and no atomic function takes them, as for `atomic_uint`.
+
+What Apple's load gives for a word other than 0 or 1 (which only the host or a write through another type can leave
+there) is not measured. mslc reads any nonzero word as true, in device and threadgroup memory. compare_exchange
+compares the word itself with 0 or 1, so on such a word `expected == true` fails, leaves `expected` true, and a loop
+that retries until it succeeds does not end.
+
+A kernel's own `device T&` parameter of an atomic type is not taken by the atomic functions (`&one` is refused), for
+`atomic_uint` as for `atomic_bool`; take a pointer. Assigning a whole struct that holds an atomic into a buffer
+element (`p[1] = p[0]`, `p[2] = S{...}`) is accepted, though a copy into a local is refused; braced values are
+converted to the uint as written, so an `atomic_bool` member given 5 holds 5.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an

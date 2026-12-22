@@ -29,13 +29,8 @@ Id Emitter::declaredTypeOf(const Type& type) {
 		return arrayTypeOf(type);
 	}
 
-	// SPIR-V has no atomic on OpTypeBool, so a threadgroup atomic_bool is a uint holding 0 or 1. MSL 2.6
-	// states no size for it, so it has no layout a host could see: device and constant ones are refused.
+	// A uint holding 0 or 1 (Type::storageScalar).
 	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
-		if (type.addressSpace != AddressSpace::Threadgroup) {
-			throw CompileError("atomic_bool is lowered in threadgroup memory only: the specification does not "
-				"state its size (MSL 2.6), so mslc gives it no device or constant layout");
-		}
 		return _uintType;
 	}
 	// A threadgroup atomic_float is its bits in a uint: its add is a compare-exchange loop, which needs no
