@@ -763,6 +763,11 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 		throw CompileError(what + " is a coord::pixel sampler, which a helper function does not take: "
 			"Vulkan forbids an implicit-lod lookup through it");
 	}
+	// The helper is one function whatever sampler it is given, and the bias is added where it samples.
+	if (binding->samplerBias != 0.0f) {
+		throw CompileError(what + " is a sampler with a bias, which a helper function does not take; a helper "
+			"that is not a template can name a file-scope sampler instead");
+	}
 
 	named = *binding;
 	return binding->id;
@@ -879,9 +884,11 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
 				// The parameter is a pointer to one element, so p[i] is a byte step
-				// from the argument's element 0 or n.
-				helper.parameterTypes.push_back(_types.pointer(
-					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
+				// from the argument's element 0 or n. A bool element is its stored bytes, as
+				// the argument's pointer is (pointerValueOf maps them back).
+				const Id element = bufferParamTypes(parameter.type).first;
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
+					_types.isBool(element) ? _types.boolStorage(element) : element));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function,
@@ -1534,7 +1541,8 @@ Id Emitter::pointerCastValue(const Expression& cast) {
 // local is a variable that holds one.
 Id Emitter::pointerValueOf(const Binding& binding) {
 	if (!binding.pointerVariable) {
-		return binding.id;
+		// A pointer to bool addresses bytes, so what is read or written through it converts.
+		return _types.isBool(binding.pointeeType) ? boolAddress(binding.id, binding.pointeeType) : binding.id;
 	}
 	return _builder.emitTyped(spirv::OpLoad,
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, binding.pointeeType), { binding.id });
