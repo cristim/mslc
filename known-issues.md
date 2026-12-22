@@ -519,7 +519,9 @@ declared type, and an integer one folds to a constant. Refused: explicit and par
 matrices, structs and enums, a function call in the initialiser (sema would see overloads declared after the
 template), and a use in a function template's signature that depends on its parameters. So a template that recurses
 on its argument does not end and stops at a depth of 64. The initialiser is checked only where the template is used.
-An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
+An instance is read once and each use writes its value out: a `float` made of literals by conversions and `+ - * /`
+is kept as the number, and any other value that grows past 4096 operations, as a chain of `half` or vector templates
+that each use the last twice does, is refused. An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
 rejects the implicit conversion.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)

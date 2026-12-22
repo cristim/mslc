@@ -489,6 +489,10 @@ private:
 	ExpressionPtr instantiateVariable(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// Marks the names that a local where the caller is would hide, as "::name" would be, and refuses a call.
 	void keepFileScopeNames(Expression& expression) const;
+	// Each variable template instance's value, which its uses copy: the initialiser is read once.
+	std::map<std::string, std::shared_ptr<const Expression>> _variableValues;
+	ExpressionPtr readVariable(const ClassTemplate& declaration, const std::vector<TemplateArgument>& arguments,
+		const std::string& spelled, const std::string& instance);
 	// Appends the parameters that the arguments leave out: what was deduced for one, or else its default.
 	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
 		std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced = {});

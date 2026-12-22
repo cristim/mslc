@@ -1,6 +1,103 @@
 #include "parser/internal.h"
 
+#include <cmath>
+
 namespace mslc {
+
+namespace {
+
+constexpr size_t kMostNodes = 4096;
+
+size_t nodeCount(const Expression& expression) {
+	size_t count = 1;
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		count += child ? nodeCount(*child) : 0;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		count += nodeCount(*argument);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		count += nodeCount(*element.value);
+	}
+	return count;
+}
+
+// An integer literal, or a negated int or long one, as the float it converts to.
+std::optional<float> integerAsFloat(const Expression& expression) {
+	if (expression.kind == ExpressionKind::IntLiteral && expression.enumName.empty()) {
+		return static_cast<float>(expression.intValue);
+	}
+	if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::Negate
+		&& expression.left->kind == ExpressionKind::IntLiteral && expression.left->enumName.empty()
+		&& (expression.left->intKind == ScalarKind::Int || expression.left->intKind == ScalarKind::Long)) {
+		return -static_cast<float>(expression.left->intValue);
+	}
+	return std::nullopt;
+}
+
+// The value of a float expression made of literals by conversions and + - * /, in float arithmetic. Nothing for
+// any other expression, an int one included: its operators are not these.
+std::optional<float> foldFloat(const Expression& expression) {
+	const auto converted = [](const Expression& operand) {
+		const std::optional<float> number = foldFloat(operand);
+		return number ? number : integerAsFloat(operand);
+	};
+	const bool toFloat = expression.constructType && expression.constructType->isScalar()
+		&& expression.constructType->scalar == ScalarKind::Float && !expression.constructType->isPointer;
+	switch (expression.kind) {
+	case ExpressionKind::FloatLiteral:
+		return expression.floatIsHalf ? std::nullopt : std::optional(static_cast<float>(expression.floatValue));
+	case ExpressionKind::Construct:
+		return toFloat && expression.arguments.size() == 1 ? converted(*expression.arguments[0]) : std::nullopt;
+	case ExpressionKind::InitList:
+		return toFloat && expression.elements.size() == 1 && expression.elements[0].fieldName.empty()
+			? converted(*expression.elements[0].value) : std::nullopt;
+	case ExpressionKind::Unary: {
+		const std::optional<float> operand = foldFloat(*expression.left);
+		return operand && expression.unaryOperator == UnaryOperator::Negate ? std::optional(-*operand) : std::nullopt;
+	}
+	case ExpressionKind::Binary: {
+		std::optional<float> a = foldFloat(*expression.left);
+		std::optional<float> b = foldFloat(*expression.right);
+		if (!a && !b) {
+			return std::nullopt;
+		}
+		a = a ? a : integerAsFloat(*expression.left);
+		b = b ? b : integerAsFloat(*expression.right);
+		if (!a || !b) {
+			return std::nullopt;
+		}
+		switch (expression.binaryOperator) {
+		case BinaryOperator::Add: return *a + *b;
+		case BinaryOperator::Subtract: return *a - *b;
+		case BinaryOperator::Multiply: return *a * *b;
+		case BinaryOperator::Divide: return *a / *b;
+		default: return std::nullopt;
+		}
+	}
+	default:
+		return std::nullopt;
+	}
+}
+
+ExpressionPtr floatConstant(float number, size_t line) {
+	auto literal = std::make_unique<Expression>();
+	literal->kind = ExpressionKind::FloatLiteral;
+	literal->line = line;
+	literal->floatValue = std::fabs(number);
+	if (!std::signbit(number)) {
+		return literal;
+	}
+	auto negated = std::make_unique<Expression>();
+	negated->kind = ExpressionKind::Unary;
+	negated->line = line;
+	negated->unaryOperator = UnaryOperator::Negate;
+	negated->left = std::move(literal);
+	negated->height = 2;
+	return negated;
+}
+
+} // namespace
 
 size_t Parser::variableTemplateDeclarator() const {
 	int angles = 0;
@@ -106,6 +203,26 @@ ExpressionPtr Parser::instantiateVariable(const ClassTemplate& declaration, std:
 		throw ClassTemplateError("a using declaration or directive is made after " + quoted + " in a scope it reads "
 			"names from; write it above the template");
 	}
+	auto cached = _variableValues.find(instance);
+	if (cached == _variableValues.end()) {
+		std::shared_ptr<const Expression> value = readVariable(declaration, arguments, spelled, instance);
+		// A use writes the value out, so one that doubles along a chain of templates has to be stopped.
+		if (nodeCount(*value) > kMostNodes) {
+			throw ClassTemplateError("the initialiser of \"" + instance + "\" written out, as each use of a variable "
+				"template writes it, has more than " + std::to_string(kMostNodes) + " operations");
+		}
+		cached = _variableValues.emplace(instance, std::move(value)).first;
+	}
+	ExpressionPtr result = cloneExpression(*cached->second);
+	result->line = useLine;
+	keepFileScopeNames(*result);
+	return result;
+}
+
+ExpressionPtr Parser::readVariable(const ClassTemplate& declaration, const std::vector<TemplateArgument>& arguments,
+	const std::string& spelled, const std::string& instance) {
+	const std::string quoted = "the variable template \"" + declaration.name + "\"";
+	const size_t useLine = line();
 	// An initialiser that names its own template, with no specialization to end it, would never end.
 	if (_classDepth >= 64) {
 		throw ClassTemplateError("the use of " + quoted + " nests deeper than 64 levels, at \"" + instance + "\"");
@@ -195,7 +312,12 @@ ExpressionPtr Parser::instantiateVariable(const ClassTemplate& declaration, std:
 		result->arguments.push_back(std::move(variable.initializer));
 		measure(*result);
 	}
-	keepFileScopeNames(*result);
+	// A float is kept as the number where it is one, which keeps a chain of them small.
+	if (type.scalar == ScalarKind::Float && !type.vectorWidth) {
+		if (const std::optional<float> number = foldFloat(*result); number && std::isfinite(*number)) {
+			return floatConstant(*number, useLine);
+		}
+	}
 	return result;
 }
 
