@@ -1,6 +1,7 @@
 // EXPECT: valid
 // DISASM: OpUConvert
 // DISASM: RoundEven
+// DISASM: NoContraction
 // DISASM: FindUMsb
 // DISASM: OpShiftRightArithmetic
 // DISASM: Pow

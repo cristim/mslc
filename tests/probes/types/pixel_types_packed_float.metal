@@ -2,6 +2,7 @@
 // DISASM: OpVectorTimesScalar
 // DISASM: UMax
 // DISASM: RoundEven
+// DISASM-MATCH: OpConstantComposite %v3uint %uint_1983 %uint_1983 %uint_991
 // DISASM-MATCH: OpConstantComposite %v3uint %uint_0 %uint_9 %uint_18
 // DISASM-MATCH: OpConstantComposite %v3uint %uint_0 %uint_11 %uint_22
 //

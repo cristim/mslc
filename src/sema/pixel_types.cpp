@@ -14,6 +14,34 @@ Id Emitter::pixelAluType(const StructDecl& decl) {
 	return _types.vector(decl.pixelScalar, decl.pixel->channels);
 }
 
+// The linear value of srgba8unorm's four bytes. Apple's GPU decodes a colour byte to a multiple of 1/4095,
+// the nearest to 8.7.7's formula (measured on 12 bytes), so it is a table; alpha is c / 255.
+Id Emitter::srgbToLinear(Id bytes) {
+	const Id uintType = _types.scalar(ScalarKind::UInt);
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	std::vector<uint32_t> entries;
+	for (uint32_t c = 0; c < 256; ++c) {
+		const double x = c / 255.0;
+		const double linear = x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+		entries.push_back(packFloatConstant(floatType, float(std::nearbyint(linear * 4095.0)) / 4095.0f));
+	}
+	const Id array = _types.array(floatType, 256);
+	const Id variable = _builder.emitDeclTyped(spirv::OpVariable, _types.pointer(spirv::StorageClass::Function, array),
+		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+	_builder.emit(spirv::OpStore, { variable, _builder.emitDeclTyped(spirv::OpConstantComposite, array, entries) });
+	std::vector<uint32_t> lanes;
+	for (uint32_t i = 0; i < 4; ++i) {
+		const Id byte = _builder.emitTyped(spirv::OpCompositeExtract, uintType, { bytes, i });
+		if (i == 3) {
+			lanes.push_back(normalizedQuotient(byte, 8, 1));
+		} else {
+			lanes.push_back(loadFrom(_builder.emitTyped(spirv::OpAccessChain,
+				_types.pointer(spirv::StorageClass::Function, floatType), { variable, byte }), floatType));
+		}
+	}
+	return _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::Float, 4), lanes);
+}
+
 Id Emitter::pixelLoad(Id pixel, const StructDecl& decl) {
 	const PixelFormat& format = *decl.pixel;
 	const uint32_t n = format.channels;
@@ -34,13 +62,12 @@ Id Emitter::pixelLoad(Id pixel, const StructDecl& decl) {
 	switch (format.encoding) {
 		case PixelEncoding::Unorm:
 		case PixelEncoding::Snorm:
-		case PixelEncoding::Srgb: {
-			const PackEncoding encoding = format.encoding == PixelEncoding::Unorm ? PackEncoding::Unorm
-				: format.encoding == PixelEncoding::Snorm ? PackEncoding::Snorm : PackEncoding::Srgb;
 			floats = unpackNormalized(convert(stored, form.value[0], _types.vector(ScalarKind::UInt, n)),
-				encoding, format.bits, n);
+				format.encoding == PixelEncoding::Unorm ? PackEncoding::Unorm : PackEncoding::Snorm, format.bits, n);
 			break;
-		}
+		case PixelEncoding::Srgb:
+			floats = srgbToLinear(convert(stored, form.value[0], _types.vector(ScalarKind::UInt, n)));
+			break;
 		case PixelEncoding::Rgb10a2:
 			floats = unpackFields(*findFieldPackBuiltin("unpack_unorm10a2_to_float"), stored);
 			break;
@@ -68,12 +95,12 @@ Id Emitter::pixelStore(Id value, const StructDecl& decl, Id pixelType) {
 		case PixelEncoding::Srgb: {
 			const PackEncoding encoding = format.encoding == PixelEncoding::Unorm ? PackEncoding::Unorm
 				: format.encoding == PixelEncoding::Snorm ? PackEncoding::Snorm : PackEncoding::Srgb;
-			stored = convert(packNormalized(floats, encoding, format.bits, n),
+			stored = convert(packNormalized(floats, encoding, format.bits, n, true),
 				_types.vector(ScalarKind::UInt, n), form.value[0]);
 			break;
 		}
 		case PixelEncoding::Rgb10a2:
-			stored = packFields(*findFieldPackBuiltin("pack_float_to_unorm10a2"), floats);
+			stored = packFields(*findFieldPackBuiltin("pack_float_to_unorm10a2"), floats, true);
 			break;
 		case PixelEncoding::Rg11b10f:
 			stored = packRg11b10(floats);
@@ -124,7 +151,7 @@ Id Emitter::unpackRg11b10(Id word) {
 }
 
 // To the nearest value of the field, a tie to even (8.7.4 asks for at most half a unit). Below zero gives
-// 0 (8.7.4), a NaN stays a NaN, and what rounds past the largest finite value is infinity.
+// 0 (8.7.4), a NaN stays a NaN, and, as on Apple's GPU, a finite value too large stays the largest finite one.
 Id Emitter::packRg11b10(Id value) {
 	constexpr uint32_t kRoundEven = 2;
 	constexpr uint32_t kUMin = 38;
@@ -142,12 +169,13 @@ Id Emitter::packRg11b10(Id value) {
 	const Id bits = _builder.emitTyped(spirv::OpBitcast, uints, { value });
 	const Id shift = constant(17, 17, 18);
 	const Id infinity = constant(31u << 6, 31u << 6, 31u << 5);
+	const Id largestFinite = constant((31u << 6) - 1, (31u << 6) - 1, (31u << 5) - 1);
 	// A normal result: rebias, then add just under half a unit, plus one when the kept part is odd.
 	const Id rebased = op(spirv::OpISub, bits, constant(112u << 23, 112u << 23, 112u << 23));
 	const Id odd = op(spirv::OpBitwiseAnd, op(spirv::OpShiftRightLogical, rebased, shift), constant(1, 1, 1));
 	const Id rounded = op(spirv::OpShiftRightLogical,
 		op(spirv::OpIAdd, op(spirv::OpIAdd, rebased, constant(0xffff, 0xffff, 0x1ffff)), odd), shift);
-	const Id normal = glslInstruction(kUMin, uints, { rounded, infinity });
+	const Id normal = glslInstruction(kUMin, uints, { rounded, largestFinite });
 	// Below 2^-14 the field is the value in units of 2^-20 or 2^-19.
 	const Id scales = packConstantVector(ScalarKind::Float, { 0x49800000u, 0x49800000u, 0x49000000u });
 	const Id denormal = _builder.emitTyped(spirv::OpConvertFToU, uints, { glslInstruction(kRoundEven, floats,
