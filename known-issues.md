@@ -441,10 +441,29 @@ the same group count on both sides, so it cannot catch this.
 
 `[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the
 same one `[[sample_perspective]]` varyings already declared; both now share one `OpCapability`). A Vulkan
-device must enable the `sampleRateShading` feature when creating the device, and the pipeline needs
-`sampleShadingEnable` for the fragment to run per sample. diffcheck's graphics pairs do not cover
+device must enable the `sampleRateShading` feature when creating the device; a pipeline whose fragment
+function has the input then runs it per sample without `sampleShadingEnable`. diffcheck's graphics pairs do not cover
 multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
 same sources, not by produced values.
+
+## [[position]] when the fragment function runs per sample (#516)
+
+Apple's `[[position]]` stays at the pixel centre in x, y and z when the function runs per sample (measured on a
+Mac, 4 samples). Vulkan's `FragCoord.xy` is then the sample's location. In a function that takes
+`[[sample_id]]` or has a `sample_perspective` or `sample_no_perspective` input, mslc replaces x and y with
+`floor + 0.5`. What still differs:
+
+- `position.z` and `.w` are what the driver's `FragCoord` holds, which on a per-sample invocation is typically
+  the value at the sample, not at the centre (`w` was not measured on Apple). Vulkan has no exact way back:
+  derivatives have implementation-defined precision, and the `InterpolateAt*` instructions are specified for
+  interpolated inputs, not for `FragCoord`. A depth the function writes from `position.z` differs
+  accordingly.
+- A pipeline with `sampleShadingEnable` (`minSampleShading`) runs any fragment function per sample, which the
+  module cannot see: a function with none of the inputs above then gets the sample's location in x and y.
+- A custom sample location (`VK_EXT_sample_locations`) on a pixel's right or bottom edge, coordinate 1.0, would
+  give the neighbouring pixel's centre.
+- A `[[color(n)]]` function may also run per sample in Metal (MSL 5.5). mslc reads a single-sampled input attachment, which does
+  not make Vulkan do so.
 
 ## Scoped enums (enum class): enumerators are not constant expressions for the parser (#407)
 

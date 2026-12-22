@@ -229,6 +229,10 @@ class Emitter {
 	// whether it comes from a stage-struct [[position]] field or a direct
 	// [[position]]/[[frag_coord]] parameter.
 	bool _hasFragCoordInput = false;
+	// The parameter that is that variable, null when a stage-struct field is.
+	const Parameter* _fragCoordParameter = nullptr;
+	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
+	bool _perSample = false;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -546,6 +550,7 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
 	void declareStageOutputs();
 	void loadStageInputs();
+	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);
 	void declareAttachments();
