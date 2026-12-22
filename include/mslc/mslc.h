@@ -86,8 +86,8 @@ typedef struct {
 	 * dispatch of a grid that is not a multiple of the threadgroup size sets them to the grid size
 	 * (Metal's dispatchThreads:). A kernel with a barrier has no such ids in its reflection: a thread that
 	 * returns before a barrier leaves the others waiting for it in Vulkan. All threads of such a kernel run,
-	 * those outside the grid too, and the host has to allow for what they write. A template counts whether it is
-	 * used or not, and so does a function that a library declares and another one defines. */
+	 * those outside the grid too, and the host has to allow for what they write. A function template counts
+	 * whether it is used or not, and so does a function that a library declares and another one defines. */
 	uint32_t maskGridSize;
 } MslcOptions;
 
