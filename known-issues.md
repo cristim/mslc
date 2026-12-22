@@ -1574,6 +1574,7 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   argument (`is_same_v<S<T>::b, uint>`). In a signature, `sizeof`, `alignof` and an expression take that spelling
   as C++ does: the candidate drops out (#565), also for the cast `(S<T>::b)x`, where clang rejects the program.
   `S<T>::template I<U>` as a type is refused.
+  Where `S<T>` has no member `b` at all, mslc stops instead of dropping the candidate.
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.
