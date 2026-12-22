@@ -1,0 +1,2 @@
+// NAN: conversions of a NaN read from a buffer //! modes safe fast; grid 64; buffer 0 int 64; buffer 1 uint 64; buffer 2 short 64; buffer 3 long 64; buffer 4 float 64 nan
+kernel void k(device int *i [[buffer(0)]], device uint *u [[buffer(1)]], device short *s [[buffer(2)]], device long *l [[buffer(3)]], const device float *a [[buffer(4)]], uint g [[thread_position_in_grid]]) { float x = a[g]; i[g] = int(x); u[g] = uint(x); s[g] = short(x); l[g] = long(x); }

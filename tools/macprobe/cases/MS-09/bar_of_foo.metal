@@ -1,0 +1,2 @@
+// MS-09 request: struct Bar of two Foo with ids 1 and 3 //! grid 1; buffer 1 uint 64; encoder 0 tex:1 tex:3 tex:5 tex:7 tex:0 tex:2 tex:4
+struct Foo { texture2d<float> t1 [[id(1)]]; texture2d<float> t2 [[id(3)]]; }; struct S { Foo foo1; Foo foo2; }; kernel void k(constant S &s [[buffer(0)]], device uint *o [[buffer(1)]]) { o[0] = sizeof(S); o[1] = alignof(S); o[2] = __builtin_offsetof(S, foo1); o[3] = __builtin_offsetof(S, foo2); if (o[63] == 1u) o[62] = uint(s.foo1.t1.get_width()); }

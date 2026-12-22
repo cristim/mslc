@@ -1,0 +1,2 @@
+// NAN: NaN from a buffer in each place in turn //! modes safe fast; grid 64; buffer 0 uint 256; buffer 1 half 64 nan
+kernel void k(device uint *o [[buffer(0)]], const device half *a [[buffer(1)]], uint g [[thread_position_in_grid]]) { half n = a[g]; o[g * 4 + 0] = pack_half_to_snorm10a2(half4(n, 0.25f, 0.25f, 0.25f)); o[g * 4 + 1] = pack_half_to_snorm10a2(half4(0.25f, n, 0.25f, 0.25f)); o[g * 4 + 2] = pack_half_to_snorm10a2(half4(0.25f, 0.25f, n, 0.25f)); o[g * 4 + 3] = pack_half_to_snorm10a2(half4(0.25f, 0.25f, 0.25f, n)); }

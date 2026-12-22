@@ -1,0 +1,2 @@
+// NAN: NaN from a constant local array //! modes safe fast; grid 64; buffer 0 uint 256
+kernel void k(device uint *o [[buffer(0)]], uint g [[thread_position_in_grid]]) { const half c[4] = {NAN, NAN, NAN, NAN}; half n = c[g % 4]; o[g * 4 + 0] = pack_half_to_snorm10a2(half4(n, 0.25f, 0.25f, 0.25f)); o[g * 4 + 1] = pack_half_to_snorm10a2(half4(0.25f, n, 0.25f, 0.25f)); o[g * 4 + 2] = pack_half_to_snorm10a2(half4(0.25f, 0.25f, n, 0.25f)); o[g * 4 + 3] = pack_half_to_snorm10a2(half4(0.25f, 0.25f, 0.25f, n)); }

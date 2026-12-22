@@ -1,0 +1,2 @@
+// MS-09 request: layout of float3, float, sampler //! grid 1; buffer 1 uint 64; encoder 0 data:0 data:1 sam:2
+struct S { float3 v; float f; sampler s; }; kernel void k(constant S &s [[buffer(0)]], device uint *o [[buffer(1)]]) { o[0] = sizeof(S); o[1] = alignof(S); o[2] = __builtin_offsetof(S, v); o[3] = __builtin_offsetof(S, f); o[4] = __builtin_offsetof(S, s); if (o[63] == 1u) o[62] = uint(s.v.x + s.f); }

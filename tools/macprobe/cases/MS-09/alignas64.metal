@@ -1,0 +1,2 @@
+// MS-09 request: alignas(64) struct //! grid 1; buffer 1 uint 64; encoder 0 tex:0 data:1
+struct alignas(64) S { texture2d<float> t [[id(0)]]; float k [[id(1)]]; }; kernel void k(constant S &s [[buffer(0)]], device uint *o [[buffer(1)]]) { o[0] = sizeof(S); o[1] = alignof(S); o[2] = __builtin_offsetof(S, t); o[3] = __builtin_offsetof(S, k); if (o[63] == 1u) o[62] = uint(s.t.get_width() + uint(s.k)); }

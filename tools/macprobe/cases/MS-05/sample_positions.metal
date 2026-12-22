@@ -1,0 +1,2 @@
+// MS-05 request: position in a per-sample fragment function, 4x //! draw msaa
+vertex float4 v(uint i [[vertex_id]]) { const float3 p[3] = {float3(-1,-1,0.1), float3(3,-1,0.9), float3(-1,3,0.5)}; return float4(p[i], 1); } fragment float4 c(float4 p [[position]], uint s [[sample_id]]) { return float4(fract(p.xy), p.z, float(s)); } kernel void rd(texture2d_ms<float> t [[texture(0)]], device float4 *o [[buffer(0)]]) { for (uint s = 0; s < 4; s++) o[s] = t.read(uint2(7, 5), s); }

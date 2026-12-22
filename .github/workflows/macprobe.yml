@@ -1,0 +1,30 @@
+name: macprobe
+
+# Proof branch only, not for a PR: asks Apple's compiler and GPU questions through the public API.
+on:
+  push:
+    branches: ['ci-proof/mslc-gpu']
+
+permissions:
+  contents: read
+
+jobs:
+  macprobe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: clang++ -fobjc-arc -O1 -framework Metal -framework Foundation -framework CoreGraphics tools/macprobe/macprobe.mm -o "$RUNNER_TEMP/macprobe"
+
+      - name: Probe
+        run: |
+          set -o pipefail
+          { sw_vers; xcodebuild -version || true; xcrun metal --version || true; "$RUNNER_TEMP/macprobe" tools/macprobe/cases; } 2>&1 | tee macprobe-report.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macprobe-report
+          path: macprobe-report.txt
