@@ -122,7 +122,8 @@ A struct's constructors are one overload set, ranked as overloaded functions are
   is not. Master compiled it and ran the copy constructor for either arm.
 
 A return runs a declared copy constructor unless it names a temporary, or a local that every return in the
-local's scope names (clang++ elides those). Refused, of a struct with a declared copy constructor: returning a
+local's scope names (C++17 permits both; clang++ copies some of those locals, as where an inner one hides the name).
+The return of an entry point runs none. Refused, of a struct with a declared copy constructor: returning a
 parameter passed by value (`Q id(Q x) { return x; }`, which master compiled, right only where the argument was a
 temporary), returning from an `auto` function, and returning, other than as above, a struct a member of which
 declares one.

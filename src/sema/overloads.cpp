@@ -653,8 +653,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& _types.structForm(_builder.typeOf(arguments[0].value), argForm)
 				&& argForm.name == candidate.declaration->memberOf) {
 				throw CompileError("copy construction of \"" + candidate.declaration->memberOf
-					+ "\" with parentheses when it declares a constructor template is not lowered yet "
-					"(a declaration \"T b = a;\" is; a member initialiser has no such form)");
+					+ "\" with parentheses when it declares a constructor template is not lowered yet");
 			}
 		}
 		try {
