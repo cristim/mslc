@@ -853,6 +853,9 @@ uint32_t descriptorSet() const {
 	Id helperParameterType(const Type& type);
 	void rejectAliasedReferenceArguments(const Expression& call, const FunctionDecl& definition,
 		size_t first, const Expression* receiver);
+	// Whether evaluating an argument may store to a variable of the caller.
+	bool argumentMayWrite(const Expression& argument);
+	Id lateReadPlace(const Expression& operand, const std::string& function, Id preAddress, bool evaluated);
 	HelperFunction& pointerSpecialisation(const Expression& call, HelperFunction& generic,
 		size_t first, std::vector<Id>& arrays);
 	// The pointer value a device or constant pointer argument passes: the whole
@@ -876,7 +879,7 @@ uint32_t descriptorSet() const {
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
-		Id preAddress = InvalidId);
+		Id preAddress = InvalidId, bool copyIn = true);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
