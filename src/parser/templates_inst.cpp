@@ -488,7 +488,8 @@ TemplateArgument Parser::parseTemplateArgument() {
 	}
 	argument.isType = false;
 	const ExpressionPtr value = parseAdditive();
-	if (!at(TokenKind::Comma) && !at(TokenKind::Greater)) {
+	// A ">>" closes two lists ([temp.names]/3); the caller splits it.
+	if (!at(TokenKind::Comma) && !at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this template argument is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
