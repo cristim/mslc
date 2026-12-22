@@ -798,6 +798,7 @@ StatementPtr Parser::parseSwitchStatement() {
 			SwitchCase next;
 			next.line = line();
 			next.value = parseAssignment();
+			annotateConstant(*next.value, Demand::Required);
 			expect(TokenKind::Colon, "after a case value");
 			statement->switchCases.push_back(std::move(next));
 			kase = &statement->switchCases.back();

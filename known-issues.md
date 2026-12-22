@@ -2166,3 +2166,23 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Constant evaluation of constexpr functions (#533)
+
+A call of a constexpr function is evaluated by an interpreter of its body (`src/parser/constexpr_eval.cpp`), with
+the arithmetic of constant folding. It takes bool, integer, enum, half and float values. Refused where a constant is
+needed, though Apple accepts them:
+
+- vectors, matrices, arrays, structs, pointers and references in a body, as a parameter or as the result, and member
+  functions that are called on an object;
+- builtin functions (`min`, `max`, `clamp`, `abs`, `as_type` and the rest) and `sizeof` of an expression in a body;
+- a function template whose arguments are deduced (write them: `f<int>(x)`), one with an explicit specialization,
+  and a function template called from the constant expressions that a template's own instance reads;
+- evaluation past 4194304 steps, 512 active calls or 4000 nested levels.
+
+A constexpr local or a const integer local whose initialiser is folded is emitted as the constant, not as a call.
+Recursion is refused only where a call that was not folded reaches it.
+
+A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
+constant expression is accepted when it is only called at run time. A constexpr local whose initialiser is one of
+the refused forms above is left as a run-time call, as before.

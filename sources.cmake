@@ -26,6 +26,10 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/ast.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/simdgroup_matrix.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_calls.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_expr.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_fold.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_stmts.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/core.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/declarations.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/enums_constants.cpp
