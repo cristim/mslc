@@ -205,7 +205,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			discardLifted([&] {
 				const Expression* recv = nullptr;
 				std::vector<Id> prep;
-				chosen = findHelper(expression, recv, prep);
+				chosen = impliedCopy(expression) ? nullptr : findHelper(expression, recv, prep);
 			});
 			_pendingObject = savedPending;
 			_pendingAddress = savedAddress;
@@ -1069,10 +1069,20 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		requireEnumValue(parameter.type.enumName, *call.arguments[i],
 			"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"");
 		const Id value = prepared.empty() ? emitExpression(*call.arguments[i]) : prepared[i];
+		// A const thread reference is passed by value here, and C++ makes no copy for it.
+		if (!parameter.isReference) {
+			refuseUnrunCopy(*call.arguments[i], parameter.type, value, "passing argument " + std::to_string(i + 1)
+				+ " of \"" + definition.name + "\" by value");
+		}
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
 		try {
+			// Braces forbid a narrowing conversion of a scalar argument.
+			if (written.listInit && i < written.arguments.size() && parameter.type.namedType.empty()
+				&& parameter.type.enumName.empty() && parameter.type.isScalar()) {
+				return convertListScalar(value, parameter.type, *call.arguments[i]);
+			}
 			return convertImplicit(value, helper.parameterTypes[first + i]);
 		} catch (const CompileError& error) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""

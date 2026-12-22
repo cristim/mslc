@@ -1,4 +1,5 @@
 #include "sema/emitter.h"
+#include "sema/internal.h"
 
 namespace mslc {
 
@@ -51,6 +52,31 @@ std::vector<uint32_t> Emitter::constantWords(const FoldedConstant& folded) {
 	}
 
 	return words;
+}
+
+// Whether a struct, or a member of it, has a constructor that does anything. A file-scope constant is
+// filled member by member, which would leave that constructor unrun.
+bool Emitter::constantRunsConstructor(const Type& type) const {
+	const StructDecl* decl = type.namedType.empty() || type.isPointer ? nullptr : _unit.findStruct(type.namedType);
+	if (!decl) {
+		return false;
+	}
+	const std::string constructor = decl->name + "::" + unqualifiedName(decl->name);
+	return std::any_of(_unit.helpers.begin(), _unit.helpers.end(), [&](const FunctionDecl& helper) {
+			return helper.isConstructor && helper.returnType.namedType == decl->name;
+		})
+		|| std::any_of(_unit.templates.begin(), _unit.templates.end(), [&](const FunctionTemplate& declaration) {
+			return declaration.name == constructor;
+		})
+		|| std::any_of(decl->fields.begin(), decl->fields.end(),
+			[this](const StructField& field) { return constantRunsConstructor(field.type); });
+}
+
+void Emitter::requireNoConstantConstructor(const Type& type) const {
+	if (constantRunsConstructor(type)) {
+		throw CompileError("a file-scope constant of \"" + type.namedType + "\", which has a constructor to "
+			"run, is not lowered yet");
+	}
 }
 
 // A struct's constant is a list of its fields in order ("{1.0f, 2}"), each optionally

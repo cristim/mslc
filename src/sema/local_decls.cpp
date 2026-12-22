@@ -460,6 +460,7 @@ Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 			requireEnumValue(leaf.enumName, *entry, "an element of the initializer list");
 		}
 		const Id value = emitExpression(*entry);
+		refuseUnrunCopy(*entry, leaf, value, "an array element");
 		return leaf.namedType.empty() && leaf.isScalar()
 			? convertListScalar(value, leaf, *entry)
 			: convertImplicit(value, declaredTypeOf(leaf));
@@ -518,11 +519,13 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	element.innerArrayLengths.clear();
 	const Id arrayType = arrayTypeOf(type);
 
-	// A struct with a constructor runs it for every element the list does not give, which
-	// is not lowered: zero-filling would skip it and read a different value.
+	// A constructor is not run in threadgroup storage, and an element whose default constructor is deleted
+	// by a const member cannot be left to it: zero-filling either would read a different value.
+	const bool constructs = _unit.runsConstructor(element);
 	if (!element.namedType.empty()) {
 		const StructDecl* decl = _unit.findStruct(element.namedType);
-		if (decl && decl->hasConstructors && (threadgroup || !_unit.defaultConstructsTrivially(*decl))) {
+		if (decl && (threadgroup ? decl->hasConstructors || constructs
+				: decl->hasConstructors && !constructs && !_unit.defaultConstructsTrivially(*decl))) {
 			size_t elements = 1;
 			for (const uint32_t length: type.innerArrayLengths) { elements *= length; }
 			elements *= *type.arrayLength;
@@ -540,9 +543,11 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	Id initial = InvalidId;
 	if (!storageOnly && !threadgroup) {
 		if (!declaration.initializer) {
-			initial = _types.zero(arrayType);
+			initial = constructs ? emitDefaultValue(type) : _types.zero(arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList && type.isStdArray) {
-			initial = convertImplicit(emitExpression(*declaration.initializer), arrayType);
+			const Id value = emitExpression(*declaration.initializer);
+			refuseUnrunCopy(*declaration.initializer, type, value, "the array \"" + declaration.name + "\"");
+			initial = convertImplicit(value, arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList) {
 			throw CompileError("array initializer must be an initializer list");
 		} else {
@@ -720,8 +725,24 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		declarePointerLocal(declaration, pointer);
 		return;
 	}
-	const Id value = emitExpression(initializer);
+	// Only a unit with a copy constructor needs the class before the value.
+	const StructDecl* source = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), isCopyConstructor)
+		? classOf(initializer) : nullptr;
+	Type copied;
+	if (source && declaresCopy(source->name)) {
+		// An array of the class gives the same class, and is no object of it to copy construct.
+		Id trial = InvalidId;
+		discardLifted([&] { trial = emitExpression(initializer); });
+		const std::string* name = trial == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(trial), nullptr);
+		if (name && *name == source->name) {
+			copied.namedType = source->name;
+		}
+	}
+	const Id value = emitExpression(copyInitialiser(copied, initializer));
 	Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
+	if (type.arrayLength) {
+		refuseUnrunCopy(initializer, type, value, "the array \"" + declaration.name + "\"");
+	}
 	if (vote) {
 		type.enumName = *given;
 	}
@@ -855,10 +876,18 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	} else if (!storageOnly && declaration.initializer) {
 		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
-			: emitExpression(*declaration.initializer);
+			: emitExpression(copyInitialiser(type, *declaration.initializer));
 		initial = convertImplicit(initializer, typeId);
+	} else if (!storageOnly && declaration.listedMembers) {
+		// A constructor's own object: its constructor is the one running, so only its members are.
+		const StructDecl& decl = *_unit.findStruct(type.namedType);
+		const bool constructs = std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+			return !declaration.listedMembers->count(field.name) && _unit.runsConstructor(field.type);
+		});
+		initial = constructs ? convertImplicit(emitDefaultMembers(decl, type, *declaration.listedMembers), typeId)
+			: _types.zero(typeId);
 	} else if (!storageOnly) {
-		initial = _types.zero(typeId);
+		initial = _unit.runsConstructor(type) ? convertImplicit(emitDefaultValue(type), typeId) : _types.zero(typeId);
 	}
 
 	if (!storageOnly) {
@@ -913,6 +942,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 
 void Emitter::declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId) {
 	checkThreadgroupLocal(declaration);
+	if (_unit.runsConstructor(type)) {
+		throw CompileError("the threadgroup local \"" + declaration.name + "\" needs a constructor run, which is "
+			"not lowered in threadgroup storage");
+	}
 	const auto reserved = _threadgroupLocals.find(&declaration);
 	if (reserved == _threadgroupLocals.end()) {
 		throw CompileError("the threadgroup local \"" + declaration.name + "\" is not lowered yet");

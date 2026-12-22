@@ -240,6 +240,13 @@ bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
 	});
 }
 
+bool TranslationUnit::runsConstructor(const Type& type) const {
+	const StructDecl* decl = type.namedType.empty() || type.isPointer ? nullptr : findStruct(type.namedType);
+	return decl && ((decl->hasConstructors && !decl->trivialDefault)
+		|| std::any_of(decl->fields.begin(), decl->fields.end(),
+			[this](const StructField& field) { return runsConstructor(field.type); }));
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {
@@ -248,6 +255,16 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	}
 
 	return findPixelStruct(name);
+}
+
+bool isCopyConstructor(const FunctionDecl& function) {
+	if (!function.isConstructor || function.parameters.empty()) {
+		return false;
+	}
+	const Type& first = function.parameters.front().type;
+	return first.namedType == function.returnType.namedType && !first.isPointer && !first.arrayLength
+		&& std::all_of(function.parameters.begin() + 1, function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
 }
 
 bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {
@@ -285,6 +302,10 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->templateDependent = expression.templateDependent;
 	copy->templateKeyword = expression.templateKeyword;
 	copy->namesConcreteStruct = expression.namesConcreteStruct;
+	copy->constructorCall = expression.constructorCall;
+	copy->listInit = expression.listInit;
+	copy->copyListInit = expression.copyListInit;
+	copy->initialises = expression.initialises;
 	copy->binaryOperator = expression.binaryOperator;
 	copy->compoundOperator = expression.compoundOperator;
 	copy->unaryOperator = expression.unaryOperator;

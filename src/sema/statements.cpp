@@ -273,6 +273,17 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		return;
 	}
 
+	// "member(value)" of a member with no constructor of its own is stored, not constructed.
+	if (const std::optional<Type> target = expression.initialises ? placeType(*expression.left) : std::nullopt;
+			target && !target->isPointer && declaresCopy(target->namedType)) {
+		const StructDecl* source = classOf(*expression.right);
+		if ((target->arrayLength || (source && source->name == target->namedType))
+				&& !isPrvalue(*expression.right).value_or(false)) {
+			throw CompileError("a member initialiser copies \"" + target->namedType + "\", which has a copy "
+				"constructor to run, and that is not lowered yet (#559)");
+		}
+	}
+
 	emitAssignment(*expression.left, *expression.right, expression.compoundOperator);
 }
 

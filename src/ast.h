@@ -432,6 +432,15 @@ struct Expression {
 	// template parameter), whose type is that struct whatever its arguments are.
 	bool namesConcreteStruct = false;
 
+	// Call: constructs a constructType by one of its constructors.
+	bool constructorCall = false;
+	// Call: the constructor call was written with braces, which forbid narrowing; after "=" they also
+	// forbid an explicit constructor.
+	bool listInit = false;
+	bool copyListInit = false;
+	// Assign: a member initialiser, which initialises the member and runs no operator=.
+	bool initialises = false;
+
 	// InitList
 	std::vector<InitializerElement> elements;
 
@@ -548,6 +557,10 @@ struct VariableDeclaration {
 	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
 	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
 	std::vector<ExpressionPtr> deferredLengths;
+
+	// The object a constructor builds: its members not named here are default-initialised. The named ones are
+	// left for the initialiser list, which assigns them next.
+	std::optional<std::set<std::string>> listedMembers;
 };
 
 struct Statement {
@@ -703,6 +716,8 @@ struct StructDecl {
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;
+	// Two default constructors: one with nothing to do, and one all of whose parameters have defaults.
+	bool ambiguousDefault = false;
 	std::string name;
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
@@ -880,6 +895,11 @@ struct FunctionDecl {
 	// translation unit, so a Linkage object keeps it local instead of exporting it.
 	bool isLocal = false;
 
+	// A constructor lowered to a helper that returns the object, and how it was declared.
+	bool isConstructor = false;
+	bool isExplicit = false;
+	bool isDeleted = false;
+
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.
 	// A use as a place is refused.
@@ -891,6 +911,9 @@ struct FunctionDecl {
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };
+
+// A constructor that a copy of its own struct calls: S(const thread S&) and the like.
+bool isCopyConstructor(const FunctionDecl& function);
 
 // Two declarations of one function name take the same parameters: a redeclaration,
 // not an overload.
@@ -945,6 +968,8 @@ struct TranslationUnit {
 	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
 	// storage needs no constructor call, and S() and S{} are its zero value.
 	bool defaultConstructsTrivially(const StructDecl& decl) const;
+	// Whether default-initialising an object of this type runs a constructor somewhere inside it.
+	bool runsConstructor(const Type& type) const;
 	// Whether both functions are members of instances of one class template, which call each other in any order.
 	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };

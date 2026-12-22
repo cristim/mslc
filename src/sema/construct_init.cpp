@@ -579,6 +579,7 @@ Id Emitter::emitInitSlot(const Type& field, const InitSlot& slot, std::vector<st
 	}
 	if (!values[slot.index]) { values[slot.index] = emitExpression(expression); }
 	const Id value = *values[slot.index];
+	refuseUnrunCopy(expression, field, value, "a braced member");
 	return field.namedType.empty() && field.isScalar()
 		? convertListScalar(value, field, expression)
 		: convertImplicit(value, declaredTypeOf(field));
@@ -609,6 +610,48 @@ Id Emitter::emitStructElements(const Type& target, const StructDecl& decl,
 	return composite;
 }
 
+Id Emitter::emitDefaultValue(const Type& type) {
+	if (!_unit.runsConstructor(type)) {
+		return _types.zero(type.arrayLength ? arrayTypeOf(type) : declaredTypeOf(type));
+	}
+	if (type.arrayLength) {
+		Expression none;
+		none.kind = ExpressionKind::InitList;
+		return emitArrayListValue(type, none);
+	}
+	const StructDecl& decl = *_unit.findStruct(type.namedType);
+	if (decl.ambiguousDefault) {
+		throw CompileError("the default constructor of \"" + decl.name + "\" is ambiguous: two take no arguments");
+	}
+	if (!decl.hasConstructors || decl.trivialDefault) {
+		return emitDefaultMembers(decl, type, {});
+	}
+	const size_t tail = decl.name.rfind("::");
+	auto call = std::make_unique<Expression>();
+	call->kind = ExpressionKind::Call;
+	call->constructorCall = true;
+	call->constructType = Type();
+	call->constructType->namedType = decl.name;
+	call->left = std::make_unique<Expression>();
+	call->left->kind = ExpressionKind::Identifier;
+	call->left->name = decl.name + "::" + (tail == std::string::npos ? decl.name : decl.name.substr(tail + 2));
+	_defaultCalls.push_back(std::move(call));
+	return convertImplicit(emitExpression(*_defaultCalls.back()), declaredTypeOf(type));
+}
+
+Id Emitter::emitDefaultMembers(const StructDecl& decl, const Type& type, const std::set<std::string>& listed) {
+	if (decl.unionCount) {
+		throw CompileError("default construction of \"" + decl.name + "\", which has a union and a member with a "
+			"constructor, is not lowered");
+	}
+	std::vector<uint32_t> fields;
+	for (const StructField& field: decl.fields) {
+		fields.push_back(!listed.count(field.name) ? emitDefaultValue(field.type)
+			: _types.zero(field.type.arrayLength ? arrayTypeOf(field.type) : declaredTypeOf(field.type)));
+	}
+	return composeStruct(declaredTypeOf(type), fields);
+}
+
 Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	if (target.addressSpace != AddressSpace::None) {
 		throw CompileError("a local in the " + std::string(addressSpaceName(target.addressSpace))
@@ -629,6 +672,10 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 				throw CompileError("brace initialization of " + spelled + " takes one value");
 			}
 			return convertImplicit(emitExpression(*only.value), toType);
+		}
+		// {} initialises an object as no initialiser does where a constructor is involved.
+		if (list.elements.empty() && _unit.runsConstructor(target)) {
+			return emitDefaultValue(target);
 		}
 		if (decl.hasConstructors) {
 			if (list.elements.empty() && _unit.defaultConstructsTrivially(decl)) {
@@ -653,6 +700,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 			values[0] = emitExpression(*list.elements.front().value);
 			const std::string* sourceName = _types.structNameOf(_builder.typeOf(*values[0]), nullptr);
 			if (sourceName && *sourceName == target.namedType) {
+				refuseUnrunCopy(*list.elements.front().value, target, *values[0], "a braced list");
 				return convertImplicit(*values[0], toType);
 			}
 		}

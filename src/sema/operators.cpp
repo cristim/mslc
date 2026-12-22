@@ -310,6 +310,15 @@ Id Emitter::toConditionalType(Id value, Id type) {
 // memory, evaluating both and selecting is the same and costs no branch.
 // Otherwise the values go in their own blocks and meet in an OpPhi, as in
 // emitShortCircuit, so `i < n ? buf[i] : 0.0f` never reads buf[n].
+// With one temporary arm C++ copies the other into the result, which the select does not.
+void Emitter::refuseMixedCopy(const Expression& conditional, Id value) {
+	const std::string* name = _types.structNameOf(_builder.typeOf(value), nullptr);
+	if (name && declaresCopy(*name) && isPrvalue(*conditional.arguments[0]) != isPrvalue(*conditional.arguments[1])) {
+		throw CompileError("a conditional with one temporary arm copies \"" + *name + "\", which has a copy "
+			"constructor to run, and that is not lowered yet");
+	}
+}
+
 Id Emitter::emitConditional(const Expression& expression) {
 	checkConditionalOperands(*expression.left, *expression.arguments[0], *expression.arguments[1]);
 	const Id condition = emitCondition(*expression.left);
@@ -322,7 +331,9 @@ Id Emitter::emitConditional(const Expression& expression) {
 		const Id type = conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
 		trueValue = toConditionalType(trueValue, type);
 		falseValue = toConditionalType(falseValue, type);
-		return _builder.emitTyped(spirv::OpSelect, type, { condition, trueValue, falseValue });
+		const Id chosen = _builder.emitTyped(spirv::OpSelect, type, { condition, trueValue, falseValue });
+		refuseMixedCopy(expression, chosen);
+		return chosen;
 	}
 
 	const Id trueLabel = _builder.nextId();
@@ -355,7 +366,9 @@ Id Emitter::emitConditional(const Expression& expression) {
 	_builder.appendFunctions(std::move(falseBody));
 
 	beginBlock(mergeLabel);
-	return _builder.emitTyped(spirv::OpPhi, type, { trueValue, trueEnd, falseValue, falseEnd });
+	const Id chosen = _builder.emitTyped(spirv::OpPhi, type, { trueValue, trueEnd, falseValue, falseEnd });
+	refuseMixedCopy(expression, chosen);
+	return chosen;
 }
 
 // Whether an expression may split into several blocks: a && or || on scalars,

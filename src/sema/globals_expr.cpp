@@ -45,6 +45,8 @@ void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size
 		throw CompileError("array initializer must be an initializer list");
 	}
 	requireArrayElementMatch(type, *declaration.initializer);
+	// An element left out of the list is zero, which skips a default constructor as a list would.
+	requireNoConstantConstructor(type);
 
 	ArrayLeaves leaves;
 	leaves.element = [&](const Type& leaf, const Expression* entry) {
