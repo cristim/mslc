@@ -945,6 +945,12 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 			"parameter \"" + parameter.name + "\" of " + quoted + " is not lowered");
 	}
 	parameter.hasDefault = true;
+	// Refused where a call takes it, so it is kept as a name for that call to find.
+	if (!_skipDefaults && isRefusedDefault(current().text)) {
+		const size_t line = current().line;
+		parameter.defaultValue = std::shared_ptr<const Expression>(makeIdentifier(std::string(advance().text), line));
+		return;
+	}
 	if (!_skipDefaults) {
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		rejectParameterNames(*parameter.defaultValue, parameters, quoted);

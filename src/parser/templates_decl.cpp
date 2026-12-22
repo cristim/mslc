@@ -203,18 +203,21 @@ std::string canonicalSignature(const std::vector<Token>& tokens, const std::vect
 	return result;
 }
 
-// A default argument of the dropped declaration as the kept one spells it: its template parameters by the
-// kept one's names, which spellings holds. A name the kept one would take for a parameter of its own is refused.
+// A dropped declaration's default, to be read where the kept one stands. Other names may mean something else
+// there, so only the declaration's template parameters (renamed to the kept one's), built-in types and keywords
+// are carried; a default with any other identifier is replaced by a refusal to use it.
 std::vector<Token> carriedDefault(std::vector<Token> tokens, FunctionTemplate& kept, const FunctionTemplate& dropped,
 	std::deque<std::string>& spellings) {
+	static const std::set<std::string_view> keywords = { "sizeof", "alignof", "true", "false", "nullptr",
+		"static_cast", "const", "void" };
 	for (size_t i = 0; i < tokens.size(); ++i) {
-		if (tokens[i].kind != TokenKind::Identifier || (i && (tokens[i - 1].kind == TokenKind::ColonColon
-				|| tokens[i - 1].kind == TokenKind::Dot || tokens[i - 1].kind == TokenKind::Arrow))) {
+		const std::string_view text = tokens[i].text;
+		if (tokens[i].kind != TokenKind::Identifier || isRefusedDefault(text)
+			|| (i && tokens[i - 1].kind == TokenKind::Dot)) {
 			continue;
 		}
-		const std::string_view text = tokens[i].text;
-		const auto named = [&](const auto& parameter) { return parameter.name == text; };
-		const auto own = std::find_if(dropped.parameters.begin(), dropped.parameters.end(), named);
+		const auto own = std::find_if(dropped.parameters.begin(), dropped.parameters.end(),
+			[&](const TemplateParameter& parameter) { return parameter.name == text; });
 		if (own != dropped.parameters.end()) {
 			TemplateParameter& parameter = kept.parameters[own - dropped.parameters.begin()];
 			// One the kept declaration leaves unnamed takes a name no source can spell.
@@ -222,12 +225,17 @@ std::vector<Token> carriedDefault(std::vector<Token> tokens, FunctionTemplate& k
 				parameter.name = "#" + std::to_string(own - dropped.parameters.begin());
 			}
 			tokens[i].text = spellings.emplace_back(parameter.name);
-		} else if (std::none_of(dropped.parameterSpans.begin(), dropped.parameterSpans.end(), named)
-			&& (std::any_of(kept.parameters.begin(), kept.parameters.end(), named)
-				|| std::any_of(kept.parameterSpans.begin(), kept.parameterSpans.end(), named))) {
-			throw CompileError("a default argument of the function template \"" + kept.name + "\" names \""
-				+ std::string(text) + "\", which another of its declarations gives to a parameter; that is not "
-				"lowered: rename the parameter");
+		} else if (!isTypeName(text) && !isIntegerSpecifier(text) && !keywords.count(text)
+			&& !(text == "metal" && i + 1 < tokens.size() && tokens[i + 1].kind == TokenKind::ColonColon)) {
+			Token refused = tokens[i];
+			refused.text = spellings.emplace_back("#!a default argument of the function template \"" + kept.name
+				+ "\" that is given on another declaration and names \"" + std::string(text)
+				+ "\" is not lowered; write it on the definition instead");
+			const size_t first = tokens.front().kind == TokenKind::Assign ? 1 : 0;
+			const size_t last = tokens.size() - (tokens.back().kind == TokenKind::EndOfFile ? 1 : 0);
+			tokens.erase(tokens.begin() + first, tokens.begin() + last);
+			tokens.insert(tokens.begin() + first, refused);
+			break;
 		}
 	}
 	return tokens;

@@ -357,6 +357,9 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	const TemplateParameter& parameter = declaration.parameters.at(index);
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
+	if (isRefusedDefault(parameter.defaultTokens.front().text)) {
+		throw CompileError(std::string(parameter.defaultTokens.front().text.substr(2)));
+	}
 	Parser parser(parameter.defaultTokens);
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));

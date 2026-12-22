@@ -191,6 +191,12 @@ struct Type {
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
 
+// The one token a default argument that is not carried over to another declaration is replaced by: this
+// prefix, which no source can spell, then the error that using the default gives.
+inline bool isRefusedDefault(std::string_view text) {
+	return text.substr(0, 2) == "#!";
+}
+
 struct TemplateArgument {
 	bool isType = true;
 	Type type;

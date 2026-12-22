@@ -1,4 +1,4 @@
-// EXPECT: error which another of its declarations gives to a parameter
+// EXPECT: error names "n" is not lowered
 // Refs #579: the default names the constant n, which the definition's parameter n would hide (clang++: 7).
 #include <metal_stdlib>
 using namespace metal;

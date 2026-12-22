@@ -1165,15 +1165,19 @@ measured with `xcrun metal` and `mslc` on the same source.
   evaluated after deduction (#499).
 - A function template's prototype and definition are one template when they differ only in names, `class` or
   `typename`, a top-level `const`, `inline` and the order of the qualifiers before a `*` or `&`. A default argument
-  that only a declaration gives is carried over to the definition. Refused: one that names something another
-  declaration calls a parameter (`T b = n` with the definition's `T n`). Accepted where C++ rejects (no wrong value):
-  a function default first given by the definition, and a call above a later declaration that relies on the default
-  it adds. Refused as a redefinition where C++ has two templates:
-  `namespace N { template <typename T> uint f(T, S) {...} struct S; template <typename T> uint f(T, S) {...} }`
-  with a `struct S` outside `N` too. Still taken for two templates, so a call is ambiguous: another spelling of one
-  type (`unsigned int` and `uint`, `metal::float4` and `float4`, a typedef name), `T a[4]` and `T *a` or
-  `T a[2 * 2]`, `static` or an attribute written on only one of them, a name after `__restrict`, an integer
-  parameter named like a builtin type (`int uint2`), and `const` in another place in the return type.
+  that only a declaration gives, for a function or a template parameter, is carried over to the definition when every
+  identifier in it is a template parameter of its own declaration (renamed), a built-in scalar, vector or matrix type
+  name, or a keyword (`T(1)`, `0u`, `float3(0.0f)`, `sizeof(T)`). Any other default is refused only where a call or an
+  instance has to use it ("... that is given on another declaration and names "h" is not lowered; write it on the
+  definition instead"), because a name may mean something else where the definition stands. A template parameter
+  default is taken during deduction, so a refused one also refuses a call that another function of the same name would
+  have won. Accepted where C++ rejects (no wrong value): a function default first given by the definition, and a call
+  above a later declaration that relies on the default it adds. Refused as a redefinition where C++ has two templates:
+  `namespace N { template <typename T> uint f(T, S) {...} struct S; template <typename T> uint f(T, S) {...} }` with a
+  `struct S` outside `N` too. Still taken for two templates, so a call is ambiguous: another spelling of one type
+  (`unsigned int` and `uint`, `metal::float4` and `float4`, a typedef name), `T a[4]` and `T *a` or `T a[2 * 2]`,
+  `static` or an attribute written on only one of them, a name after `__restrict`, an integer parameter named like a
+  builtin type (`int uint2`), and `const` in another place in the return type.
 - Not diagnosed (mslc is more lenient than Apple, no wrong value): a default repeated on a redeclaration
   (Apple: "template parameter redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
   instantiated, and an enable_if whose condition does not name a template parameter and is false
