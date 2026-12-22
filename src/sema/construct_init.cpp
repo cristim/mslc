@@ -423,6 +423,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	const Prologue prologue = _prologue;
 	const auto numSamplesReaders = _numSamplesReaders;
 	const auto helperInvocationReaders = _helperInvocationReaders;
+	const auto builtinReads = _builtinReads;
 	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
 	emit();
@@ -434,6 +435,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;
 	std::set<const FunctionDecl*> keptReaders;
 	std::set<const FunctionDecl*> keptHelperReaders;
+	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> keptBuiltinReads;
 	for (const auto& [function, type]: _deducedReturns) {
 		if (deducedBefore.count(function)) {
 			continue;
@@ -447,11 +449,20 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		if (_helperInvocationReaders.count(function)) {
 			keptHelperReaders.insert(function);
 		}
+		for (const auto& [key, reads]: _builtinReads) {
+			if (key.second == function) {
+				keptBuiltinReads.emplace(key, reads);
+			}
+		}
 	}
 	_functionConstantReads = functionConstantReads;
 	_prologue = prologue;
 	_numSamplesReaders = numSamplesReaders;
 	_helperInvocationReaders = helperInvocationReaders;
+	_builtinReads = builtinReads;
+	for (const auto& [key, reads]: keptBuiltinReads) {
+		_builtinReads[key].insert(reads.begin(), reads.end());
+	}
 	for (auto& [function, reads]: keptReads) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());
 	}

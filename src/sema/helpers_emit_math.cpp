@@ -26,6 +26,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 		values.push_back(_builder.emitTyped(spirv::OpFunctionParameter, helper.parameterTypes[i], { }));
+		if (isConstReferenceByPointer(definition, i)) {
+			_pointerConstReferences.insert(values.back());
+		}
 
 		// SPV_KHR_physical_storage_buffer wants exactly one of Aliased or Restrict on a
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
@@ -111,7 +114,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 
-		if (parameter.isMutableReference()) {
+		if (parameter.isMutableReference() || isConstReferenceByPointer(definition, i)) {
 			bindLocal(parameter.name, values[i], declaredTypeOf(parameter.type), parameter.type);
 			continue;
 		}
