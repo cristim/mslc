@@ -1,4 +1,4 @@
-// EXPECT: error used as a value
+// EXPECT: valid
 #include <metal_stdlib>
 using namespace metal;
 struct R { texture2d<float> a; };

@@ -69,6 +69,12 @@ The descriptor types follow the top-level parameter of the same type: `texture2d
 read) is a `SampledImage`, `access::write` and `read_write` are a `StorageImage`, `texture_buffer` is
 a `UniformTexelBuffer` or `StorageTexelBuffer`, `sampler` is a `Sampler`.
 
+- **Helpers and local names.** A helper's `constant S&` parameter takes the buffer or a struct nested in it
+  (an element of an array of structs by a literal index). The helper is emitted once per set of descriptors it
+  is given, and takes the struct's address when the struct has pointers or data. A `constant` or `device`
+  reference or pointer local bound to such a place is another name for it. `device S&` helper parameters are not
+  lowered.
+
 ## (b) Reflection
 
 One new binding entry per argument buffer parameter, in parameter order, after the entry point's
@@ -157,7 +163,9 @@ mslc refuses what Apple accepts:
   `[[id]]` members as a value (copying it).
 - Indexing a pointer to an argument buffer past element 0 (`resArray[3]`, Tier 2 indexing), an argument
   buffer by value, or in `thread` or `threadgroup` space.
-- Using the argument buffer as a value: passing it to a helper function, copying the whole of it, or assigning into a texture or sampler member (`dst.a = src.d`).
+- Using the argument buffer as a value: copying the whole of it or a struct in it, assigning into a texture or
+  sampler member (`dst.a = src.d`), and passing it to anything but a helper's `constant S&` parameter (an
+  overloaded, template or member function, or a by-value or pointer parameter).
 - A C array of textures or samplers (`texture2d<float> t[4]`; write `array<T, N>`), an array of
   pointers, and a resource member that is not a texture, a sampler, an `array<T, N>` of those, or a
   pointer in `device` or `constant` space.

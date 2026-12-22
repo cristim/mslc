@@ -675,7 +675,11 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	const bool arrayInBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	// A pointer member in a buffer takes its type from the laid-out struct below: its pointee may have no
 	// value form, as a struct that holds pointers has none.
-	outFieldType = current.isPointer && arrayInBuffer ? InvalidId : declaredTypeOf(current);
+	// Nor may a struct that holds textures have one, which an argument buffer's nested member is.
+	const StructDecl* held = current.namedType.empty() || current.arrayLength || current.isPointer
+		? nullptr : _unit.findStruct(current.namedType);
+	const bool structPlace = arrayInBuffer && held && structHolds(_unit, *held, kHoldsDescriptors);
+	outFieldType = structPlace || (current.isPointer && arrayInBuffer) ? InvalidId : declaredTypeOf(current);
 	if ((current.arrayLength || current.isPointer) && arrayInBuffer) {
 		// A struct in a buffer holds its array with a stride, which is another type than the
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out

@@ -26,6 +26,93 @@ bool isArgumentBufferStruct(const TranslationUnit& unit, const StructDecl& decl)
 			[](const StructField& field) { return field.attributes.id.has_value(); });
 }
 
+// The struct of a helper's "constant S&" parameter that holds textures or samplers, or null. Such a parameter is
+// not a value: each call names a part of an argument buffer, and the helper is emitted once per set of descriptors
+// it is given.
+const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
+	const Type& type = parameter.type;
+	if (!parameter.isReference || type.isPointer || type.arrayLength || type.namedType.empty()
+		|| type.addressSpace != AddressSpace::Constant) {
+		return nullptr;
+	}
+	const StructDecl* decl = unit.findStruct(type.namedType);
+	return decl && structHolds(unit, *decl, kHoldsDescriptors) ? decl : nullptr;
+}
+
+// "b.a.c[1]" for a chain of members and literal elements on a name, as an argument buffer's members are named,
+// else empty.
+std::string placePath(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		return expression.fileScope ? std::string() : expression.name;
+	}
+	if (!expression.left) {
+		return {};
+	}
+	const std::string base = placePath(*expression.left);
+	if (base.empty()) {
+		return base;
+	}
+	if (expression.kind == ExpressionKind::Member) {
+		return base + "." + expression.memberName;
+	}
+	const std::optional<int64_t> index = expression.kind == ExpressionKind::Index && expression.arguments.size() == 1
+		? literalIndex(*expression.arguments[0]) : std::nullopt;
+	return index ? base + "[" + std::to_string(*index) + "]" : std::string();
+}
+
+// What a call passes for such a parameter: the descriptors of the struct's textures and samplers, and its address
+// when the struct has anything else.
+Emitter::ArgumentReference Emitter::argumentReference(const Expression& argument, const StructDecl& decl,
+	const std::string& what, Id& address) {
+	const std::string refusal = what + " has to name an argument buffer's " + decl.name + " (the buffer, a member "
+		"nested in it, or a parameter or reference that names one)";
+	const std::string path = placePath(argument);
+	ArgumentBuffer leaves;
+	int64_t lastId = -1;
+	addArgumentMembers(leaves, decl, "", 0, 0, lastId, what, 0);
+	ArgumentReference reference;
+	for (const ArgumentMember& member: leaves.members) {
+		if (member.type.resource == ResourceKind::None) {
+			continue;
+		}
+		const auto found = _bindings.find(path + "." + member.path);
+		if (path.empty() || found == _bindings.end()) {
+			throw CompileError(refusal);
+		}
+		reference.descriptors.emplace_back(member.path, found->second);
+	}
+	if (leaves.readsMemory) {
+		address = emitPlaceAddress(argument);
+		reference.pointerType = _builder.typeOf(address);
+		reference.pointeeType = valueTypeAt(address);
+		if (_types.storageClassOf(reference.pointerType) != spirv::StorageClass::PhysicalStorageBuffer) {
+			throw CompileError(refusal);
+		}
+	}
+	return reference;
+}
+
+// The names the helper's body reaches such a parameter by: each descriptor, and the parameter itself as a
+// reference to the struct at the address passed.
+void Emitter::bindArgumentReference(const Parameter& parameter, const ArgumentReference& reference, Id address) {
+	for (const auto& [path, binding]: reference.descriptors) {
+		_bindings[parameter.name + "." + path] = binding;
+	}
+	if (reference.pointerType == InvalidId) {
+		return;
+	}
+	Binding binding;
+	binding.id = address;
+	binding.isPointer = true;
+	binding.pointeeType = reference.pointeeType;
+	binding.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	binding.pointeeMsl = parameter.type;
+	binding.structType = _unit.findStruct(parameter.type.namedType);
+	binding.readOnly = true;
+	binding.isAddress = true;
+	_bindings[parameter.name] = binding;
+}
+
 void requireNoResourceMembers(const StructDecl& decl) {
 	for (const StructField& field: decl.fields) {
 		if (field.type.resource != ResourceKind::None && !field.type.isPointer) {
@@ -303,7 +390,18 @@ namespace {
 struct Named {
 	const StructDecl* decl;
 	bool isPointer;
+	AddressSpace space = AddressSpace::None;
 };
+
+// A local reference or pointer bound to an argument buffer or a struct in one: the place it names.
+struct Alias {
+	std::shared_ptr<const Expression> target;
+	bool isPointer;
+};
+
+// For each helper name, the argument positions at which it takes a reference to a struct that holds textures or
+// samplers, and the parameter there.
+using ArgumentCallees = std::map<std::string, std::map<size_t, const Parameter*>>;
 
 // What "b.a.c[1].d" names in an argument buffer: its path, and, for a struct that mslc walks into or an array of
 // it, the struct and the array dimensions not yet indexed.
@@ -345,9 +443,101 @@ struct Rewriter {
 	const std::set<std::string>& paths;
 	const ResourceCallees& callees;
 	const ResourceRefusals& refused;
+	const ArgumentCallees& byReference;
 	// Null to rewrite. Otherwise nothing is changed, and the callees given something other than the struct they
 	// take are named here; what the rewrite would refuse is thrown either way.
 	std::set<std::string>* mismatched;
+	mutable std::map<std::string, Alias> aliases = {};
+
+	// Puts the place a reference or pointer local names where the local is, at the root of a chain of members and
+	// elements.
+	void substitute(ExpressionPtr& node) const {
+		if (!node || aliases.empty()) {
+			return;
+		}
+		const auto pointer = [&](const Expression* name) -> const Alias* {
+			if (!name || name->kind != ExpressionKind::Identifier || name->fileScope) {
+				return nullptr;
+			}
+			const auto found = aliases.find(name->name);
+			return found != aliases.end() && found->second.isPointer ? &found->second : nullptr;
+		};
+		// p[0] and *p.
+		const auto element = [&](const Expression& index) -> const Alias* {
+			return index.kind == ExpressionKind::Index && index.arguments.size() == 1
+				&& literalIndex(*index.arguments[0]) == 0 ? pointer(index.left.get()) : nullptr;
+		};
+		if (node->kind == ExpressionKind::Member && node->left) {
+			const Alias* named = node->isArrow ? pointer(node->left.get()) : element(*node->left);
+			if (named) {
+				node->left = cloneExpression(*named->target);
+				node->isArrow = false;
+			} else {
+				substitute(node->left);
+			}
+		} else if (node->kind == ExpressionKind::Index && node->left) {
+			if (const Alias* named = element(*node)) {
+				node = cloneExpression(*named->target);
+			} else {
+				substitute(node->left);
+			}
+		} else if (node->kind == ExpressionKind::Identifier && !node->fileScope) {
+			const auto found = aliases.find(node->name);
+			if (found == aliases.end()) {
+				return;
+			}
+			if (found->second.isPointer) {
+				throw CompileError("the pointer \"" + node->name + "\" to an argument buffer struct is used as a value, "
+					"assigned or indexed; only its members (" + node->name + "->member) are lowered");
+			}
+			node = cloneExpression(*found->second.target);
+		}
+	}
+
+	// "constant S& r = buffer.member;" or "constant S* p = &buffer.member;": true, and the local is then another
+	// name for that place. The declaration emits nothing.
+	bool alias(VariableDeclaration& declaration) const {
+		const Type& type = declaration.type;
+		if (!declaration.initializer || declaration.isReference == type.isPointer
+			|| (type.addressSpace != AddressSpace::Constant && type.addressSpace != AddressSpace::Device)) {
+			return false;
+		}
+		ExpressionPtr* source = &declaration.initializer;
+		const auto copied = (*source)->kind == ExpressionKind::Identifier ? aliases.find((*source)->name) : aliases.end();
+		ExpressionPtr target;
+		if (type.isPointer && copied != aliases.end() && copied->second.isPointer) {
+			target = cloneExpression(*copied->second.target);
+		} else {
+			if (type.isPointer) {
+				if ((*source)->kind != ExpressionKind::Unary || (*source)->unaryOperator != UnaryOperator::AddressOf) {
+					return false;
+				}
+				source = &(*source)->left;
+			}
+			substitute(*source);
+		}
+		const Expression& named = target ? *target : **source;
+		const std::optional<Place> found = place(named);
+		if (!found || !found->decl || !found->lengths.empty()) {
+			return false;
+		}
+		const std::string quoted = "\"" + declaration.name + "\"";
+		if (found->dynamic) {
+			throw CompileError(quoted + " is bound to an element of an array of structs chosen by a value that is not "
+				"a literal (\"" + found->path + "\"), which is not lowered");
+		}
+		const std::string root = found->path.substr(0, found->path.find_first_of(".["));
+		if ((!type.isAuto && type.namedType != found->decl->name) || type.addressSpace != buffers.at(root).space) {
+			throw CompileError(quoted + " is not the type and address space of \"" + found->path + "\"");
+		}
+		if (buffers.count(declaration.name) || structs.count(declaration.name) || aliases.count(declaration.name)) {
+			throw CompileError(quoted + " is declared here and already names an argument buffer or a part of one; "
+				"mslc resolves its members by name, so it cannot be shadowed");
+		}
+		aliases[declaration.name] = { std::shared_ptr<const Expression>(target ? std::move(target)
+			: cloneExpression(**source)), type.isPointer };
+		return true;
+	}
 
 	void rename(ExpressionPtr& node, const std::string& name) const {
 		if (mismatched) {
@@ -466,7 +656,7 @@ struct Rewriter {
 		if (!declared) {
 			return;
 		}
-		if (buffers.count(declared->name) || structs.count(declared->name)) {
+		if (buffers.count(declared->name) || structs.count(declared->name) || aliases.count(declared->name)) {
 			throw CompileError("\"" + declared->name + "\" is declared here and is also an argument buffer or "
 				"struct-of-resources parameter; mslc resolves its members by name, so it cannot be shadowed");
 		}
@@ -481,6 +671,7 @@ struct Rewriter {
 		if (!node) {
 			return;
 		}
+		substitute(node);
 		if (const std::optional<Place> named = place(*node); named && node->kind != ExpressionKind::Identifier) {
 			const Type* type = named->type;
 			if (type && type->resource != ResourceKind::None) {
@@ -566,13 +757,43 @@ struct Rewriter {
 		return names;
 	}
 
+	// Whether this argument names an argument buffer struct the function called takes by reference there. It stays
+	// as written, for the call to find its descriptors and address by.
+	bool passedByReference(const std::vector<std::string>& names, size_t position, const Expression& argument) const {
+		for (const std::string& name: names) {
+			const auto callee = byReference.find(name);
+			if (callee == byReference.end() || !callee->second.count(position)) {
+				continue;
+			}
+			const std::optional<Place> named = place(argument);
+			if (!named || !named->decl || !named->lengths.empty()) {
+				return false;
+			}
+			const Parameter& parameter = *callee->second.at(position);
+			const std::string what = "argument " + std::to_string(position + 1) + " of the call to \"" + name
+				+ "\" (\"" + named->path + "\")";
+			if (named->dynamic) {
+				throw CompileError(what + " is an element of an array of structs chosen by a value that is not a "
+					"literal, which is not lowered");
+			}
+			const std::string root = named->path.substr(0, named->path.find_first_of(".["));
+			if (parameter.type.namedType != named->decl->name || parameter.type.addressSpace != buffers.at(root).space) {
+				throw CompileError(what + " is not the type and address space of parameter \"" + parameter.name + "\"");
+			}
+			return true;
+		}
+		return false;
+	}
+
 	// An argument that names a struct the function called takes there becomes its members.
 	void call(Expression& node) const {
 		const std::vector<std::string> names = namesOf(node);
 		std::vector<ExpressionPtr> expanded;
 		for (size_t i = 0; i < node.arguments.size(); ++i) {
+			substitute(node.arguments[i]);
 			const auto found = structs.find(dottedName(*node.arguments[i]));
 			bool taken = false;
+			const bool referred = passedByReference(names, i, *node.arguments[i]);
 			for (const std::string& name: names) {
 				if (const auto callee = callees.find(name); callee != callees.end()) {
 					for (const auto& [position, decl]: callee->second) {
@@ -594,7 +815,7 @@ struct Rewriter {
 						+ "\", which mslc does not lower for it: " + why->second);
 				}
 			}
-			if (!taken) {
+			if (!taken && !referred) {
 				expression(node.arguments[i]);
 			}
 			if (mismatched) {
@@ -613,6 +834,14 @@ struct Rewriter {
 	}
 
 	void statement(Statement& node) const {
+		if (node.declaration && alias(*node.declaration)) {
+			node.declaration.reset();
+			node.kind = StatementKind::Compound;
+			return;
+		}
+		// A reference or pointer local lasts to the end of the statement that holds it.
+		const std::map<std::string, Alias> outer = aliases;
+		const bool declares = node.declaration.has_value();
 		expression(node.expression);
 		expression(node.assertCondition);
 		expression(node.forCondition);
@@ -637,8 +866,22 @@ struct Rewriter {
 		for (StatementPtr& child: node.switchPreamble) {
 			statement(*child);
 		}
+		if (!declares) {
+			aliases = outer;
+		}
 	}
 };
+
+ArgumentCallees findArgumentCallees(const TranslationUnit& unit);
+
+void rewriteBufferNames(const TranslationUnit& unit, Statement& body, const std::map<std::string, Named>& buffers) {
+	const ResourceStructs noStructs;
+	const std::set<std::string> noPaths;
+	const ResourceCallees noCallees;
+	const ResourceRefusals noRefusals;
+	const ArgumentCallees byReference = findArgumentCallees(unit);
+	Rewriter{ unit, buffers, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
+}
 
 }
 
@@ -653,14 +896,23 @@ void Emitter::rewriteArgumentBufferUses() {
 	std::map<std::string, Named> buffers;
 	for (const ArgumentBuffer& buffer: _argumentBuffers) {
 		buffers[buffer.parameter->name] = { argumentBufferStructOf(buffer.parameter->type),
-			buffer.parameter->type.isPointer };
+			buffer.parameter->type.isPointer, buffer.parameter->type.addressSpace };
 	}
-	Statement& body = const_cast<Statement&>(*_entryPoint->body);
-	const ResourceStructs noStructs;
-	const std::set<std::string> noPaths;
-	const ResourceCallees noCallees;
-	const ResourceRefusals noRefusals;
-	Rewriter{ _unit, buffers, noStructs, noPaths, noCallees, noRefusals, nullptr }.statement(body);
+	rewriteBufferNames(_unit, const_cast<Statement&>(*_entryPoint->body), buffers);
+}
+
+// The same for a helper's parameters that are references to argument buffer structs: each call binds the names
+// to the descriptors of what it passes (bindArgumentReference).
+void Emitter::rewriteArgumentReferences(const FunctionDecl& helper) {
+	std::map<std::string, Named> buffers;
+	for (const Parameter& parameter: helper.parameters) {
+		if (const StructDecl* decl = argumentReferenceStruct(_unit, parameter)) {
+			buffers[parameter.name] = { decl, false, parameter.type.addressSpace };
+		}
+	}
+	if (!buffers.empty() && helper.body) {
+		rewriteBufferNames(_unit, const_cast<Statement&>(*helper.body), buffers);
+	}
 }
 
 namespace {
@@ -778,7 +1030,8 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 	}
 	if (function.body) {
 		const std::map<std::string, Named> noBuffers;
-		Rewriter{ unit, noBuffers, structs, paths, callees, refused, mismatched }.statement(*function.body);
+		const ArgumentCallees noReferences;
+		Rewriter{ unit, noBuffers, structs, paths, callees, refused, noReferences, mismatched }.statement(*function.body);
 	}
 	if (changed && !mismatched) {
 		function.parameters = std::move(expanded);
@@ -790,6 +1043,16 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 
 bool isMemberFunction(const FunctionDecl& function) {
 	return !function.parameters.empty() && function.parameters[0].name == "this";
+}
+
+bool isOverloaded(const TranslationUnit& unit, const FunctionDecl& helper) {
+	const std::string last = unqualifiedName(helper.name);
+	return std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& other) {
+			return !isMemberFunction(other) && unqualifiedName(other.name) == last
+				&& (other.name != helper.name || !sameParameterTypes(other, helper));
+		}) || std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
+			return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
+		});
 }
 
 // The helpers that take a struct of resources: those to expand, which have one definition, and the rest.
@@ -805,21 +1068,28 @@ void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, 
 			continue;
 		}
 		const std::string last = unqualifiedName(helper.name);
-		const bool overloaded = std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& other) {
-				return !isMemberFunction(other) && unqualifiedName(other.name) == last
-					&& (other.name != helper.name || !sameParameterTypes(other, helper));
-			}) || std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
-				return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
-			});
 		// An expanded operator would take its members' operands, "pointer + int" among them.
 		if (last.compare(0, 8, "operator") == 0) {
 			refused[helper.name] = "it is an operator";
-		} else if (overloaded) {
+		} else if (isOverloaded(unit, helper)) {
 			refused[helper.name] = "it is overloaded";
 		} else {
 			callees[helper.name] = std::move(positions);
 		}
 	}
+}
+
+// The helpers that take an argument buffer struct by reference and have one definition.
+ArgumentCallees findArgumentCallees(const TranslationUnit& unit) {
+	ArgumentCallees callees;
+	for (const FunctionDecl& helper: unit.helpers) {
+		for (size_t i = 0; !isMemberFunction(helper) && i < helper.parameters.size(); ++i) {
+			if (argumentReferenceStruct(unit, helper.parameters[i]) && !isOverloaded(unit, helper)) {
+				callees[helper.name][i] = &helper.parameters[i];
+			}
+		}
+	}
+	return callees;
 }
 
 // Leaves as written each helper whose body cannot be rewritten, or that some call passes something other than a

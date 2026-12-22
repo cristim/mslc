@@ -1590,8 +1590,10 @@ an empty struct member, a union of textures or samplers, a texture or sampler in
 anything but a literal, copying a nested struct that holds textures, samplers, pointers or `[[id]]` members,
 an argument buffer behind a pointer member (of the argument buffer or of a plain
 buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
-past element 0 (Tier 2), taking it by value, passing or copying it as a whole, storing into a texture or sampler
-member, a cast, pointer local or helper parameter that points at a struct with textures or samplers, shadowing its name
+past element 0 (Tier 2), taking it by value, copying it as a whole, passing it to anything but a `constant S&`
+parameter of a helper that is neither overloaded, a template nor a member (#571), storing into a texture or sampler
+member, a cast, pointer local or helper pointer parameter that points at a struct with textures or samplers other
+than a local bound to a place in an argument buffer, shadowing its name
 with a local, a member in a union or with `[[function_constant]]`, a C array of textures
 or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 

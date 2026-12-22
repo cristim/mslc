@@ -48,7 +48,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
-		if ((parameter.type.isPointer
+		if ((i < helper.argumentReferences.size() && helper.argumentReferences[i]) || (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
 			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()))) {
@@ -80,6 +80,11 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 
 		if (i < helper.resourceStructs.size() && helper.resourceStructs[i]) {
 			_bindings[parameter.name] = *helper.resourceStructs[i];
+			continue;
+		}
+
+		if (i < helper.argumentReferences.size() && helper.argumentReferences[i]) {
+			bindArgumentReference(parameter, *helper.argumentReferences[i], values[i]);
 			continue;
 		}
 
