@@ -1,5 +1,6 @@
 // RUN: grid=64 local=16 cases=2
-// A threadgroup atomic_float (add and sub are Metal 4.1, so an older Apple compiler skips this). The sum of all
+// NEEDS-METAL: 4.1
+// A threadgroup atomic_float (add and sub are Metal 4.1). The sum of all
 // threads' small integers is exact in a float whatever the order, and each thread's own chain is in order.
 #include <metal_stdlib>
 using namespace metal;
