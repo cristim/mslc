@@ -220,6 +220,30 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 	}
 }
 
+const Expression& Emitter::withoutReference(const Expression& expression) const {
+	if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
+		if (const Binding* named = findBinding(*expression.left); named && named->atomicReference) {
+			return *expression.left;
+		}
+	}
+	return expression;
+}
+
+const Expression& Emitter::atomicPointerTo(const Expression& place) {
+	if (const Binding* named = findBinding(place); named && named->atomicReference) {
+		return place;
+	}
+	if (place.kind == ExpressionKind::Index && place.isDereference) {
+		return *place.left;
+	}
+	auto address = makeNode(ExpressionKind::Unary, place.line);
+	address->unaryOperator = UnaryOperator::AddressOf;
+	address->left = cloneExpression(place);
+	setHeight(*address);
+	_loweredPointerExpressions.push_back(std::move(address));
+	return *_loweredPointerExpressions.back();
+}
+
 void Emitter::requireSamePointerBase(const ArrayPointerValue& first, const ArrayPointerValue& second,
 	const std::string& what) {
 	const auto a = _bindings.find(first.base);

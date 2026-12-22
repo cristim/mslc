@@ -706,10 +706,9 @@ order spelled as anything but `memory_order_relaxed`.
 
 Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
-atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below).
-Not supported: atomic pointers received as helper parameters, a pointer to a
-member kept in a local, a `device atomic_uint&` reference, pointer arithmetic on the
-atomic pointer, threadgroup atomic arrays, `atomic<uint>`, and an alias
+atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below), or a device atomic pointer
+parameter, local, reference or step (#517).
+Not supported: threadgroup atomic arrays, `atomic<uint>`, and an alias
 declared with `using A = atomic_uint` (a `typedef` alias is supported).
 
 ## Atomic members of structs (#429)
@@ -718,8 +717,8 @@ An `atomic_uint` or `atomic_int` member (or an array of them) of a struct is a p
 laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
 device buffer or a threadgroup struct. Compared with Apple by value (diffcheck). Matching Apple, a plain read, write
 or compound assignment of the member is refused, and so is a copy of a struct that holds an atomic (a local, a
-by-value parameter or a return type): Apple deletes its default and copy constructors. Not lowered: a pointer to an
-atomic member kept in a local (pointer locals are refused), an atomic member of a `constant` struct (every function on it is refused, a load included), and `atomic_float` (needs a float-atomics extension) and a threadgroup
+by-value parameter or a return type): Apple deletes its default and copy constructors. A pointer to a device
+struct's atomic member is also kept in a local or passed to a helper (#517). Not lowered: an atomic member of a `constant` struct (every function on it is refused, a load included), and `atomic_float` (needs a float-atomics extension) and a threadgroup
 `atomic_uint*` kernel argument, which `atomics.metal` of the shader corpus needs next.
 
 ## Threadgroup memory arguments (#373)
@@ -1886,12 +1885,15 @@ fixing it is a probe rewrite of its own and is left to a separate change.
 elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
 refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
 bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
-type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+type, and a two-dimensional threadgroup atomic array.
+
+A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself.
+`sizeof` of an atomic reference parameter answers as for the pointer it is passed as. `alignof(T)` is not lowered for any type.
 
 Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
 `atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
-a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
-threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+a template parameter as T (and `atomic<T>` inside any template); helper functions that return an atomic pointer, or take a
+threadgroup one; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
 
 

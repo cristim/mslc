@@ -42,6 +42,10 @@ class Emitter {
 	uint32_t _arrayPointerLocals = 0;
 	std::deque<ExpressionPtr> _loweredPointerExpressions;
 	bool isPointerBaseArray(const Binding& binding) const;
+	// &r of a reference to an atomic is the pointer r is bound as.
+	const Expression& withoutReference(const Expression& expression) const;
+	// The pointer to the atomic a place names, which a reference to it binds.
+	const Expression& atomicPointerTo(const Expression& place);
 	const Binding* arrayPointerBinding(const Expression& expression) const;
 	bool mentionsArrayPointer(const Expression& expression) const;
 	std::optional<ArrayPointerValue> arrayPointerValue(const Expression& expression, bool allowArray);

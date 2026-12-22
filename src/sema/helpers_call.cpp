@@ -1394,6 +1394,24 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			_builder.emitTyped(spirv::OpConvertPtrToU, u64, { second }) });
 		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(first), { chosen });
 	}
+	// &s.n of a device atomic member: the member's own address.
+	if (parameter.type.isAtomic && argument.kind == ExpressionKind::Unary
+		&& argument.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& member = *argument.left;
+		if (member.kind == ExpressionKind::Member || (member.kind == ExpressionKind::Index && !member.isDereference
+				&& member.left->kind != ExpressionKind::Identifier)) {
+			bool isSigned = false;
+			const Id address = atomicMemberAddress(member,
+				parameter.type.isConst ? std::string("atomic_load_explicit") : what, isSigned);
+			const auto storage = _types.storageClassOf(_builder.typeOf(address));
+			if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
+				|| valueTypeAt(address) != bufferParamTypes(parameter.type).first) {
+				throw CompileError(what + " is not a member of a device struct of the atomic type parameter \""
+					+ parameter.name + "\" points at");
+			}
+			return address;
+		}
+	}
 	// The buffer the pointer is taken from, and how far into it the element
 	// sits: a bare name with no offset, an &b[i] address, or an arithmetic
 	// step over one of those.
@@ -1632,7 +1650,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 
 		const std::string what = "argument " + std::to_string(i + 1) + " of the call to \""
 			+ definition.name + "\"";
-		const Expression& argument = *call.arguments[i];
+		const Expression& argument = parameter.atomicReference ? atomicPointerTo(*call.arguments[i])
+			: withoutReference(*call.arguments[i]);
 
 		// A device or constant pointer takes a whole buffer: an entry point's
 		// own buffer parameter, or the pointer parameter of the calling helper.
