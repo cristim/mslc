@@ -136,9 +136,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			terminate(spirv::OpReturn, { });
 		} else if (_entryPoint->stage == Stage::Fragment) {
 			// A fragment reaches this after discard_fragment(), which it runs past, so it must not be
-			// undefined behaviour: the caller goes on with an undefined value.
-			terminate(spirv::OpReturnValue, { _builder.emitTyped(spirv::OpUndef,
-				declaredTypeOf(returnTypeOf(definition)), { }) });
+			// undefined behaviour. The caller goes on as a helper and may index with the value, so it is zero.
+			terminate(spirv::OpReturnValue, { _types.zero(declaredTypeOf(returnTypeOf(definition))) });
 		} else {
 			terminate(spirv::OpUnreachable, { });
 		}
