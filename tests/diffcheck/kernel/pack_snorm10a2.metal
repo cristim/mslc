@@ -29,7 +29,8 @@ kernel void snorm10a2_every_field(device float4* uf [[buffer(0)]], device half4*
 // Zeros, ends, inputs beyond them, infinities, a NaN, the only exact halfway inputs (+-0.5: 255.5 and, in the
 // 2-bit field, 0.5) and values either side of a step's half, each in every place; then the words 0, 1, all ones,
 // the alternating patterns and the most negative fields. Ties of the float product that are not exact ties are
-// left out (known-issues.md: the product is rounded before roundeven).
+// left out (known-issues.md: the product is rounded before roundeven). Apple packs a NaN as -511, or -1 in the
+// 2-bit field (measured, safe and fast math).
 kernel void snorm10a2_edges(device uint* pf [[buffer(0)]], device uint* ph [[buffer(1)]],
     device float4* uf [[buffer(2)]], device half4* uh [[buffer(3)]], uint i [[thread_position_in_grid]]) {
     const float f[16] = { 0.0f, -0.0f, 1.0f, -1.0f, 1.5f, -1.5f, INFINITY, -INFINITY, NAN, 0.5f, -0.5f,

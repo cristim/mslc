@@ -1068,9 +1068,11 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 }
 
 // The unorm10a2, snorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
-// roundeven(clamp(f * max, lowest, max)) per component, a NaN being 0 and lowest 0 or, signed, -max; unpack is
-// the correctly rounded c / max (normalizedQuotient, one scalar per field; unorm565 as Apple has it,
-// c * (1 / max)), a signed field's most negative value giving -1. The result of a 565 pack is a ushort.
+// roundeven(clamp(f * max, lowest, max)) per component, lowest being 0 or, signed, -max, and a NaN giving lowest
+// (measured on the Apple GPU for snorm10a2; unlike the 8 and 16-bit snorm packs, where it gives 0); unpack of
+// unorm10a2 is the correctly rounded c / max (normalizedQuotient, one scalar per field), of unorm565 and
+// snorm10a2 c * (1 / max) as Apple has it, a signed field's most negative value giving -1. The result of a 565
+// pack is a ushort.
 Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments) {
 	const std::string name = builtin.name;
 	if (arguments.size() != 1) {
@@ -1133,12 +1135,7 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 		}
 		const uint32_t mask = (1u << builtin.bits[i]) - 1;
 		const float limit = float(isSigned ? mask >> 1 : mask);
-		if (isSigned) {
-			// NClamp alone would make a NaN -max.
-			lane = _builder.emitTyped(spirv::OpSelect, floatType, { _builder.emitTyped(spirv::OpIsNan, _boolType,
-				{ lane }), packFloatConstant(floatType, 0.0f), lane });
-		}
-		// Unsigned, NClamp turns a NaN into the lower bound, 0.
+		// NClamp turns a NaN into the lower bound.
 		const Id clamped = glslInstruction(kNClamp, floatType, { _builder.emitTyped(spirv::OpFMul, floatType,
 			{ lane, packFloatConstant(floatType, limit) }), packFloatConstant(floatType, isSigned ? -limit : 0.0f),
 			packFloatConstant(floatType, limit) });
@@ -1157,10 +1154,9 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 	return isShort ? convert(word, uintType, wordType) : word;
 }
 
-// The signed field of the given width at shift in word, over its largest value, at least -1.
+// The signed field of the given width at shift in word, times 1 / its largest value, at least -1. Measured on the
+// Apple GPU: snorm10a2 multiplies by the rounded reciprocal, as unorm565 does (146 gives 0x3e924924).
 Id Emitter::emitSignedFieldToFloat(Id word, uint32_t width, uint32_t shift) {
-	constexpr uint32_t kSAbs = 5;
-	constexpr uint32_t kUMin = 38;
 	constexpr uint32_t kNMax = 80;
 	const Id uintType = _types.scalar(ScalarKind::UInt);
 	const Id intType = _types.scalar(ScalarKind::Int);
@@ -1169,20 +1165,10 @@ Id Emitter::emitSignedFieldToFloat(Id word, uint32_t width, uint32_t shift) {
 	const Id raised = _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { word, uintConstant(32 - width - shift) });
 	const Id field = _builder.emitTyped(spirv::OpShiftRightArithmetic, intType,
 		{ _builder.emitTyped(spirv::OpBitcast, intType, { raised }), uintConstant(32 - width) });
-	const uint32_t max = (1u << (width - 1)) - 1;
-	if (max == 1) {
-		// Over 1 there is nothing to divide.
-		return glslInstruction(kNMax, floatType, { _builder.emitTyped(spirv::OpConvertSToF, floatType, { field }),
-			packFloatConstant(floatType, -1.0f) });
-	}
-	const Id magnitude = glslInstruction(kUMin, uintType,
-		{ _builder.emitTyped(spirv::OpBitcast, uintType, { glslInstruction(kSAbs, intType, { field }) }),
-			uintConstant(max) });
-	const Id quotient = normalizedQuotient(magnitude, width - 1, 1);
-	const Id negative = _builder.emitTyped(spirv::OpSLessThan, _boolType,
-		{ field, packConstantVector(ScalarKind::Int, { 0u }) });
-	return _builder.emitTyped(spirv::OpSelect, floatType,
-		{ negative, _builder.emitTyped(spirv::OpFNegate, floatType, { quotient }), quotient });
+	const float reciprocal = 1.0f / float((1u << (width - 1)) - 1);
+	const Id scaled = _builder.emitTyped(spirv::OpFMul, floatType,
+		{ _builder.emitTyped(spirv::OpConvertSToF, floatType, { field }), packFloatConstant(floatType, reciprocal) });
+	return glslInstruction(kNMax, floatType, { scaled, packFloatConstant(floatType, -1.0f) });
 }
 
 // round(x): the whole number nearest x, a half going away from zero. Trunc
