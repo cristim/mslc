@@ -1979,6 +1979,13 @@ check compares the spelled name, and looks up only file-scope constants.
 
 The acquire, release, `mem_flags` and `atomic_thread_fence` forms of Metal 4.1 are accepted at any `-std`.
 
+These orders synchronise ordinary buffer data only as far as `threadgroup_barrier` does, since buffer accesses are
+not decorated Coherent. Publishing data between threadgroups needs `coherent(device)`, which mslc refuses.
+
+`using metal::memory_order_acquire;`, `_release` and `_acq_rel` are refused as "no member named", though Apple's
+library has them: `src/stdlib_names.inc` is generated from older headers (`scripts/gen_stdlib_names.py`), and the
+`stdlib/names` test keeps it equal to the generator's output, so it has to be regenerated from Metal 4.1 headers.
+
 ## C++-spelled function attributes: what stays refused
 
 `[[kernel]]`, `[[vertex]]`, `[[fragment]]` (alone, in a list, repeated, in a namespace), `[[early_fragment_tests]]`
