@@ -12,6 +12,36 @@ static void checkDeclarationAlignment(const VariableDeclaration& declaration, ui
 	}
 }
 
+// The values a braced list holds, those of its nested lists included. A designator counts one more, since it
+// leaves the elements ahead of it to be zeroed. An empty nested list stores zeros, so it counts as a value.
+static size_t listedValues(const Expression& value) {
+	if (value.kind != ExpressionKind::InitList || value.elements.empty()) {
+		return 1;
+	}
+	size_t count = 0;
+	for (const InitializerElement& element: value.elements) {
+		count += listedValues(*element.value) + (element.fieldName.empty() ? 0 : 1);
+	}
+	return count;
+}
+
+// C++ initialises element by element, so a later one reads what an earlier one stored; here the variable is
+// stored whole, after every element. A typed "P{..}" is a temporary built ahead of the variable, so not this.
+static void rejectSelfReadingList(const VariableDeclaration& declaration) {
+	const Expression* list = declaration.initializer.get();
+	if (!list || list->kind != ExpressionKind::InitList || list->constructType || listedValues(*list) < 2) {
+		return;
+	}
+	std::set<std::string> names;
+	collectIdentifiers(*list, names, false);
+	// "p()" calls the object, and is no identifier to the walk above.
+	const auto own = [&](const std::string& name) { return name == declaration.name; };
+	if (names.count(declaration.name) || callsFunction(*list, own)) {
+		throw CompileError("the braced list of \"" + declaration.name + "\" reads it while initialising it, which "
+			"is not lowered; assign that element after the declaration");
+	}
+}
+
 // True when the expression reads something only known when the shader runs: a
 // parameter, a local that is not a constant, an element of a buffer, or a
 // store. Used to refuse such an initialiser on a constexpr; a form that is
@@ -747,6 +777,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 			}
 		}
 	} keepAlignment { *this, declaration };
+	rejectSelfReadingList(declaration);
 	if (declaration.alignment != 0) {
 		checkDeclarationAlignment(declaration, alignofType(type, _unit));
 	}

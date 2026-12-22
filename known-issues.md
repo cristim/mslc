@@ -2195,3 +2195,9 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## A braced list that reads its own variable is refused (#582)
+
+A local's braced list of more than one value (nested lists and designators counted) that names the variable, as
+`P p = {x, p.a + 1u};` does, even inside `sizeof`: assign that element after the declaration. C++ reads the value
+just stored; mslc stores the variable whole, after every element.
