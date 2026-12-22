@@ -119,6 +119,7 @@ class Parser {
 	const StructDecl* _structBody = nullptr;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;
+	std::string _lastEnumOwner;
 	// The __attribute__((aligned)) of each enum declared with one, by tag or typedef name, and of the last enum read.
 	std::map<std::string, uint32_t> _enumAligned;
 	uint32_t _lastEnumAligned = 0;

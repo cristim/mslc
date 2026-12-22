@@ -139,6 +139,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		_enumConstants[name].kind = underlying;
 	}
 	_lastEnumUnderlying = underlying;
+	_lastEnumOwner = owner;
 	if (!tag.empty()) {
 		_enumUnderlying[tag] = underlying;
 	}

@@ -683,6 +683,12 @@ void Parser::parseTypedef() {
 		_enumTypes[name] = name;
 		_enumUnderlying[name] = _lastEnumUnderlying;
 		_enumAligned[name] = target.aligned;
+		// [dcl.typedef]/9: the first typedef name of an unnamed enum is its name, so its enumerators have it too.
+		for (auto& [enumerator, constant]: _enumConstants) {
+			if (constant.owner == _lastEnumOwner) {
+				constant.owner = name;
+			}
+		}
 		return;
 	}
 

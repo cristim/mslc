@@ -559,13 +559,6 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 			if (constant != _enumConstants.end() && constant->second.owner == tag) {
 				return key;
 			}
-			// "typedef enum { v } T;": v's owner is an unnamed enum, which T is not recorded
-			// as naming, so T::v (and a typedef of T) is not resolved.
-			if (constant != _enumConstants.end() && isUnnamedEnum(constant->second.owner)
-				&& _declared.at(tag) == "typedef") {
-				throw CompileError("\"" + spelled + "\" qualifies an enumerator by the typedef of an anonymous "
-					"enum, which mslc does not support; write \"" + last + "\"");
-			}
 			throw CompileError("no member named \"" + last + "\" in the enum \"" + ownerName + "\" (in \""
 				+ spelled + "\")");
 		}

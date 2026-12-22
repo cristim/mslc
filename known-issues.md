@@ -759,13 +759,9 @@ against the previous build changed only those probes.
 
 ## An anonymous enum's enumerator converts to a named enum (#261)
 
-`typedef enum { TA, TB } Anon; constant Mode km = TB;` (and the same through an
-argument, a brace leaf, a conditional or a return) compiles. Apple rejects it:
-"cannot initialize a variable of type 'const constant Mode' with an rvalue of
-type 'Anon'". `requireEnumValue` lets `"<anonymous>"` through at every target,
-because mslc cannot tell an untagged enumerator from the target enum's own one;
-closing it needs anonymous-enum identity tracking, which does not exist.
-Pinned by `tests/probes/types/enum_element_argument_and_brace_accepted.metal`.
+`enum { TA, TB }; constant Mode km = TB;` (and the same through an argument, a brace leaf or a return)
+compiles. Apple rejects it. `requireEnumValue` lets the enumerator of an enum with no name through at every
+target. An unnamed enum that a typedef names has that name, and is refused like any other (#560).
 
 A file-scope enum constant initialised with a conditional
 (`constant Mode km = c ? MA : MB;`) is also refused as "not a value that can be
@@ -928,8 +924,6 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
   nothing valid is lost today), and a friend function defined in a struct (not parsed). The
   enclosing namespace of an inline one, and the inline members of a namespace, are followed. A
   struct the emitter cannot name before evaluating adds nothing.
-  A typedef of an unnamed enum is a plain int here (#560), so a variable, member or result of that type adds
-  nothing; an enumerator of it, or a conditional of two from it, does add the enum's namespace.
   The passes that run before emission (the import scan, the reservation of file-scope samplers) read a
   call's names from the source and do not see what lookup adds: a function declared and defined
   elsewhere that only argument-dependent lookup reaches is refused, and a file-scope sampler
