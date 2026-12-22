@@ -622,6 +622,8 @@ uint32_t descriptorSet() const {
 	struct OperatorCall {
 		ExpressionPtr call;
 		ExpressionPtr postfixInt;
+		// Arguments the call owns itself; the others belong to the expression it stands for.
+		std::set<const Expression*> own;
 		~OperatorCall();
 	};
 	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
@@ -880,6 +882,19 @@ uint32_t descriptorSet() const {
 	Id resourcePointee(const Type& type, bool atomic = false);
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
+	// The function a lambda was last created in and the variables its hidden captures named there.
+	struct LambdaHome {
+		const FunctionDecl* function = nullptr;
+		std::map<std::string, Id> captured;
+	};
+	std::map<std::string, LambdaHome> _lambdaHomes;
+	// Types a lambda's captures, at the initialiser that creates it; nothing for any other expression.
+	void resolveLambda(const Expression& list);
+	Id emitLambda(const Expression& list);
+	// The arguments a call of a lambda passes for its hidden captures.
+	std::vector<ExpressionPtr> hiddenArguments(const StructDecl& closure, size_t line);
+	void bindCaptures(const FunctionDecl& definition);
+	bool hasHiddenCaptures(const std::string& structName) const;
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);
 	bool emitVoidCall(const Expression& call, const std::string* returnedBy);

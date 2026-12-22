@@ -5,7 +5,9 @@ namespace mslc {
 Emitter::OperatorCall::~OperatorCall() {
 	// The operands belong to the expression this call stands for.
 	for (ExpressionPtr& argument: call->arguments) {
-		argument.release();
+		if (!own.count(argument.get())) {
+			argument.release();
+		}
 	}
 	if (call->left && call->left->kind == ExpressionKind::Member) {
 		call->left->left.release();
@@ -208,6 +210,13 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	}
 	if (second) {
 		call.arguments.emplace_back(second);
+	}
+	if (member && expression.kind == ExpressionKind::Call && owner->lambda) {
+		resolveLambda(*expression.left);
+		for (ExpressionPtr& argument: hiddenArguments(*owner, expression.line)) {
+			built->own.insert(argument.get());
+			call.arguments.push_back(std::move(argument));
+		}
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
 		call.arguments.emplace_back(argument.get());

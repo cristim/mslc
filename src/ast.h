@@ -670,7 +670,27 @@ struct StructField {
 	uint32_t unionAlignment = 0;
 };
 
+// What a lambda captures, in the order of the elements of the initialiser that creates it.
+struct LambdaCapture {
+	std::string name;
+	bool byReference = false;
+	// The captured variable's type where the parser knows it.
+	std::optional<Type> declared;
+	// Set by sema at the first construction. A hidden capture (a reference, a pointer, a texture or a sampler) is
+	// a parameter of operator(); any other is a field, which "local" names in the body.
+	bool hidden = false;
+	std::optional<VariableDeclaration> local;
+};
+
+struct LambdaInfo {
+	std::vector<LambdaCapture> captures;
+	bool isMutable = false;
+	bool resolved = false;
+};
+
 struct StructDecl {
+	// Set for the type of a lambda, whose fields and hidden parameters sema adds.
+	std::shared_ptr<LambdaInfo> lambda;
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;

@@ -120,6 +120,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		bindLocal(parameter.name, variable, type, parameter.type);
 	}
 
+	bindCaptures(definition);
+
 	// decltype's operand is typed with the parameters alone in scope, and not evaluated.
 	if (definition.decltypeReturn) {
 		Type declared;
@@ -261,7 +263,12 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 			return;
 		}
 		const Id value = emitExpression(*statement.expression);
-		_deducedReturns[_helper] = deducedTypeOf(*statement.expression, value, quoted);
+		const Type deduced = deducedTypeOf(*statement.expression, value, quoted);
+		if (hasHiddenCaptures(deduced.namedType)) {
+			throw CompileError(quoted + " returns a lambda that captures by reference (or a buffer, texture or "
+				"sampler), which is not lowered");
+		}
+		_deducedReturns[_helper] = deduced;
 		// A struct read from a buffer is the laid-out form; the function returns the value form.
 		terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(returnTypeOf(*_helper))) });
 		return;

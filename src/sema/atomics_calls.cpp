@@ -487,6 +487,10 @@ bool isAsTypeCall(const Expression& call) {
 }
 
 Id Emitter::emitCall(const Expression& expression) {
+	// A lambda written as an argument is typed before anything asks for its struct.
+	for (const ExpressionPtr& argument: expression.arguments) {
+		resolveLambda(*argument);
+	}
 	if (const Expression* call = operatorCall(expression)) {
 		return emitCall(*call);
 	}
