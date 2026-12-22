@@ -566,7 +566,17 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				throw CompileError("[[stencil]] takes no argument");
 			}
 			advance();
-			if (name == "user" || name == "depth") {
+			if (name == "host_name" || name == "user_annotation") {
+				identifier = parseAttributeString(name);
+			} else if (name == "required_threads_per_threadgroup") {
+				for (size_t i = 0; i < _threadgroupSize.size(); ++i) {
+					if (i != 0) {
+						expect(TokenKind::Comma, "between the three arguments of [[required_threads_per_threadgroup]]");
+					}
+					_threadgroupSize[i] = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
+				argument = _threadgroupSize[0];
+			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
 						+ std::string(tokenKindName(kind())));
@@ -586,6 +596,39 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
+}
+
+// Adjacent literals are one string ([lex.string]). The simple escapes are read as the characters they stand for;
+// a numeric one is refused, since a NUL or a stray byte would cut or corrupt the name a host looks up.
+std::string Parser::parseAttributeString(const std::string& attribute) {
+	if (!at(TokenKind::StringLiteral)) {
+		throw CompileError("[[" + attribute + "]] needs a string literal argument");
+	}
+	std::string value;
+	while (at(TokenKind::StringLiteral)) {
+		const std::string_view raw = advance().text;
+		const std::string_view inner = raw.substr(1, raw.size() - 2);
+		for (size_t i = 0; i < inner.size(); ++i) {
+			char c = inner[i];
+			if (c == '\\') {
+				const char escaped = i + 1 < inner.size() ? inner[++i] : '\0';
+				if (escaped == 'n') {
+					c = '\n';
+				} else if (escaped == 't') {
+					c = '\t';
+				} else if (escaped == '"' || escaped == '\'' || escaped == '\\' || escaped == '?') {
+					c = escaped;
+				} else {
+					throw CompileError("only the escapes \\\" \\' \\\\ \\? \\n and \\t are lowered in [[" + attribute + "]]");
+				}
+			}
+			value += c;
+		}
+	}
+	if (value.empty()) {
+		throw CompileError("[[" + attribute + "]] cannot be empty");
+	}
+	return value;
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -793,11 +836,6 @@ void Parser::resolveEntryInstantiations() {
 			pending.returnType = signature.returnType;
 			pending.parameters = signature.parameters;
 		}
-		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].name == pending.hostName) {
-				throw CompileError("two entry points are named \"" + pending.hostName + "\"; entry points are identified by name, so the names must differ");
-			}
-		}
 		FunctionDecl pendingSig { pending.stage, pending.returnType, {}, pending.parameters, nullptr, pending.line };
 		const FunctionTemplate* chosen = nullptr;
 		std::vector<TemplateArgument> chosenArgs;
@@ -848,7 +886,15 @@ void Parser::resolveEntryInstantiations() {
 					+ "\" at line " + std::to_string(pending.line) + " do not match the entry-point template");
 			}
 		}
-		instantiated.name = pending.hostName;
+		// MSL 5.1.11: without a host_name a specialization has the template's name, so only one can.
+		instantiated.name = pending.hostName.value_or(chosen->name);
+		// MSL 5.1.12: an instantiation inherits the template's annotation unless it has its own.
+		instantiated.userAnnotation = pending.userAnnotation ? pending.userAnnotation : chosen->userAnnotation;
+		for (size_t i = 0; i < _unit.functions.size(); ++i) {
+			if (i != pending.slotIndex && _unit.functions[i].apiName() == instantiated.name) {
+				throw CompileError("two entry points are named \"" + instantiated.name + "\"; entry points are identified by name, so the names must differ");
+			}
+		}
 		_unit.functions[pending.slotIndex] = std::move(instantiated);
 	}
 }

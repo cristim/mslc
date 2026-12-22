@@ -2,6 +2,7 @@
 
 #include "lexer.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -744,6 +745,8 @@ struct FunctionTemplate {
 	// end-of-file token.
 	std::vector<Token> tokens;
 	bool hasBody = false;
+	// [[user_annotation("...")]] on an entry-point template, which its instantiations take.
+	std::optional<std::string> userAnnotation;
 	// The header and declarator as one string: a prototype and its definition spell it alike.
 	std::string signature;
 	size_t line = 0;
@@ -882,6 +885,19 @@ struct FunctionDecl {
 
 	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
 	std::string expansionError;
+
+	// [[host_name("...")]] on a kernel, vertex or fragment function written out. name stays the source name,
+	// which C++ lookup uses; an explicit instantiation is named by its host_name outright.
+	std::optional<std::string> hostName;
+
+	// [[user_annotation("...")]] on an entry point, for the reflection.
+	std::optional<std::string> userAnnotation;
+
+	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
+
+	// The name a host sees: the OpEntryPoint's and the reflection's.
+	const std::string& apiName() const { return hostName ? *hostName : name; }
 
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }

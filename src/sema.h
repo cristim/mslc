@@ -385,6 +385,12 @@ struct ModuleOptions {
 // vertex output with a fragment input by name and type when it builds the pipeline, whatever the fields'
 // positions, but each function is compiled on its own and gets its Locations from its own struct. A host
 // that builds the pipeline has to give a fragment input the Location its partner output has.
+// An entry has "user_annotation": "..." when its function, instantiation or template has
+// [[user_annotation("...")]] (MSL 5.1.12), and no such field otherwise. An entry's "name" is the function's
+// [[host_name]] where it has one (MSL 5.1.10).
+// A kernel with [[required_threads_per_threadgroup]] (MSL 5.1.3) has that size in "local_size" and in
+// "required_threads_per_threadgroup": [x, y, z]. It is a literal LocalSize, so specialization constants 0 to 2 do
+// not change it; Metal refuses any other size at dispatch or pipeline creation, which is the host's to do.
 // An entry point's argument buffer parameter adds { "kind": "ArgumentBuffer", "metal_index": n,
 // "param_index": i, "name": ..., "address_space": ..., "encoded_length": bytes, "alignment": a,
 // "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,

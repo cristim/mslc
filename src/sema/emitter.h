@@ -238,7 +238,9 @@ class Emitter {
 		std::optional<spirv::BuiltInValue> source;
 	};
 	std::vector<DerivedBuiltin> _derivedBuiltins;
+	// The entry point's workgroup size: the module's spec constants, or literals for a kernel with a required size.
 	Id _localSize[3] = { InvalidId, InvalidId, InvalidId };
+	Id _specLocalSize[3] = { InvalidId, InvalidId, InvalidId };
 	// The grid size of a kernel that skips the threads outside it (ModuleOptions::maskGridSize): three
 	// spec constants shared by the module, and the Input variable of the thread position in the grid
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.

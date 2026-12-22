@@ -271,7 +271,31 @@ TranslationUnit Parser::parse() {
 		}
 	}
 	resolveEntryInstantiations();
+	checkHostNames();
 	return std::move(_unit);
+}
+
+// MSL 5.1.10: two functions cannot have one name, whether or not a stage is selected. Two kernels of one source
+// name under two host names would be overloads, which are not lowered.
+void Parser::checkHostNames() const {
+	std::set<std::string> hosted, declared, sources;
+	for (const FunctionDecl& function: _unit.functions) {
+		if (function.hostName) {
+			hosted.insert(function.apiName());
+			sources.insert(function.name);
+		}
+	}
+	std::set<std::string> taken;
+	for (const FunctionDecl& function: _unit.functions) {
+		if (hosted.count(function.apiName()) && !taken.insert(function.apiName()).second) {
+			throw CompileError("two entry points are named \"" + function.apiName()
+				+ "\"; entry points are identified by name, so the names must differ");
+		}
+		if (sources.count(function.name) && !declared.insert(function.name).second) {
+			throw CompileError("two entry points are declared as \"" + function.name
+				+ "\"; overloading a kernel, vertex or fragment function is not lowered");
+		}
+	}
 }
 
 void Parser::parseDeclaration() {

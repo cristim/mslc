@@ -45,7 +45,10 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	const std::string quoted = "function template \"" + declaration.name + "\"";
 
 	if (declaration.stage != Stage::None) {
-		advance();
+		// The keyword is absent when an attribute list ahead of the declarator named the stage.
+		if (kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None) {
+			advance();
+		}
 	} else {
 		for (;;) {
 			skipAttributes();
