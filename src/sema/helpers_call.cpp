@@ -2541,12 +2541,15 @@ void Emitter::checkReferenceWrites() {
 		}
 		size_t end = begin->second;
 		Id parameter = InvalidId;
+		bool hasBody = false;
 		for (size_t seen = 0; end < code.size() && code[end].opcode != spirv::OpFunctionEnd; ++end) {
 			if (code[end].opcode == spirv::OpFunctionParameter && seen++ == index) {
 				parameter = code[end].words[1];
 			}
+			hasBody = hasBody || code[end].opcode == spirv::OpLabel;
 		}
-		const bool written = parameter == InvalidId
+		// A function another library defines may write whatever it is given.
+		const bool written = !hasBody || parameter == InvalidId
 			|| writes(begin->second, end, [&](Id pointer) { return root(pointer) == parameter; });
 		return memo[{ function, index }] = written;
 	};

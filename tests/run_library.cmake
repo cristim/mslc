@@ -355,6 +355,11 @@ expect_contains("${output}" "importing one overload of a name is not lowered yet
 run_mslc(output 1 --compile-library -o "${OUT_DIR}/adl_import.spv" "${TEST_DIR}/library/adl_import.metal")
 expect_contains("${output}" "finds it by argument-dependent lookup" "ADL import")
 
+# An imported function may write its reference argument, so an object copied from a returned reference is not safe (#551).
+run_mslc(output 1 --compile-library -o "${OUT_DIR}/returned_reference_import.spv"
+	"${TEST_DIR}/library/returned_reference_import.metal")
+expect_contains("${output}" "may write the object that a returned reference refers to" "returned reference import")
+
 # The helpers link with a real shader into a valid Vulkan executable.
 set(linked_helpers "${OUT_DIR}/linked_helpers.spv")
 file(REMOVE "${linked_helpers}")
