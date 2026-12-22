@@ -1170,7 +1170,7 @@ measured with `xcrun metal` and `mslc` on the same source.
   parameter of its own declaration (renamed), a keyword, or a built-in MSL scalar, vector or matrix type name that
   nothing declared so far is also called (`T(1)`, `0u`, `float3(0.0f)`, `sizeof(T)`); any other is refused only where
   a call has to use it ("... that is given on another declaration and names "h" is not lowered; write it on the
-  definition instead"). An unnamed parameter may have a default in any function. Accepted where C++ rejects (no wrong
+  definition instead"). An unnamed parameter may have a default in any function but an entry point. Accepted where C++ rejects (no wrong
   value): a function default first given by the definition, and a call above a later declaration that relies on the
   default it adds. Refused as a redefinition where C++ has two templates: `namespace N { template <typename T> uint
   f(T, S) {...} struct S; template <typename T> uint f(T, S) {...} }` with a `struct S` outside `N` too. Still taken

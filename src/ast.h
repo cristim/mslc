@@ -692,9 +692,9 @@ struct StructDecl {
 	std::vector<TemplateArgument> classArguments;
 };
 
-// A template parameter: a type, or an integer constant of the given type.
 struct FunctionTemplate;
 
+// A template parameter: a type, or an integer constant of the given type.
 struct TemplateParameter {
 	std::string name;
 	bool isType = true;
