@@ -135,6 +135,7 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 			spvBuiltin = spirv::BuiltIn::SampleId;
 			// Per-sample invocation: Vulkan needs the sampleRateShading feature.
 			capability = spirv::Capability::SampleRateShading;
+			_perSample = true;
 			break;
 		case Builtin::PrimitiveID:
 			spvBuiltin = spirv::BuiltIn::PrimitiveId;
@@ -795,6 +796,7 @@ void Emitter::declareParameters() {
 						"function's other fragment position input");
 				}
 				_hasFragCoordInput = true;
+				_fragCoordParameter = &parameter;
 			}
 
 			if (spvBuiltin != spirv::BuiltIn::FragCoord && !_inputBuiltins.insert(spvBuiltin).second) {

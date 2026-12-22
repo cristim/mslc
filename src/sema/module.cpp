@@ -452,6 +452,8 @@ std::string Emitter::run() {
 		_inputBuiltins.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
+		_fragCoordParameter = nullptr;
+		_perSample = false;
 		_terminated = false;
 
 		emitEntryPoint(functionType);
