@@ -7,6 +7,7 @@
 // DISASM-MATCH: OpExtInst %v3int %[0-9]+ SClamp
 // DISASM-MATCH: OpExtInst %int %[0-9]+ SClamp
 // DISASM: OpImageRead
+// DISASM: OpIAdd %v3int
 // DISASM: OpImageFetch
 //
 // MSL 4.1 6.13 line 11395: clamp-to-edge does not apply to the face or the array index (12029, 12603); line 13581
