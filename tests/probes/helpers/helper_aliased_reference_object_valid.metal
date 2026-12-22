@@ -1,7 +1,7 @@
 // Another object as the argument, and a write before which nothing is read: 1 and 2.
 // EXPECT: valid
-// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)\n +%[0-9]+ = OpFunctionCall %uint
-// DISASM-MATCH-CAPTURED: OpFunctionCall %uint %[0-9]+ $1 $2\n
+// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)[^=%]+%[0-9]+ = OpFunctionCall %uint
+// DISASM-MATCH-CAPTURED: OpFunctionCall %uint %[0-9]+ $1 $2[^ 0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct C { uint n; uint m;

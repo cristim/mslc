@@ -1,6 +1,6 @@
 // The pointer writes another member: 1.
 // EXPECT: valid
-// DISASM-MATCH: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ %[0-9]+\n +%[0-9]+ = OpFunctionCall %uint %[0-9]+ %[0-9]+ %[0-9]+\n
+// DISASM-MATCH: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ %[0-9]+[^=%]+%[0-9]+ = OpFunctionCall %uint %[0-9]+ %[0-9]+ %[0-9]+[^ 0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct C { uint n; uint m; };

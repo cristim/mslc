@@ -1,7 +1,7 @@
 // The right side is read whole before the components are written: 2 and 1.
 // EXPECT: valid
-// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)\n +%[0-9]+ = OpFunctionCall %void
-// DISASM-MATCH-CAPTURED: OpFunctionCall %void %[0-9]+ $2 $1\n
+// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)[^=%]+%[0-9]+ = OpFunctionCall %void
+// DISASM-MATCH-CAPTURED: OpFunctionCall %void %[0-9]+ $2 $1[^ 0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct C { float2 v;

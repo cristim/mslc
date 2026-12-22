@@ -1,7 +1,7 @@
 // operator+= is a member function: 2 and 10.
 // EXPECT: valid
-// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)\n +%[0-9]+ = OpFunctionCall %_struct_[0-9]+
-// DISASM-MATCH-CAPTURED: OpFunctionCall %_struct_[0-9]+ %[0-9]+ $2 $1\n
+// DISASM-CAPTURE: (%[0-9]+) = OpLoad %[A-Za-z0-9_]+ (%[0-9]+)[^=%]+%[0-9]+ = OpFunctionCall %_struct_[0-9]+
+// DISASM-MATCH-CAPTURED: OpFunctionCall %_struct_[0-9]+ %[0-9]+ $2 $1[^ 0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct C { uint n; uint m;
