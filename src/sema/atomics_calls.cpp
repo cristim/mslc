@@ -215,6 +215,21 @@ std::string builtinCalleeName(const std::string& name) {
 	return name;
 }
 
+// The bare enumerator an argument names, under any of the spellings Apple takes: bare, qualified
+// by metal::, and by its enum (memory_order::memory_order_seq_cst). Empty for anything else.
+static std::string enumeratorOf(const Expression& argument, const std::string& enumName) {
+	if (argument.kind != ExpressionKind::Identifier) {
+		return std::string();
+	}
+	std::string name = argument.name;
+	for (const std::string& prefix: { std::string("metal::"), enumName + "::" }) {
+		if (name.rfind(prefix, 0) == 0) {
+			name = name.substr(prefix.size());
+		}
+	}
+	return name;
+}
+
 // The memory order an argument names, as the SPIR-V semantics bits of its ordering. Only an enumerator of
 // metal::memory_order under one of its qualified spellings is one (a file-scope constant of the same name
 // shadows it, and Apple then rejects the call). A cast to memory_order, such as (memory_order)0, is not.
@@ -225,15 +240,10 @@ static constexpr uint32_t kAcquireRelease = 8;
 static constexpr uint32_t kSequentiallyConsistent = 16;
 
 static std::optional<uint32_t> memoryOrder(const Expression& order, bool shadowed) {
-	if (order.kind != ExpressionKind::Identifier || shadowed) {
+	if (shadowed) {
 		return std::nullopt;
 	}
-	std::string name = order.name;
-	for (const std::string_view prefix : { std::string_view("metal::"), std::string_view("memory_order::") }) {
-		if (name.compare(0, prefix.size(), prefix) == 0) {
-			name.erase(0, prefix.size());
-		}
-	}
+	const std::string name = enumeratorOf(order, "memory_order");
 	if (name == "memory_order_relaxed") return kRelaxed;
 	if (name == "memory_order_acquire") return kAcquire;
 	if (name == "memory_order_release") return kRelease;
@@ -425,7 +435,7 @@ Id Emitter::atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added) {
 	return old;
 }
 
-// bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, relaxed, relaxed).
+// bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, success, failure [, mem_flags]).
 // OpAtomicCompareExchange returns what the atomic held; that equals expected exactly when
 // the exchange happened, and expected takes it otherwise, so storing it back unconditionally
 // is the same as Metal's write on failure.
@@ -601,21 +611,6 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	const uint32_t memoryScope = isSimd ? 3 : (crossesWorkgroup ? 1 : 2);  // Device : Workgroup
 	_builder.emit(spirv::OpControlBarrier, { constantU32(executionScope), constantU32(memoryScope),
 		constantU32(semantics) });
-}
-
-// The bare enumerator an argument names, under any of the spellings Apple takes: bare, qualified
-// by metal::, and by its enum (memory_order::memory_order_seq_cst). Empty for anything else.
-static std::string enumeratorOf(const Expression& argument, const std::string& enumName) {
-	if (argument.kind != ExpressionKind::Identifier) {
-		return std::string();
-	}
-	std::string name = argument.name;
-	for (const std::string& prefix: { std::string("metal::"), enumName + "::" }) {
-		if (name.rfind(prefix, 0) == 0) {
-			name = name.substr(prefix.size());
-		}
-	}
-	return name;
 }
 
 // atomic_thread_fence(flags, order, scope = thread_scope_device), MSL 6.16.3; acquire, release and acq_rel are

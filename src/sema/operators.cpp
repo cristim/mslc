@@ -380,6 +380,12 @@ bool containsBranchingOperator(const Expression& expression) {
 			return true;
 		}
 	}
+	// A braced list, as in "float{ a && b }".
+	for (const InitializerElement& element: expression.elements) {
+		if (contains(element.value)) {
+			return true;
+		}
+	}
 	return false;
 }
 
