@@ -2,6 +2,27 @@
 
 namespace mslc {
 
+namespace {
+
+// A host_name is any string, so it is escaped where the reflection holds it.
+std::string jsonString(const std::string& text) {
+	std::string quoted = "\"";
+	for (const char c: text) {
+		if (c == '"' || c == '\\') {
+			quoted += '\\';
+			quoted += c;
+		} else if (static_cast<unsigned char>(c) < 0x20) {
+			const char* const digits = "0123456789abcdef";
+			quoted += std::string("\\u00") + digits[(c >> 4) & 0xF] + digits[c & 0xF];
+		} else {
+			quoted += c;
+		}
+	}
+	return quoted + "\"";
+}
+
+}
+
 // Emits one entry point: its parameters, its OpEntryPoint, its execution
 // modes and its function. Everything stage-dependent is decided from
 // _entryPoint, which the caller points at the one being emitted. functionType
@@ -27,7 +48,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		std::vector<uint32_t> operands = {
 			static_cast<uint32_t>(model), _entryPointId
 		};
-		spirv::Builder::appendString(operands, _entryPoint->name);
+		spirv::Builder::appendString(operands, _entryPoint->apiName());
 		for (Id id: _interface) {
 			operands.push_back(id);
 		}
@@ -420,7 +441,7 @@ std::string Emitter::run() {
 		emitEntryPoint(functionType);
 
 		document += "\t\t{\n";
-		document += "\t\t\t\"name\": \"" + _entryPoint->name + "\",\n";
+		document += "\t\t\t\"name\": " + jsonString(_entryPoint->apiName()) + ",\n";
 		document += std::string("\t\t\t\"stage\": \"")
 			+ (_entryPoint->stage == Stage::Kernel ? "compute"
 				: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")

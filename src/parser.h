@@ -799,6 +799,10 @@ private:
 	// list the same way, so they share the scanner.
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
 		std::optional<uint32_t>, const std::string&)>& visit);
+	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
+	std::string parseAttributeString(const std::string& attribute);
+	// Refuses two entry points that a host or a host_name would not tell apart.
+	void checkHostNames() const;
 
 	// Statements
 	StatementPtr parseStatement();

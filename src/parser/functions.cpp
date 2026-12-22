@@ -521,7 +521,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				throw CompileError("[[stencil]] takes no argument");
 			}
 			advance();
-			if (name == "user" || name == "depth") {
+			if (name == "host_name") {
+				identifier = parseAttributeString(name);
+			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
 						+ std::string(tokenKindName(kind())));
@@ -541,6 +543,39 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
+}
+
+// Adjacent literals are one string ([lex.string]). The simple escapes are read as the characters they stand for;
+// a numeric one is refused, since a NUL or a stray byte would cut or corrupt the name a host looks up.
+std::string Parser::parseAttributeString(const std::string& attribute) {
+	if (!at(TokenKind::StringLiteral)) {
+		throw CompileError("[[" + attribute + "]] needs a string literal argument");
+	}
+	std::string value;
+	while (at(TokenKind::StringLiteral)) {
+		const std::string_view raw = advance().text;
+		const std::string_view inner = raw.substr(1, raw.size() - 2);
+		for (size_t i = 0; i < inner.size(); ++i) {
+			char c = inner[i];
+			if (c == '\\') {
+				const char escaped = i + 1 < inner.size() ? inner[++i] : '\0';
+				if (escaped == 'n') {
+					c = '\n';
+				} else if (escaped == 't') {
+					c = '\t';
+				} else if (escaped == '"' || escaped == '\'' || escaped == '\\' || escaped == '?') {
+					c = escaped;
+				} else {
+					throw CompileError("only the escapes \\\" \\' \\\\ \\? \\n and \\t are lowered in [[" + attribute + "]]");
+				}
+			}
+			value += c;
+		}
+	}
+	if (value.empty()) {
+		throw CompileError("[[" + attribute + "]] cannot be empty");
+	}
+	return value;
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -741,7 +776,7 @@ void Parser::resolveEntryInstantiations() {
 			pending.parameters = signature.parameters;
 		}
 		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].name == pending.hostName) {
+			if (i != pending.slotIndex && _unit.functions[i].apiName() == pending.hostName) {
 				throw CompileError("two entry points are named \"" + pending.hostName + "\"; entry points are identified by name, so the names must differ");
 			}
 		}

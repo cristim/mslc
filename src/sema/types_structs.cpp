@@ -445,8 +445,8 @@ std::vector<const FunctionDecl*> selectEntryPoints(const TranslationUnit& unit, 
 		// kernel and included twice declares it twice.
 		std::set<std::string> names;
 		for (const FunctionDecl* function: found) {
-			if (!names.insert(function->name).second) {
-				throw CompileError("two entry points are named \"" + function->name
+			if (!names.insert(function->apiName()).second) {
+				throw CompileError("two entry points are named \"" + function->apiName()
 					+ "\"; a module may have several kernels, but entry points are "
 					"identified by name within one execution model, so the names must differ");
 			}

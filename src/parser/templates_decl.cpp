@@ -406,16 +406,8 @@ void Parser::parseExplicitInstantiation() {
 				if (attr != "host_name") { throw CompileError("attribute \"" + attr + "\" on an explicit template instantiation is not lowered"); }
 				if (hostName) { throw CompileError("attribute \"host_name\" cannot appear more than once"); }
 				expect(TokenKind::LParen, "after [[host_name");
-				if (!at(TokenKind::StringLiteral)) { throw CompileError("[[host_name]] needs a string literal argument"); }
-				std::string value;
-				while (at(TokenKind::StringLiteral)) {
-					const std::string_view raw = advance().text, inner = raw.substr(1, raw.size() - 2);
-					if (inner.find('\\') != std::string_view::npos) { throw CompileError("escape sequences in [[host_name]] are not lowered"); }
-					value.append(inner);
-				}
+				hostName = parseAttributeString(attr);
 				expect(TokenKind::RParen, "to close [[host_name]]");
-				if (value.empty()) { throw CompileError("[[host_name]] cannot be empty"); }
-				hostName = std::move(value);
 			} while (match(TokenKind::Comma));
 		}
 		expect(TokenKind::RBracket, "to close an attribute list"); expect(TokenKind::RBracket, "to close an attribute list");

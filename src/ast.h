@@ -859,6 +859,13 @@ struct FunctionDecl {
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
 
+	// [[host_name("...")]] on a kernel, vertex or fragment function written out. name stays the source name,
+	// which C++ lookup uses; an explicit instantiation is named by its host_name outright.
+	std::optional<std::string> hostName;
+
+	// The name a host sees: the OpEntryPoint's and the reflection's.
+	const std::string& apiName() const { return hostName ? *hostName : name; }
+
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };
