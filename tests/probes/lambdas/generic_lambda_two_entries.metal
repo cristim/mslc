@@ -1,6 +1,6 @@
 // EXPECT: valid
-// DISASM-MATCH: OpEntryPoint GLCompute %\S+ "a"
-// DISASM-MATCH: OpEntryPoint GLCompute %\S+ "b"
+// DISASM-MATCH: OpEntryPoint GLCompute %[^ ]+ "a"
+// DISASM-MATCH: OpEntryPoint GLCompute %[^ ]+ "b"
 //
 // One helper's generic lambda and one template's lambda, used by two entry points. clang++: h(1u) is 8.
 #include <metal_stdlib>

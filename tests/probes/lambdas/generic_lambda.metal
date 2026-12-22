@@ -1,7 +1,7 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %uint
 // DISASM-MATCH: OpFunctionCall %float
-// DISASM: OpConstant %uint 4
+// DISASM: OpConstant %ulong 4
 //
 // A generic lambda (C++17 [expr.prim.lambda.closure]/3): one body for each set of argument types, the return type
 // deduced for each. ushort + ushort is int, so sizeof of the third call is 4. clang++: 4, 3, 4.

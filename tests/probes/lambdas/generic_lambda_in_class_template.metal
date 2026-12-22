@@ -11,7 +11,7 @@ template <typename T> struct Pair { T v; T twice() const { return v + v; } };
 template <typename T> struct Box {
 	T a;
 	T run(T x) const {
-		auto f = [](auto y) { Pair<decltype(y)> p = { y }; auto a = p.twice(); return a; };
+		auto f = [](auto y) { Pair<T> p = { y }; auto a = p.twice(); return a; };
 		return f(x) + T(f(x));
 	}
 };
