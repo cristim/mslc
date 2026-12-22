@@ -1,0 +1,2 @@
+// MS-21: sign of zero in quad sums when only some threads are active //! grid 1024 1024; buffer 0 uint 1024 0
+kernel void k(device uint *o [[buffer(0)]], uint i [[thread_index_in_threadgroup]]) { uint q = i / 4, lane = i & 3, mask = q & 15, sign = (q >> 4) & 15; float z = ((sign >> lane) & 1) ? -0.0f : 0.0f; uint r = 16; if ((mask >> lane) & 1) { r = uint(signbit(quad_prefix_exclusive_sum(z))) | uint(signbit(quad_prefix_inclusive_sum(z))) << 1 | uint(signbit(quad_sum(z))) << 2; } o[i] = r + uint(quad_is_first()) * 32; }
