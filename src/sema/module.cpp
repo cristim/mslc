@@ -152,7 +152,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	beginBlock(_builder.nextId());
 	preloadBufferBases();
 	loadStageInputs();
-	loadThreadsPerThreadgroup();
+	loadSizeBuiltins();
 	loadDerivedBuiltins();
 	copyWrittenBuiltins();
 	emitGridMask();
@@ -406,9 +406,10 @@ std::string Emitter::run() {
 		_textureFlags = {};
 		_outputs.clear();
 		_stageIn = nullptr;
-		_threadsPerThreadgroup = nullptr;
+		_sizeBuiltins.clear();
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
+		_numWorkgroupsVariable = InvalidId;
 		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();

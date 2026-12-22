@@ -255,6 +255,8 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "thread_index_in_threadgroup") { return Builtin::ThreadIndexInThreadgroup; }
 	if (name == "threads_per_threadgroup") { return Builtin::ThreadsPerThreadgroup; }
 	if (name == "threadgroups_per_grid") { return Builtin::ThreadgroupsPerGrid; }
+	if (name == "threads_per_grid") { return Builtin::ThreadsPerGrid; }
+	if (name == "dispatch_threads_per_threadgroup") { return Builtin::DispatchThreadsPerThreadgroup; }
 	if (name == "vertex_id") { return Builtin::VertexID; }
 	if (name == "instance_id") { return Builtin::InstanceID; }
 	if (name == "base_vertex") { return Builtin::BaseVertex; }
@@ -266,7 +268,8 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "primitive_id") { return Builtin::PrimitiveID; }
 	if (name == "thread_index_in_simdgroup") { return Builtin::ThreadIndexInSimdgroup; }
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
-	if (name == "threads_per_simdgroup") { return Builtin::ThreadsPerSimdgroup; }
+	// MSL 5.2.3.6: thread_execution_width is an alias of threads_per_simdgroup.
+	if (name == "threads_per_simdgroup" || name == "thread_execution_width") { return Builtin::ThreadsPerSimdgroup; }
 	if (name == "simdgroups_per_threadgroup") { return Builtin::SimdgroupsPerThreadgroup; }
 	if (name == "thread_index_in_quadgroup") { return Builtin::ThreadIndexInQuadgroup; }
 	if (name == "quadgroup_index_in_threadgroup") { return Builtin::QuadgroupIndexInThreadgroup; }

@@ -336,6 +336,9 @@ ParameterAttributes Parser::parseParameterAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "grid_origin" || name == "grid_size") {
+			throw CompileError("[[" + name + "]] describes the grid of a kernel's [[stage_in]] data, which mslc "
+				"does not lower");
 		} else if (auto builtin = builtinFromName(name)) {
 			attributes.builtin = builtin;
 		} else if (isMSLBuiltinName(name)) {
