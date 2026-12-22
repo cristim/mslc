@@ -475,6 +475,7 @@ std::string Emitter::run() {
 	if (_options.linkageObject) {
 		emitLibraryHelpers();
 	}
+	checkReferenceWrites();
 
 	// After the library helpers, which can be the only code that declares half.
 	if (_types.declaresHalf()) {
