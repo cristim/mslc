@@ -2,11 +2,35 @@
 
 namespace mslc {
 
+// A class template instance first named by the call is made after the template was read, and sizeof or an array
+// length in the instance needs its layout. One with constructors stays unknown: what they were is not kept.
+void Parser::bringStruct(const std::string& name, const TranslationUnit& unit) {
+	if (name.empty() || _unit.findStruct(name)) {
+		return;
+	}
+	const StructDecl* found = unit.findStruct(name);
+	if (!found || found->hasConstructors) {
+		return;
+	}
+	_broughtStructs.insert(name);
+	_unit.structs.push_back(*found);
+	for (const StructField& field: found->fields) {
+		bringStruct(field.type.namedType, unit);
+	}
+}
+
 // One instance of a template as a helper. The declaration's tokens are the whole input.
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
-	bool withBody) {
+	bool withBody, const TranslationUnit& unit) {
 	restoreNames(*namesAt(declaration));
 	_structMembers = declaration.members;
+	for (const std::vector<TemplateArgument>* bound: { &arguments, &declaration.ownerArguments }) {
+		for (const TemplateArgument& argument: *bound) {
+			if (argument.isType) {
+				bringStruct(argument.type.namedType, unit);
+			}
+		}
+	}
 	const LocalScope templateScope(*this);
 	_inInstance = true;
 	const bool member = !declaration.memberOf.empty();
@@ -197,9 +221,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			_dependentParameters.insert(decl.parameters[index + objectParameters].name);
 		}
 	}
-	if (object && !matchIdentifier("const")) {
-		throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function that "
-			"could write it is not lowered (mark it const)");
+	if (object) {
+		parseObjectQualifiers(decl.parameters.front(), quoted);
 	}
 	if (at(TokenKind::Arrow)) {
 		try {
@@ -353,11 +376,11 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 }
 
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody) {
+	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit) {
 	Parser parser(declaration.tokens);
 	parser._frozenAt = declaration.endAt;
 	try {
-		return parser.parseInstance(declaration, arguments, withBody);
+		return parser.parseInstance(declaration, arguments, withBody, unit);
 	} catch (const SubstitutionFailure& failure) {
 		// Only the signature is a substitution: a failure in the body, which a chosen instance reads, is an error.
 		if (!withBody) {
@@ -421,7 +444,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 
 // One explicit template argument: a type, or an integer constant that stops at the "," or ">"
 // that ends it (a larger expression needs parentheses, as in C++).
-TemplateArgument Parser::parseTemplateArgument() {
+TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 	TemplateArgument argument;
 	Type probe;
 	size_t nameTokens = 0;
@@ -432,7 +455,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
-		|| atTraitType(vecTokens);
+		|| atTraitType(vecTokens) || (allowStdArray && atStdArray(vecTokens));
 	// A texture or sampler type ("TextureEnv<metal::texture2d<float>>"): what the template makes of it, a pointer
 	// or a reference, is a compile-time name for a descriptor, as anywhere else.
 	const std::string_view unqualified = std::string_view(name).substr(name.compare(0, 7, "metal::") == 0 ? 7 : 0);
@@ -440,7 +463,11 @@ TemplateArgument Parser::parseTemplateArgument() {
 	if (isTypeArgument || resourceArgument) {
 		argument.type = parseType(resourceArgument);
 		argument.type.aligned = 0;
-		if (argument.type.isPointer || argument.type.arrayLength || !argument.type.enumName.empty()
+		// array<T, N> of a parameter still to deduce would be matched as T itself, and one of textures is only an
+		// argument buffer member.
+		const bool stdArray = allowStdArray && argument.type.isStdArray && !isDeductionMarker(argument.type)
+			&& argument.type.vectorWidthParam.empty() && argument.type.resource == ResourceKind::None;
+		if (argument.type.isPointer || (argument.type.arrayLength && !stdArray) || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "
 				"in an address space is not lowered");

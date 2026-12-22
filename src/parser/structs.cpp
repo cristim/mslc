@@ -966,6 +966,31 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 }
 
 
+// "const thread" and the like after a member function's parameters: how it takes "this". Without const the
+// object is a reference, so that writes through it reach the caller's variable.
+void Parser::parseObjectQualifiers(Parameter& object, const std::string& quoted) {
+	bool sawConst = false;
+	AddressSpace space = AddressSpace::None;
+	for (; kind() == TokenKind::Identifier; advance()) {
+		const std::string_view word = current().text;
+		if (word == "const") {
+			if (sawConst) { throw CompileError("duplicate 'const' qualifier on " + quoted); }
+			sawConst = true;
+		} else if (word == "volatile") {
+			throw CompileError("a volatile member function is not lowered (" + quoted + ")");
+		} else if (const auto found = addressSpaceFor(word)) {
+			if (space != AddressSpace::None) { throw CompileError("duplicate address-space qualifier on " + quoted); }
+			if (*found != AddressSpace::Thread && *found != AddressSpace::Constant) {
+				throw CompileError(quoted + " is qualified " + std::string(word) + "; only thread and constant member functions are lowered");
+			}
+			space = *found;
+		} else { break; }
+	}
+	object.type.isConst = sawConst;
+	object.type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
+	object.isReference = space == AddressSpace::Constant || !sawConst;
+}
+
 // One member function or constructor, lowered to a helper function named
 // "Struct::member" in the helper list. A member function takes its object by
 // value as a first parameter called this; a constructor takes its own parameters,
@@ -1074,26 +1099,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	}
 
 	if (!isConstructor && !isStatic) {
-		bool sawConst = false;
-		AddressSpace space = AddressSpace::None;
-		for (; kind() == TokenKind::Identifier; advance()) {
-			const std::string_view word = current().text;
-			if (word == "const") {
-				if (sawConst) { throw CompileError("duplicate 'const' qualifier on " + quoted); }
-				sawConst = true;
-			} else if (word == "volatile") {
-				throw CompileError("a volatile member function is not lowered (" + quoted + ")");
-			} else if (const auto found = addressSpaceFor(word)) {
-				if (space != AddressSpace::None) { throw CompileError("duplicate address-space qualifier on " + quoted); }
-				if (*found != AddressSpace::Thread && *found != AddressSpace::Constant) {
-					throw CompileError(quoted + " is qualified " + std::string(word) + "; only thread and constant member functions are lowered");
-				}
-				space = *found;
-			} else { break; }
-		}
-		fn.parameters[0].type.isConst = sawConst;
-		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
+		parseObjectQualifiers(fn.parameters[0], quoted);
 	}
 
 	if (autoReturn) {

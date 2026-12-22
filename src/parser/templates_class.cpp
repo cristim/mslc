@@ -443,7 +443,7 @@ std::vector<TemplateArgument> Parser::parseTemplateArguments(const std::string& 
 	std::vector<TemplateArgument> arguments;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		do {
-			arguments.push_back(parseTemplateArgument());
+			arguments.push_back(parseTemplateArgument(true));
 		} while (match(TokenKind::Comma));
 	}
 	closeAngle(("to close the template arguments of \"" + owner + "\"").c_str());
@@ -803,7 +803,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		_dependentInstances[marker.namedType] = DependentInstance { declaration.name, arguments };
 		return instance;
 	}
-	if (_unit.findStruct(instance) || _classInProgress.count(instance)) {
+	if ((_unit.findStruct(instance) && !_broughtStructs.count(instance)) || _classInProgress.count(instance)) {
 		return instance;
 	}
 	if (_frozenClasses) {

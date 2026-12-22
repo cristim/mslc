@@ -128,6 +128,30 @@ std::vector<Emitter::HelperFunction*> Emitter::helpersNamed(const std::string& n
 	return found == _helpers.end() ? std::vector<HelperFunction*>() : std::vector<HelperFunction*> { &found->second };
 }
 
+// A member function and a member function template of one name are ranked as one set. What a call returns is
+// also read by name before the call is ranked, so they have to agree on the struct and the enum they return.
+void Emitter::requireInferableMix(const std::string& name, const std::vector<HelperFunction*>& plain,
+	const std::vector<const FunctionTemplate*>& templates, const std::vector<TemplateArgument>& given) {
+	for (const HelperFunction* entry: plain) {
+		const FunctionDecl& definition = *entry->definition;
+		if (definition.parameters.empty() || definition.parameters[0].name != "this") {
+			throw CompileError("\"" + name + "\" is both a static member function and a member function template, "
+				"which is not lowered");
+		}
+		const Type& returned = returnTypeOf(definition);
+		for (const FunctionTemplate* declaration: templates) {
+			std::vector<TemplateArgument> arguments;
+			const FunctionDecl* pattern = templatePattern(*declaration, given, arguments);
+			if (pattern && (returned.isAuto || pattern->returnType.isAuto
+				|| returned.namedType != pattern->returnType.namedType
+				|| returned.enumName != pattern->returnType.enumName)) {
+				throw CompileError("the member function and the member function template \"" + name + "\" differ "
+					"in the struct or enum they return, or deduce it, which is not lowered");
+			}
+		}
+	}
+}
+
 std::vector<const FunctionTemplate*> Emitter::memberTemplatesOf(const std::string& owner, const std::string& member) const {
 	return owner.empty() ? std::vector<const FunctionTemplate*>() : templatesNamed(owner + "::" + member);
 }
@@ -528,7 +552,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& slot->second.addressSpace == type.addressSpace);
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
-			if (!have.isVector() || have.isMatrix() != want.isMatrix() || have.isPacked != want.isPacked || !have.enumName.empty()
+			if (!have.isVector() || have.isMatrix() != want.isMatrix() || have.isPacked != want.isPacked || have.arrayLength || !have.enumName.empty()
 				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
 				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;

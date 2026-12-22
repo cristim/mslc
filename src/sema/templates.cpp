@@ -47,7 +47,8 @@ bool sameValueType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.vectorWidthParam == b.vectorWidthParam
 		&& a.matrixColumns == b.matrixColumns && a.matrixColumnsParam == b.matrixColumnsParam && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.enumName == b.enumName
-		&& a.isAtomic == b.isAtomic;
+		&& a.isAtomic == b.isAtomic && a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
+		&& a.isStdArray == b.isStdArray;
 }
 
 // Checks that value is a numeric vector, packed vector or matrix as patternType is, of its sizes, binding
@@ -157,7 +158,7 @@ const FunctionDecl* Emitter::readPattern(const FunctionTemplate& declaration,
 	std::unique_ptr<FunctionDecl>& slot = _patterns[key];
 	if (!slot) {
 		try {
-			slot = std::make_unique<FunctionDecl>(instantiateTemplate(declaration, arguments, false));
+			slot = std::make_unique<FunctionDecl>(instantiateTemplate(declaration, arguments, false, _unit));
 		} catch (const SubstitutionFailure&) {
 			_patterns.erase(key);
 			return nullptr;
@@ -214,7 +215,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				if (want.value != got.value) {
 					return false;
 				}
-			} else if (want.type.isVector() && !pattern.dependentInstances.count(want.type.namedType)) {
+			} else if (want.type.isVector() && !want.type.arrayLength && !pattern.dependentInstances.count(want.type.namedType)) {
 				if (want.type.isConst != got.type.isConst) {
 					return false;
 				}
@@ -487,7 +488,7 @@ std::string Emitter::instanceKey(const FunctionTemplate& declaration,
 void Emitter::resolveSpecializations() {
 	for (const ExplicitSpecialization& specialization: _unit.specializations) {
 		const FunctionTemplate& written = specialization.declaration;
-		const FunctionDecl signature = instantiateTemplate(written, {}, false);
+		const FunctionDecl signature = instantiateTemplate(written, {}, false, _unit);
 		// The function types are compared as C++ does: a by-value parameter's top-level const is not part of it,
 		// and the address space and enum are, which typeName does not spell.
 		const auto sameParameter = [](const Parameter& a, const Parameter& b) {
@@ -583,7 +584,7 @@ void Emitter::resolveSpecializations() {
 			}
 			FunctionDecl instance;
 			try {
-				instance = instantiateTemplate(*primary, arguments, false);
+				instance = instantiateTemplate(*primary, arguments, false, _unit);
 			} catch (const SubstitutionFailure&) {
 				continue;
 			}
@@ -633,7 +634,7 @@ Emitter::TemplateInstance& Emitter::templateInstance(const FunctionTemplate& dec
 	if (slot) {
 		return *slot;
 	}
-	FunctionDecl signature = instantiateTemplate(declaration, arguments, false);
+	FunctionDecl signature = instantiateTemplate(declaration, arguments, false, _unit);
 	slot = std::make_unique<TemplateInstance>();
 	slot->declaration = &declaration;
 	slot->arguments = std::move(arguments);
@@ -667,8 +668,8 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 			+ " (instantiating " + spelled + "); Apple's limit is 1024");
 	}
 	const std::vector<Parameter> primaryParameters = instance.decl.parameters;
-	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true)
-		: instantiateTemplate(declaration, instance.arguments, true);
+	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true, _unit)
+		: instantiateTemplate(declaration, instance.arguments, true, _unit);
 	if (specialization) {
 		// A specialization gives no default of its own; it takes the primary template's ([temp.expl.spec]).
 		for (size_t i = 0; i < primaryParameters.size() && i < instance.decl.parameters.size(); ++i) {

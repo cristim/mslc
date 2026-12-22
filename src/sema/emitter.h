@@ -905,6 +905,8 @@ uint32_t descriptorSet() const {
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
 		std::vector<Id>& prepared, const Expression* receiver = nullptr);
 	// The member function templates of a struct that a call through "." names, or none.
+	void requireInferableMix(const std::string& name, const std::vector<HelperFunction*>& plain,
+		const std::vector<const FunctionTemplate*>& templates, const std::vector<TemplateArgument>& given);
 	std::vector<const FunctionTemplate*> memberTemplatesOf(const std::string& owner, const std::string& member) const;
 	std::set<std::string> _memberTemplateNames;
 	const Type* returningType(const Expression& call, std::string (*aspect)(const Type&));
