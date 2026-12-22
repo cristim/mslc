@@ -387,6 +387,12 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const TemplateCandidate& candidate: patterns) {
 		lists.push_back(&candidate.pattern->parameters);
 	}
+	for (size_t i = objects; i < arguments.size(); ++i) {
+		arguments[i].atomicPlace = std::any_of(lists.begin(), lists.end(), [&](const std::vector<Parameter>* list) {
+				return i < list->size() && (*list)[i].atomicReference; })
+			&& isAtomicPlace(arguments[i]);
+		arguments[i].pointerLike = arguments[i].pointerLike || arguments[i].atomicPlace;
+	}
 	bool enumParameter = false;
 	for (const std::vector<Parameter>* list: lists) {
 		for (const Parameter& parameter: *list) {

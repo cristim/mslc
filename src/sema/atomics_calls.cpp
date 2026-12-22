@@ -52,7 +52,14 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
 
-Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
+Id Emitter::atomicAddress(const Expression& given, const std::string& function, bool& isSigned, bool* isFloat) {
+	if (given.kind == ExpressionKind::Identifier) {
+		if (const Binding* named = findBinding(given); named && named->atomicReference) {
+			throw CompileError(function + " takes the address of the atomic reference \"" + given.name
+				+ "\", as &" + given.name);
+		}
+	}
+	const Expression& argument = withoutReference(given);
 	// A device atomic pointer that is a value: a pointer parameter or local, one element of it, or a step from a
 	// buffer. It is the address itself.
 	if (pointerForm(argument)) {
@@ -78,6 +85,28 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			}
 			return bufferPointerArgument(argument, target, "the pointer given to " + function);
 		}
+	}
+	// A threadgroup pointer: to a whole atomic variable, or an array and an element offset.
+	if (const Binding* pointed = arrayPointerBinding(argument); pointed && pointed->pointeeMsl.isAtomic
+		&& (!pointed->pointerBase.empty() || argument.kind == ExpressionKind::Binary
+			|| argument.kind == ExpressionKind::Conditional)) {
+		const auto value = arrayPointerValue(argument, true);
+		if (!value) {
+			throw CompileError(function + " takes a threadgroup atomic pointer mslc does not lower");
+		}
+		const Binding& base = _bindings.at(value->base);
+		if (value->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and this pointer is to const; only "
+				"atomic_load_explicit reads it");
+		}
+		isSigned = base.pointeeMsl.scalar == ScalarKind::Int;
+		if (!value->offset) {
+			return base.id;
+		}
+		const Id offset = convertImplicit(emitExpression(*value->offset), _types.scalar(ScalarKind::Int));
+		return _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(base.pointeeType)),
+			{ base.id, offset });
 	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
