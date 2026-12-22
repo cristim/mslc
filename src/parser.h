@@ -310,6 +310,7 @@ private:
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
+		bool typeNamedCoherent = false;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);

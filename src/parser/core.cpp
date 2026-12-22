@@ -167,6 +167,7 @@ std::shared_ptr<const Parser::Names> Parser::namesAt(const FunctionTemplate& dec
 	if (!declaration.names) {
 		Parser replay(*declaration.file);
 		replay._stopAt = declaration.endAt;
+		replay._typeNamedCoherent = declaresTypeCoherent(replay._tokens);
 		if (declaration.seeds) {
 			replay.setSeeds(*declaration.seeds);
 		}
@@ -1065,6 +1066,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
 	names->seedKeys = _seedKeys;
+	names->typeNamedCoherent = _typeNamedCoherent;
 	return names;
 }
 
@@ -1093,6 +1095,7 @@ void Parser::restoreNames(const Names& names) {
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;
 	_seedKeys = names.seedKeys;
+	_typeNamedCoherent = names.typeNamedCoherent;
 	_frozenClasses = true;
 }
 
