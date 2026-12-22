@@ -890,6 +890,8 @@ struct TranslationUnit {
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.
 	std::set<std::string> scopedEnums;
+	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
+	std::set<std::string> fixedEnums;
 
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;

@@ -456,7 +456,7 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
-- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
+- Only integer underlying types are taken. An anonymous enum and an enum without a body cannot name one.
 
 ## if constexpr (#431)
 

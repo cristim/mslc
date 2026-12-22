@@ -468,6 +468,11 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
 	const std::string& enumTag) const {
+	// [conv.prom] 3, [over.ics.rank] 4.2: a fixed underlying type, then what that type promotes to.
+	if (_unit.fixedEnums.count(enumTag)) {
+		const ScalarKind promoted = fromKind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(fromKind);
+		return { toKind == fromKind ? kPromotion : toKind == promoted ? kWiderPromotion : kConversion, -1 };
+	}
 	if (!enumTag.empty() && fromKind != ScalarKind::Int) {
 		throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
 			"lowered yet (it promotes to its own type)");

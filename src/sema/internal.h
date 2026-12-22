@@ -429,7 +429,7 @@ constexpr std::string_view stdlibPrefix = "metal::";
 std::set<std::string> overloadedNames(const TranslationUnit& unit);
 std::string helperKey(const FunctionDecl& helper, const std::set<std::string>& overloaded);
 
-enum ConversionRank : int { kExact, kPromotion, kConversion, kSplat, kNoConversion };
+enum ConversionRank : int { kExact, kPromotion, kWiderPromotion, kConversion, kSplat, kNoConversion };
 
 void validateHelpers(const TranslationUnit& unit, bool allowImports);
 
