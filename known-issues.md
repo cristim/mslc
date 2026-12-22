@@ -1599,10 +1599,12 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
-- `array<bool,N>` and `array<packed_float3,N>` as a member of a struct that lives in a buffer (the existing
+- `array<bool,N>` as a member of a struct that lives in a buffer (the existing
   array-member layout limit; a struct used only as a local value with one compiles), an array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
+- Accepted where Apple rejects (no wrong value): an `array<packed_float3,N>` where an `array<float3,N>` is
+  expected, or the reverse (the same for the other packed types). The two have one value type in mslc.
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
 - A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
   "& of something that is not a whole buffer or one of its elements". Stores to an element or a column

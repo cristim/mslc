@@ -127,6 +127,8 @@ public:
 	// How a packed vector of the given type is stored in a laid-out struct or
 	// buffer: an array of its components, strided by the component's size.
 	spirv::Id packedStorage(ScalarKind kind, uint32_t width);
+	// The component and lane count of a type packedStorage made, or nothing for any other.
+	std::optional<std::pair<ScalarKind, uint32_t>> packedShape(spirv::Id type) const;
 
 	// How a bool or a bool vector is held in a buffer: a byte, or an array of
 	// bytes, one per lane. Declares the 8-bit storage capability the first time.

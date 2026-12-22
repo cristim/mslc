@@ -297,6 +297,21 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 		return value;
 	}
 
+	// A packed vector where it is laid out is an array of its components, as an element of an
+	// array of packed vectors is.
+	const auto fromShape = _types.packedShape(fromType);
+	const auto toShape = _types.packedShape(toType);
+	if (const auto shape = fromShape ? fromShape : toShape) {
+		if ((fromShape ? toType : fromType) == _types.vector(shape->first, shape->second)) {
+			const Id component = _types.scalar(shape->first);
+			std::vector<uint32_t> lanes;
+			for (uint32_t lane = 0; lane < shape->second; ++lane) {
+				lanes.push_back(_builder.emitTyped(spirv::OpCompositeExtract, component, { value, lane }));
+			}
+			return _builder.emitTyped(spirv::OpCompositeConstruct, toType, lanes);
+		}
+	}
+
 	// An array of one layout as the same array of another (a stride differs between a buffer's
 	// and a local's); a different length or element is no conversion.
 	if (_types.arrayElement(fromType) != InvalidId || _types.arrayElement(toType) != InvalidId) {

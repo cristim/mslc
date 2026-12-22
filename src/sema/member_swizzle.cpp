@@ -697,7 +697,8 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	// A reference local bound to a buffer element holds that element's address
 	// and has no buffer of its own, but its fields are laid out the same way.
 	const bool inBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
-	const bool packed = inBuffer && current.isPacked && !current.isPointer;
+	// A whole array of packed vectors is addressed as its laid-out array type, not as one vector.
+	const bool packed = inBuffer && current.isPacked && !current.isPointer && !current.arrayLength;
 	const bool bytes = inBuffer && _types.isBool(outFieldType);
 	if (unionOffset) {
 		if (!inBuffer) {

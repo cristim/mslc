@@ -113,6 +113,15 @@ Id TypeTable::packedStorage(ScalarKind kind, uint32_t width) {
 	return id;
 }
 
+std::optional<std::pair<ScalarKind, uint32_t>> TypeTable::packedShape(Id type) const {
+	for (const auto& [shape, id]: _packedStorage) {
+		if (id == type) {
+			return std::make_pair(static_cast<ScalarKind>(shape.first), shape.second);
+		}
+	}
+	return std::nullopt;
+}
+
 // How a bool or a bool vector is held in a buffer. OpTypeBool has no layout, so
 // the buffer holds bytes: one for a scalar, and an array of one byte per lane for
 // a vector, which is stored lane by lane because a bool3's fourth byte is padding
@@ -143,7 +152,8 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 		if (field.arrayLength) {
 			// The array wrappers differ between the forms: a laid-out array carries
 			// ArrayStride. The element is the same type in both, except a struct,
-			// whose laid-out form is the array-element struct.
+			// whose laid-out form is the array-element struct, and a packed vector,
+			// which is laid out as an array of its components.
 			const std::vector<uint32_t> strides = arrayStrides(field, &_unit);
 			std::vector<uint32_t> lengths { *field.arrayLength };
 			lengths.insert(lengths.end(), field.innerArrayLengths.begin(), field.innerArrayLengths.end());
@@ -153,6 +163,8 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 			}
 			if (nested) {
 				element = arrayElementStruct(field.namedType);
+			} else if (field.isPacked) {
+				element = packedStorage(field.scalar, field.vectorWidth);
 			}
 			for (size_t dimension = lengths.size(); dimension-- > 0;) {
 				element = laidOutArray(element, lengths[dimension], strides[dimension]);
