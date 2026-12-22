@@ -760,7 +760,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				if (floatScope && scalarOperands && takesScalarsHere
 					&& (!isSelect || (!args[2].isVector() && args[2].scalar == ScalarKind::Bool))) {
 					Type out = args[0];
-					out.scalar = ScalarKind::Float;
+					// ilogb returns an int whatever it takes.
+					out.scalar = builtin && builtin->shape == MathShape::Ilogb ? ScalarKind::Int : ScalarKind::Float;
 					out.isConst = false;
 					out.addressSpace = AddressSpace::None;
 					return out;
@@ -806,6 +807,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 				if (returnsComponent(builtin->shape)) {
 					return scalarOf(type.scalar);
+				}
+				if (builtin->shape == MathShape::Ilogb) {
+					type.scalar = ScalarKind::Int;
 				}
 				if (builtin->shape == MathShape::Classify) {
 					type.scalar = ScalarKind::Bool;

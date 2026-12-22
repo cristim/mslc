@@ -370,8 +370,7 @@ exact product, so a value one ULP either side of a (k + 0.5) / max tie can land 
 such values differ by one; snorm10a2 has the same form, e.g. `1.5f / 511.0f` packs as 2 where the exact product
 gives 1; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
 ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
-`sizeof(pack_*(..))` is refused, though Apple accepts it. `sizeof(ilogb(x))` of a half is 2 (the argument's size) where the result is
-an int. `fast::ilogb` and `precise::ilogb` lower like `ilogb`, converting a scalar to float as the other fast and
+`sizeof(pack_*(..))` is refused, though Apple accepts it. `fast::ilogb` and `precise::ilogb` lower like `ilogb`, converting a scalar to float as the other fast and
 precise functions do. A helper named `divide`,
 `ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
 
