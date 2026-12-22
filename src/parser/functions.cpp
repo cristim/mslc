@@ -521,7 +521,7 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				throw CompileError("[[stencil]] takes no argument");
 			}
 			advance();
-			if (name == "host_name") {
+			if (name == "host_name" || name == "user_annotation") {
 				identifier = parseAttributeString(name);
 			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
@@ -827,6 +827,8 @@ void Parser::resolveEntryInstantiations() {
 		}
 		// MSL 5.1.11: without a host_name a specialization has the template's name, so only one can.
 		instantiated.name = pending.hostName.value_or(chosen->name);
+		// MSL 5.1.12: an instantiation inherits the template's annotation unless it has its own.
+		instantiated.userAnnotation = pending.userAnnotation ? pending.userAnnotation : chosen->userAnnotation;
 		for (size_t i = 0; i < _unit.functions.size(); ++i) {
 			if (i != pending.slotIndex && _unit.functions[i].apiName() == instantiated.name) {
 				throw CompileError("two entry points are named \"" + instantiated.name + "\"; entry points are identified by name, so the names must differ");

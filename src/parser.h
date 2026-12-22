@@ -716,6 +716,7 @@ private:
 		std::vector<TemplateArgument> explicitArgs;
 		std::vector<Parameter> parameters;
 		std::string functionTypedef;
+		std::optional<std::string> userAnnotation;
 	};
 	std::set<std::string> _entryTemplateNames, _helperNames;
 	std::vector<PendingEntryInstantiation> _pendingEntryInstantiations;
@@ -730,6 +731,9 @@ private:
 	// they or the stage keyword after them name a stage, parses the whole declaration. False, with nothing
 	// consumed, for lists that belong to a helper.
 	bool tryParseAttributedEntryPoint();
+	// The [[...]] lists between a template header and an entry point, "[[user_annotation("x"), kernel]] void f".
+	// The stage they or the keyword name; None, with nothing consumed, for the lists of a helper template.
+	Stage parseEntryTemplateAttributes(std::optional<std::string>& annotation);
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded
 	// where the types are known.
 	void closeAngle(const char* what);

@@ -397,6 +397,7 @@ const FunctionDecl& Parser::functionTypedefSignature(FunctionTypedef& typedefini
 void Parser::parseExplicitInstantiation() {
 	const size_t startLine = line();
 	std::optional<std::string> hostName;
+	std::optional<std::string> annotation;
 	Stage stage = Stage::None;
 	const auto takeStage = [&](Stage named) {
 		if (stage != Stage::None && stage != named) {
@@ -410,6 +411,9 @@ void Parser::parseExplicitInstantiation() {
 			if (name == "host_name") {
 				if (text.empty()) { throw CompileError("[[host_name]] needs a string literal argument"); }
 				hostName = text;
+			} else if (name == "user_annotation") {
+				if (text.empty()) { throw CompileError("[[user_annotation]] needs a string literal argument"); }
+				annotation = text;
 			} else if (!argument && stageForKeyword(name) != Stage::None) {
 				takeStage(stageForKeyword(name));
 			} else {
@@ -470,11 +474,13 @@ void Parser::parseExplicitInstantiation() {
 		}
 		expect(TokenKind::Semicolon, "after an explicit template instantiation");
 		_pendingEntryInstantiations.push_back({ _unit.functions.size(), startLine, stage, hostName,
-			spelledText, std::move(candidateNames), returnType, std::move(explicitArgs), std::move(instParams), functionType });
+			spelledText, std::move(candidateNames), returnType, std::move(explicitArgs), std::move(instParams), functionType,
+			std::move(annotation) });
 		_unit.functions.push_back({ stage, {}, hostName.value_or(std::string()), {}, {}, startLine });
 		return;
 	}
 	if (hostName) { throw CompileError("[[host_name]] is only supported on an explicit instantiation of an entry point"); }
+	if (annotation) { throw CompileError("[[user_annotation]] is only supported on an explicit instantiation of an entry point"); }
 
 	size_t open = 0;
 	for (; lookahead(open).kind != TokenKind::LParen; ++open) {
@@ -558,13 +564,28 @@ void Parser::parseTemplateDeclaration() {
 		throw CompileError("a template template declaration is not lowered");
 	}
 
-	declaration.stage = kind() == TokenKind::Identifier ? stageForKeyword(current().text) : Stage::None;
+	const size_t listStart = _position;
+	declaration.stage = parseEntryTemplateAttributes(declaration.userAnnotation);
+	const size_t listEnd = _position;
 	if (declaration.stage != Stage::None
 		&& std::find(_namespacePath.begin(), _namespacePath.end(), kAnonymousNamespace) != _namespacePath.end()) {
-		throw CompileError(std::string(current().text) + " function cannot be declared in anonymous namespace");
+		throw CompileError(std::string(declaration.stage == Stage::Kernel ? "kernel"
+			: declaration.stage == Stage::Vertex ? "vertex" : "fragment")
+			+ " function cannot be declared in anonymous namespace");
 	}
+	const bool keyword = kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None;
 
 	const std::string name = readTemplateFunction(declaration, headerStart, false);
+	// A prototype and its definition spell one signature whether the stage is in a list or a keyword.
+	if (listEnd != listStart) {
+		std::string lists;
+		for (size_t i = listStart; i < listEnd; ++i) {
+			lists += std::string(_tokens[i].text) + " ";
+		}
+		const char* const stageName = declaration.stage == Stage::Kernel ? "kernel "
+			: declaration.stage == Stage::Vertex ? "vertex " : "fragment ";
+		declaration.signature.replace(declaration.signature.find(lists), lists.size(), keyword ? "" : stageName);
+	}
 
 	const std::string qualified = qualify(name);
 	declaration.name = qualified;
@@ -590,6 +611,9 @@ void Parser::parseTemplateDeclaration() {
 		if (earlier.hasBody && declaration.hasBody) {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
 		}
+		const std::optional<std::string> annotation = declaration.userAnnotation
+			? declaration.userAnnotation : earlier.userAnnotation;
+		declaration.userAnnotation = earlier.userAnnotation = annotation;
 		if (declaration.hasBody) {
 			declaration.order = earlier.order;
 			earlier = std::move(declaration);
@@ -597,6 +621,50 @@ void Parser::parseTemplateDeclaration() {
 		return;
 	}
 	targetList.push_back(std::move(declaration));
+}
+
+Stage Parser::parseEntryTemplateAttributes(std::optional<std::string>& annotation) {
+	const size_t start = _position;
+	Stage stage = Stage::None;
+	const auto takeStage = [&](Stage named) {
+		if (stage != Stage::None && stage != named) {
+			throw CompileError("an entry-point template names two stages");
+		}
+		stage = named;
+	};
+	// Whether the list ahead names a stage or an annotation; any other list is left to readTemplateFunction.
+	const auto mine = [&] {
+		for (size_t i = 0; lookahead(i).kind != TokenKind::EndOfFile && lookahead(i).kind != TokenKind::RBracket; ++i) {
+			if (lookahead(i).kind == TokenKind::Identifier
+				&& (lookahead(i).text == "user_annotation" || stageForKeyword(lookahead(i).text) != Stage::None)) {
+				return true;
+			}
+		}
+		return false;
+	};
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket && mine()) {
+		std::set<std::string> seen;
+		parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
+			if (name == "user_annotation") {
+				if (annotation) { throw CompileError("attribute \"user_annotation\" cannot appear more than once on a declaration"); }
+				if (text.empty()) { throw CompileError("[[user_annotation]] needs a string literal argument"); }
+				annotation = text;
+			} else if (!argument && stageForKeyword(name) != Stage::None) {
+				takeStage(stageForKeyword(name));
+			} else if (!(name == "maybe_unused" && !argument)
+				&& !(name == "max_total_threads_per_threadgroup" && argument && *argument != 0)) {
+				throw CompileError("attribute \"" + name + "\" on an entry-point template is not lowered");
+			}
+		});
+	}
+	if (kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None) {
+		takeStage(stageForKeyword(current().text));
+	}
+	if (stage == Stage::None) {
+		_position = start;
+		annotation.reset();
+	}
+	return stage;
 }
 
 // "template <>" and a function: an explicit specialization of a function template declared above. It is

@@ -446,6 +446,9 @@ std::string Emitter::run() {
 			+ (_entryPoint->stage == Stage::Kernel ? "compute"
 				: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
 			+ "\",\n";
+		if (_entryPoint->userAnnotation) {
+			document += "\t\t\t\"user_annotation\": " + jsonString(*_entryPoint->userAnnotation) + ",\n";
+		}
 		document += "\t\t\t\"local_size\": [" + std::to_string(_options.localSizeX) + ", "
 			+ std::to_string(_options.localSizeY) + ", "
 			+ std::to_string(_options.localSizeZ) + "],\n";

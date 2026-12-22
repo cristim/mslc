@@ -1837,8 +1837,11 @@ check compares the spelled name, and looks up only file-scope constants.
 function names its entry point and reflection entry (MSL 5.1.10); two functions cannot share a name, and two of one
 source name under two host names are refused (overloading an entry point is not lowered). The name takes only the
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
-visible function, `[[user_annotation("s")]]` and `[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes
-both only at `-std=metal4.0`, and mslc has no language-version switch), a namespaced spelling such as
+visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
+keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
+on a visible function, and an empty string is refused (Apple's behaviour is not measured). Still refused:
+`[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes it only at `-std=metal4.0`, and mslc has no
+language-version switch), a namespaced spelling such as
 `[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
 point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
 4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and

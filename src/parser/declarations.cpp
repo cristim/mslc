@@ -114,6 +114,7 @@ bool Parser::tryParseAttributedEntryPoint() {
 	bool early = false;
 	std::optional<uint32_t> maxThreads;
 	std::optional<std::string> hostName;
+	std::optional<std::string> annotation;
 	const auto stageName = [](Stage stage) {
 		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
 	};
@@ -128,7 +129,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 				const std::string_view text = _tokens[i].text;
 				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
 					|| text == "fragment" || text == "early_fragment_tests"
-					|| text == "max_total_threads_per_threadgroup" || text == "host_name"));
+					|| text == "max_total_threads_per_threadgroup" || text == "host_name"
+					|| text == "user_annotation"));
 			}
 			std::set<std::string> seen;
 			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
@@ -156,6 +158,13 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "[[host_name]] needs a string literal argument";
 					}
 					hostName = text;
+				} else if (name == "user_annotation") {
+					if (annotation) {
+						problem = "attribute \"user_annotation\" cannot appear more than once on a declaration";
+					} else if (text.empty()) {
+						problem = "[[user_annotation]] needs a string literal argument";
+					}
+					annotation = text;
 				} else if (name == "maybe_unused") {
 					if (argument) {
 						problem = "[[maybe_unused]] takes no argument";
@@ -183,9 +192,10 @@ bool Parser::tryParseAttributedEntryPoint() {
 			throw CompileError(std::string("the attribute \"") + (early ? "early_fragment_tests" : "max_total_threads_per_threadgroup")
 				+ "\" only applies to " + (early ? "fragment" : "kernel") + " functions");
 		}
-		if (hostName) {
-			throw CompileError("[[host_name]] is lowered only on a kernel, vertex or fragment function and on an "
-				"explicit instantiation of one; a visible function gets no MTLFunction");
+		if (hostName || annotation) {
+			throw CompileError(std::string("[[") + (hostName ? "host_name" : "user_annotation") + "]] is lowered only "
+				"on a kernel, vertex or fragment function and on an explicit instantiation of one; a visible function "
+				"gets no MTLFunction");
 		}
 		_position = start;
 		return false;
@@ -202,8 +212,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 	}
 	if (!unknown.empty()) {
 		throw CompileError("the function attribute \"" + unknown + "\" is not lowered on an entry point; only [[kernel]], "
-			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]] and [[max_total_threads_per_threadgroup]] "
-			"are accepted");
+			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]], [[user_annotation]] and "
+			"[[max_total_threads_per_threadgroup]] are accepted");
 	}
 	if (early && stage != Stage::Fragment) {
 		throw CompileError("the attribute \"early_fragment_tests\" only applies to fragment functions");
@@ -217,6 +227,7 @@ bool Parser::tryParseAttributedEntryPoint() {
 	_unit.functions.push_back(parseFunctionDeclaration(stage));
 	_unit.functions.back().earlyFragmentTests = early;
 	_unit.functions.back().hostName = std::move(hostName);
+	_unit.functions.back().userAnnotation = std::move(annotation);
 	return true;
 }
 
