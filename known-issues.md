@@ -363,8 +363,9 @@ kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` fun
 does, one ULP away from the correctly rounded quotient that most unpack functions give. `pack_*_to_snorm10a2` and
 `unpack_snorm10a2_*` (Metal 4) lower too, with the same component order and the most negative field value unpacking
 to -1. A NaN packs as the most negative value, -511 or -1 in the 2-bit field, as measured on an Apple GPU (from a
-buffer and from a constant table, in safe and fast math; the specification gives no rule for it), where the 4x8, 2x16
-and unorm10a2 packs give 0. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146 gives
+buffer and from a constant table, in safe and fast math; the specification gives no rule for it), where
+`pack_float_to_snorm4x8`, `unorm4x8`, `snorm2x16` and `unorm10a2` give 0; the other packs were not measured with a
+NaN. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146 gives
 0x3e924924); the half result is converted from that float and agrees where measured (146 gives 0x3492, -500 gives
 0xbbd4), though every half would be the same with a division.
 
