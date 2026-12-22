@@ -2114,8 +2114,8 @@ mslc is stricter than Apple, each with a loud error:
   the packing chooses the function. That is `iv + (pi << 1)` with `pi` a `packed_int3` (Apple: unpacked), a copy of
   such an auto, the result of a member function template, of overloads that differ in packing (`over(1.0f)`), of one
   of several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
-  named as a library function, and a sum of packed vectors the walk does not type
-  (`packed_float3{...} + packed_float3{...}`, `p + normalize(q)`).
+  named as a library function, and an operator whose left operand has no known type beside a packed right one
+  (`dot(p, q) * p`, `normalize(p) + q`, `packed_float3{...} + packed_float3{...}`).
 - Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
   `thread auto *p = &x;` (Apple accepts the last two).
 - Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct

@@ -1095,11 +1095,14 @@ std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
 			return results.front()->isPacked;
 		}
 		default: {
-			// A shift keeps its left operand's packing. Another operator the walk does not model gives a vector
-			// only where no operand is packed.
-			if (expression.kind == ExpressionKind::Binary && (expression.binaryOperator == BinaryOperator::ShiftLeft
-					|| expression.binaryOperator == BinaryOperator::ShiftRight)) {
-				return writtenPacking(*expression.left);
+			// A shift keeps its left operand's packing, and a packed left operand keeps its own under every binary
+			// operator (Apple). Otherwise what the walk does not model is a vector only where no operand is packed.
+			if (expression.kind == ExpressionKind::Binary) {
+				const auto left = writtenPacking(*expression.left);
+				if (left == true || expression.binaryOperator == BinaryOperator::ShiftLeft
+					|| expression.binaryOperator == BinaryOperator::ShiftRight) {
+					return left;
+				}
 			}
 			bool unknown = false;
 			const auto operand = [&](const ExpressionPtr& child) {
