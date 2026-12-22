@@ -2278,5 +2278,6 @@ A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` an
 initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Also refused: binding
 a function constant or a constant derived from one to a `constant T &` parameter, and packed vector function
 constants and derived constants. Function constants as binding indices and gates on `[[stage_in]]` members are
-not lowered. A computed constant's values were not compared with Apple's GPU: the diffcheck hosts set no
+not lowered. A gate on a parameter of a helper or function template is accepted and dropped, like that
+parameter's other attributes, whatever constant it names. A computed constant's values were not compared with Apple's GPU: the diffcheck hosts set no
 function constants.
