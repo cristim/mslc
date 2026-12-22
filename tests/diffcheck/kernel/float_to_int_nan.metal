@@ -1,8 +1,9 @@
 // RUN: elems=1024
 // MSL 8.6: a NaN converts to 0. The edge profile feeds NaN. An infinity or a value outside the integer's
 // range is not defined, so it is replaced by 1 before the conversion; a NaN goes through.
-// Measured on Apple's GPU in its default fast math: a run-time NaN converted to 0, a literal NAN to -1. Fast math
-// assumes no NaNs (MSL 1.6.3), so the kernel holds no compile-time NaN.
+// Measured on Apple's GPU, the same in safe and fast math: a NaN read from a buffer and a scalar literal NAN
+// convert to 0, but a literal NAN as a lane of int4(float4(a, b, NAN, c)) gave the thread's index, an undefined
+// value. So the kernel has no NAN lane (known-issues.md).
 #include <metal_stdlib>
 using namespace metal;
 // in range: above lo and below hi, exclusive, as the conversion truncates toward zero
