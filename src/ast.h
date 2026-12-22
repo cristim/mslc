@@ -264,6 +264,8 @@ struct ParameterAttributes {
 		QuadgroupsPerThreadgroup,
 		DispatchQuadgroupsPerThreadgroup,
 		DispatchSimdgroupsPerThreadgroup,
+		ThreadsPerGrid,
+		DispatchThreadsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
 
