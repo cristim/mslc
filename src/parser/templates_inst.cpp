@@ -177,6 +177,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				++depth;
 			} else if (token.kind == TokenKind::RParen || token.kind == TokenKind::RBracket || token.kind == TokenKind::Greater) {
 				--depth;
+			} else if (depth > 1 && token.kind == TokenKind::ShiftRight) {
+				depth -= 2;
 			}
 			if (token.kind == TokenKind::Comma && depth == 0) {
 				if (dependent && index + objectParameters < decl.parameters.size()) {
@@ -429,7 +431,8 @@ TemplateArgument Parser::parseTemplateArgument() {
 	}
 	argument.isType = false;
 	const ExpressionPtr value = parseAdditive();
-	if (!at(TokenKind::Comma) && !at(TokenKind::Greater)) {
+	// A ">>" closes two lists ([temp.names]/3); the caller splits it.
+	if (!at(TokenKind::Comma) && !at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this template argument is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}

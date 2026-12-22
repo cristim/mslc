@@ -490,11 +490,12 @@ void Parser::parseExplicitInstantiation() {
 		}
 	}
 	size_t name = open;
-	if (name > 0 && lookahead(name - 1).kind == TokenKind::Greater) {
+	if (name > 0 && (lookahead(name - 1).kind == TokenKind::Greater || lookahead(name - 1).kind == TokenKind::ShiftRight)) {
 		int depth = 0;
 		do {
 			--name;
-			depth += lookahead(name).kind == TokenKind::Greater ? 1 : lookahead(name).kind == TokenKind::Less ? -1 : 0;
+			const TokenKind token = lookahead(name).kind;
+			depth += token == TokenKind::Greater ? 1 : token == TokenKind::ShiftRight ? 2 : token == TokenKind::Less ? -1 : 0;
 		} while (depth > 0 && name > 0);
 	}
 	if (name == 0 || lookahead(name - 1).kind != TokenKind::Identifier

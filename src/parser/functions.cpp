@@ -31,6 +31,8 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 			}
 			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
 				--depth;
+			} else if (depth > 1 && token == TokenKind::ShiftRight) {
+				depth -= 2;
 			}
 			parameters += depth == 0 && token == TokenKind::Comma;
 		}

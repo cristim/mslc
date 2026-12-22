@@ -303,11 +303,11 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	}
 	expect(TokenKind::Comma, "between the element type and the length of array");
 	const ExpressionPtr length = parseAdditive();
-	if (!at(TokenKind::Greater)) {
+	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this array length is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
-	advance();
+	closeAngle("to close the template arguments of array");
 	const int64_t count = length->kind == ExpressionKind::BoolLiteral ? (length->boolValue ? 1 : 0)
 		: evaluateConstant(*length, false);
 	if (count <= 0 || count > UINT32_MAX) {
@@ -359,10 +359,7 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "
 			"atomic_bool, atomic_ulong and the other element types are not");
 	}
-	if (!at(TokenKind::Greater)) {
-		throw CompileError("expected '>' to close the template argument of atomic");
-	}
-	advance();
+	closeAngle("to close the template argument of atomic");
 	type.scalar = element.scalar;
 	type.vectorWidth = 0;
 	type.matrixColumns = 0;
