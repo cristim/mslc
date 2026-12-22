@@ -182,6 +182,13 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 				"takes scalar, vector, matrix and struct values, a thread or threadgroup pointer to a local "
 				"array, and a device or constant pointer to a buffer");
 		}
+		// In device memory the callee reads the caller's layout, which a bool or a matrix element has no
+		// stand-alone form of.
+		if (param.isMemoryArrayReference() && param.type.addressSpace == AddressSpace::Device
+			&& (param.type.scalar == ScalarKind::Bool || param.type.isMatrix())) {
+			throw CompileError(what + "is a device reference to an array<T, N> of bool or of matrices, which is not "
+				"lowered");
+		}
 		if (param.type.arrayLength && !param.type.isStdArray) {
 			throw CompileError(what + "is an array, which a helper function does not take yet");
 		}
@@ -196,7 +203,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
-			&& !threadPointer && !isResourcePointer(param.type)) {
+			&& !threadPointer && !isResourcePointer(param.type) && !param.isMemoryArrayReference()) {
 			throw CompileError(what + "is in the " + addressSpaceName(param.type.addressSpace)
 				+ " address space, which a helper function does not take yet");
 		}

@@ -622,6 +622,9 @@ uint32_t descriptorSet() const {
 	void emitLocalArray(const VariableDeclaration& declaration, const Type& type, bool storageOnly);
 	void declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId);
 	Id arrayTypeOf(const Type& type);
+	Id laidOutArrayType(const Type& type);
+	Id deviceArrayArgument(const Expression& argument, const Parameter& parameter, const std::string& function,
+		size_t position);
 	struct ArrayLeaves {
 		// The value of one element given its list entry, or its zero fill for none.
 		std::function<Id(const Type& element, const Expression* entry)> element;

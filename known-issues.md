@@ -1603,6 +1603,11 @@ Apple accepts, and mslc refuses (each is a loud error):
   array-member layout limit; a struct used only as a local value with one compiles), an array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
+- A reference to an `array<T, N>` in device or constant memory is lowered as a local and as a helper parameter,
+  and `threadgroup` as a helper parameter (#576). A `constant` parameter takes a copy, which only its address could
+  tell. Refused: an entry point parameter, an array of matrices in a buffer bound by reference and of bool in a
+  `device` parameter, a range-based `for` over one (as over any `array<T, N>`), and a threadgroup reference to
+  anything but a whole threadgroup local as the argument.
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
 - A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
   "& of something that is not a whole buffer or one of its elements". Stores to an element or a column

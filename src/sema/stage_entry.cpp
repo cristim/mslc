@@ -573,6 +573,36 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
+	// An array<T, N> in a buffer is laid out, a type of its own: it is the same array if the source spells it so.
+	if (*storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
+		const std::optional<Type> written = placeType(place);
+		if (written && written->isStdArray && written->arrayLength && !written->isPointer
+			&& (declaration.type.isAuto || sameArrayType(declaration.type, *written))) {
+			const AddressSpace space = declaration.type.addressSpace;
+			if ((space != AddressSpace::Device && space != AddressSpace::Constant)
+				|| (space == AddressSpace::Constant) != inConstantSpace(place)) {
+				throw CompileError("the reference \"" + declaration.name + "\" is not in the address space of "
+					"the array it is bound to");
+			}
+			if (written->isMatrix()) {
+				throw CompileError("the reference \"" + declaration.name + "\" is to an array<T, N> of matrices "
+					"in a buffer, which is not lowered");
+			}
+			Binding binding;
+			binding.id = address;
+			binding.isPointer = true;
+			binding.pointeeType = pointee;
+			binding.storageClass = *storageClass;
+			binding.pointeeMsl = *written;
+			binding.pointeeMsl.addressSpace = space;
+			binding.pointeeMsl.isConst = declaration.type.isConst;
+			binding.structType = written->namedType.empty() ? nullptr : _unit.findStruct(written->namedType);
+			binding.readOnly = constReference || rootReadOnly;
+			binding.isAddress = true;
+			_bindings[declaration.name] = binding;
+			return;
+		}
+	}
 	Type referenced = declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
 	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);

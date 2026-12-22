@@ -525,6 +525,12 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 		return loadFrom(binding.id, binding.pointeeType);
 	}
 
+	// A reference to an array<T, N> in a buffer, used as a value: the whole array is copied out.
+	if (binding.isBufferArrayReference()) {
+		return convert(loadFromBuffer(binding.id, binding.pointeeType), binding.pointeeType,
+			arrayTypeOf(binding.pointeeMsl));
+	}
+
 	if (binding.pointeeMsl.arrayLength && !binding.isBuffer && binding.bufferPointeeType == InvalidId) {
 		throw CompileError("\"" + expression.name + "\" is an array, which is not a value: index it, as "
 			+ expression.name + "[i]");

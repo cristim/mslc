@@ -302,7 +302,14 @@ struct Parameter {
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
-		return isReference && !type.isConst && type.resource == ResourceKind::None;
+		return isReference && !type.isConst && type.resource == ResourceKind::None && !isMemoryArrayReference();
+	}
+
+	// "device array<T, N>& r" or the threadgroup one: the callee reaches the caller's array where it is, with no
+	// copy in or out. A constant one is passed by value, as any constant reference.
+	bool isMemoryArrayReference() const {
+		return isReference && !type.isPointer && type.isStdArray && type.arrayLength
+			&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Threadgroup);
 	}
 };
 
