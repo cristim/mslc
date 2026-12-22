@@ -1841,8 +1841,16 @@ omitted `mem_flags` orders is open.
 
 Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
 `relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
-Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
+Metal 4.1 may accept more (a Mac probe is open); and
 `mem_flags` held in a variable or written as a cast.
+
+`threadgroup_barrier` and `simdgroup_barrier` take the Metal 4.1 forms of 6.10.1, `(flags, order)` and
+`(flags, order, scope)`, at any `-std`. The execution scope is the function's own and the memory scope is the argument;
+`memory_order_seq_cst`, the default, is AcquireRelease; `memory_order_relaxed`, `mem_none` and `thread_scope_thread`
+leave an execution barrier with no memory semantics. Without a scope argument a `threadgroup_barrier` over device or
+texture memory keeps its Device memory scope, wider than the specification's default of `thread_scope_threadgroup`.
+An order or scope that is not an enumerator written at the call is refused. The specification names no invalid order
+for a barrier, so all five are taken; whether Apple does is not measured.
 
 mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
 and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,

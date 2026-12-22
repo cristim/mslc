@@ -252,6 +252,24 @@ static std::optional<uint32_t> memoryOrder(const Expression& order, bool shadowe
 	return std::nullopt;
 }
 
+// The SPIR-V scope a thread_scope enumerator names (MSL 6.16.2).
+static constexpr uint32_t kDeviceScope = 1;
+static constexpr uint32_t kWorkgroupScope = 2;
+static constexpr uint32_t kSubgroupScope = 3;
+static constexpr uint32_t kInvocationScope = 4;
+
+static std::optional<uint32_t> threadScope(const Expression& scope, bool shadowed) {
+	if (shadowed) {
+		return std::nullopt;
+	}
+	const std::string name = enumeratorOf(scope, "thread_scope");
+	if (name == "thread_scope_thread") return kInvocationScope;
+	if (name == "thread_scope_simdgroup") return kSubgroupScope;
+	if (name == "thread_scope_threadgroup") return kWorkgroupScope;
+	if (name == "thread_scope_device") return kDeviceScope;
+	return std::nullopt;
+}
+
 // The order of an atomic function's argument, which has to be relaxed or one of allowed: acquire is an
 // operation of a load and release of a store (MSL 6.16.1, Table 6.26), the fetch functions take relaxed only
 // (6.16.4.5), and Vulkan has no SequentiallyConsistent.
@@ -565,10 +583,12 @@ void collectMemFlags(const Expression& flags, const std::string& function,
 
 void Emitter::emitBarrierCall(const Expression& expression) {
 	const std::string name = builtinCalleeName(expression.left->name);
-	if (expression.arguments.size() != 1) {
-		throw CompileError(name + " takes one argument: the mem_flags to order");
-	}
 	const bool isMatrix = name == kSimdgroupMatrixBarrier;
+	// (flags) and, from Metal 4.1, (flags, order = memory_order_seq_cst, scope) (MSL 6.10.1).
+	const size_t count = expression.arguments.size();
+	if (count < 1 || count > 3) {
+		throw CompileError(name + " takes the mem_flags, and optionally a memory_order and then a thread_scope");
+	}
 	// SPIR-V has a control barrier in compute only, so a matrix load or store in a vertex or fragment function
 	// is not ordered against the other invocations; Apple compiles it there.
 	if (isMatrix && (_entryPoint->stage == Stage::Vertex || _entryPoint->stage == Stage::Fragment)) {
@@ -582,8 +602,30 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	uint32_t semantics = 0;
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
-	if (semantics != 0) {
-		semantics |= 8;  // AcquireRelease
+	uint32_t order = kSequentiallyConsistent;
+	if (count >= 2) {
+		const Expression& named = *expression.arguments[1];
+		const std::optional<uint32_t> given = memoryOrder(named, _constants.count(named.name) > 0);
+		if (!given) {
+			throw CompileError(name + " takes a memory_order enumerator as its order");
+		}
+		order = *given;
+	}
+	std::optional<uint32_t> scope;
+	if (count == 3) {
+		const Expression& named = *expression.arguments[2];
+		scope = threadScope(named, _constants.count(named.name) > 0);
+		if (!scope) {
+			throw CompileError(name + " takes a thread_scope enumerator as its scope");
+		}
+	}
+	// SPIR-V takes an ordering and a storage class together or neither: a relaxed barrier, one over no memory and
+	// one seen by its own thread only (Invocation scope) are execution barriers alone. Vulkan has no
+	// SequentiallyConsistent, so seq_cst is AcquireRelease, as for a fence.
+	if (order == kRelaxed || semantics == 0 || scope == kInvocationScope) {
+		semantics = 0;
+	} else {
+		semantics |= order == kSequentiallyConsistent ? kAcquireRelease : order;
 	}
 	if (isMatrix) {
 		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
@@ -607,8 +649,11 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	}
 
 	const bool isSimd = name == "simdgroup_barrier";
-	const uint32_t executionScope = isSimd ? 3 : 2;  // Subgroup : Workgroup
-	const uint32_t memoryScope = isSimd ? 3 : (crossesWorkgroup ? 1 : 2);  // Device : Workgroup
+	const uint32_t executionScope = isSimd ? kSubgroupScope : kWorkgroupScope;
+	// Without a scope argument the specification's default is the function's own group; a threadgroup_barrier
+	// over device or texture memory has always been given Device here, which is wider and so also correct.
+	const uint32_t memoryScope = scope ? *scope
+		: isSimd ? kSubgroupScope : crossesWorkgroup ? kDeviceScope : kWorkgroupScope;
 	_builder.emit(spirv::OpControlBarrier, { constantU32(executionScope), constantU32(memoryScope),
 		constantU32(semantics) });
 }
@@ -628,22 +673,20 @@ void Emitter::emitFenceCall(const Expression& expression) {
 	if (!order) {
 		throw CompileError("atomic_thread_fence takes a memory_order enumerator as its order");
 	}
-	uint32_t scope = 1;  // Device
-	bool singleThread = false;
+	uint32_t scope = kDeviceScope;
 	if (count == 3) {
-		const std::string name = enumeratorOf(*expression.arguments[2], "thread_scope");
-		if (name == "thread_scope_thread") singleThread = true;
-		else if (name == "thread_scope_simdgroup") scope = 3;  // Subgroup
-		else if (name == "thread_scope_threadgroup") scope = 2;  // Workgroup
-		else if (name != "thread_scope_device") {
+		const Expression& given = *expression.arguments[2];
+		const std::optional<uint32_t> given_scope = threadScope(given, _constants.count(given.name) > 0);
+		if (!given_scope) {
 			throw CompileError("atomic_thread_fence takes a thread_scope enumerator as its scope");
 		}
+		scope = *given_scope;
 	}
 	uint32_t semantics = 0;
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
 	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
-	if (semantics != 0 && *order != kRelaxed && !singleThread) {
+	if (semantics != 0 && *order != kRelaxed && scope != kInvocationScope) {
 		const uint32_t ordering = *order == kSequentiallyConsistent ? kAcquireRelease : *order;
 		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | ordering) });
 	}
