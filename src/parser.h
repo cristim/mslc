@@ -359,6 +359,9 @@ private:
 	// The template parameters of the function template whose tokens are being read. A class template's read from
 	// there starts with none, and a member template does not count its class's: those members are not dependent.
 	std::set<std::string> _ownTemplateParameters;
+	// The alias template instances whose target this parser has read in a signature.
+	std::set<std::string> _substitutedAliases;
+	void ownSubstitutedParameters(const std::vector<TemplateParameter>& parameters, size_t count);
 	// Class template instances over a template parameter that the signature being read names, by marker type.
 	std::map<std::string, DependentInstance> _dependentInstances;
 	bool namesDependentParameter(const std::string& name) const;

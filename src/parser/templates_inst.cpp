@@ -380,7 +380,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	earlier.name = declaration.name;
 	earlier.parameters.assign(declaration.parameters.begin(), declaration.parameters.begin() + index);
 	parser.bindTemplateArguments(earlier, std::vector<TemplateArgument>(bound.begin(), bound.begin() + index));
-	for (const TemplateParameter& own: declaration.parameters) {
+	for (const TemplateParameter& own: earlier.parameters) {
 		parser._ownTemplateParameters.insert(own.name);
 	}
 	TemplateArgument result;

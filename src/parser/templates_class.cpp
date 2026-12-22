@@ -502,7 +502,8 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 		}
 	}
 	const auto [spelled, instance] = instanceName(alias, arguments);
-	if (_typedefs.count(instance)) {
+	// One first used outside a signature is read again in one, where its target can fail to substitute.
+	if (_typedefs.count(instance) && (!_signatureOnly || _substitutedAliases.count(instance))) {
 		return instance;
 	}
 	// An alias that names itself, directly or through others, would never end.
@@ -517,6 +518,7 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	Type target;
 	try {
 		const TemplateRead read(*this, alias.tokens, alias, alias.parameters, alias.parameters.size(), arguments);
+		ownSubstitutedParameters(alias.parameters, alias.parameters.size());
 		target = parseAliasTarget();
 		if (!at(TokenKind::EndOfFile)) {
 			throw CompileError("unexpected \"" + std::string(current().text) + "\" after the type");
@@ -533,7 +535,19 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	}
 	_typedefs[instance] = target;
 	_declared[instance] = "typedef";
+	if (_signatureOnly) {
+		_substitutedAliases.insert(instance);
+	}
 	return instance;
+}
+
+// In a signature, an alias template's target and a class template's default argument are substituted like the
+// signature itself, so a member named through their own parameters needs "typename" there too. A class body does
+// not: its S<T>::b names a member of the current instantiation.
+void Parser::ownSubstitutedParameters(const std::vector<TemplateParameter>& parameters, size_t count) {
+	for (size_t i = 0; _signatureOnly && i < count; ++i) {
+		_ownTemplateParameters.insert(parameters[i].name);
+	}
 }
 
 // Whether the declaration that starts here is "template <...> struct Name<...>", a specialization of the class
@@ -757,6 +771,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			}
 			// Only the parameters before this one are in scope.
 			const TemplateRead read(*this, parameter.defaultTokens, declaration, parameters, index, arguments);
+			ownSubstitutedParameters(parameters, index);
 			TemplateArgument argument;
 			argument.isType = parameter.isType;
 			if (parameter.isType) {
@@ -782,6 +797,10 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			arguments.push_back(std::move(argument));
 		}
 	} catch (const CompileError& error) {
+		// In a signature a default that does not substitute takes the template out of the candidates.
+		if (_signatureOnly && dynamic_cast<const SubstitutionFailure*>(&error)) {
+			throw;
+		}
 		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(declaration.line) + "): "
 			+ error.what());
 	}

@@ -585,6 +585,10 @@ ExpressionPtr Parser::parsePrimary() {
 		Type type;
 		// "sizeof(S<T>::b(x))": in a signature a dependent name is a value, so a type here takes the candidate out.
 		if (_signatureOnly && atDependentQualifiedName() && resolveTypeName(text, type)) {
+			if (lookahead(spelledTokens).kind == TokenKind::LBrace) {
+				throw CompileError("\"" + std::string(text) + "{...}\" needs \"typename\" before a member named through a "
+					"template parameter");
+			}
 			throw SubstitutionFailure("\"" + std::string(text) + "\" is a type, which a member named through a template "
 				"parameter is only with \"typename\" before it");
 		}

@@ -1571,8 +1571,11 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   names through `T` a member it declares but mslc cannot use there (C++ keeps or drops the candidate; mslc stops).
   Accepted though clang refuses it: `T::template f(a)` without an argument list, `T::h<3>(a)` without `template`,
   and a member type named without `typename` (`T::b`, `S<T>::b`) in a body, in a parameter's type or as a template
-  argument (`is_same_v<S<T>::b, uint>`). In a signature, `sizeof`, `alignof` and an expression take that spelling
-  as C++ does: the candidate drops out (#565), also for the cast `(S<T>::b)x`, where clang rejects the program.
+  argument (`is_same_v<S<T>::b, uint>`). In a signature, `sizeof`, `alignof` and a functional cast take that
+  spelling as C++ does: the candidate drops out (#565). So it does in an alias template's target and a class
+  template's default argument that the signature reads; an alias first used outside a signature, which clang
+  rejects, is accepted there. The braced `S<T>::b{x}` and the cast `(S<T>::b)x` stop with an error. An explicit
+  instantiation of a template whose signature should fail is accepted.
   `S<T>::template I<U>` as a type is refused.
   Where `S<T>` has no member `b` at all, mslc stops instead of dropping the candidate.
 

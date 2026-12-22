@@ -193,8 +193,15 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
 		// C++ drops the candidate whose signature has this.
-		if (_signatureOnly && atDependentQualifiedName()) {
+		// "T::b{...}" is left to the expression, which refuses it.
+		if (_signatureOnly && lookahead(nameTokens).kind != TokenKind::LBrace && atDependentQualifiedName()) {
 			throw SubstitutionFailure("a member named through a template parameter is a type here only with \"typename\" before it");
+		}
+		// A class template's parameter in its member template: C++ refuses this where the class is instantiated.
+		if (const std::string* bound = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+				? blockName(std::string(current().text)) : nullptr;
+			_signatureOnly && bound && bound->rfind("<template ", 0) == 0 && !atDependentQualifiedName()) {
+			throw CompileError("\"" + std::string(current().text) + "::...\" names a type here only with \"typename\" before it");
 		}
 		Type type = parseType(true, false);
 		// parseType reads the first array length only; float[2][3] has more.
@@ -294,8 +301,9 @@ ExpressionPtr Parser::parseSizeof() {
 	}
 	// An enumerator, "S<T>::b" among them, is a constant here and has its enum's underlying type.
 	const Expression& operand = *expression->left;
+	// A negative enumerator is a negation that carries the enum's name; a minus written in the source does not.
 	const Expression& constant = operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::Negate
-		? *operand.left : operand;
+		&& !operand.enumName.empty() ? *operand.left : operand;
 	const auto aligned = _enumAligned.find(constant.enumName);
 	if (constant.kind == ExpressionKind::IntLiteral && !constant.enumName.empty()
 		&& (aligned == _enumAligned.end() || !aligned->second)) {
