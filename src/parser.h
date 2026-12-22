@@ -63,6 +63,19 @@ public:
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit);
 
+// Where the function parameter pack is among the parameters of the declarator "tokens" of "name", if anywhere.
+// "pack" is the template parameter pack's name, which no other parameter may name.
+std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name,
+	const std::string& pack);
+// How many elements the pack of "declaration" has for a call with these many explicit template arguments
+// and arguments.
+size_t packSizeFor(const FunctionTemplate& declaration, size_t given, size_t arguments);
+// The template with its pack written out for "count" elements: an ordinary template. "templates" are the
+// unit's, whose names a "<" opens an argument list after.
+std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& declaration, size_t count,
+	const std::vector<FunctionTemplate>& templates);
+constexpr size_t kMaxPackSize = 256;
+
 // The default of template parameter "index", read under the arguments bound before it.
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
 	const std::vector<TemplateArgument>& bound);
@@ -399,6 +412,10 @@ private:
 	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool,
 		const TranslationUnit&);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
+	friend std::optional<size_t> functionPackPosition(const std::vector<Token>&, const std::string&,
+		const std::string&);
+	friend std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate&, size_t,
+		const std::vector<FunctionTemplate>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 		bool withBody, const TranslationUnit& unit);
 	// Copies in a struct an argument names that this template's own tokens could not see, with its fields' ones.
@@ -540,6 +557,8 @@ private:
 		const std::string& member = {});
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
 	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
+	// Refuses a template parameter pack on a template that does not take one.
+	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
 	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.

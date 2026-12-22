@@ -702,6 +702,7 @@ void Parser::parseMemberTemplate(StructDecl& decl) {
 	declaration.line = line();
 	const size_t headerStart = _position;
 	parseTemplateHeader(declaration);
+	rejectPack(declaration.parameters, "a member template");
 	if (atKeyword("template") || atKeyword("using") || atKeyword("struct") || atKeyword("class")
 		|| atKeyword("union") || atKeyword("typedef") || atKeyword("enum")) {
 		throw CompileError("a member template that is not a function is not lowered (in " + quoted + ")");

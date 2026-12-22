@@ -2739,3 +2739,28 @@ function that is not constexpr is now an error.
 
 A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
 constant expression is accepted when it is only called at run time.
+
+A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Parameter packs: what is not lowered (#552)
+
+A function template takes one pack, its last template parameter, of types or of integers or bools, and at most one
+function parameter pack, its last parameter. A pack is expanded in a call's or construction's arguments, a braced
+list, a template argument list, the parameter list and the four parenthesised folds; `sizeof...` is its size.
+
+Refused: packs of class templates, alias templates, member templates and entry-point templates; a pack that is not
+last (so no two packs, and no expansion of packs of different lengths); an explicit specialization of a function
+template with a pack; any other expansion (a lambda capture, a base list, an array bound written as
+`T (&... a)[N]`); a fold whose operand has an operator outside parentheses, a cast followed by a unary operator
+included; declaring the function pack's name in a `for`, `if` or `switch` header; more than 256 elements. Template
+instantiation stops at depth 64, so a recursion over a longer pack is refused.
+
+Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
+(`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
+template with a pack, a `<` opens an argument list only after the name of a template; after a parameter's name it
+compares. Where a local is named like a template, or the name is a member or in another scope than `metal`
+(`s.m<1, 2>(xs)...`), a list with a comma is refused if `...` follows in the statement.
+
+Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
+fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
+`f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.

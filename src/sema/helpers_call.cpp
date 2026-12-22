@@ -176,7 +176,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			if (!expression.left->hasTemplateArguments && expression.left->kind == ExpressionKind::Identifier) {
 				std::set<std::string> adl;
 				const std::vector<std::string> names = namesOfCall(expression, &adl);
-				if (visibleTemplates(names, adl).empty()) {
+				if (visibleTemplates(names, adl, expression).empty()) {
 					exact = true;
 					for (const std::string& name: names) {
 						for (const HelperFunction* entry: helpersNamed(name)) {

@@ -1064,7 +1064,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		set.insert(set.end(), named.begin(), named.end());
 	}
 	// A template is an overload of a helper of its name, so the arguments choose between them.
-	const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
+	const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl, call);
 	// Apple binds a call that does not depend on the template's parameters where the template is declared,
 	// so a function declared below it, found only by the end-of-file lookup, must not take such a call.
 	if (!_callerOrderOverride && isInstance(_helper) && !adl.empty() && !dependsOnTemplate(call)) {
