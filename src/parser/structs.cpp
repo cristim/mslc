@@ -226,7 +226,7 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
 // memberScope holds the bare names of the member types, once there is one, so the fields after it can spell them.
-void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope) {
+void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion) {
 	// A leading alignas applies to every declarator of a field declaration, and to nothing else.
 	const std::optional<uint32_t> leading = parseAlignasList();
 	const std::string misplaced = "alignas on something that is not a data member of \"" + decl.name + "\"";
@@ -260,6 +260,9 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 	if (shared.isStatic) {
 		if (leading) {
 			throw CompileError(misplaced);
+		}
+		if (inUnion) {
+			throw CompileError("a static data member in an anonymous union of \"" + decl.name + "\" is not allowed");
 		}
 		parseStaticDataMembers(decl, memberScope, shared, base);
 		return;
@@ -494,14 +497,10 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		const size_t before = decl.fields.size();
 		const bool aggregate = atAnonymousAggregate();
-		const size_t globals = _unit.globals.size();
 		if (aggregate) {
 			parseAnonymousAggregate(decl, memberScope, isUnion);
 		} else {
-			parseStructItem(decl, memberScope);
-		}
-		if (_unit.globals.size() != globals) {
-			throw CompileError("a static data member in an anonymous union of \"" + decl.name + "\" is not allowed");
+			parseStructItem(decl, memberScope, true);
 		}
 		if (!isUnion) {
 			continue;

@@ -265,7 +265,7 @@ private:
 	StructDecl parseStructDeclaration();
 	class LocalScope;
 	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
-	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
+	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion = false);
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);

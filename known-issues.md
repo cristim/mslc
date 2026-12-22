@@ -1556,6 +1556,7 @@ A `static constant` or `static constexpr constant` member with an initialiser in
 constant `S::k`, for class templates one per instance. `static constexpr T k` without `constant` is refused, as
 `constexpr T k` is at file scope. Valid source that is refused:
 
+- An initialiser that names a field of the struct where it is not evaluated, as in `sizeof(v)`.
 - A member that is not a constant, one without an initialiser, an out-of-class definition, and a member whose type
   is the struct it is in.
 - `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast,
