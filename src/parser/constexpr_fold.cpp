@@ -2,15 +2,40 @@
 
 namespace mslc {
 
+std::vector<const FunctionDecl*> Parser::functionsNamed(const std::string& name) const {
+	if (_carriedIndex.empty()) {
+		for (const auto& helper: _carriedHelpers) {
+			_carriedIndex[helper->name].push_back(helper.get());
+		}
+	}
+	std::vector<const FunctionDecl*> found;
+	if (const auto carried = _carriedIndex.find(name); carried != _carriedIndex.end()) {
+		found = carried->second;
+	}
+	// A member function is renamed after it is added, so the index stops while a class is read.
+	while (_classDepth == 0 && _indexedHelpers < _unit.helpers.size()) {
+		_helperIndex[_unit.helpers[_indexedHelpers].name].push_back(_indexedHelpers);
+		++_indexedHelpers;
+	}
+	if (const auto own = _helperIndex.find(name); own != _helperIndex.end()) {
+		for (size_t i: own->second) {
+			found.push_back(&_unit.helpers[i]);
+		}
+	}
+	for (size_t i = _indexedHelpers; i < _unit.helpers.size(); ++i) {
+		if (_unit.helpers[i].name == name) {
+			found.push_back(&_unit.helpers[i]);
+		}
+	}
+	return found;
+}
+
 bool Parser::mentionsCall(const Expression& expression) const {
 	if (expression.kind == ExpressionKind::Call && expression.left
 		&& expression.left->kind == ExpressionKind::Identifier) {
 		const Expression& callee = *expression.left;
 		const auto declares = [&](const std::string& name) {
-			const auto same = [&](const FunctionDecl& helper) { return helper.name == name; };
-			return _unit.functionTemplates.count(name) != 0
-				|| std::any_of(_unit.helpers.begin(), _unit.helpers.end(), same)
-				|| std::any_of(_carriedHelpers.begin(), _carriedHelpers.end(), same);
+			return _unit.functionTemplates.count(name) != 0 || !functionsNamed(name).empty();
 		};
 		if (declares(callee.name) || std::any_of(callee.overloadNames.begin(), callee.overloadNames.end(), declares)) {
 			return true;

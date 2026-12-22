@@ -407,6 +407,8 @@ struct ConstantBinding {
 };
 
 FoldedConstant convertConstant(FoldedConstant constant, ScalarKind to);
+// The type two arithmetic operands, or two arms of a conditional of different types, meet in.
+ScalarKind arithmeticKind(ScalarKind left, ScalarKind right);
 // The scalar arithmetic of constant folding, shared with the parser's constexpr evaluator. Each sets domainError
 // for an operation no constant expression holds, and throws for one it cannot fold.
 FoldedConstant foldScalarConversion(FoldedConstant folded, ScalarKind to, bool& domainError);

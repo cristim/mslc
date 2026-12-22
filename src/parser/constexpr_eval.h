@@ -23,7 +23,8 @@ public:
 inline EvalError notConstant(const std::string& what) { return EvalError(what, false); }
 inline EvalError unsupported(const std::string& what) { return EvalError(what, true); }
 
-// Limits that stop a loop or a recursion with no end: statements and expressions evaluated, calls active, and
+// Limits that stop a loop or a recursion with no end: statements and expressions evaluated in the file, calls
+// active, and
 // levels of the evaluator's own recursion, which keeps its stack within what the emitter already uses.
 constexpr uint32_t kMaxSteps = 1u << 22;
 constexpr uint32_t kMaxCallDepth = 512;
@@ -37,14 +38,6 @@ inline bool isScalarValueType(const Type& type) {
 
 inline bool isVectorType(const Type& type) {
 	return !type.isPointer && !type.arrayLength && (type.vectorWidth > 1 || type.isMatrix());
-}
-
-inline ScalarKind arithmeticKind(ScalarKind left, ScalarKind right) {
-	if (isFloatKind(left) || isFloatKind(right)) {
-		return left == ScalarKind::Float || right == ScalarKind::Float ? ScalarKind::Float : ScalarKind::Half;
-	}
-	const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
-	return commonIntegerKind(promote(left), promote(right));
 }
 
 class Parser::ConstexprEvaluator {
@@ -84,7 +77,7 @@ private:
 			if (evaluator.nesting >= kMaxNesting) {
 				throw notConstant("constant evaluation is nested too deeply (a recursion without end?)");
 			}
-			if (++evaluator.steps > kMaxSteps) {
+			if (++*evaluator.parser._constantSteps > kMaxSteps) {
 				throw notConstant("constant evaluation takes too many steps (a loop or a recursion without end?)");
 			}
 			++evaluator.nesting;
@@ -97,7 +90,6 @@ private:
 	const Parser& parser;
 	std::vector<Frame> frames;
 	ScalarValue returned;
-	uint32_t steps = 0;
 	uint32_t nesting = 0;
 
 	static FoldedConstant folded(const ScalarValue& value) {

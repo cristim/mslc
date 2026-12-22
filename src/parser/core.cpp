@@ -1063,11 +1063,15 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->seedKeys = _seedKeys;
 	names->constantValues = _constantValues;
 	names->helpers = _carriedHelpers;
-	for (const FunctionDecl& helper: _unit.helpers) {
-		if (helper.isConstexpr) {
-			names->helpers.push_back(helper);
-		}
+	// Each function is copied once, but not while a class is read, which renames its members afterwards.
+	while (_classDepth == 0 && _sharedHelpers.size() < _unit.helpers.size()) {
+		_sharedHelpers.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[_sharedHelpers.size()]));
 	}
+	names->helpers.insert(names->helpers.end(), _sharedHelpers.begin(), _sharedHelpers.end());
+	for (size_t i = _sharedHelpers.size(); i < _unit.helpers.size(); ++i) {
+		names->helpers.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[i]));
+	}
+	names->constantSteps = _constantSteps;
 	return names;
 }
 
@@ -1098,6 +1102,8 @@ void Parser::restoreNames(const Names& names) {
 	_seedKeys = names.seedKeys;
 	_constantValues = names.constantValues;
 	_carriedHelpers = names.helpers;
+	_carriedIndex.clear();
+	_constantSteps = names.constantSteps;
 	_frozenClasses = true;
 }
 

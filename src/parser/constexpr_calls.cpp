@@ -85,11 +85,9 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 
 	std::vector<const FunctionDecl*> visible;
 	std::vector<const FunctionDecl*> all;
-	for (const FunctionDecl& helper: parser._carriedHelpers) {
-		all.push_back(&helper);
-	}
-	for (const FunctionDecl& helper: parser._unit.helpers) {
-		all.push_back(&helper);
+	for (const std::string& name: names) {
+		const std::vector<const FunctionDecl*> found = parser.functionsNamed(name);
+		all.insert(all.end(), found.begin(), found.end());
 	}
 	if (callee.hasTemplateArguments) {
 		for (const ExplicitSpecialization& specialization: parser._unit.specializations) {
@@ -108,7 +106,7 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 		}
 	} else {
 		for (const FunctionDecl* helper: all) {
-			if (named(helper->name) && helper->order <= order) {
+			if (helper->order <= order) {
 				visible.push_back(helper);
 			}
 		}
@@ -154,7 +152,7 @@ Parser::ConstexprEvaluator::Resolved Parser::ConstexprEvaluator::resolve(const E
 		if (isTemplate) {
 			throw unsupported("template arguments of " + quoted + " are not deduced in a constant; write them");
 		}
-		if (std::any_of(all.begin(), all.end(), [&](const FunctionDecl* helper) { return named(helper->name); })) {
+		if (!all.empty()) {
 			throw notConstant("no function " + quoted + " declared before this takes these arguments");
 		}
 		throw unsupported("it calls " + quoted + ", which is not evaluated in a constant");

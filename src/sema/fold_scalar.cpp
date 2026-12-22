@@ -304,15 +304,7 @@ FoldedConstant Emitter::foldConditional(const Expression& expression) {
 	FoldedConstant result = arms[taken ? 0 : 1];
 	const ScalarKind first = arms[0].scalar;
 	const ScalarKind second = arms[1].scalar;
-	ScalarKind common = first;
-	if (first != second) {
-		if (isFloatKind(first) || isFloatKind(second)) {
-			common = first == ScalarKind::Float || second == ScalarKind::Float ? ScalarKind::Float : ScalarKind::Half;
-		} else {
-			const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
-			common = commonIntegerKind(promote(first), promote(second));
-		}
-	}
+	const ScalarKind common = first == second ? first : arithmeticKind(first, second);
 	if (result.scalar == ScalarKind::Bool && common != ScalarKind::Bool) {
 		result.integer = result.boolean ? 1 : 0;
 		result.scalar = ScalarKind::Int;

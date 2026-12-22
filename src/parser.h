@@ -320,7 +320,8 @@ private:
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
 		std::map<std::string, ScalarValue> constantValues;
-		std::vector<FunctionDecl> helpers;
+		std::vector<std::shared_ptr<const FunctionDecl>> helpers;
+		std::shared_ptr<uint32_t> constantSteps;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -672,8 +673,17 @@ private:
 	class ConstexprEvaluator;
 	// The scalar constants of the file that a constexpr function can read, by qualified name.
 	std::map<std::string, ScalarValue> _constantValues;
-	// In a parser of a template's instance, the constexpr functions of the file it was declared in.
-	std::vector<FunctionDecl> _carriedHelpers;
+	// In a parser of a template's instance, the functions of the file it was declared in.
+	std::vector<std::shared_ptr<const FunctionDecl>> _carriedHelpers;
+	// Indexes by name of _carriedHelpers and of the first _indexedHelpers of _unit.helpers, and the copies of the
+	// latter that instance parsers share.
+	mutable std::map<std::string, std::vector<const FunctionDecl*>> _carriedIndex;
+	mutable std::map<std::string, std::vector<size_t>> _helperIndex;
+	mutable size_t _indexedHelpers = 0;
+	mutable std::vector<std::shared_ptr<const FunctionDecl>> _sharedHelpers;
+	// What constant evaluation has spent of its step limit, over the whole file.
+	std::shared_ptr<uint32_t> _constantSteps = std::make_shared<uint32_t>(0);
+	std::vector<const FunctionDecl*> functionsNamed(const std::string& name) const;
 	// The function template instances constant evaluation has read, by template and arguments.
 	mutable std::map<std::string, std::shared_ptr<const FunctionDecl>> _evaluatorInstances;
 	// Whether an expression calls a function the file declares, which only the constexpr evaluator folds.
