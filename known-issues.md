@@ -1645,15 +1645,23 @@ compile into a library until they do: darling-metal rejects a reflection with a 
 every function of the library. Values are not compared with Apple's GPU: the diffcheck hosts bind no resource arrays.
 
 Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a function
-template deducing an array of them, `is_null_texture` in a helper, `array_ref<T>` and `make_array_ref`, a local
+template deducing an array of them, `array_ref<T>` and `make_array_ref`, a local
 array of textures or samplers, and a program scope array of samplers.
 
 An array without an attribute takes the first run of N free indices. That is our reading of MSL 5.2.1; it has not
 been checked against Apple's compiler.
 
-A write inside a helper to a texture it was passed is not sRGB encoded, silently, whether the helper was given one
-texture or an array and writes an element: only an entry point's parameter knows the Metal index whose flag bit
-says the texture is sRGB.
+A helper that writes a colour texture it was passed, or tests it with `is_null_texture`, takes the texture's Metal
+index as a further parameter and is emitted once per entry point, to read that entry point's flags. The index
+is missing in these cases (cristim/mslc#514):
+
+- an argument buffer member has no Metal index: a write to it is not sRGB encoded, in the entry point or in a
+  helper, and handing it to a helper that calls `is_null_texture` on it is refused;
+- an exported helper of a linkage object (`--compile-library`) keeps the signature its
+  importers declare, so it does not encode its writes, even when an entry point of the same file calls it, and
+  `is_null_texture` on its parameter keeps it from being exported.
+
+No sRGB write is compared with Apple's GPU by value: the diffcheck hosts make no sRGB texture and push no flags.
 
 A host also has to set the texture flag bits (null, sRGB write) of every element of an array, at
 `metal_index + j`; `is_null_texture(t[i])` reads the bit of the element picked.

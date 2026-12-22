@@ -781,7 +781,7 @@ Id Emitter::resourcePointee(const Type& type, bool atomic) {
 // texture or sampler of the same kind as the parameter, since there is no
 // other way to hold one, and Apple finds no function for any other call.
 Id Emitter::resourceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& function) {
+	const std::string& function, Binding& named) {
 	const std::string what = "the argument for parameter \"" + parameter.name + "\" of \"" + function + "\"";
 	// An array of textures or samplers is passed whole: its variable, or the caller's parameter.
 	if (parameter.type.arrayLength) {
@@ -792,6 +792,7 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 			throw CompileError(what + " has to name an array of " + std::to_string(*parameter.type.arrayLength)
 				+ " textures or samplers of the parameter's type");
 		}
+		named = *array;
 		return array->id;
 	}
 	const std::optional<ResolvedResource> resolved = resourceOf(argument);
@@ -820,6 +821,7 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 			"Vulkan forbids an implicit-lod lookup through it");
 	}
 
+	named = *binding;
 	return binding->id;
 }
 
@@ -833,13 +835,17 @@ Type boundArray(const Type& parameter, uint32_t length) {
 	return array;
 }
 
-// The OpTypeFunction of a helper: its return type, the parameters it has, and an int per offset.
+// The OpTypeFunction of a helper: its return type, the parameters it has, a uint per Metal index and an int
+// per offset.
 Id Emitter::helperFunctionType(const HelperFunction& helper) {
 	std::vector<Id> signature { helper.returnType };
 	for (const Id parameter: helper.parameterTypes) {
 		if (parameter != InvalidId) {
 			signature.push_back(parameter);
 		}
+	}
+	if (!isExported(*helper.definition)) {
+		signature.insert(signature.end(), helper.flagParameters.size(), _uintType);
 	}
 	for (const bool offset: helper.offsetParameters) {
 		if (offset) {
@@ -911,6 +917,13 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
 		}
+
+		for (size_t i = 0; definition.body && i < definition.parameters.size(); ++i) {
+			if (definition.parameters[i].type.isTexture()
+				&& _textureFlagNeeds.count(textureParameterKey(definition, i))) {
+				helper.flagParameters.push_back(i);
+			}
+		}
 		helper.type = helperFunctionType(helper);
 	}
 
@@ -929,13 +942,15 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 }
 
 // A helper with a body is emitted once per stage that reaches it, or once per entry point
-// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable. One the unit
+// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable, or reads
+// a texture parameter's flags from that entry point's push constants. One the unit
 // only declares, and one a library exports, belong to no stage.
 std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction& helper) const {
 	if (!helper.definition->body) {
 		return { Stage::None, nullptr };
 	}
-	return { _entryPoint->stage, _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
+	return { _entryPoint->stage,
+		_samplerDependent.count(helper.definition) || !helper.flagParameters.empty() ? _entryPoint : nullptr };
 }
 
 // A default names file-scope entities only, so its identifiers (not a callee's) are looked up there: a local of the
@@ -1097,6 +1112,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		return std::nullopt;
 	};
 	const size_t first = receiver ? 1 : 0;
+	std::vector<Id> textureIndices(definition.parameters.size(), InvalidId);
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
 	std::vector<size_t> memberAddresses;
@@ -1110,7 +1126,16 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			return std::nullopt;
 		}
 		if (parameter.type.resource != ResourceKind::None) {
-			return resourceArgument(*call.arguments[i], parameter, definition.name);
+			Binding named;
+			const Id variable = resourceArgument(*call.arguments[i], parameter, definition.name, named);
+			if (std::count(helper.flagParameters.begin(), helper.flagParameters.end(), first + i)) {
+				const bool testsNull = _textureFlagNeeds.at(textureParameterKey(definition, first + i));
+				noteTextureFlagNeed(named, testsNull);
+				if (!isExported(definition)) {
+					textureIndices[first + i] = textureIndexArgument(named, testsNull);
+				}
+			}
+			return variable;
 		}
 		if (isThreadMemberAddress(parameter, *call.arguments[i])) {
 			memberAddresses.push_back(i);
@@ -1281,6 +1306,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			const size_t i = *deferred++;
 			operand = referenceArgument(*call.arguments[i]->left, definition.parameters[first + i], definition.name,
 				i + 1, copyOuts);
+		}
+	}
+
+	// The Metal indices go after the definition's own parameters, in parameter order.
+	for (const Id index: textureIndices) {
+		if (index != InvalidId) {
+			operands.push_back(index);
 		}
 	}
 
