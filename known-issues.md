@@ -2110,12 +2110,12 @@ mslc is stricter than Apple, each with a loud error:
 - `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
   reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
-  without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
-  `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
-  member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
-  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
-  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
-  reference to a member of a member function's result (`m.get().p`).
+  without evaluating it: refused, since the value does not say whether it is packed, as is passing such an `auto` where
+  the packing chooses the function. That is `iv + (pi << 1)` with `pi` a `packed_int3` (Apple: unpacked), a copy of
+  such an auto, the result of a member function template, of overloads that differ in packing (`over(1.0f)`), of one
+  of several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
+  named as a library function, and a sum of packed vectors the walk does not type
+  (`packed_float3{...} + packed_float3{...}`, `p + normalize(q)`).
 - Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
   `thread auto *p = &x;` (Apple accepts the last two).
 - Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct

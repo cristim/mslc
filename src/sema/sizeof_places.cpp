@@ -1071,7 +1071,12 @@ std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
 				for (const HelperFunction* helper: helpersCalled(expression)) {
 					results.push_back(&returnTypeOf(*helper->definition));
 				}
-				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
+				const std::vector<const FunctionTemplate*> templates = templatesCalled(expression);
+				// A template named as a library function competes with it, and the winner is not known here.
+				if (!templates.empty() && stdlibLookup("metal!", callee.name).hasName) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+				for (const FunctionTemplate* declaration: templates) {
 					std::vector<TemplateArgument> arguments;
 					if (const FunctionDecl* pattern = templatePattern(*declaration, callee.templateArguments, arguments)) {
 						results.push_back(&pattern->returnType);
