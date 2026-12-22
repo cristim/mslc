@@ -45,6 +45,12 @@ bool Emitter::isPlainVariable(const Expression& expression) const {
 Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression) {
 	OverloadArgument argument;
 	argument.expression = &expression;
+	if (isNullptr(expression)) {
+		argument.kind = OverloadArgument::Kind::Value;
+		argument.pointerLike = true;
+		argument.nullPointer = true;
+		return argument;
+	}
 	const bool place = (expression.kind == ExpressionKind::Identifier
 		|| expression.kind == ExpressionKind::Index || expression.kind == ExpressionKind::Member)
 		&& !isComputedValue(expression);
@@ -385,6 +391,14 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	const ConversionCost none;
 	if (type.isUnloweredVector()) {
 		return none;
+	}
+	// nullptr_t converts to every pointer type and, implicitly, to nothing else here ([conv.ptr]).
+	if (argument.nullPointer) {
+		if (type.isPointer && type.resource != ResourceKind::None) {
+			throw CompileError("nullptr chooses among overloads one of which takes a pointer to a texture or "
+				"sampler, which is not lowered");
+		}
+		return type.isPointer || type.arrayLength ? ConversionCost { kConversion, -1 } : none;
 	}
 	// A reference to an atomic takes the place's address, so it ranks as the pointer it is.
 	if (parameter.atomicReference) {
@@ -1434,9 +1448,86 @@ bool Emitter::pointerForm(const Expression& expression) {
 				&& pointerForm(*expression.right) && !pointerForm(*expression.left));
 	}
 	if (expression.kind == ExpressionKind::Conditional) {
-		return pointerForm(*expression.arguments[0]) && pointerForm(*expression.arguments[1]);
+		// c ? p : nullptr is p's pointer type.
+		const Expression& yes = *expression.arguments[0];
+		const Expression& no = *expression.arguments[1];
+		return pointerForm(yes) ? pointerForm(no) || isNullPointerConstant(no)
+			: isNullPointerConstant(yes) && pointerForm(no);
 	}
 	return false;
+}
+
+bool Emitter::isNullPointerConstant(const Expression& expression) {
+	// A character literal is no null pointer constant, and neither is a named constant that happens to be 0.
+	return isNullptr(expression) || (expression.kind == ExpressionKind::IntLiteral && expression.isWritten
+		&& expression.intValue == 0 && promotedKind(expression.intKind) == expression.intKind);
+}
+
+bool Emitter::isBoolConversion(const Expression& expression) {
+	if (expression.kind != ExpressionKind::Construct || !expression.constructType || expression.arguments.size() != 1) {
+		return false;
+	}
+	const Type& type = *expression.constructType;
+	return type.scalar == ScalarKind::Bool && type.vectorWidth <= 1 && !type.isMatrix() && !type.isPointer
+		&& !type.arrayLength && type.namedType.empty();
+}
+
+Id Emitter::pointerAddress(const Expression& pointer, const Binding& root, const std::string& what) {
+	Parameter parameter;
+	parameter.type = root.pointeeMsl;
+	parameter.type.isPointer = true;
+	parameter.type.isConst = true;
+	const Id value = bufferPointerArgument(pointer, parameter, what);
+	return _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { value });
+}
+
+// Address 0 as a pointer to the storage form of what a pointer of this type points at.
+Id Emitter::nullPointer(const Type& type) {
+	const Id pointee = bufferParamTypes(type).first;
+	const Id storage = _types.isBool(pointee) ? _types.boolStorage(pointee) : pointee;
+	return _builder.emitTyped(spirv::OpConvertUToPtr,
+		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, storage), { constantU64(0) });
+}
+
+// Anything that is none of these is left to the caller, which lowers it as a value or refuses it.
+std::optional<Id> Emitter::emitPointerTruth(const Expression& expression) {
+	if (isNullptr(expression)) {
+		return _builder.emitDeclTyped(spirv::OpConstantFalse, _boolType, { });
+	}
+	// Only p + n and p - n are pointers among binary expressions, and an overloaded operator is a call.
+	if (expression.kind == ExpressionKind::Binary && expression.binaryOperator != BinaryOperator::Add
+		&& expression.binaryOperator != BinaryOperator::Subtract) {
+		return std::nullopt;
+	}
+	if ((expression.kind == ExpressionKind::Binary || expression.kind == ExpressionKind::Unary)
+		&& operatorCall(expression)) {
+		return std::nullopt;
+	}
+	if (ExpressionPtr truth = arrayPointerTruth(expression)) {
+		_loweredPointerExpressions.push_back(std::move(truth));
+		return emitExpression(*_loweredPointerExpressions.back());
+	}
+	// A reference to an atomic is held as a pointer and is not one in the source.
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (const Binding* named = findBinding(expression); named && named->atomicReference) {
+			return std::nullopt;
+		}
+	}
+	if (pointerForm(expression)) {
+		const Id address = pointerAddress(expression, *pointerRoot(expression), "a pointer used as a condition");
+		return _builder.emitTyped(spirv::OpINotEqual, _boolType, { address, constantU64(0) });
+	}
+	// An array of more than one dimension, a member or a file-scope one: it decays to an address that is not null.
+	// An element of a buffer pointer is left alone: its binding does not say whether it is a row.
+	if ((expression.kind == ExpressionKind::Identifier || expression.kind == ExpressionKind::Member
+			|| (expression.kind == ExpressionKind::Index && !pointerForm(*expression.left)))
+		&& !hasSideEffects(expression)) {
+		if (const std::optional<Type> array = arrayExpressionType(expression); array && array->arrayLength
+			&& !array->isPointer && !array->isStdArray && array->resource == ResourceKind::None) {
+			return _builder.emitDeclTyped(spirv::OpConstantTrue, _boolType, { });
+		}
+	}
+	return std::nullopt;
 }
 
 // The buffer or pointer binding a pointer expression starts from.
@@ -1453,7 +1544,7 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 			return isStep(expression.unaryOperator) ? pointerRoot(*expression.left)
 				: pointerRoot(*expression.left->left);
 		case ExpressionKind::Conditional:
-			return pointerRoot(*expression.arguments[0]);
+			return pointerRoot(*expression.arguments[pointerForm(*expression.arguments[0]) ? 0 : 1]);
 		case ExpressionKind::Construct:
 			return expression.isPointerCast ? castRoot(expression) : nullptr;
 		case ExpressionKind::Member: {
@@ -1536,7 +1627,7 @@ Id Emitter::pointerCastValue(const Expression& cast) {
 		return _builder.emitTyped(spirv::OpBitcast, pointerType, { address });
 	}
 
-	const Id value = emitExpression(operand);
+	const Id value = isNullptr(operand) ? constantU64(0) : emitExpression(operand);
 	const Id valueType = _builder.typeOf(value);
 	const std::optional<ScalarKind> valueKind = _types.scalarKindOf(valueType);
 	if (!valueKind || _types.vectorWidth(valueType) != 1 || !isIntegerKind(*valueKind)
@@ -1568,6 +1659,18 @@ Id Emitter::pointerValueOf(const Binding& binding) {
 Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
+	if (isNullPointerConstant(argument)) {
+		return nullPointer(parameter.type);
+	}
+	// T *p = {} and {q}.
+	if (argument.kind == ExpressionKind::InitList && !argument.constructType && argument.elements.size() <= 1) {
+		if (argument.elements.empty()) {
+			return nullPointer(parameter.type);
+		}
+		if (argument.elements.front().fieldName.empty()) {
+			return bufferPointerArgument(*argument.elements.front().value, parameter, what);
+		}
+	}
 	if (argument.kind == ExpressionKind::Conditional) {
 		// A pointer is chosen as a 64-bit address, without a variable pointer: by a
 		// select when both arms can be evaluated, and by a branch and a phi otherwise.
@@ -1575,6 +1678,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			const Expression& arm = withoutReference(written);
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
+				case ExpressionKind::IntLiteral: return isNullPointerConstant(arm);
 				// Only s.p, whose struct is there to be read: a load through n->next could fault.
 				case ExpressionKind::Member:
 					return !arm.isArrow && arm.left->kind == ExpressionKind::Identifier;
@@ -1911,6 +2015,11 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
+		if (isNullPointerConstant(argument)) {
+			throw CompileError(what + " is a null pointer, and parameter \"" + parameter.name + "\" is a "
+				+ (threadgroup ? "threadgroup" : "thread") + " pointer; a null thread or threadgroup pointer is "
+				"not lowered");
+		}
 		if (isThreadMemberAddress(parameter, argument)) {
 			continue;  // emitHelperCall copies it in once the other arguments are evaluated.
 		}
@@ -2425,8 +2534,14 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 		Parameter parameter;
 		parameter.type = type;
 		parameter.name = declaration.name;
-		initial = bufferPointerArgument(*declaration.initializer, parameter,
-			"the initialiser of the pointer \"" + declaration.name + "\"");
+		// "T *p(q)" initialises as "T *p = q" does. A static_cast to another type stays as written.
+		const Expression* from = declaration.initializer.get();
+		if (from->kind == ExpressionKind::Construct && from->convertsOnly && !from->isPointerCast
+			&& from->constructType && from->constructType->isPointer && from->arguments.size() == 1
+			&& typeName(*from->constructType) == typeName(type)) {
+			from = from->arguments.front().get();
+		}
+		initial = bufferPointerArgument(*from, parameter, "the initialiser of the pointer \"" + declaration.name + "\"");
 	}
 	_bindings[declaration.name] = bound;
 	if (initial != InvalidId) {
@@ -2509,20 +2624,34 @@ std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
 		case BinaryOperator::GreaterEqual: opcode = spirv::OpUGreaterThanEqual; break;
 		default: return std::nullopt;
 	}
-	if (!pointerForm(*expression.left) || !pointerForm(*expression.right)) {
+	const Expression& left = *expression.left;
+	const Expression& right = *expression.right;
+	const bool equality = expression.binaryOperator == BinaryOperator::Equal
+		|| expression.binaryOperator == BinaryOperator::NotEqual;
+	// p == nullptr, 0 != p and the like: the other side converted to bool, negated for ==.
+	for (const auto& [null, other]: { std::pair(&right, &left), std::pair(&left, &right) }) {
+		if (!equality || !isNullPointerConstant(*null)) {
+			continue;
+		}
+		if (const std::optional<Id> truth = emitPointerTruth(*other)) {
+			return expression.binaryOperator == BinaryOperator::NotEqual ? *truth
+				: _builder.emitTyped(spirv::OpLogicalNot, _boolType, { *truth });
+		}
+	}
+	const bool leftPointer = pointerForm(left);
+	const bool rightPointer = pointerForm(right);
+	if (!leftPointer || !rightPointer) {
+		if ((leftPointer || rightPointer) && !operatorCall(expression)) {
+			throw CompileError("a pointer is compared with another pointer, and with nullptr or a literal 0 by "
+				"== and != only");
+		}
 		return std::nullopt;
 	}
-	const Binding* root = pointerRoot(*expression.left);
-	Parameter parameter;
-	parameter.type = root->pointeeMsl;
-	parameter.type.isPointer = true;
-	parameter.type.isConst = true;
-	const Id u64 = _types.scalar(ScalarKind::ULong);
+	const Binding& root = *pointerRoot(left);
 	Id sides[2];
-	const Expression* operands[2] = { expression.left.get(), expression.right.get() };
+	const Expression* operands[2] = { &left, &right };
 	for (int i = 0; i < 2; ++i) {
-		sides[i] = _builder.emitTyped(spirv::OpConvertPtrToU, u64,
-			{ bufferPointerArgument(*operands[i], parameter, "an operand of a pointer comparison") });
+		sides[i] = pointerAddress(*operands[i], root, "an operand of a pointer comparison");
 	}
 	return _builder.emitTyped(opcode, _boolType, { sides[0], sides[1] });
 }

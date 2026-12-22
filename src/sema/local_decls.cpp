@@ -859,7 +859,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	if (deduced != InvalidId) {
 		initial = convertImplicit(deduced, typeId);
 	} else if (!storageOnly && declaration.initializer) {
-		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
+		// bool b = p; nullptr_t converts to bool by direct-initialisation only ([conv.bool]).
+		const std::optional<Id> truth = typeId == _boolType && !isNullptr(*declaration.initializer)
+			? emitPointerTruth(*declaration.initializer) : std::nullopt;
+		const Id initializer = truth ? *truth : declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
 			: emitExpression(*declaration.initializer);
 		initial = convertImplicit(initializer, typeId);

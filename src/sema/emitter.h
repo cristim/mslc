@@ -67,6 +67,9 @@ class Emitter {
 		const std::string& what);
 	void requireStorableThroughPointer(const Expression& target);
 	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	// A thread or threadgroup pointer as a condition: true, after its side effects. Null for anything else.
+	ExpressionPtr arrayPointerTruth(const Expression& expression);
+	ExpressionPtr rewriteCondition(const Expression& expression);
 	ExpressionPtr integerStep(const Expression& operand);
 	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
 	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
@@ -911,6 +914,8 @@ uint32_t descriptorSet() const {
 		bool inConstant = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
+		// The argument is nullptr.
+		bool nullPointer = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
 		// t[i] on an array of textures or samplers: binding is the array's, and the argument is one element.
@@ -966,6 +971,17 @@ uint32_t descriptorSet() const {
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);
+	// A null pointer constant ([conv.ptr]): nullptr or an integer literal 0.
+	static bool isNullPointerConstant(const Expression& expression);
+	static bool isNullptr(const Expression& expression) {
+		return expression.kind == ExpressionKind::Identifier && expression.name == "nullptr";
+	}
+	// bool(e) and static_cast<bool>(e).
+	static bool isBoolConversion(const Expression& expression);
+	// The bool a pointer, an array or nullptr converts to ([conv.bool]), or none for anything else.
+	std::optional<Id> emitPointerTruth(const Expression& expression);
+	Id pointerAddress(const Expression& pointer, const Binding& root, const std::string& what);
+	Id nullPointer(const Type& pointee);
 	const Binding* pointerRoot(const Expression& expression);
 	const Binding* castRoot(const Expression& cast);
 	// A device or constant pointer member used as a pointer, as s.p or n->next is.

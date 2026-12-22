@@ -68,6 +68,12 @@ Id Emitter::emitConstruct(const Expression& expression) {
 	const Type& target = *expression.constructType;
 	const std::string spelled = typeName(target);
 
+	if (isBoolConversion(expression)) {
+		if (const std::optional<Id> truth = emitPointerTruth(*expression.arguments.front())) {
+			return *truth;
+		}
+	}
+
 	if (isVoidCast(expression)) {
 		throw CompileError("a cast to void has no value; it can only be a statement of its own, "
 			"as in (void)x;");

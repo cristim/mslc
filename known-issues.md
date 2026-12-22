@@ -296,9 +296,11 @@ Not lowered, though Apple accepts them: an uninitialised thread/threadgroup poin
 function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
 selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
-comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
+null thread or threadgroup pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer local. A conditional of two buffer pointers runs only the chosen arm when
-either has a side effect or a load that could fault, and selects between them otherwise.
+either has a side effect or a load that could fault, and selects between them otherwise. The value of an assignment to a
+thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
+in a condition, and mslc refuses it. Assign it in a statement of its own (#549).
 
 ## Pointer members of buffer structs (#519)
 
@@ -309,12 +311,30 @@ pointer argument, `d.p = s.p`, `&s.p[i]`, `s.p + n` and comparisons. A pointer t
 SPIR-V struct and converted where it is used; its layout and reflection are those of any pointer member.
 
 Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
-members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
+members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a pointer member as an integer,
 a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
 behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
 buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
 refused, and so is a buffer struct that nests one or holds an array of them. Values are checked by disassembly only, since
 diffcheck cannot put a buffer's address in memory.
+
+## Null pointers (#546)
+
+A `device` or `constant` pointer is a 64-bit address and the null pointer is address 0. As a condition (`if`, `while`,
+`for`, `?:`, `!`, `&&`, `||`, `bool(p)`, `bool b = p`) and against `nullptr` or a literal 0 by `==` and `!=` it
+compares the address with 0. `nullptr` or 0 is taken by a pointer local, a pointer member, a helper's pointer argument
+and a conditional beside a pointer. Thread and threadgroup pointers, arrays and `&x` are true.
+
+The host has to write address 0 for an unbound buffer, or the test is true or reads a stale address. That includes an
+entry point argument whose `[[function_constant]]` is false: mslc keeps its member of the address block and does not
+force it to 0. On Apple (Metal 4.0) an unbound buffer tests as null, in every form above and as the address of a
+reference argument.
+
+Not lowered, though C++ accepts them: a null thread or threadgroup pointer; `nullptr` to a function template, or as a
+pointer returned by a helper (no helper returns a pointer); a default member initialiser or a braced local struct with
+a pointer member; `b = p`, a pointer returned or passed as a `bool`; `&x` of a reference, a builtin argument or a member
+of a buffer struct as a condition; `(p = q)` on a device pointer and `(i++, p)` as conditions; a literal 0, or a
+pointer beside a `bool` parameter, choosing among overloads; the form `thread uint *p(a)`. `NULL` is not declared, as with Apple's compiler.
 
 ## Casts to device and constant pointers (#483)
 
@@ -1077,22 +1097,18 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
 Apple's compiler accepts `const constant char *p = "abc"`, `constant char *p = "x"`,
 `bool b = "x"`, `if ("x")`, `sizeof("abc")`, `"abc"[1]`, `"a" "b"`, `u8"abc"`, `R"(abc)"`, `L"x"` as a `bool`, in `sizeof` or as a `wchar_t` pointer
 (only `const constant char *s = L"x"` is rejected there), `static_assert(1, "msg")`,
-and accepts a kernel buffer pointer in a bool context (`bool b = p`, `if (p)`, `!p`; measured
-with `xcrun -sdk macosx metal`). mslc rejects all of them, deliberately. The decision is a
+measured with `xcrun -sdk macosx metal`. mslc rejects all of them, deliberately. The decision is a
 rejection with a clear diagnostic ("a string literal is not lowered; mslc has no string type,
 so char pointers, char arrays and bool-from-pointer are not lowered"; "a prefixed string
-literal ..."; "the buffer ... is used as a value (a comparison, a conversion to bool or a copy); mslc does not lower pointer values yet"), not an accident.
+literal ..."), not an accident.
 
-Why: no corpus shader uses a string literal; a char pointer to one has no SPIR-V
-representation without a constant char array plus a pointer into it; a pointer in a bool
-context would need a null test, and the Logical and PhysicalStorageBuffer addressing mslc
-emits give a pointer no meaningful null.
+Why: no corpus shader uses a string literal, and a char pointer to one has no SPIR-V
+representation without a constant char array plus a pointer into it.
 
 What accepting them would need: a constant char array lowering (a Private or UniformConstant
 variable with an initializer), a pointer type for `const constant char *` as a value, array
 decay and indexing of a literal, adjacent literal concatenation and `sizeof` folding in the
-parser, prefix and raw-string lexing, and an explicit pointer-to-bool rule for buffer
-pointers (a constant true, or an address compare against zero in PhysicalStorageBuffer64).
+parser, and prefix and raw-string lexing.
 Related and separate: a helper function taking a `constant char *` parameter is refused by
 the helper pointer-parameter limit, not by this one.
 

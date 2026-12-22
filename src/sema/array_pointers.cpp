@@ -247,7 +247,7 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 			if (!yes || !no || !yes->offset || !no->offset) return std::nullopt;
 			requireSamePointerBase(*yes, *no, "the two arms of a conditional");
 			auto chosen = makeNode(ExpressionKind::Conditional, line);
-			chosen->left = rewriteArrayPointers(*expression.left, false);
+			chosen->left = rewriteCondition(*expression.left);
 			chosen->arguments.push_back(std::move(yes->offset));
 			chosen->arguments.push_back(std::move(no->offset));
 			setHeight(*chosen);
@@ -311,6 +311,35 @@ void Emitter::requireStorableThroughPointer(const Expression& target) {
 	}
 }
 
+ExpressionPtr Emitter::arrayPointerTruth(const Expression& expression) {
+	// A reference to an atomic is held as a pointer and is not one in the source.
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (const Binding* named = findBinding(expression); named && named->atomicReference) {
+			return nullptr;
+		}
+	}
+	auto value = arrayPointerValue(expression, true);
+	if (!value) {
+		return nullptr;
+	}
+	auto truth = makeNode(ExpressionKind::BoolLiteral, expression.line);
+	truth->boolValue = true;
+	if (!value->offset || !hasSideEffects(expression)) {
+		return truth;
+	}
+	auto comma = makeNode(ExpressionKind::Comma, expression.line);
+	comma->left = std::move(value->offset);
+	comma->right = std::move(truth);
+	setHeight(*comma);
+	return comma;
+}
+
+// An operand that converts to bool: a pointer is its truth, anything else is rewritten as usual.
+ExpressionPtr Emitter::rewriteCondition(const Expression& expression) {
+	ExpressionPtr truth = arrayPointerTruth(expression);
+	return truth ? std::move(truth) : rewriteArrayPointers(expression, false);
+}
+
 // A copy of the expression with each use of an array pointer local replaced by the array access it stands
 // for: p[i] and *p are base[off + i] and base[off], p->m is base[off].m, p = q and p += n are the same on
 // the offsets, and p == q compares them. discarded: the value is not used, which is all p++ is allowed in.
@@ -362,6 +391,27 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 			}
 			break;
 		case ExpressionKind::Binary: {
+			if (expression.binaryOperator == BinaryOperator::LogicalAnd
+				|| expression.binaryOperator == BinaryOperator::LogicalOr) {
+				return makeBinary(expression.binaryOperator, rewriteCondition(*expression.left),
+					rewriteCondition(*expression.right), line);
+			}
+			if (expression.binaryOperator == BinaryOperator::Equal
+				|| expression.binaryOperator == BinaryOperator::NotEqual) {
+				const bool rightNull = isNullPointerConstant(*expression.right);
+				if (rightNull || isNullPointerConstant(*expression.left)) {
+					if (ExpressionPtr truth = arrayPointerTruth(rightNull ? *expression.left : *expression.right)) {
+						if (expression.binaryOperator == BinaryOperator::NotEqual) {
+							return truth;
+						}
+						auto negated = makeNode(ExpressionKind::Unary, line);
+						negated->unaryOperator = UnaryOperator::Not;
+						negated->left = std::move(truth);
+						setHeight(*negated);
+						return negated;
+					}
+				}
+			}
 			const bool compare = isComparison(expression.binaryOperator);
 			if (!compare && expression.binaryOperator != BinaryOperator::Subtract) break;
 			auto left = arrayPointerValue(*expression.left, true);
@@ -382,8 +432,8 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 					makeLong(std::move(right->offset), line), line);
 			}
 			if (compare) {
-				throw CompileError("a pointer into an array is compared with another pointer into it only; a "
-					"comparison with nullptr or an integer is not lowered");
+				throw CompileError("a pointer into an array is compared with another pointer into it, and with "
+					"nullptr or a literal 0 by == and != only");
 			}
 			break;
 		}
@@ -392,6 +442,11 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 				const auto found = _bindings.find(expression.left->name);
 				if (found != _bindings.end() && !found->second.pointerBase.empty()) {
 					const Binding& pointer = found->second;
+					// Its value is the pointer, and the int assignment below would give the offset.
+					if (!discarded) {
+						throw CompileError("the pointer \"" + expression.left->name + "\" is used as a value, which is "
+							"not lowered for an assignment to it; assign it in a statement of its own");
+					}
 					if (pointer.pointerOffset.empty()) {
 						rejectSinglePointerStep(expression.left->name);
 					}
@@ -404,6 +459,10 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 					assign->compoundOperator = expression.compoundOperator;
 					if (!expression.compoundOperator) {
 						auto value = arrayPointerValue(*expression.right, true);
+						if (isNullPointerConstant(*expression.right)) {
+							throw CompileError("a null thread or threadgroup pointer is not lowered: the pointer \""
+								+ expression.left->name + "\" cannot be assigned nullptr or 0");
+						}
 						if (!value) {
 							throw CompileError("the pointer \"" + expression.left->name + "\" is assigned something "
 								"that is not a pointer into an array (&a[i], a, p + n, or a pointer local); that is "
@@ -429,7 +488,32 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 			}
 			requireStorableThroughPointer(*expression.left);
 			break;
+		case ExpressionKind::Conditional: {
+			// The arms of a conditional whose value is dropped are dropped with it.
+			ExpressionPtr chosen = cloneExpression(expression);
+			chosen->left = rewriteCondition(*expression.left);
+			for (size_t i = 0; i < expression.arguments.size(); ++i) {
+				chosen->arguments[i] = rewriteArrayPointers(*expression.arguments[i], discarded);
+			}
+			setHeight(*chosen);
+			return chosen;
+		}
+		case ExpressionKind::Construct:
+			if (isBoolConversion(expression) || isVoidCast(expression)) {
+				ExpressionPtr converted = cloneExpression(expression);
+				converted->arguments[0] = isVoidCast(expression)
+					? rewriteArrayPointers(*expression.arguments[0], true) : rewriteCondition(*expression.arguments[0]);
+				setHeight(*converted);
+				return converted;
+			}
+			break;
 		case ExpressionKind::Unary:
+			if (expression.unaryOperator == UnaryOperator::Not) {
+				ExpressionPtr negated = cloneExpression(expression);
+				negated->left = rewriteCondition(*expression.left);
+				setHeight(*negated);
+				return negated;
+			}
 			if (isStep(expression.unaryOperator)) {
 				if (expression.left->kind == ExpressionKind::Identifier && !expression.left->fileScope) {
 					const auto found = _bindings.find(expression.left->name);
@@ -495,6 +579,10 @@ void Emitter::declareArrayPointerLocal(const VariableDeclaration& declaration, c
 	if (!declaration.initializer) {
 		throw CompileError("the pointer " + quoted + " has no initialiser: a thread or threadgroup pointer "
 			"local names its array where it is declared, so it is lowered with one (&a[i], a, a + n)");
+	}
+	if (isNullPointerConstant(*declaration.initializer)) {
+		throw CompileError("a null thread or threadgroup pointer is not lowered: the pointer " + quoted
+			+ " cannot be initialised with nullptr or 0");
 	}
 	auto value = arrayPointerValue(*declaration.initializer, true);
 	if (!value) {
