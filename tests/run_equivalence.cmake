@@ -5,6 +5,9 @@
 # buffer index lives there and nowhere in the instructions, so an enumerator that
 # folded to the wrong index would otherwise go unseen.
 #
+# With DOTTED_NAMES set, the first source takes structs of resources, whose reflection names members by their
+# dotted path ("s.a"); no parameter can be spelled that way, so the second names them "s_a".
+#
 # Invoked by ctest as:
 #   cmake -DMSLC=... -DSPIRV_DIS=... -DMACRO=... -DEXPANDED=... -DOUT_DIR=... -P run_equivalence.cmake
 
@@ -43,6 +46,12 @@ endfunction()
 get_filename_component(name "${MACRO}" NAME)
 disassemble("${MACRO}" macro)
 disassemble("${EXPANDED}" expanded)
+if(DOTTED_NAMES)
+	# Twice, since matches do not overlap and "s.t.a" has two.
+	foreach(pass RANGE 1)
+		string(REGEX REPLACE "([A-Za-z0-9_])\\.([A-Za-z_])" "\\1_\\2" macro_REFLECTION "${macro_REFLECTION}")
+	endforeach()
+endif()
 
 # An empty disassembly on both sides would compare equal without comparing anything.
 string(LENGTH "${macro_TEXT}" length)

@@ -1537,7 +1537,29 @@ the declaration), assigned twice, or read before it is assigned; passing a struc
 assigned; assigning a member of a parameter's struct; passing a struct built from a helper's own texture
 parameters to another function; assigning a whole struct (`a = b;`); a struct that mixes texture or sampler
 pointers with other members; and a constant reference parameter of such a struct. A texture or sampler member
-that is not a pointer makes the struct an argument buffer (next section).
+that is not a pointer makes the struct an argument buffer when it is taken by reference (next section) and a
+struct of resources when it is taken by value (below).
+
+## Structs of resources passed by value (MSL 2.12.2, #510)
+
+A by-value parameter of an entry point or helper that is a struct, or nested struct, of device and constant
+pointers, textures and samplers is one parameter per member, in declaration order; at an entry point each has the
+member's `[[buffer]]`, `[[texture]]` or `[[sampler]]`. A call passing such a struct, or a struct in it, to a helper
+passes the members. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected
+name is its dotted path (`s.a`). Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
+
+A helper is expanded only when it has one definition and can be rewritten. It is left as written, and passing it
+such a struct is an error, when: it is an operator; another function or template has its unqualified name; its body
+uses the struct as below; or any call in the unit, in a function nothing calls too, passes it something other than
+a by-value struct-of-resources parameter or a struct in one.
+
+Apple accepts, and mslc refuses (each a loud error): such a struct copied into a local, assigned, or bound to a
+reference; passed to a function template, a member function or a helper that takes a reference; declared as a local
+whose members are assigned; built by an expression that is passed on; a local that shadows the parameter's name; an
+attribute on the struct parameter itself; and, as a member, an array (of textures, samplers or pointers), a
+reference, a `threadgroup` pointer, `[[function_constant]]` or `[[id]]`. `[[buffer]]`, `[[texture]]` or
+`[[sampler]]` is refused in a struct that is laid out in memory or flattened as an argument buffer, also when the
+same struct is passed by value elsewhere. A struct with a direct `[[id]]` member is not expanded.
 
 ## Argument buffers (#450)
 

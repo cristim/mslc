@@ -220,6 +220,10 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		return false;
 	}
 
+	// An argument buffer's own memory holds its handles' 8 bytes; no other struct lays one out.
+	if (!isArgumentBufferStruct(*decl)) {
+		requireNoResourceMembers(*decl);
+	}
 	const StorageLayout placed = storageLayoutFor(*decl);
 
 	for (size_t index = 0; index < placed.members.size(); ++index) {
