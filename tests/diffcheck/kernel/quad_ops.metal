@@ -70,9 +70,11 @@ kernel void quad_ops(
     of[i * 16 + 7] = quad_prefix_exclusive_sum(z);
     of[i * 16 + 8] = quad_sum(z);
     of[i * 16 + 9] = quad_prefix_inclusive_product(z);
+    // Another value than above: Apple gives a float scan repeated in a branch the result of the whole quad.
+    float zb = (a[i + 56] & 1) ? -0.0f : 0.0f;
     if (a[i + 52] & 1) {
-        of[i * 16 + 10] = quad_prefix_inclusive_sum(z);
-        of[i * 16 + 11] = quad_prefix_exclusive_sum(z);
+        of[i * 16 + 10] = quad_prefix_inclusive_sum(zb);
+        of[i * 16 + 11] = quad_prefix_exclusive_sum(zb);
     }
 
     short t = s[i];

@@ -178,7 +178,12 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
 `quad_shuffle_up/down`, `quad_shuffle_rotate_up/down`, `quad_shuffle_and_fill_up/down`, `quad_broadcast_first`,
 `quad_is_first`, `quad_all`, `quad_any`, `quad_ballot`, `quad_active_threads_mask`, `quad_sum`, `quad_product`,
 `quad_min`, `quad_max`, `quad_and`, `quad_or`, `quad_xor` and the four `quad_prefix_*` forms lower, and `quad_broadcast`
-and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features they need:
+and `quad_shuffle_xor` take a lane that is not a literal. In a branch that only some threads of the quad take, the scans
+skip the others, on Apple too. The exception there is `quad_prefix_exclusive_sum` of a float that the kernel already
+called with the same value before the branch: Apple gives the sign of zero of that first call, over the whole quad
+(measured in a macOS 26 virtual machine; an int scan is not affected). mslc scans the active threads.
+
+The Vulkan features they need:
 
 - Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
