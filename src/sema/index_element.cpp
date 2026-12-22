@@ -931,11 +931,12 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 
 	const ElementIndex index = elementIndex(*expression.arguments[0], _types.vectorWidth(vectorType));
 
-	// The lanes of a bool vector in a buffer are bytes of an array, so the lane is
-	// the byte's address, and a store through it still converts to a bool first.
+	// The lanes of a bool or bfloat vector in a buffer are bytes or ushorts of an array, so the lane is
+	// that element's address, and a load or store through it still converts.
 	if (_boolAddresses.count(address) > 0) {
 		return boolAddress(_builder.emitTyped(spirv::OpAccessChain,
-			_types.pointer(*storageClass, _types.scalar(ScalarKind::UChar)),
+			_types.pointer(*storageClass,
+				_types.scalar(_types.isBFloatVector(vectorType) ? ScalarKind::UShort : ScalarKind::UChar)),
 			{ address, index.constant ? constantU32(*index.constant) : index.id }), component);
 	}
 

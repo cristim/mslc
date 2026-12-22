@@ -6,6 +6,10 @@ uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
 	if (isBFloat(type)) {
 		return 2;
 	}
+	if (isBFloatVector(type)) {
+		const uint32_t width = vectorWidth(type);
+		return (packed ? packedVectorLayoutFor(2, width) : vectorLayoutFor(2, width)).alignment;
+	}
 	const uint32_t bits = bitWidth(type);
 	if (bits == 0 && storageClassOf(type)) {
 		// A pointer held in a buffer, as a struct's pointer member is: 8 bytes.

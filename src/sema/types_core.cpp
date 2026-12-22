@@ -117,6 +117,10 @@ Id TypeTable::matrix(ScalarKind kind, uint32_t columns, uint32_t rows) {
 // An array of scalars has no such rule, and the access casts the element's
 // address back to a pointer to the vector.
 Id TypeTable::packedStorage(ScalarKind kind, uint32_t width) {
+	// A packed_bfloatN is its bits, as every bfloat in a buffer is: the value type has no layout.
+	if (kind == ScalarKind::BFloat) {
+		kind = ScalarKind::UShort;
+	}
 	const auto key = std::make_pair(static_cast<uint32_t>(kind), width);
 	const auto cached = _packedStorage.find(key);
 	if (cached != _packedStorage.end()) {
@@ -141,6 +145,9 @@ spirv::Id TypeTable::boolStorage(spirv::Id boolType) {
 	// A bfloat is held the same way, as its bits: the value struct has no layout either.
 	if (isBFloat(boolType)) {
 		return scalar(ScalarKind::UShort);
+	}
+	if (isBFloatVector(boolType)) {
+		return packedStorage(ScalarKind::UShort, vectorWidth(boolType));
 	}
 	if (!_storage8Declared) {
 		_builder.emit(spirv::OpCapability,
@@ -248,7 +255,8 @@ spirv::Id TypeTable::blockStructFor(spirv::Id elementType, bool packed) {
 				scalarBytes = (scalarBitWidth(static_cast<ScalarKind>(key.first)) + 7) / 8;
 				if (packed) {
 					storedType = packedStorage(static_cast<ScalarKind>(key.first), it->second);
-				} else if (static_cast<ScalarKind>(key.first) == ScalarKind::Bool) {
+				} else if (static_cast<ScalarKind>(key.first) == ScalarKind::Bool
+					|| static_cast<ScalarKind>(key.first) == ScalarKind::BFloat) {
 					storedType = boolStorage(elementType);
 				}
 			}
@@ -515,7 +523,7 @@ spirv::Id TypeTable::arrayOfLengthId(spirv::Id element, spirv::Id lengthId) {
 // stride, which SPIR-V needs on a buffer's array and forbids on a Workgroup
 // one, so the value form and this are two types.
 spirv::Id TypeTable::laidOutArray(spirv::Id element, uint32_t length, uint32_t stride) {
-	if (isBFloat(element)) {
+	if (holdsBFloat(element)) {
 		throw CompileError("a bfloat array in a struct in a buffer is not lowered yet");
 	}
 	const auto key = std::make_tuple(element, length, stride);
