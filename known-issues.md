@@ -2166,3 +2166,9 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Pixel data types (MSL 2.7, #568)
+
+`r8unorm<T>` to `rgb9e5<T>` are lowered as structs of their stored bits, so they have table 2.6's size and
+alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. Every other use
+stops with a message naming the type.

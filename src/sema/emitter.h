@@ -959,6 +959,7 @@ uint32_t descriptorSet() const {
 	Id loadFrom(Id pointer, Id pointeeType);
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
+	void refusePixel(Id type);
 	Id convertArray(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);
 	Id composeStruct(Id type, const std::vector<uint32_t>& parts);

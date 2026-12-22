@@ -397,6 +397,8 @@ Id Emitter::emitBinary(const Expression& expression) {
 }
 
 Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
+	refusePixel(_builder.typeOf(left));
+	refusePixel(_builder.typeOf(right));
 	const Id leftType = _builder.typeOf(left);
 
 	if (_types.matrixInfo(leftType) || _types.matrixInfo(_builder.typeOf(right))) {
@@ -733,6 +735,8 @@ Id Emitter::emitMatrixProduct(BinaryOperator op, Id left, Id right) {
 // converts the sum back to int.
 Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	const Id targetType = _builder.typeOf(current);
+	refusePixel(targetType);
+	refusePixel(_builder.typeOf(value));
 	// A scalar bool value promotes to int; a bool target is still refused below.
 	if (_builder.typeOf(value) == _boolType && targetType != _boolType) {
 		value = convert(value, _boolType, promotedTo(1));

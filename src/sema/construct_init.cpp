@@ -606,6 +606,10 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	const std::string spelled = typeName(target);
 	if (!target.namedType.empty()) {
 		const StructDecl& decl = *_unit.findStruct(target.namedType);
+		if (decl.pixel) {
+			// A braced list would fill the stored bits, not the ALU value.
+			throw CompileError("brace initialization of " + spelled + " is not lowered; write \"x = value\"");
+		}
 		if (decl.hasConstructors) {
 			if (list.elements.empty() && _unit.defaultConstructsTrivially(decl)) {
 				return _types.zero(toType);

@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mslc {
@@ -670,7 +671,31 @@ struct StructField {
 	uint32_t unionAlignment = 0;
 };
 
+// How the storage of a pixel data type (MSL 2.7, table 2.6) encodes its channels (8.7).
+enum class PixelEncoding { Unorm, Snorm, Srgb, Rgb10a2, Rg11b10f, Rgb9e5 };
+
+struct PixelFormat {
+	const char* name;
+	PixelEncoding encoding;
+	uint32_t channels;
+	// The width of one channel in storage; 0 where the channels share a uint.
+	uint32_t bits;
+	// The ALU types table 2.6 allows.
+	bool takesHalf, takesFloat;
+};
+
+struct StructDecl;
+const PixelFormat* findPixelFormat(std::string_view name);
+// The struct a pixel type such as "rgba8unorm<half4>" is lowered as: one member holding the stored bits, so
+// that layouts, copies, pointers and arrays are a struct's. Null for any other name.
+const StructDecl* findPixelStruct(const std::string& name);
+// "rgba8unorm<half4>".
+std::string pixelTypeName(const PixelFormat& format, ScalarKind alu);
+
 struct StructDecl {
+	// Set for a pixel data type, with the scalar of its ALU type (half or float).
+	const PixelFormat* pixel = nullptr;
+	ScalarKind pixelScalar = ScalarKind::Void;
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;

@@ -247,7 +247,7 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 		}
 	}
 
-	return nullptr;
+	return findPixelStruct(name);
 }
 
 bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {

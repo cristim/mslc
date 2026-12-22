@@ -292,6 +292,16 @@ Id Emitter::composeStruct(Id type, const std::vector<uint32_t>& parts) {
 		: _builder.emitTyped(spirv::OpCompositeConstruct, type, parts);
 }
 
+// A pixel data type converts to and from its ALU type only where an initializer or "=" assigns it.
+void Emitter::refusePixel(Id type) {
+	TypeTable::StructForm form;
+	const StructDecl* decl = _types.structForm(type, form) ? _unit.findStruct(form.name) : nullptr;
+	if (decl && decl->pixel) {
+		throw CompileError("this use of " + form.name + " is not lowered: a pixel data type is copied, "
+			"initialized or assigned from itself or its ALU type, and compared with it by == and !=");
+	}
+}
+
 Id Emitter::convert(Id value, Id fromType, Id toType) {
 	if (fromType == toType) {
 		return value;
@@ -309,9 +319,13 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 
 	TypeTable::StructForm fromForm;
 	TypeTable::StructForm toForm;
-	if (_types.structForm(fromType, fromForm) && _types.structForm(toType, toForm)) {
+	const bool fromStruct = _types.structForm(fromType, fromForm);
+	const bool toStruct = _types.structForm(toType, toForm);
+	if (fromStruct && toStruct) {
 		return convertStruct(value, fromForm, toForm, toType);
 	}
+	refusePixel(fromType);
+	refusePixel(toType);
 
 	// A struct converts to another form of itself and to nothing else. A bool
 	// keeps its own diagnostic below.
