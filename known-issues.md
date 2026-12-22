@@ -1838,8 +1838,8 @@ check compares the spelled name, and looks up only file-scope constants.
 function names its entry point and reflection entry (MSL 5.1.10). Entry points of one source name are lowered when
 their parameter types differ and so do their names (`host_name`, or the source name); two entry points of one name
 are refused, also when `--stage` selects only one of them, which refuses a vertex and a fragment function both
-called `main0`; that follows MSL 5.1.10, and whether Apple refuses it for plain functions of different stages is not
-measured. MSL 1.5.1 says that graphics and kernel functions cannot be overloaded; Apple's compiler (Metal 4.0)
+called `main0`. That follows MSL 5.1.10, and Apple's compiler does the same. A host name of an explicit instantiation
+that equals the name of a helper function is refused too, where Apple accepts it. MSL 1.5.1 says that graphics and kernel functions cannot be overloaded; Apple's compiler (Metal 4.0)
 accepts overloads with host names across stages, in a namespace and with one overload that has none, and mslc does
 too. `volatile` tells two overloads apart on a pointer or reference, not on a parameter `T v[]`. A call of an entry
 point is refused. The name takes only the
