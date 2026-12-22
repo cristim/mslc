@@ -313,6 +313,10 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	const Id type = isBool ? _boolType : isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
 	// A threadgroup atomic_float is a uint already (declaredTypeOf); a device one is a float.
 	const bool inWorkgroup = _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup;
+	if (isFloat && inWorkgroup && (isLoad || isStore)) {
+		throw CompileError(name + " takes an atomic_float in device memory only (MSL 6.16.4.1 and 6.16.4.2); a "
+			"threadgroup one has exchange, compare_exchange_weak, fetch_add and fetch_sub");
+	}
 	const Id scope = constantU32(inWorkgroup ? 2 : 1);
 	const Id semantics = atomicSemantics(ordering, count > expected ? expression.arguments.back().get() : nullptr,
 		name);

@@ -305,8 +305,8 @@ extension and those features, and diffcheck's vkhost enables them where the devi
 A `threadgroup atomic_float` (variable, array, `[[threadgroup(n)]]` argument, helper pointer or reference) is its
 bits in a uint, and `fetch_add` and `fetch_sub` (Metal 4.1, 6.16.4.5) are compare-exchange loops, so it needs no
 float atomic feature (#524). The loop compares bits, so it ends for a NaN too; which NaN a sum of NaNs holds is the
-device's. Load and store of it are accepted at any `-std`, though 6.16.4.1 and 6.16.4.2 say they support
-`atomic_float` only in device memory and #524 asks for them.
+device's. `atomic_load_explicit` and `atomic_store_explicit` on it are refused: 6.16.4.1 and 6.16.4.2 support
+`atomic_float` only in device memory. A Mac probe of whether Apple accepts them at `-std=metal4.1` is open.
 
 `atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
 the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
@@ -1836,11 +1836,12 @@ The atomic functions take `relaxed`; a load also `acquire`, a store `release`, a
 6.16.1). An `acquire` failure order strengthens a weaker success order, which SPIR-V requires. The optional
 `mem_flags` argument (6.16.4) selects the memory the order covers; without it the order covers buffers,
 threadgroup memory and textures, and `mem_none` orders nothing. The specification states no default, so a Mac
-comparison of the emitted AIR's behaviour has nothing to check this against but 6.16.1.2.
+comparison of the emitted AIR's behaviour has nothing to check this against but 6.16.1.2. A Mac probe of what an
+omitted `mem_flags` orders is open.
 
 Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
 `relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
-Metal 4.1 may accept more; `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
+Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
 `mem_flags` held in a variable or written as a cast.
 
 mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,

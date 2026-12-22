@@ -10,19 +10,19 @@ kernel void atomic_float_sum(device float* out [[buffer(0)]], device float* sum 
     uint group [[threadgroup_position_in_grid]])
 {
     threadgroup atomic_float total;
-    if (l == 0) { atomic_store_explicit(&total, 0.5f, memory_order_relaxed); }
+    if (l == 0) { atomic_exchange_explicit(&total, 0.5f, memory_order_relaxed); }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     bump(&total, float(g & 31u));
     atomic_fetch_sub_explicit(&total, 0.25f, memory_order_relaxed);
-    atomic_store_explicit(&own[l], float(g), memory_order_relaxed);
+    atomic_exchange_explicit(&own[l], float(g), memory_order_relaxed);
     float a = bump(&own[l], 2.0f);
     float b = atomic_exchange_explicit(&own[l], -0.0f, memory_order_relaxed);
     float e = 0.0f;
     // +0 against -0: no write, and success is reported (atomic_float_compare.metal); the exchange is weak, so
     // only the memory and expected are read.
     atomic_compare_exchange_weak_explicit(&own[l], &e, 7.0f, memory_order_relaxed, memory_order_relaxed);
-    out[g] = a * 10000.0f + b * 100.0f + atomic_load_explicit(&own[l], memory_order_relaxed)
+    out[g] = a * 10000.0f + b * 100.0f + atomic_exchange_explicit(&own[l], 0.0f, memory_order_relaxed)
         + float(as_type<uint>(e) >> 31);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (l == 0) { sum[group] = atomic_load_explicit(&total, memory_order_relaxed); }
+    if (l == 0) { sum[group] = atomic_fetch_add_explicit(&total, 0.0f, memory_order_relaxed); }
 }

@@ -7,7 +7,7 @@ using namespace metal;
 kernel void atomic_float_threadgroup_in_loop_header(device uint* out [[buffer(0)]])
 {
     threadgroup atomic_float a;
-    atomic_store_explicit(&a, 0.0f, memory_order_relaxed);
+    atomic_exchange_explicit(&a, 0.0f, memory_order_relaxed);
     uint n = 0u;
     while (atomic_fetch_add_explicit(&a, 1.0f, memory_order_relaxed) < 4.0f) { n++; }
     for (uint i = 0u; i < 2u; i += uint(atomic_fetch_add_explicit(&a, 1.0f, memory_order_relaxed) >= 0.0f)) { n++; }
