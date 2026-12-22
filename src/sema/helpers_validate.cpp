@@ -257,6 +257,15 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 		for (const Parameter& parameter: helper.parameters) {
 			declared(parameter.type);
 		}
+		// An atomic reference parameter is a pointer by now (the parser), so this is a value.
+		const auto byValue = [](const Type& type) {
+			return type.isAtomic && type.scalar == ScalarKind::Bool && !type.isPointer;
+		};
+		if (byValue(helper.returnType) || std::any_of(helper.parameters.begin(), helper.parameters.end(),
+				[&](const Parameter& parameter) { return byValue(parameter.type); })) {
+			throw CompileError("helper function \"" + helper.name + "\" takes or returns an atomic_bool by value: "
+				"atomics are not copyable (MSL 2.6)");
+		}
 
 		if ((findMathBuiltin(helper.name) && !isSignatureCheckedBuiltin(helper.name)) || findPackBuiltin(helper.name)) {
 			throw CompileError("helper function \"" + helper.name + "\" has the name of a builtin "

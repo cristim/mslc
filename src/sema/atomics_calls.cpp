@@ -13,10 +13,10 @@ bool isAtomicFunction(const std::string& name) {
 	return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
 
-// &s.n, &p->n, &p[i].n and &s.a[j]: an atomic_uint or atomic_int member of a struct (or an element of an array
-// member), reached through a buffer or a threadgroup struct. The member is a plain uint or int in the laid-out
+// &s.n, &p->n, &p[i].n and &s.a[j]: an atomic_uint, atomic_int or atomic_bool member of a struct (or an element of
+// an array member), reached through a buffer or a threadgroup struct. The member is a plain uint or int in the laid-out
 // struct, so its address is the access chain to it.
-Id Emitter::atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned) {
+Id Emitter::atomicMemberAddress(const Expression& element, const std::string& function, ScalarKind& held) {
 	const std::optional<Type> type = placeType(element);
 	if (type && type->isAtomic && type->scalar == ScalarKind::Float) {
 		throw CompileError(function + " takes an atomic_float in a device buffer, not as a member of a struct; "
@@ -47,7 +47,7 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 		throw CompileError(function + " takes a device or threadgroup atomic, and \"" + root.name
 			+ "\" is in the function's own storage");
 	}
-	isSigned = type->scalar == ScalarKind::Int;
+	held = type->scalar;
 	Id fieldType = InvalidId;
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
@@ -120,10 +120,7 @@ Id Emitter::atomicAddress(const Expression& given, const std::string& function, 
 		} else if (element.kind == ExpressionKind::Member
 			|| (element.kind == ExpressionKind::Index && !element.isDereference
 				&& element.left->kind != ExpressionKind::Identifier)) {
-			bool isSigned = false;
-			const Id address = atomicMemberAddress(element, function, isSigned);
-			held = isSigned ? ScalarKind::Int : ScalarKind::UInt;
-			return address;
+			return atomicMemberAddress(element, function, held);
 		} else {
 			throw CompileError(function + " takes &local for a threadgroup atomic, &counters[i] for an atomic buffer, "
 				"or &s.member for an atomic member of a struct");
@@ -400,6 +397,7 @@ Id Emitter::atomicToBits(Id value) {
 		: _builder.emitTyped(spirv::OpBitcast, _uintType, { value });
 }
 
+// Any nonzero word of an atomic_bool is true, as on Apple's GPU (Metal 4.0).
 Id Emitter::atomicFromBits(Id bits, Id type) {
 	return type == _boolType
 		? _builder.emitTyped(spirv::OpINotEqual, _boolType, { bits, constantU32(0) })

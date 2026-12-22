@@ -434,7 +434,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			}
 			const Type& given = argument.binding->pointeeMsl;
 			const bool canWrite = type.addressSpace == AddressSpace::Device && !type.isConst;
-			return given.isAtomic != type.isAtomic || given.enumName != type.enumName
+			return given.isAtomic != type.isAtomic || (type.isAtomic && given.scalar != type.scalar)
+				|| given.enumName != type.enumName
 				|| (argument.binding->elementPointer
 					? argument.binding->pointeeType != bufferParamTypes(type).first
 					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
@@ -760,6 +761,41 @@ void Emitter::rejectAtomicStructCopy(const Type& type, const std::string& what) 
 	if (!type.isPointer && !type.namedType.empty() && structHoldsAtomic(type.namedType)) {
 		throw CompileError(what + " is the struct \"" + type.namedType + "\", which holds an atomic and cannot be "
 			"copied (Apple deletes its copy constructor); take a pointer or a non-const reference to it");
+	}
+}
+
+// The first atomic_bool member of a struct, through nested structs ("inner.b"), or empty.
+std::string Emitter::atomicBoolMember(const std::string& name, int depth) const {
+	const StructDecl* decl = _unit.findStruct(name);
+	if (!decl || depth > 32) {
+		return std::string();
+	}
+	for (const StructField& field: decl->fields) {
+		if (field.type.isPointer) {
+			continue;
+		}
+		if (field.type.isAtomic && field.type.scalar == ScalarKind::Bool) {
+			return field.name;
+		}
+		if (const std::string nested = atomicBoolMember(field.type.namedType, depth + 1); !nested.empty()) {
+			return field.name + "." + nested;
+		}
+	}
+	return std::string();
+}
+
+// Atomics are not copyable (MSL 2.6), so no atomic_bool value, and no value of a struct that holds one, is
+// constructed or assigned.
+void Emitter::rejectAtomicBoolValue(const Type& type) const {
+	if (type.isPointer) {
+		return;
+	}
+	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
+		throw CompileError("a value of atomic_bool cannot be constructed: atomics are not copyable (MSL 2.6)");
+	}
+	if (const std::string member = atomicBoolMember(type.namedType); !member.empty()) {
+		throw CompileError("a value of the struct \"" + type.namedType + "\", which holds the atomic_bool member \""
+			+ member + "\", cannot be constructed or assigned: atomics are not copyable (MSL 2.6)");
 	}
 }
 
@@ -1731,12 +1767,12 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 		const Expression& member = *argument.left;
 		if (member.kind == ExpressionKind::Member || (member.kind == ExpressionKind::Index && !member.isDereference
 				&& member.left->kind != ExpressionKind::Identifier && !isBufferPointerMember(*member.left))) {
-			bool isSigned = false;
+			ScalarKind held = ScalarKind::UInt;
 			const Id address = atomicMemberAddress(member,
-				parameter.type.isConst ? std::string("atomic_load_explicit") : what, isSigned);
+				parameter.type.isConst ? std::string("atomic_load_explicit") : what, held);
 			const auto storage = _types.storageClassOf(_builder.typeOf(address));
 			if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
-				|| valueTypeAt(address) != bufferParamTypes(parameter.type).first) {
+				|| held != parameter.type.scalar || valueTypeAt(address) != bufferParamTypes(parameter.type).first) {
 				throw CompileError(what + " is not a member of a device struct of the atomic type parameter \""
 					+ parameter.name + "\" points at");
 			}
@@ -1889,7 +1925,9 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// Ordinary loads and stores through the parameter would read or write the
 	// wrong thing, so only a difference in const qualification is allowed.
 	const Type& given = root->pointeeMsl;
-	if (given.isAtomic != parameter.type.isAtomic || given.enumName != parameter.type.enumName
+	// atomic_bool and atomic_uint share a storage type, so the block structs alone do not tell them apart.
+	if (given.isAtomic != parameter.type.isAtomic || (given.isAtomic && given.scalar != parameter.type.scalar)
+		|| given.enumName != parameter.type.enumName
 		|| (root->elementPointer
 			? root->pointeeType != bufferParamTypes(parameter.type).first
 			: root->bufferPointeeType != bufferParamTypes(parameter.type).second)) {
@@ -2503,7 +2541,7 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 	if (type.arrayLength || !type.innerArrayLengths.empty()) {
 		throw CompileError("an array of pointers (\"" + declaration.name + "\") is not lowered yet");
 	}
-	if (type.scalar == ScalarKind::Bool && type.namedType.empty()) {
+	if (type.storageScalar() == ScalarKind::Bool && type.namedType.empty()) {
 		throw CompileError("a bool pointer local (\"" + declaration.name + "\") is not lowered yet");
 	}
 	if (type.scalar == ScalarKind::BFloat && type.namedType.empty()) {

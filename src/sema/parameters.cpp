@@ -1071,11 +1071,6 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	// The host computes the element count from element_size, which atomic_bool does not have (MSL 2.6).
-	if (element.isAtomic && element.scalar == ScalarKind::Bool) {
-		throw CompileError(what + " points at atomic_bool, whose size the host would have to know and the "
-			"specification does not state; declare a threadgroup atomic_bool in the kernel instead");
-	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {
 		throw CompileError(what + " has a pointee mslc cannot lay out in threadgroup memory; it takes a "

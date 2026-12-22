@@ -398,6 +398,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	requireStorable(left);
 	if (!compound) {
 		rejectImplicitMemberCopyAssignment(left);
+		if (const std::optional<Type> place = placeType(left); place && !place->namedType.empty()) {
+			rejectAtomicBoolValue(*place);
+		}
 	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.

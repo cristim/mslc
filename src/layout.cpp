@@ -49,7 +49,7 @@ VectorLayout elementLayout(const Type& type, const TranslationUnit* unit) {
 		return structElementLayout(type.namedType, *unit);
 	}
 	const uint32_t components = type.vectorWidth > 1 ? type.vectorWidth : 1;
-	const uint32_t scalarBytes = storageBytesOf(type.scalar);
+	const uint32_t scalarBytes = storageBytesOf(type.storageScalar());
 	return type.isMatrix() ? matrixLayoutFor(scalarBytes, type.matrixColumns, components)
 		: type.isPacked ? packedVectorLayoutFor(scalarBytes, components)
 		: vectorLayoutFor(scalarBytes, components);
@@ -222,9 +222,6 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 		element = structLayoutOf(type.namedType, unit, depth);
 	} else if (type.scalar == ScalarKind::Void) {
 		throw CompileError("sizeof of void");
-	} else if (type.isAtomic && type.scalar == ScalarKind::Bool) {
-		throw CompileError("the size of atomic_bool is not lowered: the specification does not state it "
-			"(MSL 2.6)");
 	} else {
 		const VectorLayout vector = elementLayout(type);
 		element = { vector.size, vector.alignment };
