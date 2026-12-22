@@ -447,8 +447,13 @@ constants; another host must do the same. `[[threads_per_threadgroup]]` is the d
 it equals `[[dispatch_threads_per_threadgroup]]`; on Apple it is smaller in a partial threadgroup. diffcheck dispatches
 whole threadgroups, so no test compares either case with Apple.
 
-`[[grid_origin]]` and `[[grid_size]]` belong to the grid of a kernel's `[[stage_in]]` data (MSL 5.2.3.6). mslc does not
-lower `[[stage_in]]` on a kernel, so it rejects all three.
+`[[grid_origin]]` and `[[grid_size]]` (MSL 5.2.3.6) read the region set with `setStageInRegion:`, with or without a
+stage input (darlinghq/indium#79). indium passes the region to its metallib translations through specialization
+constants; a module with its own reflection, as mslc's, has no field for them. The region is not passed to mslc's
+modules yet, so mslc rejects both attributes.
+
+`[[thread_execution_width]]` is accepted in a fragment function: MSL 5.2.3.6 calls it an alias of
+`[[threads_per_simdgroup]]`, but Table 5.5 lists only the latter for fragment functions. Not checked against Apple.
 
 ## [[sample_id]] needs the sampleRateShading feature and is not value-checked (#406)
 
