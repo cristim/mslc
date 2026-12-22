@@ -840,6 +840,13 @@ void Emitter::declareGridMaskInput() {
 			return;
 		}
 	}
+	// An instance is made at its first call, after this, so a template counts by its tokens, called or not.
+	for (const FunctionTemplate& declaration: _unit.templates) {
+		if (std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
+				[](const Token& token) { return isBarrier(token.text); })) {
+			return;
+		}
+	}
 	_masksGridSize = true;
 
 	if (_globalInvocationVariable == InvalidId) {
