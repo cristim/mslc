@@ -420,6 +420,8 @@ struct StageVariable {
 	Id interfaceType = InvalidId;
 	Id valueType = InvalidId;
 	std::optional<uint32_t> attachment;
+	// Vulkan's SampleMask is an array of one uint, and the value is its element.
+	bool arrayOfOne = false;
 	ScalarKind sampled = ScalarKind::Float;
 	std::string name;
 };
@@ -515,5 +517,9 @@ bool literalInteger(const Expression& expression, int32_t& value);
 Type boundArray(const Type& parameter, uint32_t length);
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl);
 std::string stageFieldTypeName(Type type);
+const char* builtinName(ParameterAttributes::Builtin builtin);
+// The attachment a field of a returned fragment struct writes: its [[color(n)]], or 0 for the struct's only
+// colour field, where the attribute is optional (MSL 5.2.3.5). Nothing for any other field.
+std::optional<uint32_t> fragmentColorIndex(const StructDecl& decl, const StructField& field);
 
 } // namespace mslc

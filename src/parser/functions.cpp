@@ -335,10 +335,18 @@ ParameterAttributes Parser::parseParameterAttributes() {
 			throw CompileError("[[stencil]] is not valid on an input parameter");
 		} else if (name == "sample_mask") {
 			attributes.builtin = ParameterAttributes::Builtin::SampleMask;
+		} else if (name == "point_coord") {
+			attributes.builtin = ParameterAttributes::Builtin::PointCoord;
+		} else if (name == "render_target_array_index") {
+			attributes.builtin = ParameterAttributes::Builtin::RenderTargetArrayIndex;
+		} else if (name == "viewport_array_index") {
+			attributes.builtin = ParameterAttributes::Builtin::ViewportArrayIndex;
 		} else if (name == "invariant") {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
 			attributes.stageIn = true;
+		} else if (interpolationFromName(name)) {
+			throw CompileError("the attribute [[" + name + "]] applies to a struct member only");
 		} else if (name == "color") {
 			if (!argument) {
 				throw CompileError("[[color]] needs an index");
@@ -459,10 +467,17 @@ FieldAttributes Parser::parseFieldAttributes() {
 					"\"" + name + "\" follows another");
 			}
 			attributes.interpolation = *interpolation;
+		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id" || name == "point_coord") {
+			if (attributes.fragmentInput) {
+				throw CompileError("a struct field has more than one built-in attribute; \"" + name + "\" follows another");
+			}
+			attributes.fragmentInput = name == "point_coord"
+				? ParameterAttributes::Builtin::PointCoord : *builtinFromName(name);
 		} else if (builtinFromName(name)) {
 			throw CompileError("builtin attribute \"" + name + "\" is not valid on a struct "
 				"field; only [[position]], [[invariant]], [[attribute(n)]], [[color(n)]], [[depth(mode)]], [[sample_mask]], [[point_size]], [[user(name)]] and the "
-				"interpolation attributes are");
+				"interpolation attributes are, with [[front_facing]], [[sample_id]], [[primitive_id]] and [[point_coord]] "
+				"on a fragment input");
 		} else {
 			throw CompileError("unsupported attribute \"" + name + "\" on a struct field");
 		}
