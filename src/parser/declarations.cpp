@@ -423,6 +423,7 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 
 	_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
 	recordConstant(_unit.globals.back(), false);
+	recordConstantIndex(_unit.globals.back());
 	recordGlobalAlignment(_unit.globals.back());
 
 	// "constant float a = 1, b = a;" : the stars and brackets of the first name
@@ -440,6 +441,7 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 		parseVariableAlignment(another, leadingAlignment, ownAligned);
 		_unit.globals.push_back(parseGlobalDeclarator(std::move(another)));
 		recordConstant(_unit.globals.back(), false);
+		recordConstantIndex(_unit.globals.back());
 		recordGlobalAlignment(_unit.globals.back());
 	}
 

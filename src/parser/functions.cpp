@@ -570,45 +570,6 @@ std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const st
 		// parseConstantIndex parses it again and reports this with the attribute's name.
 	}
 
-	// The position among the first `limit` globals of the file-scope constant a name stands for, else limit.
-	// A parameter or local hides it from a name written in the attribute, not from one in an initialiser,
-	// which is read with the limit already lowered. The limit only falls, so a chain of initialisers ends.
-	const auto globalBefore = [&](const Expression& identifier, size_t limit) {
-		if (limit == _unit.globals.size() && !identifier.fileScope) {
-			for (const auto& block: _blocks) {
-				if (block.names.count(identifier.name)) {
-					return limit;
-				}
-			}
-		}
-		for (size_t i = 0; i < limit; ++i) {
-			if (_unit.globals[i].name == identifier.name) {
-				return i;
-			}
-		}
-		return limit;
-	};
-	const std::function<bool(const Expression&, size_t)> reads = [&](const Expression& node, size_t limit) {
-		if (node.kind == ExpressionKind::Identifier) {
-			const size_t found = globalBefore(node, limit);
-			if (found == limit) {
-				return false;
-			}
-			const VariableDeclaration& global = _unit.globals[found];
-			return global.functionConstantIndex || (global.initializer && reads(*global.initializer, found));
-		}
-		for (const ExpressionPtr& argument: node.arguments) {
-			if (reads(*argument, limit)) {
-				return true;
-			}
-		}
-		for (const InitializerElement& element: node.elements) {
-			if (reads(*element.value, limit)) {
-				return true;
-			}
-		}
-		return (node.left && reads(*node.left, limit)) || (node.right && reads(*node.right, limit));
-	};
 	// What folds is an ordinary constant, even one with a function constant in an arm it does not take.
 	const auto folds = [&] {
 		try {
@@ -618,7 +579,7 @@ std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const st
 			return false;
 		}
 	};
-	if (!expression || folds() || !reads(*expression, _unit.globals.size())) {
+	if (!expression || folds() || !readsFunctionConstant(*expression)) {
 		_position = start;
 		return std::nullopt;
 	}
@@ -627,52 +588,93 @@ std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const st
 			"is a literal in SPIR-V, so the index has to be fixed in the module");
 	}
 
-	const auto literal = [](const Expression& node) {
-		return node.kind == ExpressionKind::IntLiteral && !node.isSizeof
-			&& (node.intKind == ScalarKind::Int || node.intKind == ScalarKind::UInt);
-	};
-	FunctionConstantIndex index;
-	const Expression* node = expression.get();
-	size_t limit = _unit.globals.size();
-	while (node && node->kind == ExpressionKind::Identifier) {
-		const size_t found = globalBefore(*node, limit);
-		if (found == limit) {
-			break;
-		}
-		const VariableDeclaration& global = _unit.globals[found];
-		const Type& type = global.type;
-		int64_t low = 0, high = 0;
-		if (type.vectorWidth > 1 || type.isPointer || type.arrayLength || !type.enumName.empty()
-			|| type.scalar == ScalarKind::Long || type.scalar == ScalarKind::ULong
-			|| !integerRange(type.scalar, low, high)) {
-			break;
-		}
-		if (global.functionConstantIndex) {
-			index.constant = global.name;
-			return index;
-		}
-		// A computed constant is an int or a uint (declareDerivedFunctionConstant).
-		const Expression* value = global.initializer.get();
-		if ((type.scalar != ScalarKind::Int && type.scalar != ScalarKind::UInt) || !value
-			|| value->kind != ExpressionKind::Binary) {
-			break;
-		}
-		const bool add = value->binaryOperator == BinaryOperator::Add;
-		if (add && literal(*value->left)) {
-			index.offset += static_cast<int64_t>(value->left->intValue);
-			node = value->right.get();
-		} else if ((add || value->binaryOperator == BinaryOperator::Subtract) && literal(*value->right)) {
-			const auto step = static_cast<int64_t>(value->right->intValue);
-			index.offset += add ? step : -step;
-			node = value->left.get();
-		} else {
-			break;
-		}
-		limit = found;
+	if (const auto index = constantIndexOf(*expression)) {
+		return index;
 	}
 	throw CompileError("attribute \"" + attribute + "\" reads a function constant, and mslc takes such an index "
 		"only as a scalar integer function constant, or as a constant initialised as one plus or minus an integer "
 		"literal");
+}
+
+// Whether an expression names a function constant or a constant computed from one, among those declared so far.
+// A parameter or local of that name hides it.
+bool Parser::readsFunctionConstant(const Expression& expression) const {
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (!expression.fileScope) {
+			for (const auto& block: _blocks) {
+				if (block.names.count(expression.name)) {
+					return false;
+				}
+			}
+		}
+		return _constantIndexes.count(expression.name) > 0;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (readsFunctionConstant(*argument)) {
+			return true;
+		}
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (readsFunctionConstant(*element.value)) {
+			return true;
+		}
+	}
+	return (expression.left && readsFunctionConstant(*expression.left))
+		|| (expression.right && readsFunctionConstant(*expression.right));
+}
+
+// The index a name gives a resource, if it is one that gives any.
+std::optional<FunctionConstantIndex> Parser::constantIndexOf(const Expression& expression) const {
+	if (expression.kind != ExpressionKind::Identifier || !readsFunctionConstant(expression)) {
+		return std::nullopt;
+	}
+	return _constantIndexes.at(expression.name);
+}
+
+// Notes a file-scope constant that is, or reads, a function constant, with the index it gives a resource: a
+// function constant itself, or an int or uint initialised as such a constant plus or minus an integer literal.
+// Kept by name, not read from the globals, since a template instance's parser has none of them.
+void Parser::recordConstantIndex(const VariableDeclaration& global) {
+	const Expression* value = global.initializer.get();
+	if (!global.functionConstantIndex && !(value && readsFunctionConstant(*value))) {
+		return;
+	}
+	std::optional<FunctionConstantIndex>& index = _constantIndexes[global.name];
+	const Type& type = global.type;
+	int64_t low = 0, high = 0;
+	if (type.vectorWidth > 1 || type.isPointer || type.arrayLength || !type.enumName.empty()
+		|| type.scalar == ScalarKind::Long || type.scalar == ScalarKind::ULong
+		|| !integerRange(type.scalar, low, high)) {
+		return;
+	}
+	if (global.functionConstantIndex) {
+		index = FunctionConstantIndex{ global.name, 0 };
+		return;
+	}
+	// A computed constant is an int or a uint (declareDerivedFunctionConstant).
+	if ((type.scalar != ScalarKind::Int && type.scalar != ScalarKind::UInt) || value->kind != ExpressionKind::Binary) {
+		return;
+	}
+	const auto literal = [](const Expression& node) {
+		return node.kind == ExpressionKind::IntLiteral && !node.isSizeof
+			&& (node.intKind == ScalarKind::Int || node.intKind == ScalarKind::UInt);
+	};
+	const bool add = value->binaryOperator == BinaryOperator::Add;
+	const Expression* operand = nullptr;
+	int64_t step = 0;
+	if (add && literal(*value->left)) {
+		operand = value->right.get();
+		step = static_cast<int64_t>(value->left->intValue);
+	} else if ((add || value->binaryOperator == BinaryOperator::Subtract) && literal(*value->right)) {
+		operand = value->left.get();
+		step = static_cast<int64_t>(value->right->intValue);
+		step = add ? step : -step;
+	} else {
+		return;
+	}
+	if (const auto from = constantIndexOf(*operand)) {
+		index = FunctionConstantIndex{ from->constant, from->offset + step };
+	}
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
