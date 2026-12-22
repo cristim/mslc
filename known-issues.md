@@ -293,13 +293,14 @@ and a conditional beside a pointer. Thread and threadgroup pointers, arrays and 
 
 The host has to write address 0 for an unbound buffer, or the test is true or reads a stale address. That includes an
 entry point argument whose `[[function_constant]]` is false: mslc keeps its member of the address block and does not
-force it to 0. What Apple's side gives for an unbound buffer is not measured yet.
+force it to 0. On Apple (Metal 4.0) an unbound buffer tests as null, in every form above and as the address of a
+reference argument.
 
 Not lowered, though C++ accepts them: a null thread or threadgroup pointer; `nullptr` to a function template, or as a
 pointer returned by a helper (no helper returns a pointer); a default member initialiser or a braced local struct with
 a pointer member; `b = p`, a pointer returned or passed as a `bool`; `&x` of a reference, a builtin argument or a member
 of a buffer struct as a condition; `(p = q)` on a device pointer and `(i++, p)` as conditions; a literal 0, or a
-pointer beside a `bool` parameter, choosing among overloads; `NULL`, which mslc does not define.
+pointer beside a `bool` parameter, choosing among overloads; the form `thread uint *p(a)`. `NULL` is not declared, as with Apple's compiler.
 
 ## Casts to device and constant pointers (#483)
 
