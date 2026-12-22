@@ -403,14 +403,14 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 				dependentMember = true;
 				return member;
 			}
+			const auto found = _structMembers->find(member);
+			const bool takesObject = found != _structMembers->end() && found->second.objectFunction;
 			// A member enum's name is declared without being one of those, and is left to what follows.
-			if (type.namedType.empty() || !_declared.count(member)) {
-				const auto found = _structMembers->find(member);
+			if (takesObject || type.namedType.empty() || !_declared.count(member)) {
 				const std::string what = "\"" + name.parts[0] + "::" + last + "\": \""
 					+ (type.namedType.empty() ? typeName(type) : type.namedType)
-					+ (found != _structMembers->end() && found->second.objectFunction
-						? "\" has a member function \"" + last + "\" that takes an object, and mslc calls only a static "
-							"one through the type"
+					+ (takesObject ? "\" has a member function \"" + last + "\" that takes an object, and mslc calls only "
+						"a static one through the type"
 						: "\" has no static member, member type or enumerator named \"" + last + "\"");
 				// In a signature this takes the candidate out of the overload set.
 				if (_signatureOnly) {
