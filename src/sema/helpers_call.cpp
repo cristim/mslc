@@ -809,6 +809,11 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
 				// The parameter is a pointer to one element, so p[i] is a byte step
 				// from the argument's element 0 or n.
+				if (parameter.type.scalar == ScalarKind::BFloat && parameter.type.namedType.empty()) {
+					// The buffer holds ushorts, which a pointer to the value type cannot point at.
+					throw CompileError("a bfloat pointer parameter of a helper function (\"" + parameter.name
+						+ "\") is not lowered yet");
+				}
 				helper.parameterTypes.push_back(_types.pointer(
 					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
 			} else {

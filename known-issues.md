@@ -2193,5 +2193,5 @@ Refused, each with a diagnostic:
 - A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
   an anonymous union, a bfloat in stage input or output, texture element types and atomics.
 
-A device pointer to one element (`&b[i]`, `b + i`) passed to a helper's pointer parameter gives a module that
-`spirv-val` rejects, for bfloat, bool and their vectors, whose buffer form is another type. A whole buffer works.
+A `device` or `constant` bfloat pointer parameter of a helper function is refused too. The same parameter of a bool
+or bool vector is not: any argument gives a module that `spirv-val` rejects, because the buffer holds another type.
