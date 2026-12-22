@@ -62,7 +62,7 @@ jobs:
       - name: Probe
         run: |
           set -o pipefail
-          { sw_vers; xcodebuild -version || true; xcrun metal --version || true; mkdir "$RUNNER_TEMP/cases"; cp -R tools/macprobe/cases/MS-23 tools/macprobe/cases/MS-24 tools/macprobe/cases/MS-25 tools/macprobe/cases/MS-26 "$RUNNER_TEMP/cases/"; "$RUNNER_TEMP/macprobe" "$RUNNER_TEMP/cases"; } 2>&1 | tee macprobe-report.txt
+          { sw_vers; xcodebuild -version || true; xcrun metal --version || true; mkdir "$RUNNER_TEMP/cases"; cp -R tools/macprobe/cases/MS-26 tools/macprobe/cases/MS-27 "$RUNNER_TEMP/cases/"; "$RUNNER_TEMP/macprobe" "$RUNNER_TEMP/cases"; } 2>&1 | tee macprobe-report.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
