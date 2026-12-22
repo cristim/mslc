@@ -111,16 +111,24 @@ A struct's constructors are one overload set, ranked as overloaded functions are
   for the braces, which C++ does not do.
 - A file-scope constant or constant array of a struct that, or a member of which, has a constructor that does
   anything, however the initialiser is written. Master filled a braced one member by member, which was right
-  only where the constructor did the same, as `S(uint x) : a(x) {}` does.
+  only where the constructor did the same, as `S(uint x) : a(x) {}` does. It is refused even when the constant
+  is never used, which master compiled.
 - In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
   constructor there.
 - A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a
-  constructor template taking `U &` would win. Master compiled `H(V q) : v(q)` with a member of `V` declaring one.
+  constructor template taking `U &` would win. Master compiled `H(V q) : v(q)` with a member of `V` declaring one,
+  and `H(thread const V &p) : v(p)` where `V` has `template <typename U> V(thread U &a)`.
 - A copy of a struct with a declared copy constructor from a conditional with one temporary arm and one that
   is not. Master compiled it and ran the copy constructor for either arm.
 
-Still wrong: `T b = a;`, an argument, a return and a member copy do not run a declared copy constructor, of the
-struct or of a member (#559).
+A return runs a declared copy constructor unless it names a temporary, or a local that every return in the
+local's scope names (clang++ elides those). Refused, of a struct with a declared copy constructor: returning a
+parameter passed by value (`Q id(Q x) { return x; }`, which master compiled, right only where the argument was a
+temporary), returning from an `auto` function, and returning, other than as above, a struct a member of which
+declares one.
+
+Still wrong: `T b = a;`, an argument and a member copy do not run a declared copy constructor, of the struct or
+of a member (#559), so `T r = x; return r;` gives one copy fewer than C++.
 
 Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
 

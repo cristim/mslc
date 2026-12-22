@@ -245,7 +245,12 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 			return;
 		}
 		const Id value = emitExpression(*statement.expression);
-		_deducedReturns[_helper] = deducedTypeOf(*statement.expression, value, quoted);
+		const Type deduced = deducedTypeOf(*statement.expression, value, quoted);
+		if (!deduced.isPointer && declaresCopy(deduced.namedType)) {
+			throw CompileError(quoted + " is declared auto and returns \"" + deduced.namedType
+				+ "\", which has a copy constructor, and that is not lowered yet");
+		}
+		_deducedReturns[_helper] = deduced;
 		// A struct read from a buffer is the laid-out form; the function returns the value form.
 		terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(returnTypeOf(*_helper))) });
 		return;
@@ -283,12 +288,14 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 	if (braced && !_helper->returnType.enumName.empty()) {
 		throw CompileError("a braced list is returned as " + typeName(_helper->returnType) + ", an enum, which is not lowered");
 	}
+	const Expression& returned = braced ? *statement.expression
+		: returnedExpression(statement, returnTypeOf(*_helper));
 	std::vector<const Expression*> referenceCalls;
 	if (_helper->returnsReference) {
 		checkReferenceReturned(*statement.expression, referenceCalls);
 	}
 	const Id value = braced ? emitInitListValue(_helper->returnType, *statement.expression)
-		: emitExpression(*statement.expression);
+		: emitExpression(returned);
 	for (const Expression* call: referenceCalls) {
 		if (!_referenceCalls.count(call)) {
 			throw CompileError(quoted + " returns a reference, and a call that returns a value cannot be bound "
@@ -297,6 +304,109 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 	}
 	terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(_helper->returnType)) });
 }
+// The declarations a return sees, by name.
+using Visible = std::map<std::string, const VariableDeclaration*>;
+
+static void collectReturns(const Statement& statement, Visible& visible,
+	std::vector<std::pair<const Statement*, Visible>>& returns) {
+
+	if (statement.kind == StatementKind::Return) {
+		returns.emplace_back(&statement, visible);
+	}
+	if (statement.declaration) {
+		visible[statement.declaration->name] = &*statement.declaration;
+	}
+	const auto nested = [&](const std::vector<StatementPtr>& children, Visible& scope) {
+		for (const StatementPtr& child: children) { collectReturns(*child, scope, returns); }
+	};
+	if (statement.kind == StatementKind::Compound) {
+		Visible scope = visible;
+		nested(statement.children, scope);
+	}
+	Visible scope = visible;
+	if (statement.forInitializer) {
+		scope[statement.forInitializer->name] = &*statement.forInitializer;
+	}
+	for (const Statement* body: { statement.thenBranch.get(), statement.elseBranch.get(), statement.forBody.get(),
+			statement.whileBody.get() }) {
+		if (body) {
+			Visible inner = scope;
+			collectReturns(*body, inner, returns);
+		}
+	}
+	nested(statement.switchPreamble, scope);
+	for (const SwitchCase& label: statement.switchCases) {
+		nested(label.body, scope);
+	}
+}
+
+static const VariableDeclaration* declaredAs(const Expression& expression, const Visible& visible) {
+	if (expression.kind != ExpressionKind::Identifier || expression.fileScope) {
+		return nullptr;
+	}
+	const auto found = visible.find(expression.name);
+	return found == visible.end() ? nullptr : found->second;
+}
+
+// Whether an expression names, through a comma or a conditional, a parameter passed by value.
+static bool namesValueParameter(const Expression& expression, const FunctionDecl& function, const Visible& visible) {
+	if (expression.kind == ExpressionKind::Comma) {
+		return namesValueParameter(*expression.right, function, visible);
+	}
+	if (expression.kind == ExpressionKind::Conditional) {
+		return namesValueParameter(*expression.arguments[0], function, visible)
+			|| namesValueParameter(*expression.arguments[1], function, visible);
+	}
+	return expression.kind == ExpressionKind::Identifier && !declaredAs(expression, visible)
+		&& std::any_of(function.parameters.begin(), function.parameters.end(), [&](const Parameter& parameter) {
+			return parameter.name == expression.name && parameter.name != "this" && !parameter.isReference;
+		});
+}
+
+const Expression& Emitter::returnedExpression(const Statement& statement, const Type& type) {
+	const Expression& returned = *statement.expression;
+	if (_helper->isConstructor || _helper->returnsReference || type.isPointer || type.arrayLength
+		|| !declaresCopy(type.namedType)) {
+		return returned;
+	}
+	Visible none;
+	std::vector<std::pair<const Statement*, Visible>> returns;
+	collectReturns(*_helper->body, none, returns);
+	const auto own = std::find_if(returns.begin(), returns.end(),
+		[&](const auto& entry) { return entry.first == &statement; });
+	const Visible visible = own == returns.end() ? Visible() : own->second;
+	if (namesValueParameter(returned, *_helper, visible)) {
+		throw CompileError("\"" + _helper->name + "\" returns a \"" + type.namedType + "\" parameter passed by "
+			"value, which has a copy constructor the call does not run, and that is not lowered yet (#559)");
+	}
+	// Clang elides the copy of a local where every return in the local's scope returns it.
+	const VariableDeclaration* local = declaredAs(returned, visible);
+	if (local && !local->isReference && (local->type.addressSpace == AddressSpace::None
+			|| local->type.addressSpace == AddressSpace::Thread)
+		&& std::all_of(returns.begin(), returns.end(), [&](const auto& entry) {
+			const bool inScope = std::any_of(entry.second.begin(), entry.second.end(),
+				[&](const auto& named) { return named.second == local; });
+			return !inScope || (entry.first->expression
+				&& declaredAs(*entry.first->expression, entry.second) == local);
+		})) {
+		return returned;
+	}
+	auto call = std::make_unique<Expression>();
+	call->kind = ExpressionKind::Call;
+	call->line = returned.line;
+	call->constructorCall = true;
+	call->constructType = Type();
+	call->constructType->namedType = type.namedType;
+	call->left = std::make_unique<Expression>();
+	call->left->kind = ExpressionKind::Identifier;
+	const size_t tail = type.namedType.rfind("::");
+	call->left->name = type.namedType + "::"
+		+ (tail == std::string::npos ? type.namedType : type.namedType.substr(tail + 2));
+	call->arguments.push_back(cloneExpression(returned));
+	_defaultCalls.push_back(std::move(call));
+	return *_defaultCalls.back();
+}
+
 // What a function returning a reference returns has to be a place the reference binds to: a variable, an
 // element, a member, a conditional of two of them, or the result of a call that returns a reference, which
 // is checked once it is emitted. Its type is the one the reference names, and a reference that is not const

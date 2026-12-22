@@ -924,21 +924,7 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 		templateWins = templateWins || (pattern && !pattern->parameters.empty()
 			&& pattern->parameters.front().isMutableReference());
 	}
-	// The implicit copy copies each member by its own copy constructor, which is not run yet (#559).
-	const auto memberDeclaresCopy = [&](const auto& self, const std::string& owner) -> bool {
-		const StructDecl* decl = _unit.findStruct(owner);
-		return decl && std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
-			const std::string& name = field.type.namedType;
-			if (name.empty() || field.type.isPointer) {
-				return false;
-			}
-			const size_t tail = name.rfind("::");
-			const std::vector<HelperFunction*> own = helpersNamed(name + "::"
-				+ (tail == std::string::npos ? name : name.substr(tail + 2)));
-			return std::any_of(own.begin(), own.end(), isDeclaredCopy) || self(self, name);
-		});
-	};
-	const bool memberCopy = !declaredCopy && memberDeclaresCopy(memberDeclaresCopy, type);
+	const bool memberCopy = !declaredCopy && declaresCopy(type);
 	// With no constructor to run, a copy and the object itself hold the same value.
 	if (!declaredCopy && !templateWins && !memberCopy) {
 		return &argument;
@@ -957,6 +943,22 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 	}
 	throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
 		"lowered yet");
+}
+
+// Whether a copy of a struct runs a declared copy constructor, its own or a member's.
+bool Emitter::declaresCopy(const std::string& type) {
+	const StructDecl* decl = _unit.findStruct(type);
+	if (!decl) {
+		return false;
+	}
+	const size_t tail = type.rfind("::");
+	const std::vector<HelperFunction*> own = helpersNamed(type + "::"
+		+ (tail == std::string::npos ? type : type.substr(tail + 2)));
+	return std::any_of(own.begin(), own.end(),
+			[](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); })
+		|| std::any_of(decl->fields.begin(), decl->fields.end(), [this](const StructField& field) {
+			return !field.type.namedType.empty() && !field.type.isPointer && declaresCopy(field.type.namedType);
+		});
 }
 
 // Whether an expression of class type is a prvalue; nothing where that is not known.
