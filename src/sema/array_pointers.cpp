@@ -395,6 +395,11 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 					if (pointer.pointerOffset.empty()) {
 						rejectSinglePointerStep(expression.left->name);
 					}
+					// Its value is the pointer, and the int assignment below would give the offset.
+					if (!discarded) {
+						throw CompileError("the pointer \"" + expression.left->name + "\" is used as a value, which is "
+							"not lowered for an assignment to it; assign it in a statement of its own");
+					}
 					if (pointer.pointerConst) {
 						throw CompileError("cannot assign to the pointer \"" + expression.left->name
 							+ "\", which is const");
@@ -428,6 +433,26 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 				}
 			}
 			requireStorableThroughPointer(*expression.left);
+			break;
+		case ExpressionKind::Conditional:
+			// The arms of a conditional whose value is dropped are dropped with it.
+			if (discarded) {
+				ExpressionPtr chosen = cloneExpression(expression);
+				chosen->left = rewriteArrayPointers(*expression.left, false);
+				for (size_t i = 0; i < expression.arguments.size(); ++i) {
+					chosen->arguments[i] = rewriteArrayPointers(*expression.arguments[i], true);
+				}
+				setHeight(*chosen);
+				return chosen;
+			}
+			break;
+		case ExpressionKind::Construct:
+			if (isVoidCast(expression)) {
+				ExpressionPtr cast = cloneExpression(expression);
+				cast->arguments.front() = rewriteArrayPointers(*expression.arguments.front(), true);
+				setHeight(*cast);
+				return cast;
+			}
 			break;
 		case ExpressionKind::Unary:
 			if (isStep(expression.unaryOperator)) {

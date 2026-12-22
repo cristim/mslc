@@ -838,10 +838,10 @@ Id Emitter::wordIndex(Id index, const char* what) {
 	return _types.bitWidth(type) == 32 ? index : convert(index, type, _uintType);
 }
 
+// An access chain takes a signed or an unsigned index, so the value keeps its type: its id may be a constant
+// the rest of the module reads too.
 Id Emitter::stepIndex(const Expression& expression, const char* what) {
-	const Id index = wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
-	_builder.setType(index, _uintType);
-	return index;
+	return wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
 }
 
 // v[i] where v is a vector: one component of it. As a value it is taken out of
