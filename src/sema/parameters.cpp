@@ -1014,9 +1014,10 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	if (element.isAtomic && element.scalar != ScalarKind::UInt && element.scalar != ScalarKind::Int) {
-		throw CompileError(what + " points at an atomic mslc does not lower in threadgroup memory; "
-			"atomic_uint and atomic_int are the ones it does");
+	// The host computes the element count from element_size, which atomic_bool does not have (MSL 2.6).
+	if (element.isAtomic && element.scalar == ScalarKind::Bool) {
+		throw CompileError(what + " points at atomic_bool, whose size the host would have to know and the "
+			"specification does not state; declare a threadgroup atomic_bool in the kernel instead");
 	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {

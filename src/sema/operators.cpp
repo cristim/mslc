@@ -372,6 +372,14 @@ bool containsBranchingOperator(const Expression& expression) {
 				|| expression.binaryOperator == BinaryOperator::LogicalOr))) {
 		return true;
 	}
+	// The add of a threadgroup atomic_float is a loop (atomicFloatAddLoop). The atomic's type is not known
+	// here, and splitting a condition that did not need it is harmless.
+	if (expression.kind == ExpressionKind::Call && expression.left->kind == ExpressionKind::Identifier) {
+		const std::string name = builtinCalleeName(expression.left->name);
+		if (name == "atomic_fetch_add_explicit" || name == "atomic_fetch_sub_explicit") {
+			return true;
+		}
+	}
 
 	const auto contains = [](const ExpressionPtr& child) {
 		return child && containsBranchingOperator(*child);

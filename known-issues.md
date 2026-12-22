@@ -317,14 +317,20 @@ has a call of a program function, an atomic (free or a texture method), `++`, `-
 `*r++ += *r`, `base[bump(c)] = bump(c)`, `v[0].yz += (v--)->xw` and `r[... t.atomic_fetch_add ...] = t.atomic_fetch_add(...)`
 match Apple by value (`tests/diffcheck/kernel/pointer_local_order*.metal`, `tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
 An assignment without such a side effect keeps its operand order, which nothing can observe. The value of an assignment to an element is read from the address the store used.
-## atomic_float needs VK_EXT_shader_atomic_float
+## Device atomic_float add needs VK_EXT_shader_atomic_float
 
 `device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
 memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
 `SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
 needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
-extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
-device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an
+`atomic_float` struct member, and min, max, and, or and xor, which Apple does not declare for it.
+
+A `threadgroup atomic_float` (variable, array, `[[threadgroup(n)]]` argument, helper pointer or reference) is its
+bits in a uint, and `fetch_add` and `fetch_sub` (Metal 4.1, 6.16.4.5) are compare-exchange loops, so it needs no
+float atomic feature (#524). The loop compares bits, so it ends for a NaN too; which NaN a sum of NaNs holds is the
+device's. `atomic_load_explicit` and `atomic_store_explicit` on it are refused: 6.16.4.1 and 6.16.4.2 support
+`atomic_float` only in device memory. A Mac probe of whether Apple accepts them at `-std=metal4.1` is open.
 
 `atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
 the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
@@ -333,11 +339,10 @@ compares every pair of special values with an Apple GPU).
 
 ## atomic_thread_fence (#494)
 
-`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` with AcquireRelease over the memory the flags
-name (Vulkan disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order
-nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst` exist in Metal 3.2; the Metal 4.1
-`memory_order_acquire`, `release` and `acq_rel` are refused, and so are flags and scopes held in a variable rather
-than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
+Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
+disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
+emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
@@ -748,13 +753,14 @@ rejects), not miscompiles. `atomic_compare_exchange_strong_explicit` does not
 exist in Apple's toolchain and is rejected on purpose.
 
 Expected side (`&expected`): only the address of a plain local scalar of the
-atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`) is taken.
+atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`, `float` for `atomic_float`, `bool` for
+`atomic_bool`) is taken.
 Not supported: `&e[1]` (array element), `&e.y` (a struct member; a vector
 element is an error in Apple too), a `thread` pointer local passed as the
 expected argument, a builtin parameter, `&*&e`, and a `memory_order(0)` style
-order spelled as anything but `memory_order_relaxed`.
+order (see "Atomic memory orders").
 
-Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
+Atomic side: only a device `atomic_uint`/`atomic_int`/`atomic_float` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
 atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below), a device atomic pointer
 parameter, local, reference or step, or an element of a threadgroup atomic array or pointer into one (#517).
@@ -783,7 +789,7 @@ length per dispatch needs a pipeline per length (or a cache keyed by it). `eleme
 a `float3` element steps 16; a `packed_float3` or `bool` element may take more or fewer bytes in the
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
-A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
+A `threadgroup atomic_uint*`, `atomic_int*` or `atomic_float*` argument is lowered: the pointer itself and `&p[i]` name an element.
 The argument, `&p[i]` or `p + n` is passed to a `threadgroup T *` helper parameter (#517). Refused, though Apple
 accepts it: a reference (`threadgroup T &`) kernel argument, a `void` pointee, and `*(p + n)` written on the
 argument itself (a pointer local takes it). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
@@ -1947,18 +1953,31 @@ Apple accepts, and mslc refuses (each a loud error):
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
 
-## Atomic memory order spelled as a cast
+## Atomic memory orders (#524)
 
-`memory_order` has one enumerator, so Apple accepts any constant that evaluates to it as the order
-argument of an `atomic_*_explicit` function. mslc accepts the enumerator spelled `memory_order_relaxed`,
-`metal::memory_order_relaxed`, `memory_order::memory_order_relaxed` and
-`metal::memory_order::memory_order_relaxed`, and rejects the rest, including `(memory_order)0`,
-`memory_order(0)` and a `constexpr memory_order` constant. Apple rejects a non-constant order, a plain `0`
-and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order` does not parse yet.
+The atomic functions take `relaxed`; a load also `acquire`, a store `release`, an exchange `acquire`, `release` or
+`acq_rel`, and compare_exchange_weak those three as its success order and `acquire` as its failure order (MSL
+6.16.1). An `acquire` failure order strengthens a weaker success order, which SPIR-V requires. The optional
+`mem_flags` argument (6.16.4) selects the memory the order covers; without it the order covers buffers,
+threadgroup memory and textures, and `mem_none` orders nothing. The specification states no default, so a Mac
+comparison of the emitted AIR's behaviour has nothing to check this against but 6.16.1.2. A Mac probe of what an
+omitted `mem_flags` orders is open.
+
+Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
+`relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
+Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
+`mem_flags` held in a variable or written as a cast.
+
+mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
+and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,
+which Apple accepts when it evaluates to an order the function takes. A local variable of type `memory_order`
+does not parse yet.
 
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+The acquire, release, `mem_flags` and `atomic_thread_fence` forms of Metal 4.1 are accepted at any `-std`.
 
 ## C++-spelled function attributes: what stays refused
 
@@ -2011,21 +2030,28 @@ struct member function's `S&` and a local `float& b = a`. Apple rejects every on
 address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
 fixing it is a probe rewrite of its own and is left to a separate change.
 
-## atomic<T> spellings, atomic_bool and 64-bit atomics
+## atomic<T> spellings, atomic_bool and 64-bit atomics (#524)
 
 `atomic<int>`, `atomic<uint>`, `atomic<int32_t>`, `atomic<uint32_t>` and `atomic<float>` (with or without `metal::`) are read as
 `atomic_int`, `atomic_uint` and `atomic_float`, and `threadgroup atomic_int c[4]` is lowered as a Workgroup array whose
 elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
-refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
-bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
-type, and a two-dimensional threadgroup atomic array.
+refused, with a diagnostic: `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element type, and a
+two-dimensional threadgroup atomic array.
+
+`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup variables, arrays, and helper pointers and
+references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a uint holding 0 or 1,
+since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
+could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
+`[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
+`sizeof`/`alignof`. A Mac probe of `sizeof(atomic_bool)`, `alignof(atomic_bool)` and the reflected threadgroup and
+buffer strides is needed to lower them.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
 int offset.
 `alignof(T)` is not lowered for any type.
 
-Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<long>`, `atomic<ulong>`,
 `atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
 a template parameter as T (and `atomic<T>` inside any template); helper functions that return an atomic pointer; and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.

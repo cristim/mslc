@@ -222,6 +222,9 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 		element = structLayoutOf(type.namedType, unit, depth);
 	} else if (type.scalar == ScalarKind::Void) {
 		throw CompileError("sizeof of void");
+	} else if (type.isAtomic && type.scalar == ScalarKind::Bool) {
+		throw CompileError("the size of atomic_bool is not lowered: the specification does not state it "
+			"(MSL 2.6)");
 	} else {
 		const VectorLayout vector = elementLayout(type);
 		element = { vector.size, vector.alignment };

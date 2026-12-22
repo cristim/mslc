@@ -358,9 +358,9 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 		throw CompileError("atomic<T> with a template parameter as T is not supported yet; write the element type");
 	}
 	if (!plainScalar || (element.scalar != ScalarKind::Int && element.scalar != ScalarKind::UInt
-		&& element.scalar != ScalarKind::Float)) {
-		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "
-			"atomic_bool, atomic_ulong and the other element types are not");
+		&& element.scalar != ScalarKind::Float && element.scalar != ScalarKind::Bool)) {
+		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t), bool and float; "
+			"atomic_ulong and the other element types are not");
 	}
 	if (!at(TokenKind::Greater)) {
 		throw CompileError("expected '>' to close the template argument of atomic");
