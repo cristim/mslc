@@ -276,6 +276,20 @@ class Emitter {
 	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
 	std::optional<ReadPlace> stablePlace(const Expression& operand);
 	Id loadPlace(const ReadPlace& place);
+	// What a returned reference may refer to: variables of the function being emitted, or anything.
+	struct Referred {
+		std::set<Id> variables;
+		bool anywhere = false;
+	};
+	// A value copied through a returned reference, which C++ would read only later (cristim/mslc#551).
+	struct ReferenceCopy {
+		size_t mark = 0; // where the code that runs after the copy begins
+		Referred referred;
+	};
+	std::map<const Expression*, Referred> _referenceRoots; // by the call returning the reference
+	std::map<Id, ReferenceCopy> _referenceCopies; // by the value copied
+	bool referredRoots(const Expression& expression, Referred& referred);
+	bool mayHaveWritten(const ReferenceCopy& copy, const Expression& call);
 	// A conditional operand with no place to read again is evaluated before the arguments, which is only
 	// right when they write nothing.
 	bool onlyReads(const Expression& expression);

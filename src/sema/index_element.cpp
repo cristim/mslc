@@ -177,7 +177,7 @@ static bool hasIndexStep(const Expression& expression) {
 
 void Emitter::prepareIndexReceiver(const Expression& receiver) {
 	if (isComputedValue(receiver)) {
-		_pendingObject = emitExpression(receiver);
+		_pendingObject = emitNamed(receiver);
 		return;
 	}
 	const Expression* place = &receiver;
@@ -186,7 +186,7 @@ void Emitter::prepareIndexReceiver(const Expression& receiver) {
 		place = place->right.get();
 	}
 	if (isComputedValue(*place)) {
-		_pendingObject = emitExpression(*place);
+		_pendingObject = emitNamed(*place);
 		return;
 	}
 	const Expression& root = storeRoot(*place);

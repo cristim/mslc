@@ -859,8 +859,14 @@ Compared with Apple by value (diffcheck) for a local, a member, an element with 
 through "this" and a class template instance. What is not lowered:
 
 - An object and a reference operand are found before the arguments run and loaded right before the call
-  (`c.get(c.bump(1))`, #550). The exception is an operand that is a reference returned by a call
-  (`ident(c, 1).get(c.bump(1))`), which is still copied before the arguments. A conditional's condition and indices are
+  (`c.get(c.bump(1))`, #550). A reference returned by a call is not a
+  place (#551): its value is copied at the call, so a call that may afterwards write what it refers to is refused
+  (`ident(c, 1).get(c.bump(1))`), where Apple reads the new value. What it refers to is taken to be any argument the
+  function takes by reference or pointer, and a write is a store or a pointer passed to a call, so these are refused
+  without need: a mutable or pointer parameter that is not written, a write in a branch not taken, a reference
+  argument the function does not return, and two reference parameters of the caller, taken to alias. Accepting them
+  needs the call to yield the place: inlining, as a mutable `operator[]` is, for bodies that return a parameter,
+  `*this`, a member or an element. A conditional's condition and indices are
   evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
   with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
   where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
