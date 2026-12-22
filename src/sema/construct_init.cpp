@@ -67,6 +67,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 	const Type& target = *expression.constructType;
 	const std::string spelled = typeName(target);
+	rejectAtomicBoolValue(target);
 
 	if (isVoidCast(expression)) {
 		throw CompileError("a cast to void has no value; it can only be a statement of its own, "
@@ -597,6 +598,7 @@ Id Emitter::emitStructElements(const Type& target, const StructDecl& decl,
 }
 
 Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
+	rejectAtomicBoolValue(target);
 	if (target.addressSpace != AddressSpace::None) {
 		throw CompileError("a local in the " + std::string(addressSpaceName(target.addressSpace))
 			+ " address space is not lowered yet; every local mslc declares is thread-private");

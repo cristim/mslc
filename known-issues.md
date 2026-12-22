@@ -1931,10 +1931,12 @@ on Apple's GPU (Metal 4.0): load and exchange give true, and compare_exchange co
 `expected == true` it fails, leaves the word and leaves `expected` true. A loop that retries until it succeeds does
 not end on such a word.
 
-A kernel's own `device T&` parameter of an atomic type is not taken by the atomic functions (`&one` is refused), for
-`atomic_uint` as for `atomic_bool`; take a pointer. Assigning a whole struct that holds an atomic into a buffer
-element (`p[1] = p[0]`, `p[2] = S{...}`) is accepted, though a copy into a local is refused; braced values are
-converted to the uint as written, so an `atomic_bool` member given 5 holds 5.
+A kernel's own `device atomic_bool &c [[buffer(n)]]` parameter is declared, but the atomic functions do not take it
+(`&c` is refused), as for `atomic_uint`; take a pointer.
+
+Constructing or assigning an `atomic_bool` value, or a value of a struct that holds one, is refused: atomics are not
+copyable (MSL 2.6). The same on a struct that holds only other atomics is still accepted (`p[1] = p[0]`,
+`p[2] = S{...}` into a buffer element), though a copy into a local is refused.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an

@@ -728,6 +728,41 @@ void Emitter::rejectAtomicStructCopy(const Type& type, const std::string& what) 
 	}
 }
 
+// The first atomic_bool member of a struct, through nested structs ("inner.b"), or empty.
+std::string Emitter::atomicBoolMember(const std::string& name, int depth) const {
+	const StructDecl* decl = _unit.findStruct(name);
+	if (!decl || depth > 32) {
+		return std::string();
+	}
+	for (const StructField& field: decl->fields) {
+		if (field.type.isPointer) {
+			continue;
+		}
+		if (field.type.isAtomic && field.type.scalar == ScalarKind::Bool) {
+			return field.name;
+		}
+		if (const std::string nested = atomicBoolMember(field.type.namedType, depth + 1); !nested.empty()) {
+			return field.name + "." + nested;
+		}
+	}
+	return std::string();
+}
+
+// Atomics are not copyable (MSL 2.6), so no atomic_bool value, and no value of a struct that holds one, is
+// constructed or assigned.
+void Emitter::rejectAtomicBoolValue(const Type& type) const {
+	if (type.isPointer) {
+		return;
+	}
+	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
+		throw CompileError("a value of atomic_bool cannot be constructed: atomics are not copyable (MSL 2.6)");
+	}
+	if (const std::string member = atomicBoolMember(type.namedType); !member.empty()) {
+		throw CompileError("a value of the struct \"" + type.namedType + "\", which holds the atomic_bool member \""
+			+ member + "\", cannot be constructed or assigned: atomics are not copyable (MSL 2.6)");
+	}
+}
+
 // An atomic member is read and written only by the atomic functions; Apple rejects "p->n", "p->n = 1" and
 // "p->n += 1" (no viable operator, or no conversion from the atomic type).
 void Emitter::rejectAtomicMemberUse(const Expression& place) {

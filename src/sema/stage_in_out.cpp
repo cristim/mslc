@@ -56,6 +56,9 @@ StageVariable Emitter::declareStageVariable(const Type& type,
 	// vertex attribute has no layout here.
 	const bool crossesStages = (_entryPoint->stage == Stage::Vertex && storageClass == spirv::StorageClass::Output)
 		|| (_entryPoint->stage == Stage::Fragment && storageClass == spirv::StorageClass::Input);
+	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
+		throw CompileError(what + " is an atomic_bool, which does not pass between stages");
+	}
 	const bool carriedBool = type.scalar == ScalarKind::Bool && crossesStages;
 	// A char or a short is stored in 32 bits across the boundary, as a half is in a
 	// float; Apple accepts them there and refuses 64-bit integers.
