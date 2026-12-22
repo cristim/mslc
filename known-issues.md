@@ -2175,6 +2175,9 @@ there: a `level` or gradients at the call, a kernel or vertex function, `gather`
 `calculate_clamped_lod`, and a `coord::pixel` sampler. Nothing here is compared with Apple's GPU: support depends on the
 GPU family, and the virtual GPU of the CI's Mac does not apply the bias at all.
 Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
-function whatever it is given. A file-scope sampler named in a helper works.
+function whatever it is given. A file-scope sampler named in a helper works, but not
+in a function template, which reaches none.
+With `mip_filter::none` every sample reads level 0, as MSL says; where `min_filter` and `mag_filter` differ, the bias can
+still move the choice between them, which MSL does not settle.
 The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
 of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.

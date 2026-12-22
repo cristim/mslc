@@ -750,8 +750,8 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 	}
 	// The helper is one function whatever sampler it is given, and the bias is added where it samples.
 	if (binding->samplerBias != 0.0f) {
-		throw CompileError(what + " is a sampler with a bias, which a helper function does not take; name a "
-			"file-scope sampler in the helper instead");
+		throw CompileError(what + " is a sampler with a bias, which a helper function does not take; a helper "
+			"that is not a template can name a file-scope sampler instead");
 	}
 
 	return binding->id;

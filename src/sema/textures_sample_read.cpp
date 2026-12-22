@@ -124,7 +124,6 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		}
 	}
 
-	const bool library = _entryPoint == &_libraryScope;
 	// MSL 2.10 applies a sampler's bias "before sampling". It does not say whether that moves a level or gradients given
 	// at the call, or the level 0 of a function with no derivatives, so only the level the derivatives give is lowered.
 	if (sampler.samplerBias != 0.0f) {
@@ -132,7 +131,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			throw CompileError("a sample with level, gradients or coord::pixel through a sampler with a bias is not lowered: "
 				"MSL does not say whether the bias is added there");
 		}
-		if (library || _entryPoint->stage != Stage::Fragment) {
+		if (_entryPoint->stage != Stage::Fragment) {
 			throw StageError("a sample through a sampler with a bias is lowered in a fragment function only: MSL does not "
 				"say whether the bias is added where there are no derivatives");
 		}
@@ -156,6 +155,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		throw CompileError("min_lod_clamp(...) with level(...) is not lowered: Vulkan takes MinLod with an "
 			"implicit lod or gradients only");
 	}
+	const bool library = _entryPoint == &_libraryScope;
 	if (derivatives && !sampler.unnormalizedSampler && (bias != InvalidId || minLod != InvalidId)) {
 		if (library) {
 			throw StageError("bias or min_lod_clamp without gradients in a library helper: their lowering depends on "
