@@ -1,6 +1,8 @@
 // EXPECT: valid
 // MSL 4.4: &s.m is passed as a copy, taken after the other arguments, so their writes to s are
 // in it (o[0] = 12 and o[1] = 3, never 2). The copy-out follows the call.
+// The copy-in load follows the call of bump.
+// DISASM-MATCH: OpFunctionCall %float %[A-Za-z0-9_]+ %[A-Za-z0-9_]+[^%]+%[A-Za-z0-9_]+ = OpAccessChain %_ptr_Function_float %[A-Za-z0-9_]+ %uint_0[_0-9]*[^%]+%[A-Za-z0-9_]+ = OpLoad %float
 // DISASM-CAPTURE: OpFunctionCall %void %[A-Za-z0-9_]+ %[A-Za-z0-9_]+ (%[A-Za-z0-9_]+)
 // DISASM-MATCH-CAPTURED: = OpLoad %float $1
 #include <metal_stdlib>

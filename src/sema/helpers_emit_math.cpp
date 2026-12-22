@@ -20,13 +20,21 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		{ kFunctionControlNone, helper.type });
 
 	// Two Function memory objects a function declares are assumed distinct unless decorated Aliased, and one
-	// variable or array can reach a thread pointer and a second pointer or reference parameter.
+	// variable or array can reach a thread pointer and a second pointer or reference parameter. References
+	// alone are left undecorated.
+	const auto threadPointer = [](const Parameter& p) {
+		return p.type.isPointer && p.type.addressSpace == AddressSpace::Thread && p.type.resource == ResourceKind::None;
+	};
 	size_t threadObjects = 0;
+	bool takesThreadPointer = false;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
 		const Parameter& parameter = definition.parameters[i];
-		threadObjects += helper.parameterTypes[i] != InvalidId && (parameter.isMutableReference()
-			|| (parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread));
+		if (helper.parameterTypes[i] != InvalidId) {
+			takesThreadPointer = takesThreadPointer || threadPointer(parameter);
+			threadObjects += threadPointer(parameter) || parameter.isMutableReference();
+		}
 	}
+	const bool mayAlias = takesThreadPointer && threadObjects > 1;
 
 	std::vector<Id> values;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
@@ -40,11 +48,10 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
-		if (parameter.type.isPointer
-			&& (parameter.type.addressSpace == AddressSpace::Device
-				|| parameter.type.addressSpace == AddressSpace::Constant
-				|| (parameter.type.addressSpace == AddressSpace::Thread && threadObjects > 1
-					&& parameter.type.resource == ResourceKind::None))) {
+		if ((parameter.type.isPointer
+				&& (parameter.type.addressSpace == AddressSpace::Device
+					|| parameter.type.addressSpace == AddressSpace::Constant))
+			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}

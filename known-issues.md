@@ -260,6 +260,8 @@ as `*p`, `p[0]` or `p->m`. A helper takes a thread or threadgroup pointer as the
 offset, and is emitted once per array length and threadgroup variable (#517). `&s.m` given to a `thread` pointer
 parameter is copied in and out, and refused where another argument reaches `s` or the member or `s` is const.
 A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
+Among overloads, an atomic member passed to an atomic reference parameter (`f(c->n)`, `f(c->lanes[i])`) is
+refused.
 A `const thread T&` parameter is passed by value, so it does not see a write the helper makes to the same
 variable through another parameter (`f(&x, x)`, as `f(x, x)` with `T&` first).
 Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
