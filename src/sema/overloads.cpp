@@ -450,14 +450,14 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				[&](const TemplateParameter& p) { return p.isType && templateMarker(p) == type.namedType; });
 		};
 		const auto isVectorPattern = [](const FunctionTemplate& declaration, const Type& type) {
-			if (!type.isVector() || type.isMatrix() || type.isPacked) {
+			if (!type.isVector()) {
 				return false;
 			}
 			const bool elemParam = isTemplateMarker(type) && std::any_of(declaration.parameters.begin(),
 				declaration.parameters.end(), [&](const TemplateParameter& p) {
 					return p.isType && templateMarker(p) == type.namedType;
 				});
-			return elemParam || !type.vectorWidthParam.empty();
+			return elemParam || type.hasSizeParam();
 		};
 		const auto isInstance = [](const FunctionDecl& decl, const Type& type) {
 			return decl.dependentInstances.count(type.namedType) > 0;
@@ -473,24 +473,30 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& slot->second.addressSpace == type.addressSpace);
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
-			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
+			if (!have.isVector() || have.isMatrix() != want.isMatrix() || have.isPacked != want.isPacked || !have.enumName.empty()
 				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
 				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;
 			}
-			if (!want.vectorWidthParam.empty()) {
-				const std::string key = !have.vectorWidthParam.empty()
-					? have.vectorWidthParam : std::to_string(have.vectorWidth);
-				const auto [slot, fresh] = boundWidths.emplace(want.vectorWidthParam, key);
-				if (!fresh && slot->second != key) {
-					return false;
+			const auto size = [&](const std::string& haveParam, uint32_t haveCount, const std::string& wantParam,
+				uint32_t wantCount) {
+				if (wantParam.empty()) {
+					return haveParam.empty() && haveCount == wantCount;
 				}
-			} else if (!have.vectorWidthParam.empty() || have.vectorWidth != want.vectorWidth) {
+				const std::string key = !haveParam.empty() ? haveParam : std::to_string(haveCount);
+				const auto [slot, fresh] = boundWidths.emplace(wantParam, key);
+				return fresh || slot->second == key;
+			};
+			if (!size(have.matrixColumnsParam, have.matrixColumns, want.matrixColumnsParam, want.matrixColumns)
+				|| !size(have.vectorWidthParam, have.vectorWidth, want.vectorWidthParam, want.vectorWidth)) {
 				return false;
 			}
 			Type elem = have;
 			elem.vectorWidth = 0;
 			elem.vectorWidthParam.clear();
+			elem.matrixColumns = 0;
+			elem.matrixColumnsParam.clear();
+			elem.isPacked = false;
 			elem.isConst = false;
 			if (isTemplateMarker(want)) {
 				return bind(want.namedType, elem);

@@ -86,23 +86,26 @@ std::string typeName(const Type& type) {
 		: type.namedType.empty() ? std::string(scalarKindName(type.scalar))
 		: type.namedType;
 
-	if (type.namedType.empty() && type.isMatrix()) {
+	// vec<T, N>, packed_vec<T, N> or matrix<T, C, R> of an element or a size still to deduce.
+	const bool marker = type.namedType.size() > 2 && type.namedType.front() == '<' && type.namedType.back() == '>';
+	if (type.hasSizeParam() || (marker && type.vectorWidth > 1)) {
+		const auto size = [](const std::string& param, uint32_t count) {
+			if (param.empty()) {
+				return std::to_string(count);
+			}
+			return param.rfind("<template ", 0) == 0 && param.size() > 11 ? param.substr(10, param.size() - 11) : param;
+		};
+		const std::string elem = marker ? type.namedType.substr(1, type.namedType.size() - 2) : std::string(scalarKindName(type.scalar));
+		name = std::string(type.isMatrix() ? "matrix<" : type.isPacked ? "packed_vec<" : "vec<") + elem + ", "
+			+ (type.isMatrix() ? size(type.matrixColumnsParam, type.matrixColumns) + ", " : std::string())
+			+ size(type.vectorWidthParam, type.vectorWidth) + ">";
+	} else if (type.namedType.empty() && type.isMatrix()) {
 		name += std::to_string(type.matrixColumns) + "x" + std::to_string(type.vectorWidth);
 	} else if (type.namedType.empty() && type.vectorWidth > 1) {
 		name += std::to_string(type.vectorWidth);
 		if (type.isPacked) {
 			name = "packed_" + name;
 		}
-	} else if (type.vectorWidth > 1 && type.namedType.size() > 2 && type.namedType.front() == '<'
-		&& type.namedType.back() == '>') {
-		// vec<T, N> of a template parameter still to deduce, whose marker is "<T>".
-		name = "vec<" + type.namedType.substr(1, type.namedType.size() - 2) + ", " + std::to_string(type.vectorWidth) + ">";
-	} else if (!type.vectorWidthParam.empty()) {
-		const std::string elem = type.namedType.size() > 2 && type.namedType.front() == '<'
-			? type.namedType.substr(1, type.namedType.size() - 2) : name;
-		const std::string count = type.vectorWidthParam.rfind("<template ", 0) == 0 && type.vectorWidthParam.size() > 11
-			? type.vectorWidthParam.substr(10, type.vectorWidthParam.size() - 11) : type.vectorWidthParam;
-		name = "vec<" + elem + ", " + count + ">";
 	}
 	if (type.isAtomic) {
 		name = "atomic_" + name;
@@ -328,7 +331,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 			return false;
 		}
 		if (x.scalar != y.scalar || x.vectorWidth != y.vectorWidth || x.vectorWidthParam != y.vectorWidthParam
-			|| x.matrixColumns != y.matrixColumns || x.isPacked != y.isPacked
+			|| x.matrixColumns != y.matrixColumns || x.matrixColumnsParam != y.matrixColumnsParam || x.isPacked != y.isPacked
 			|| x.namedType != y.namedType || x.enumName != y.enumName || x.isAtomic != y.isAtomic
 			|| x.resource != y.resource || x.textureAccess != y.textureAccess
 			|| x.isDepth != y.isDepth || x.isMultisampled != y.isMultisampled) {

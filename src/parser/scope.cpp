@@ -5,7 +5,7 @@ namespace mslc {
 bool sameType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth
 		&& a.vectorWidthParam == b.vectorWidthParam
-		&& a.matrixColumns == b.matrixColumns && a.isPacked == b.isPacked
+		&& a.matrixColumns == b.matrixColumns && a.matrixColumnsParam == b.matrixColumnsParam && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths

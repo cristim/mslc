@@ -435,7 +435,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			const std::optional<Type> argument = sizeofExpressionType(*call.arguments[i]);
 			if (!argument || isEnumerator(*call.arguments[i]) || parameter.isReference || type.isPointer || type.arrayLength
 				|| type.addressSpace != AddressSpace::None || type.resource != ResourceKind::None
-				|| !type.vectorWidthParam.empty() || pattern->dependentInstances.count(type.namedType)) {
+				|| type.hasSizeParam() || pattern->dependentInstances.count(type.namedType)) {
 				return std::nullopt;
 			}
 			if (!isTemplateMarker(type)) {

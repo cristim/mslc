@@ -443,7 +443,7 @@ bool isDeductionMarker(const Type& type) {
 }
 
 bool isScalarOrVector(const Type& type) {
-	return type.matrixColumns == 0 && type.namedType.empty() && type.enumName.empty() && type.scalar != ScalarKind::Void;
+	return !type.isMatrix() && type.namedType.empty() && type.enumName.empty() && type.scalar != ScalarKind::Void;
 }
 
 bool sameTraitType(const Type& a, const Type& b) {
