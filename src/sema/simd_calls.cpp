@@ -464,13 +464,16 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	return _builder.emitTyped(opcode, type, { scope, function.groupOperation, value });
 }
 
-// A subgroup builtin as a variable of its own, for the functions that need a lane's index or the subgroup's
-// size without the kernel having asked for them as attributes. One per entry point, in its interface.
+// A subgroup builtin's Input variable, for the functions that read a lane's index or the subgroup's size. A helper
+// is emitted once per stage, so there is one per stage and builtin, shared with the entry points' own attribute
+// parameters. A template or other function may first read it after OpEntryPoint is written, so the reads are noted
+// and appendSubgroupBuiltins adds the variables to each interface afterwards.
 Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 	if (builtin != spirv::BuiltIn::LocalInvocationIndex) {
 		_types.requireCapability(spirv::Capability::GroupNonUniform);
 	}
-	Id& variable = _subgroupBuiltins[static_cast<uint32_t>(builtin)];
+	_builtinReads[{ _entryPoint->stage, _helper ? _helper : _entryPoint }].insert(static_cast<uint32_t>(builtin));
+	Id& variable = _subgroupBuiltins[{ _entryPoint->stage, static_cast<uint32_t>(builtin) }];
 	if (variable == InvalidId) {
 		const spirv::Section section = _builder.section();
 		_builder.setSection(spirv::Section::TypesGlobals);
@@ -484,9 +487,24 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 			_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::Flat) });
 		}
 		_builder.setSection(section);
-		_interface.push_back(variable);
 	}
 	return variable;
+}
+
+// The builtins that the entry point or a function it reaches reads, added to its interface.
+void Emitter::appendSubgroupBuiltins() {
+	// In id order: the functions are a set of pointers, whose order changes from run to run.
+	std::set<Id> read;
+	for (const FunctionDecl* function: reachedFunctions()) {
+		for (uint32_t builtin: _builtinReads[{ _entryPoint->stage, function }]) {
+			read.insert(_subgroupBuiltins.at({ _entryPoint->stage, builtin }));
+		}
+	}
+	for (Id variable: read) {
+		if (std::find(_interface.begin(), _interface.end(), variable) == _interface.end()) {
+			_builder.appendEntryPointInterface(_entryPointId, variable);
+		}
+	}
 }
 
 // The fragment's HelperInvocation input, declared once for the module on first use.
@@ -502,34 +520,6 @@ Id Emitter::helperInvocationInput() {
 		_builder.setSection(section);
 	}
 	return _helperInvocation;
-}
-
-// The functions that read the thread's lane in its simdgroup or the simdgroup's size need those builtins in the
-// entry point's interface, which is written before the body, so they are declared up front when any function of
-// the module calls one.
-void Emitter::declareSubgroupLaneInputs() {
-	const auto needsLanes = [](const std::string& name) {
-		return (name.rfind("quad_", 0) == 0 && name != "quad_is_helper_thread") || name.find("_rotate_") != std::string::npos
-			|| name.find("_and_fill_") != std::string::npos || !simdVoteTypeOf(name).empty();
-	};
-	bool used = _entryPoint->body && callsFunction(*_entryPoint->body, needsLanes);
-	for (const FunctionDecl& helper: _unit.helpers) {
-		used = used || (helper.body && callsFunction(*helper.body, needsLanes));
-	}
-	if (used) {
-		subgroupBuiltin(spirv::BuiltIn::SubgroupLocalInvocationId);
-		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
-	}
-	// A matrix load or store in a kernel picks its barrier by the subgroup's size (emitBarrierCall). The library
-	// defines the two only for a file that names them, so their presence is the file's use of them.
-	const auto isMatrixBarrier = [](const std::string& name) { return name == kSimdgroupMatrixBarrier; };
-	bool fenced = false;
-	for (const FunctionDecl& helper: _unit.helpers) {
-		fenced = fenced || (_entryPoint->stage == Stage::Kernel && helper.body && callsFunction(*helper.body, isMatrixBarrier));
-	}
-	if (fenced) {
-		subgroupBuiltin(spirv::BuiltIn::SubgroupSize);
-	}
 }
 
 } // namespace mslc
