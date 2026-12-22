@@ -255,10 +255,14 @@ Parser::ScalarValue Parser::ConstexprEvaluator::invoke(const Resolved& resolved,
 		throw unsupported("it returns " + typeName(result) + ", and only a scalar is evaluated");
 	}
 
-	// A default argument is read with no locals.
+	// A default argument is read with no locals, and sees what is declared above the declaration that wrote it.
 	for (size_t i = arguments.size(); i < function.parameters.size(); ++i) {
-		frames.push_back({{{}}, function.order});
-		arguments.push_back(eval(*function.parameters[i].defaultValue));
+		const Parameter& parameter = function.parameters[i];
+		if (!parameter.defaultValue) {
+			throw unsupported("the default argument of its parameter \"" + parameter.name + "\" is not known here");
+		}
+		frames.push_back({{{}}, parameter.defaultOrder});
+		arguments.push_back(eval(*parameter.defaultValue));
 		frames.pop_back();
 	}
 	Frame frame{{{}}, function.order, &result};

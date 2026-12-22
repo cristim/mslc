@@ -1067,16 +1067,26 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->seedKeys = _seedKeys;
 	names->constantValues = _constantValues;
 	names->helpers = _carriedHelpers;
-	// Each function is copied once, also over the replays of the file that read the names at each template, but
-	// not while a class is read, which renames its members afterwards.
+	// Each function is copied once, also over the replays of the file that read the names at each template. A later
+	// declaration adds defaults to it, so the copy of one with another number of them is replaced, for the names read
+	// from there on. Nothing is kept while a class is read, which renames its members afterwards.
+	const auto defaults = [](const FunctionDecl& function) {
+		return std::count_if(function.parameters.begin(), function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
+	};
 	std::vector<std::shared_ptr<const FunctionDecl>>& copies = *_sharedHelpers;
-	while (_classDepth == 0 && copies.size() < _unit.helpers.size()) {
-		copies.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[copies.size()]));
-	}
-	const size_t shared = std::min(copies.size(), _unit.helpers.size());
-	names->helpers.insert(names->helpers.end(), copies.begin(), copies.begin() + static_cast<std::ptrdiff_t>(shared));
-	for (size_t i = shared; i < _unit.helpers.size(); ++i) {
-		names->helpers.push_back(std::make_shared<const FunctionDecl>(_unit.helpers[i]));
+	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& helper = _unit.helpers[i];
+		const std::shared_ptr<const FunctionDecl> copy = i < copies.size() && defaults(*copies[i]) == defaults(helper)
+			? copies[i] : std::make_shared<const FunctionDecl>(helper);
+		if (_classDepth == 0) {
+			if (i < copies.size()) {
+				copies[i] = copy;
+			} else {
+				copies.push_back(copy);
+			}
+		}
+		names->helpers.push_back(copy);
 	}
 	names->constantSteps = _constantSteps;
 	return names;
