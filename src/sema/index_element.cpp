@@ -479,6 +479,9 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	}
 	const Id indexValue = convertImplicit(prepared.empty() ? emitExpression(*expression.arguments[0]) : prepared[0],
 		declaredTypeOf(index.type));
+	// "this" bound to an element or a member is an address inside a variable, which a call cannot be passed.
+	const Binding* named = receiver.kind == ExpressionKind::Identifier ? findBinding(receiver) : nullptr;
+	bool isElement = !named || named->isAddress || named->isElement;
 	Id thisAddress = std::exchange(_pendingAddress, InvalidId);
 	const Id object = std::exchange(_pendingObject, InvalidId);
 	if (thisAddress == InvalidId && isComputedValue(receiver) && object != InvalidId) {
@@ -493,6 +496,7 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(object)),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 		_builder.emit(spirv::OpStore, { thisAddress, object });
+		isElement = false;
 	} else if (thisAddress == InvalidId) {
 		thisAddress = emitPlaceAddress(receiver);
 	}
@@ -527,6 +531,7 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	bindFileScopeArrays(definition.globalsBefore);
 	bindLocal(definition.parameters[0].name, thisAddress, declaredTypeOf(definition.parameters[0].type),
 		definition.parameters[0].type);
+	_bindings[definition.parameters[0].name].isElement = isElement;
 	if (!index.name.empty()) {
 		const Id type = declaredTypeOf(index.type);
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
