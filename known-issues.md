@@ -361,11 +361,11 @@ infinity INT_MAX, as Apple has it. `divide` is an exact `OpFDiv` where Apple's i
 a unit in the last place and is undefined for an infinity or a huge operand, so diffcheck holds it to 3 ULP and the
 kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` functions multiply by 1 / max as Apple
 does, one ULP away from the correctly rounded quotient that most unpack functions give. `pack_*_to_snorm10a2` and
-`unpack_snorm10a2_*` (Metal 4) lower too, with the same component order, a NaN packing as 0 and the most negative
-field value unpacking to -1. Unpack multiplies by 1 / max, measured on an Apple GPU for `unpack_snorm10a2_to_float`
-(146 gives 0x3e924924); the half result is converted from that float and has no separate measurement. For a
-compile-time NaN in the 2-bit field Apple's GPU gave -1 (word 0xe017fe01) where mslc packs 0; fast math assumes no
-NaNs (MSL 1.6.3), so `tests/diffcheck/kernel/pack_snorm10a2.metal` holds none.
+`unpack_snorm10a2_*` (Metal 4) lower too, with the same component order and the most negative field value unpacking
+to -1. A NaN packs as the most negative value, -511 or -1 in the 2-bit field, as measured on an Apple GPU (from a
+buffer and from a constant table, in safe and fast math; the specification gives no rule for it), where the 4x8, 2x16
+and unorm10a2 packs give 0. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146 gives
+0x3e924924); the half result is converted from that float and has no separate measurement.
 
 Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
 exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069

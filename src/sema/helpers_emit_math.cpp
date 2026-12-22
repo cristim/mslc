@@ -975,7 +975,8 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 }
 
 // The unorm10a2, snorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
-// roundeven(clamp(f * max, lowest, max)) per component, a NaN being 0 and lowest 0 or, signed, -max; unpack of
+// roundeven(clamp(f * max, lowest, max)) per component, lowest being 0 or, signed, -max, and a NaN giving lowest
+// (measured on the Apple GPU for snorm10a2; unlike the 8 and 16-bit snorm packs, where it gives 0); unpack of
 // unorm10a2 is the correctly rounded c / max (normalizedQuotient, one scalar per field), of unorm565 and
 // snorm10a2 c * (1 / max) as Apple has it, a signed field's most negative value giving -1. The result of a 565
 // pack is a ushort.
@@ -1041,12 +1042,7 @@ Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vec
 		}
 		const uint32_t mask = (1u << builtin.bits[i]) - 1;
 		const float limit = float(isSigned ? mask >> 1 : mask);
-		if (isSigned) {
-			// NClamp alone would make a NaN -max.
-			lane = _builder.emitTyped(spirv::OpSelect, floatType, { _builder.emitTyped(spirv::OpIsNan, _boolType,
-				{ lane }), packFloatConstant(floatType, 0.0f), lane });
-		}
-		// Unsigned, NClamp turns a NaN into the lower bound, 0.
+		// NClamp turns a NaN into the lower bound.
 		const Id clamped = glslInstruction(kNClamp, floatType, { _builder.emitTyped(spirv::OpFMul, floatType,
 			{ lane, packFloatConstant(floatType, limit) }), packFloatConstant(floatType, isSigned ? -limit : 0.0f),
 			packFloatConstant(floatType, limit) });
