@@ -569,6 +569,7 @@ void Parser::parseTemplateDeclaration() {
 	const std::string name = readTemplateFunction(declaration, headerStart, false);
 
 	const std::string qualified = qualify(name);
+	if (declaration.stage == Stage::None) { refuseMain(qualified); }
 	declaration.name = qualified;
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();

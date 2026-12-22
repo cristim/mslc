@@ -637,7 +637,8 @@ void Emitter::declareParameters() {
 					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
 			}
 			checkPositionAttributes(parameter);
-			if (spvBuiltin == spirv::BuiltIn::FrontFacing && declaredTypeOf(parameter.type) != _boolType) {
+			if (spvBuiltin == spirv::BuiltIn::FrontFacing
+				&& (parameter.type.isPointer || declaredTypeOf(parameter.type) != _boolType)) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
 			}
 
