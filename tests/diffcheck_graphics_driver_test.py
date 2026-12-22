@@ -105,7 +105,7 @@ for name in ("flat_colour", "interpolated_varying", "integer_output", "texture_s
              "multi_target", "mixed_components", "half_fwidth", "half_fwidth_special",
              "vertex_texture_sampler", "texture_nonfloat", "embedded_sampler", "texture_non2d",
              "writable_buffer", "vertex_attr_half", "sparse_color_interp", "indexed_draw", "texture_mip_lod",
-             "framebuffer_fetch"):
+             "framebuffer_fetch", "sampler_bias", "sampler_bias_ignored"):
     rc, out, data = run(probe(name))
     assert rc == 0 and data["status"] == "matched", (name, rc, out)
     assert data["cases"] and all(c["negative_control"] for c in data["cases"]), (name, data)

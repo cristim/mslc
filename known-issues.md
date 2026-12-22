@@ -2835,3 +2835,14 @@ is `count < 2u || lim > (xs + ...)` where a value and a template are both named 
 Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
 fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
 `f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.
+
+## Where a constexpr sampler's bias is refused (#569)
+
+`bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` where the derivatives
+give the level; the reflection's sampler carries none. Everything else ignores it, as Apple's GPU does: a `level` or
+gradients at the call, a kernel or vertex function, `gather` and `gather_compare`, and a `coord::pixel` sampler in a
+kernel. Refused, because Apple's answer is not measured: `calculate_clamped_lod`, and `coord::pixel` outside a kernel.
+Refused too: passing the sampler to a helper (also inside a struct), because a helper with a sampler parameter is one
+function whatever it is given. A file-scope sampler named in a helper works.
+The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.

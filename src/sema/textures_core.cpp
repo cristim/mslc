@@ -109,6 +109,11 @@ Id Emitter::emitTextureLod(const Expression& call, const Binding& texture, bool 
 		throw CompileError(name + " through a coord::pixel sampler is not lowered: Vulkan allows no lod "
 			"query on an unnormalized sampler");
 	}
+	// calculate_unclamped_lod ignores every sampler parameter (MSL 6.13); the clamped one's list has no bias.
+	if (clamped && sampler.samplerBias != 0.0f) {
+		throw CompileError(name + " through a sampler with a bias is not lowered: MSL does not say whether the "
+			"bias is part of the level it returns");
+	}
 	const Id coordinate = samplingCoordinate(*call.arguments[1], kind, nullptr, name);
 	if (!_imageQueryDeclared) {
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });

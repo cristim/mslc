@@ -45,7 +45,7 @@ def mutated(path, edits):
 
 BASELINES = ("texture_read", "texture_sample_two", "texture_unused", "texture_write", "texture_read_write",
              "texture_nonfloat_read", "texture_nonfloat_write", "texture_non2d_read", "texture_non2d_write",
-             "texture_cube_read_write", "texture_mip_lod", "sampler_modes", "atomic_device_ops", "atomic_buffer_only",
+             "texture_cube_read_write", "texture_mip_lod", "sampler_modes", "sampler_bias_kernel", "atomic_device_ops", "atomic_buffer_only",
              "layout_unread_member", "ulp_per_buffer", "ulp_per_field", "threadgroup_argument", "texel_buffer_read", "texel_buffer_write",
              "texel_buffer_read_write", "texel_buffer_unused", "texel_buffer_r_read", "texel_buffer_rg_read",
              "texel_buffer_r_write", "texel_buffer_rg_write", "texel_buffer_narrow_read_write")

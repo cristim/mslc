@@ -882,6 +882,11 @@ Id Emitter::resourceArgument(const Expression& argument, const Parameter& parame
 		throw CompileError(what + " is a coord::pixel sampler, which a helper function does not take: "
 			"Vulkan forbids an implicit-lod lookup through it");
 	}
+	// The helper is one function whatever sampler it is given, and the bias is added where it samples.
+	if (binding->samplerBias != 0.0f) {
+		throw CompileError(what + " is a sampler with a bias, which a helper function does not take; name a "
+			"file-scope sampler in the helper instead");
+	}
 
 	named = *binding;
 	return binding->id;
