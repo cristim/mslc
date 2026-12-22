@@ -374,6 +374,7 @@ Id Emitter::atomicToBits(Id value) {
 		: _builder.emitTyped(spirv::OpBitcast, _uintType, { value });
 }
 
+// Any nonzero word of an atomic_bool is true, as on Apple's GPU (Metal 4.0).
 Id Emitter::atomicFromBits(Id bits, Id type) {
 	return type == _boolType
 		? _builder.emitTyped(spirv::OpINotEqual, _boolType, { bits, constantU32(0) })

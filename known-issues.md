@@ -1926,10 +1926,10 @@ arrays and struct members (#524, #544): store, load, exchange and compare_exchan
 uint holding 0 or 1, since SPIR-V has no atomic on OpTypeBool. It has size and alignment 4, as measured on Apple's
 compiler (Metal 4.0). `constant` ones are declared and no atomic function takes them, as for `atomic_uint`.
 
-What Apple's load gives for a word other than 0 or 1 (which only the host or a write through another type can leave
-there) is not measured. mslc reads any nonzero word as true, in device and threadgroup memory. compare_exchange
-compares the word itself with 0 or 1, so on such a word `expected == true` fails, leaves `expected` true, and a loop
-that retries until it succeeds does not end.
+A word other than 0 or 1 (which only the host or a write through another type can leave there) reads as true, as
+on Apple's GPU (Metal 4.0): load and exchange give true, and compare_exchange compares the word itself, so with
+`expected == true` it fails, leaves the word and leaves `expected` true. A loop that retries until it succeeds does
+not end on such a word.
 
 A kernel's own `device T&` parameter of an atomic type is not taken by the atomic functions (`&one` is refused), for
 `atomic_uint` as for `atomic_bool`; take a pointer. Assigning a whole struct that holds an atomic into a buffer

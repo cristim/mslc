@@ -1,7 +1,7 @@
 // RUN: grid=64 local=16 cases=3
-// atomic_bool in device memory and in structs (MSL 2.6, 6.16.4). Every thread has its own elements. A word is stored
-// before it is read, since a load of a word other than 0 or 1 is not measured; the bytes around the atomics keep
-// their input values, so a wrong offset or stride shows.
+// atomic_bool in device memory and in structs (MSL 2.6, 6.16.4). Every thread has its own elements. The words of w
+// keep their input values until they are read, so a word other than 0 or 1 is read too; the bytes around the atomics
+// keep theirs, so a wrong offset or stride shows.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -32,6 +32,7 @@ uint chain(device atomic_bool* p, uint bits)
 
 kernel void atomic_bool_memory(device atomic_bool* f [[buffer(0)]], device S* s [[buffer(1)]],
     device A* a [[buffer(2)]], device O* o [[buffer(3)]], device uint* out [[buffer(4)]],
+    device atomic_bool* w [[buffer(5)]],
     uint g [[thread_position_in_grid]], uint l [[thread_position_in_threadgroup]])
 {
     uint r = chain(&f[g], g);
@@ -44,6 +45,11 @@ kernel void atomic_bool_memory(device atomic_bool* f [[buffer(0)]], device S* s 
     atomic_store_explicit(&rows[l].b, (g & 16u) != 0u, memory_order_relaxed);
     bool held = atomic_exchange_explicit(&rows[l].b, (g & 32u) != 0u, memory_order_relaxed);
     bool now = atomic_load_explicit(&rows[l].b, memory_order_relaxed);
+    bool seen = atomic_load_explicit(&w[g], memory_order_relaxed);
+    // Its result is not used: on a word of 1 a weak exchange may fail spuriously.
+    bool wanted = true;
+    atomic_compare_exchange_weak_explicit(&w[g], &wanted, true, memory_order_relaxed, memory_order_relaxed);
+    bool had = atomic_exchange_explicit(&w[g], true, memory_order_relaxed);
     out[g * 2u] = r;
-    out[g * 2u + 1u] = (held ? 1u : 0u) + (now ? 2u : 0u);
+    out[g * 2u + 1u] = (held ? 1u : 0u) + (now ? 2u : 0u) + (seen ? 4u : 0u) + (wanted ? 8u : 0u) + (had ? 16u : 0u);
 }
