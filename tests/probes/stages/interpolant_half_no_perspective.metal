@@ -2,7 +2,8 @@
 // DISASM-CAPTURE: (%[0-9]+) = OpVariable %_ptr_Input_v2float Input
 // DISASM-CAPTURE: (%[0-9]+) = OpVariable %_ptr_Input_float Input
 // DISASM-MATCH-CAPTURED: OpDecorate $1 NoPerspective
-// DISASM-NO-MATCH: OpDecorate %%[0-9]+ (Centroid|Sample)
+// DISASM-NO-MATCH: OpDecorate %[0-9]+ (Centroid|Sample)
+// DISASM-NO-MATCH: NoPerspective.*NoPerspective
 // DISASM-MATCH-CAPTURED: OpExtInst %v2float %[0-9A-Za-z_]+ InterpolateAtCentroid $1
 // DISASM-MATCH-CAPTURED: OpExtInst %float %[0-9A-Za-z_]+ InterpolateAtOffset $2 %[0-9A-Za-z_]+
 // DISASM: OpFConvert %v2half

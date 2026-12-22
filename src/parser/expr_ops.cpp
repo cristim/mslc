@@ -177,6 +177,7 @@ ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
 	const bool wantsAlignment = current().text != "sizeof";
 	const auto measureType = [&](const Type& type) {
+		requireSizeGiven(type, _unit);
 		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
 	};
 	advance();
@@ -658,6 +659,7 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 				|| (!type->isPointer && _forwardStructs.count(type->namedType) && !_unit.findStruct(type->namedType))) {
 				throw CompileError("alignas of the incomplete type \"" + typeName(*type) + "\"");
 			}
+			requireSizeGiven(*type, _unit);
 			value = alignofType(*type, _unit);
 		} else {
 			if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RParen

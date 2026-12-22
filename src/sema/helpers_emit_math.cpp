@@ -170,6 +170,10 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 	if (const Expression* object = operatorCall(call)) {
 		return emitVoidCall(*object, returnedBy);
 	}
+	// A method of an interpolant has a value, whatever member functions the source's own structs have.
+	if (interpolantReceiver(call)) {
+		return false;
+	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
 	if (HelperFunction* helper = findHelper(call, receiver, prepared)) {

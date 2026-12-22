@@ -25,7 +25,7 @@ Id Emitter::emitInterpolation(const Expression& call, const StructDecl& interpol
 
 	const std::string& method = call.left->memberName;
 	if (_entryPoint->stage != Stage::Fragment) {
-		throw CompileError(method + " is only valid in a fragment function");
+		throw StageError(method + " is only valid in a fragment function");
 	}
 	const bool takesArgument = method == "interpolate_at_sample" || method == "interpolate_at_offset";
 	if (call.arguments.size() != (takesArgument ? 1u : 0u)) {
@@ -50,11 +50,6 @@ Id Emitter::emitInterpolation(const Expression& call, const StructDecl& interpol
 		operand = _types.zero(offsetType);
 	}
 
-	if (_glslSet == InvalidId) {
-		std::vector<uint32_t> setName;
-		spirv::Builder::appendString(setName, "GLSL.std.450");
-		_glslSet = _builder.emitDecl(spirv::OpExtInstImport, setName);
-	}
 	_types.requireCapability(spirv::Capability::InterpolationFunction);
 
 	// Every input of this type is interpolated and the handle picks one: which it is may be known only at run time.
@@ -68,11 +63,11 @@ Id Emitter::emitInterpolation(const Expression& call, const StructDecl& interpol
 		if (input.interpolantType != handleType) {
 			continue;
 		}
-		std::vector<uint32_t> operands { _glslSet, instruction, input.variable };
+		std::vector<Id> operands { input.variable };
 		if (operand != InvalidId) {
 			operands.push_back(operand);
 		}
-		const Id value = _builder.emitTyped(spirv::OpExtInst, input.interfaceType, operands);
+		const Id value = glslInstruction(instruction, input.interfaceType, operands);
 		if (result == InvalidId) {
 			result = value;
 			interfaceType = input.interfaceType;

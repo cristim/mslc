@@ -6,6 +6,8 @@
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpFSub %v2float %[0-9A-Za-z_]+ %[0-9A-Za-z_]+
 // DISASM-MATCH-CAPTURED: $3 = OpFSub %v2float %[0-9A-Za-z_]+ $2
 // DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtOffset $1 $3
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpConstantNull %v2float
+// DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtOffset $1 $4
 // DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtCentroid $1
 // DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtSample $1 %[0-9A-Za-z_]+
 // DISASM-NO-MATCH: OpDecorate %[0-9A-Za-z_]+ (NoPerspective|Centroid|Sample)

@@ -398,20 +398,35 @@ void Parser::parseInterpolant(Type& type, size_t nameTokens) {
 	}
 	expect(TokenKind::Less, "to open the template arguments of interpolant");
 	const Type value = parseType(false, false);
-	if ((value.scalar != ScalarKind::Float && value.scalar != ScalarKind::Half) || value.isPointer || value.isMatrix()
-		|| value.isPacked || value.arrayLength || !value.namedType.empty() || value.vectorWidth > 4) {
+	const bool plain = !value.isPointer && !value.isConst && !value.isConstexpr && !value.isStatic && !value.isVolatile
+		&& value.addressSpace == AddressSpace::None && !value.isAtomic && !value.isPacked && !value.isMatrix()
+		&& !value.arrayLength && value.resource == ResourceKind::None && value.namedType.empty() && value.enumName.empty();
+	if (!plain || (value.scalar != ScalarKind::Float && value.scalar != ScalarKind::Half) || value.vectorWidth > 4) {
 		throw CompileError("the T of interpolant<T, P> has to be written as float, half or a vector of 2 to 4 of them");
 	}
 	expect(TokenKind::Comma, "before the second template argument of interpolant");
-	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
-		for (size_t i = 0; i < prefix; ++i) {
-			advance();
-		}
-	}
 	const auto refuse = [] {
 		return CompileError("the P of interpolant<T, P> has to be interpolation::perspective or "
 			"interpolation::no_perspective");
 	};
+	// The library's, not a namespace or a type of the source's that has its name.
+	const auto requireLibrary = [&](const std::string& part) {
+		QualifiedName qualifier;
+		qualifier.parts.push_back(part);
+		const std::string nearer = namespaceOf(qualifier, 1, NamespaceLookup::Qualifier);
+		const bool otherNamespace = !nearer.empty() && nearer != kStdlibNamespace && nearer != "metal::interpolation";
+		if (otherNamespace || (part != kStdlibNamespace && _declared.count(part))) {
+			throw refuse();
+		}
+	};
+	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
+		requireLibrary(std::string(current().text));
+		for (size_t i = 0; i < prefix; ++i) {
+			advance();
+		}
+	} else {
+		requireLibrary("interpolation");
+	}
 	if (kind() != TokenKind::Identifier || current().text != "interpolation") {
 		throw refuse();
 	}

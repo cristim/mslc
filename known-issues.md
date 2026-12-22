@@ -452,9 +452,10 @@ The `interpolate_at_*` methods declare the `InterpolationFunction` capability, s
 `sampleRateShading` feature when it creates the Vulkan device. An interpolant is lowered as the number of its
 `[[stage_in]]` input: where several inputs share T and P, each method interpolates all of them and selects one.
 
-A braced offset (`interpolate_at_offset({0.25, 0.75})`) is not covered.
-Refused: a T or P that a template parameter names, braces or a constructor for an interpolant or a struct holding one, assigning either, and
-either in a buffer. An interpolant returned from a function is accepted; the specification does not list that use
+Refused: a T or P that a template parameter names, a braced offset (`interpolate_at_offset({0.25, 0.75})`), braces
+or a constructor call for an interpolant or a struct holding one, any use of a struct that holds one and declares a
+constructor, `sizeof` and `alignof` of either (the specification gives no size), assigning either, and either in a
+buffer. An interpolant returned from a function is accepted; the specification does not list that use
 and Apple has not been asked. `interpolate_at_offset` is not clamped to [0, 1). diffcheck's graphics pairs do not
 cover multisampling, so `interpolate_at_sample` and `interpolate_at_centroid` are only compared where they give
 the pixel centre.
