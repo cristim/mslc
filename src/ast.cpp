@@ -322,6 +322,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const bool pointerY = y.isPointer || (y.arrayLength.has_value() && y.resource == ResourceKind::None);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
+			|| a.parameters[i].atomicReference != b.parameters[i].atomicReference
 			|| x.innerArrayLengths != y.innerArrayLengths
 			|| (x.resource != ResourceKind::None && x.arrayLength != y.arrayLength)) {
 			return false;
