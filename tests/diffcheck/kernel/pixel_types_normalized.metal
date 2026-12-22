@@ -37,7 +37,10 @@ kernel void pixel_types_normalized(
     ((device rgba8unorm<half4>*)(o + 1024))[i] = half4(f[i]);
     float4 v9 = ((device const srgba8unorm<float4>*)w)[i];
     r[i * 16 + 9] = float4(v9);
-    ((device srgba8unorm<float4>*)(o + 1152))[i] = f[i];
+    // The specification lets a stored sRGB colour be off by less than one step, and Apple's differs near a tie
+    // (0.00499245 is 15.54 steps, stored as 15). So a colour is a loaded one, or outside (0, 1).
+    float4 colour = select(v9, f[i], !(f[i] > 0.0) || f[i] >= 1.0);
+    ((device srgba8unorm<float4>*)(o + 1152))[i] = float4(colour.xyz, f[i].w);
     float4 v10 = ((device const rgba8snorm<float4>*)w)[i];
     r[i * 16 + 10] = float4(v10);
     ((device rgba8snorm<float4>*)(o + 1280))[i] = f[i];
