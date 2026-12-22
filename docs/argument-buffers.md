@@ -98,7 +98,8 @@ textures and samplers in `bindings`:
 textures and texel buffers) become one UniformConstant variable of an `OpTypeArray` of N elements at
 one binding, with descriptor count N. `array_length` is N in the reflection.
 
-- A literal index lowers to an access chain with that index; one past the end is an error.
+- A constant index (a literal or any constant expression that folds) lowers to an access chain with that index;
+  one outside the array is an error.
 - Any other index is dynamic, and is decorated `NonUniform` (the index, the access chain, and the
   loaded image or sampler), because MSL allows a non-uniform index unless `uniform<T>` says
   otherwise, and a `[[flat]]` stage input is not dynamically uniform.
