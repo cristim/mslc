@@ -257,7 +257,7 @@ Id Emitter::emitTextureAtomic(const Expression& call, const Binding& texture) {
 			if (!found || !found->isPointer || found->isBuffer || found->isAddress
 				|| found->storageClass != spirv::StorageClass::Function || found->bufferPointeeType != InvalidId
 				|| found->pointeeType != texelType || found->readOnly) {
-				static const char* const ordinals[] = { "second", "third", "fourth", "fifth" };
+				static const char* const ordinals[] = { "first", "second", "third", "fourth" };
 				throw CompileError(method + " takes &expected, the address of a local " + scalarKindName(element)
 					+ "4 that is not const, as its " + ordinals[operandAt] + " argument");
 			}
