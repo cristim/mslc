@@ -444,7 +444,7 @@ uint32_t descriptorSet() const {
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
-	void copyWrittenBuiltins();
+	void localizeBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
 	void reserveThreadgroupLocals(const Statement& statement);
