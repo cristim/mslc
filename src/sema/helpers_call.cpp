@@ -96,6 +96,14 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		argument.resourceStruct = aggregate->resourceStruct;
 		return argument;
 	}
+	// A pointer local, &a[i], a + n or &x of this function ranks as the array or variable it points into.
+	if (const auto value = arrayPointerValue(expression, false)) {
+		argument.kind = OverloadArgument::Kind::Array;
+		argument.binding = &_bindings.at(value->base);
+		argument.pointerLike = false;
+		argument.offsetPointer = false;
+		return argument;
+	}
 	if (argument.kind == OverloadArgument::Kind::Variable) {
 		const Expression& root = storeRoot(expression);
 		const Binding* local = root.kind == ExpressionKind::Identifier && !root.fileScope
@@ -492,7 +500,7 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
-		&& fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
+		&& fit.element.isAtomic == fit.wanted.isAtomic && fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
 	return fit;
 }
 
@@ -806,14 +814,19 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
-					? _types.pointer(spirv::StorageClass::Function,
-						arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])))
+					? _types.pointer(spirv::StorageClass::Function, helper.arrayLengths[i]
+						? arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])) : declaredTypeOf(parameter.type))
 					: parameter.isMutableReference()
 					? _types.pointer(spirv::StorageClass::Function, declaredTypeOf(parameter.type))
 					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
 						+ definition.name + "\""), helperParameterType(parameter.type)));
 			}
 			signature.push_back(helper.parameterTypes.back());
+		}
+		for (const bool offset: helper.offsetParameters) {
+			if (offset) {
+				signature.push_back(_types.scalar(ScalarKind::Int));
+			}
 		}
 
 		// One OpTypeFunction per distinct signature: a duplicate fails validation.
@@ -994,7 +1007,8 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			"as a parameter or call it by a qualified name");
 	}
 	std::vector<Id> arrays(definition.parameters.size(), InvalidId);
-	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays);
+	std::vector<Id> offsets;
+	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays, offsets);
 
 	std::vector<uint32_t> operands { helperFunctionId(helper) };
 	std::vector<std::pair<Id, Id>> copyOuts;
@@ -1201,6 +1215,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 
+	for (const Id offset: offsets) {
+		if (offset != InvalidId) {
+			operands.push_back(offset);
+		}
+	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
@@ -1614,12 +1633,14 @@ Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, 
 // takes &x, a + 1 and a pointer reassigned in the body; none of those is an
 // array the helper can name, so each is refused.
 Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, HelperFunction& generic,
-	size_t first, std::vector<Id>& arrays) {
+	size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets) {
 	const FunctionDecl& definition = *generic.definition;
+	offsets.assign(definition.parameters.size(), InvalidId);
 	std::vector<uint32_t> lengths(definition.parameters.size(), 0);
 	std::vector<Id> variables(definition.parameters.size(), InvalidId);
 	std::vector<std::shared_ptr<Binding>> resourceStructs(definition.parameters.size());
 	std::vector<Id> resourceLeaves;
+	std::vector<bool> offsetParameters(definition.parameters.size(), false);
 	bool any = false;
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -1661,21 +1682,27 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			continue;
 		}
 
-		// A threadgroup pointer takes a threadgroup local array in the same way, in Workgroup storage.
+		// A thread or threadgroup pointer takes a local array, a pointer into one, or a whole variable.
 		const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
 		const Binding* binding = findBinding(argument);
-		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength
-			|| binding->storageClass != storage || binding->isAddress) {
-			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array "
-				"(or a pointer parameter of the calling helper), since parameter \"" + parameter.name
-				+ "\" is a " + (threadgroup ? "threadgroup " : "") + "pointer to its elements; &x, a + n and "
-				"pointers into a buffer are not lowered yet");
+		std::optional<ArrayPointerValue> value;
+		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength || binding->isAddress) {
+			value = arrayPointerValue(argument, false);
+			binding = value ? &_bindings.at(value->base) : nullptr;
 		}
+		if (!binding || binding->storageClass != storage) {
+			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array, "
+				"a pointer into one, or &x of a " + (threadgroup ? "threadgroup " : "") + "variable, since "
+				"parameter \"" + parameter.name + "\" is a " + (threadgroup ? "threadgroup " : "")
+				+ "pointer; a member and pointers into a buffer are not lowered yet");
+		}
+		const bool offset = value && value->offset
+			&& !(value->offset->kind == ExpressionKind::IntLiteral && value->offset->intValue == 0);
 		// A kernel's [[threadgroup(n)]] argument is sized when the pipeline is made, so no helper
 		// specialised on a length can take it.
-		if (*binding->pointeeMsl.arrayLength == UINT32_MAX) {
+		if (binding->pointeeMsl.arrayLength == UINT32_MAX) {
 			throw CompileError(what + " is a threadgroup argument of the kernel, whose length the pipeline "
 				"sets, and a threadgroup pointer parameter takes only a threadgroup local array yet");
 		}
@@ -1694,15 +1721,19 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			throw CompileError(what + " is an array of " + spelled(element, shape) + ", and parameter \""
 				+ parameter.name + "\" points at " + spelled(wanted, wantedShape));
 		}
-		if (binding->readOnly && !parameter.type.isConst) {
+		if ((value ? value->readOnly : binding->readOnly) && !parameter.type.isConst) {
 			throw CompileError(what + " is const, and parameter \"" + parameter.name
 				+ "\" is a pointer that can change it");
 		}
 
-		lengths[first + i] = *binding->pointeeMsl.arrayLength;
+		lengths[first + i] = binding->pointeeMsl.arrayLength.value_or(0);
 		arrays[first + i] = binding->id;
 		if (threadgroup) {
 			variables[first + i] = binding->id;
+		}
+		if (offset) {
+			offsetParameters[first + i] = true;
+			offsets[first + i] = convertImplicit(emitExpression(*value->offset), _types.scalar(ScalarKind::Int));
 		}
 	}
 
@@ -1712,11 +1743,13 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 
 	std::vector<uint32_t> key = lengths;
 	key.insert(key.end(), variables.begin(), variables.end());
+	key.insert(key.end(), offsetParameters.begin(), offsetParameters.end());
 	key.insert(key.end(), resourceLeaves.begin(), resourceLeaves.end());
 	const auto slot = _pointerSpecialisations.emplace(std::make_pair(generic.definition, key), generic);
 	if (slot.second) {
 		slot.first->second.arrayLengths = lengths;
 		slot.first->second.threadgroupVariables = variables;
+		slot.first->second.offsetParameters = offsetParameters;
 		slot.first->second.resourceStructs = resourceStructs;
 	}
 	return slot.first->second;

@@ -134,7 +134,8 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		const std::string what = "parameter \"" + param.name + "\" of helper function \"" + helperName + "\" ";
 		// An atomic cannot be copied, so a reference to one is passed as its address.
 		if (param.isReference && param.type.isAtomic && !param.type.isPointer
-			&& param.type.addressSpace == AddressSpace::Device) {
+			&& (param.type.addressSpace == AddressSpace::Device
+				|| param.type.addressSpace == AddressSpace::Threadgroup)) {
 			param.isReference = false;
 			param.type.isPointer = true;
 			param.atomicReference = true;
@@ -159,8 +160,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		// A pointer to the caller's local array, thread or threadgroup; the emitter checks the argument.
 		const bool threadPointer = param.type.isPointer && !param.isReference
-			&& (param.type.addressSpace == AddressSpace::Thread || param.type.addressSpace == AddressSpace::Threadgroup)
-			&& param.type.resource == ResourceKind::None && !param.type.isAtomic;
+			&& (param.type.addressSpace == AddressSpace::Threadgroup
+				|| (param.type.addressSpace == AddressSpace::Thread && !param.type.isAtomic))
+			&& param.type.resource == ResourceKind::None;
 		// A pointer to a buffer in device or constant memory; the emitter passes the
 		// whole buffer the argument names.
 		const bool bufferPointer = param.type.isPointer && !param.isReference
@@ -171,7 +173,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		const bool pending = param.type.widthNotDeduced() || param.type.isUnloweredVector();
 		if (!pending && param.type.isPointer && !threadPointer && !bufferPointer && !isResourcePointer(param.type)) {
 			throw CompileError(what + "is a pointer outside the thread, threadgroup, device and constant "
-				"address spaces, to a non-device atomic or to a resource, which a helper function does not "
+				"address spaces, to a thread or constant atomic or to a resource, which a helper function does not "
 				"take yet; it takes scalar, vector, matrix and struct values, a thread or threadgroup pointer, "
 				"and a device or constant pointer to a buffer");
 		}

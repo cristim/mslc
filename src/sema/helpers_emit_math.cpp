@@ -46,6 +46,13 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		return;
 	}
 
+	std::vector<Id> offsets(values.size(), InvalidId);
+	for (size_t i = 0; i < helper.offsetParameters.size(); ++i) {
+		if (helper.offsetParameters[i]) {
+			offsets[i] = _builder.emitTyped(spirv::OpFunctionParameter, _types.scalar(ScalarKind::Int), { });
+		}
+	}
+
 	beginBlock(_builder.nextId());
 	for (size_t i = 0; i < values.size(); ++i) {
 		const Parameter& parameter = definition.parameters[i];
@@ -102,10 +109,23 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				_bindings[parameter.name] = bound;
 				continue;
 			}
-			const Type array = boundArray(parameter.type, helper.arrayLengths[i]);
-			bindLocal(parameter.name, values[i], arrayTypeOf(array), array,
+			// An array, or (no length) one variable. A pointer that starts elsewhere in the array, or points
+			// at a variable, is bound as a pointer local over it.
+			const uint32_t length = helper.arrayLengths[i];
+			Type pointee = length ? boundArray(parameter.type, length) : parameter.type;
+			pointee.isPointer = false;
+			const bool direct = length && offsets[i] == InvalidId;
+			const std::string base = direct ? parameter.name : "<pointee of " + parameter.name + ">";
+			bindLocal(base, values[i], length ? arrayTypeOf(pointee) : declaredTypeOf(pointee), pointee,
 				parameter.type.addressSpace == AddressSpace::Threadgroup
 					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			if (!direct) {
+				Type element = pointee;
+				element.dropOuterDimension();
+				bindPointer(parameter.name, base, element, offsets[i], _bindings.at(base).readOnly,
+					parameter.type.isPointerConst || parameter.atomicReference);
+				_bindings[parameter.name].atomicReference = parameter.atomicReference;
+			}
 			continue;
 		}
 

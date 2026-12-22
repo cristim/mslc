@@ -84,6 +84,28 @@ Id Emitter::atomicAddress(const Expression& given, const std::string& function, 
 			return bufferPointerArgument(argument, target, "the pointer given to " + function);
 		}
 	}
+	// A threadgroup pointer: to a whole atomic variable, or an array and an element offset.
+	if (const Binding* pointed = arrayPointerBinding(argument); pointed && pointed->pointeeMsl.isAtomic
+		&& (!pointed->pointerBase.empty() || argument.kind == ExpressionKind::Binary
+			|| argument.kind == ExpressionKind::Conditional)) {
+		const auto value = arrayPointerValue(argument, true);
+		if (!value) {
+			throw CompileError(function + " takes a threadgroup atomic pointer mslc does not lower");
+		}
+		const Binding& base = _bindings.at(value->base);
+		if (value->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and this pointer is to const; only "
+				"atomic_load_explicit reads it");
+		}
+		isSigned = base.pointeeMsl.scalar == ScalarKind::Int;
+		if (!value->offset) {
+			return base.id;
+		}
+		const Id offset = convertImplicit(emitExpression(*value->offset), _types.scalar(ScalarKind::Int));
+		return _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(base.pointeeType)),
+			{ base.id, offset });
+	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;
