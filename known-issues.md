@@ -255,7 +255,8 @@ Not lowered, though Apple accepts them: an uninitialised thread/threadgroup poin
 a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
-a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
+a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
+either has a side effect or a load that could fault, and selects between them otherwise.
 
 ## Pointer members of buffer structs (#519)
 
@@ -267,8 +268,10 @@ SPIR-V struct and converted where it is used; its layout and reflection are thos
 
 Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
 members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
-a pointer to a pointer, an array of pointers, and a `thread` or `threadgroup` pointer member. A struct with a pointer
-member still has no value form: a copy of it, a local, a by-value argument or a return is refused. Passing an atomic
+a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
+behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
+buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
+refused, and so is a buffer struct that nests one or holds an array of them. Passing an atomic
 pointer member to a helper needs the atomic pointer parameters of #517. Values are checked by disassembly only, since
 diffcheck cannot put a buffer's address in memory.
 
@@ -724,7 +727,8 @@ Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
 atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below).
 Not supported: atomic pointers received as helper parameters, a pointer to a
 member kept in a local, a `device atomic_uint&` reference, pointer arithmetic on the
-atomic pointer, threadgroup atomic arrays, `atomic<uint>`, and an alias
+atomic pointer (lowered on one held by a pointer member or a pointer local, #519),
+threadgroup atomic arrays, `atomic<uint>`, and an alias
 declared with `using A = atomic_uint` (a `typedef` alias is supported).
 
 ## Atomic members of structs (#429)

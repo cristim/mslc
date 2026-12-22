@@ -1318,6 +1318,10 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 }
 
 Binding Emitter::pointeeBinding(const Type& target) {
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
+		throw CompileError("a pointer to \"" + target.namedType + "\", which is not a complete struct, "
+			"cannot be used");
+	}
 	Binding bound;
 	bound.pointeeType = bufferParamTypes(target).first;
 	bound.isPointer = true;
