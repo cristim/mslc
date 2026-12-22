@@ -101,6 +101,9 @@
 # Invoked by ctest as:
 #   cmake -DMSLC=... -DSPIRV_VAL=... -DSPIRV_DIS=... -DPROBE=... -DOUT_DIR=... -P run_probe.cmake
 
+# Script mode has no cmake_minimum_required, so IN_LIST needs its policy before CMake 4.
+cmake_policy(SET CMP0057 NEW)
+
 foreach(var MSLC PROBE OUT_DIR)
 	if(NOT DEFINED ${var})
 		message(FATAL_ERROR "run_probe.cmake: ${var} is not set")
