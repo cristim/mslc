@@ -654,6 +654,15 @@ void Emitter::flushDeferredFunctions() {
 // packed_float3); an enum, an array, a pointer or a resource is refused rather than deduced as something
 // close to it.
 Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::string& quoted) {
+	Type deduced = deducedShapeOf(returned, value, quoted);
+	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
+		deduced.isPacked = true;
+	}
+	return deduced;
+}
+
+// The same without the packing, which only the expression as written tells.
+Type Emitter::deducedShapeOf(const Expression& returned, Id value, const std::string& quoted) {
 	const Id type = _builder.typeOf(value);
 	const std::string refused = quoted + " is declared auto, and mslc does not deduce its return type from ";
 	if (const auto tag = enumOf(returned); tag && !tag->empty()) {
@@ -673,9 +682,6 @@ Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::str
 		deduced.namedType = *name;
 	} else {
 		throw CompileError(refused + "a value of this type (an array, a pointer or a resource)");
-	}
-	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
-		deduced.isPacked = true;
 	}
 	return deduced;
 }

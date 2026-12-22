@@ -204,6 +204,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			checkHelperParameterAttributes(param, what);
 		}
 		recordObjectType(param.name, arrayReference ? referenced : param.type);
+		if (param.isReference && !_blocks.empty()) {
+			_blocks.back().references.insert(param.name);
+		}
 		return param;
 	}
 
@@ -236,6 +239,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	if (!arraySuffix) {
 		recordObjectType(param.name, arrayReference ? referenced : param.type);
+	}
+	if (param.isReference && !_blocks.empty()) {
+		_blocks.back().references.insert(param.name);
 	}
 	return param;
 }
@@ -697,6 +703,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 
 	// parseCompoundStatement consumes the opening brace itself, so consuming it
 	// here as well would make it look for a second one.
+	_bodyOrder = decl.order;
 	decl.body = parseCompoundStatement(true);
 
 	return decl;
@@ -871,7 +878,20 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true);
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
+			" of entry " + std::to_string(pending.slotIndex));
+		if (instantiated.lambdas) {
+			for (StructDecl& closure: instantiated.lambdas->structs) {
+				_unit.structs.push_back(std::move(closure));
+			}
+			for (FunctionDecl& call: instantiated.lambdas->helpers) {
+				_unit.helpers.push_back(std::move(call));
+			}
+			for (FunctionTemplate& call: instantiated.lambdas->templates) {
+				_unit.templates.push_back(std::move(call));
+			}
+			instantiated.lambdas.reset();
+		}
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {
 			const auto givenKey = parameterAttributeKey(pending.parameters[i].attributes);
 			if (givenKey != parameterAttributeKey(ParameterAttributes{})

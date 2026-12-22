@@ -250,7 +250,9 @@ bool Emitter::isExported(const FunctionDecl& helper) const {
 // or not anything in the unit calls it: another unit's call is what makes it live.
 void Emitter::emitLibraryHelpers() {
 	_entryPoint = &_libraryScope;
-	for (const FunctionDecl& helper: _unit.helpers) {
+	// By index: emitting one can commit a template instance, which appends its lambdas' operator().
+	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& helper = _unit.helpers[i];
 		if (!isExported(helper)) {
 			continue;
 		}
@@ -264,8 +266,8 @@ void Emitter::emitLibraryHelpers() {
 				linkageName(helper), kLinkageExport);
 			// An auto export was emitted to deduce its type with no body open to follow.
 			flushDeferredFunctions();
-			for (size_t i = 0; i < _helperQueue.size(); ++i) {
-				emitHelper(*_helperQueue[i]);
+			for (size_t k = 0; k < _helperQueue.size(); ++k) {
+				emitHelper(*_helperQueue[k]);
 			}
 			_helperQueue.clear();
 		} catch (const StageError& error) {
@@ -498,7 +500,9 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 		// one nothing could ever call it, so it is an error.
 		std::set<std::string> exportable;
 		const std::vector<const FunctionDecl*> none;
-		for (const FunctionDecl& helper: unit.helpers) {
+		// By index: an attempt can commit a template instance, which appends its lambdas' operator().
+		for (size_t i = 0; i < unit.helpers.size(); ++i) {
+			const FunctionDecl& helper = unit.helpers[i];
 			if (!helper.body || helper.isLocal) {
 				continue;
 			}

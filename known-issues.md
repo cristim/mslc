@@ -1190,12 +1190,12 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
-  differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
-  anywhere else either.
+- Approximated: an argument that may be a packed vector but whose type is not read from the declarations (a
+  member function's result, for one) deduces the unpacked type, so `sizeof(T)` there can be 16 where Apple's
+  is 12.
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
-- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
-  types, default function arguments, enum-typed non-type parameters.
+- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
+  default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
   is accepted for a plain helper and for an instance, where Apple reports an undeclared identifier. This is
   older than templates (the file-scope constants a function sees are not limited to the ones above it).
@@ -1634,7 +1634,10 @@ body. Tests: `tests/probes/helpers/helper_auto_return_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- `auto&`, `const auto&`, `auto*`, `decltype(auto)` and a trailing return type (`auto f() -> T`).
+- `auto&`, `const auto&`, `auto*` and `decltype(auto)`.
+- A member function declared `auto` with no trailing return type.
+- A trailing return type that is a reference, `decltype((x))` included. `-> decltype(e)` takes the type of the
+  value `e` gives, so `e` is refused where a deduced return would be (an enum, an array, a pointer, a resource).
 - A deduced return of an enum value (Apple deduces the enum), an array, a pointer or a resource.
 - A member of the result of a call whose auto return type is not known before the call is emitted: a function
   template, an overloaded name, or a helper with a thread or threadgroup pointer parameter (`f(a).x` there; one
@@ -1649,6 +1652,39 @@ Apple accepts, and mslc refuses (each a loud error):
 
 - `template float f<float>(int);` (a signature that matches no instance of `f`) is accepted and ignored; Apple
   rejects it. Only the name is checked, and nothing is emitted, so the result is harmless.
+
+## Lambdas
+
+A lambda is a struct of its own with an `operator()`; one in a function template has a type and a body per
+instance. A generic lambda's `operator()` is a member template, read once per set of argument types; its capture
+default takes every enclosing local its body names, also one the body shadows with its own declaration. A capture by
+copy is a field. A capture by reference, and a captured buffer pointer, texture or sampler, is a parameter of
+`operator()` that each call passes. Tests: `tests/probes/lambdas/`, `tests/diffcheck/kernel/lambdas.metal` and
+`lambdas_templates.metal`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- A lambda with such a parameter called anywhere but in the function that created it: passed to a function
+  template, called from another lambda, or returned. Passing one to a template needs the template's instance and
+  every call of it to take the same parameters.
+- Such a lambda called where a captured name is another variable.
+- A pointer that is not const captured by copy, an init-capture of a pointer, texture or sampler, and a captured
+  thread or threadgroup pointer, array, atomic or threadgroup variable.
+- A constant that is not an integer, such as a `const` enum, used without capturing it.
+- A reference into device memory captured by reference, `this`, an init-capture by reference.
+- `constexpr` or `noexcept`, a lambda at program scope (Apple declares one there and cannot
+  call it) or in a template's default argument, and conversion to a function pointer.
+- A lambda in a function template's parameter default or a constructor template's initialiser list.
+- A file-scope sampler named in a generic lambda, or in a lambda in a function template: pass it as an argument
+  or capture a local one.
+- Apple accepts, and gives the value shown: a `device auto &` parameter given `o[1]` (5 after `x += 1`), an
+  `auto... xs` pack with a fold (6 for `1u, 2u, 3u`) and a lambda in a default argument (8 for `h(4u)`).
+- `decltype(x) y` for anything but a local or parameter declared with a value type, and `sizeof` of a lambda's
+  call that gives a 3-component vector.
+- Two captured members of one mutable lambda passed by reference to a lambda inside it ("may overlap").
+
+The body of a generic lambda that is never called is not checked, as for an unused template: mslc accepts an
+undeclared name there that Apple rejects.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 
@@ -1977,7 +2013,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - A parameter that is a reference to an array has limits of its own: see "References to arrays as parameters".
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
+  mslc takes the argument's packing for a plain `T` only and deduces `float3` here.
   The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
   accepted, where Apple finds no match.
 
