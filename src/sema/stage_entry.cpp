@@ -122,8 +122,10 @@ void Emitter::declareAttachments() {
 			fetches.push_back(&input);
 		}
 	}
-	for (AttachmentParameter& fetched: _attachmentParameters) {
-		fetches.push_back(&fetched.variable);
+	for (LoadedParameter& loaded: _loadedParameters) {
+		if (loaded.variable.attachment) {
+			fetches.push_back(&loaded.variable);
+		}
 	}
 	std::sort(fetches.begin(), fetches.end(), [](const StageVariable* a, const StageVariable* b) {
 		return *a->attachment < *b->attachment;
@@ -152,17 +154,28 @@ Id Emitter::readAttachment(const StageVariable& attachment) {
 	return convert(texel, attachment.interfaceType, attachment.valueType);
 }
 
+Id Emitter::readStageVariable(const StageVariable& input) {
+	if (input.attachment) {
+		return readAttachment(input);
+	}
+	const Id loaded = loadFrom(input.variable, input.interfaceType);
+	if (input.arrayOfOne) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, input.valueType, { loaded, 0u });
+	}
+	return convert(loaded, input.interfaceType, input.valueType);
+}
+
 // The [[stage_in]] parameter becomes a local holding the struct, filled from
 // the Input variables at the top of the function, so a field of it is read
 // the way a field of any local is.
 void Emitter::loadStageInputs() {
-	for (const AttachmentParameter& fetched: _attachmentParameters) {
-		const Id declared = fetched.variable.valueType;
+	for (const LoadedParameter& loaded: _loadedParameters) {
+		const Id declared = loaded.variable.valueType;
 		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, declared),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-		_builder.emit(spirv::OpStore, { local, readAttachment(fetched.variable) });
-		bindLocal(fetched.parameter->name, local, declared, fetched.parameter->type);
+		_builder.emit(spirv::OpStore, { local, readStageVariable(loaded.variable) });
+		bindLocal(loaded.parameter->name, local, declared, loaded.parameter->type);
 	}
 
 	if (!_stageIn) {
@@ -172,12 +185,7 @@ void Emitter::loadStageInputs() {
 	const Id structType = declaredTypeOf(_stageIn->type);
 	std::vector<uint32_t> fields;
 	for (const StageVariable& input: _stageInputs) {
-		if (input.attachment) {
-			fields.push_back(readAttachment(input));
-			continue;
-		}
-		const Id loaded = loadFrom(input.variable, input.interfaceType);
-		fields.push_back(convert(loaded, input.interfaceType, input.valueType));
+		fields.push_back(readStageVariable(input));
 	}
 
 	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
@@ -362,7 +370,8 @@ void Emitter::checkStageInterfacesAgree() const {
 				const StructField& field = decl->fields[index];
 				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.clipDistance
 					&& !field.attributes.renderTargetArrayIndex && !field.attributes.viewportArrayIndex
-					&& !field.attributes.colorIndex) {
+					&& !field.attributes.colorIndex && !field.attributes.sampleMask
+					&& !field.attributes.fragmentInput) {
 					fields.push_back({ field.attributes.userName.value_or(field.name),
 						stageFieldTypeName(field.type), *locations[index] });
 				}

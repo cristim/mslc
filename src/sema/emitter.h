@@ -215,12 +215,15 @@ class Emitter {
 	Id _helperInvocation = InvalidId;
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
-	// Framebuffer fetch: a [[color(n)]] parameter and the value it is read into.
-	struct AttachmentParameter {
+	// A parameter read into a local at the top of the function: a [[color(n)]] framebuffer fetch, or a
+	// built-in declared by declareFragmentInput.
+	struct LoadedParameter {
 		const Parameter* parameter;
 		StageVariable variable;
 	};
-	std::vector<AttachmentParameter> _attachmentParameters;
+	std::vector<LoadedParameter> _loadedParameters;
+	// The BuiltIns this entry point has an Input variable for; Vulkan forbids two of one.
+	std::set<spirv::BuiltInValue> _inputBuiltins;
 	std::set<uint32_t> _attachmentIndices;
 	// At most one BuiltIn FragCoord Input variable per fragment entry point,
 	// whether it comes from a stage-struct [[position]] field or a direct
@@ -501,6 +504,9 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
 	void declareStageOutputs();
 	void loadStageInputs();
+	Id readStageVariable(const StageVariable& input);
+	StageVariable declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
+		const std::string& what);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);
 	void declareAttachments();

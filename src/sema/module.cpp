@@ -412,7 +412,8 @@ std::string Emitter::run() {
 		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();
-		_attachmentParameters.clear();
+		_loadedParameters.clear();
+		_inputBuiltins.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
 		_terminated = false;

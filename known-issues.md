@@ -1701,18 +1701,21 @@ Apple accepts, and mslc refuses (each a loud error):
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
 
-## `[[render_target_array_index]]` and `[[viewport_array_index]]` as a fragment parameter
+## `[[render_target_array_index]]` and `[[viewport_array_index]]` values are not compared against Apple
 
-Both attributes lower on a struct field of a vertex output and of a fragment `[[stage_in]]` struct (#453): BuiltIn
-`Layer` or `ViewportIndex`, a scalar `uint` or `ushort`, no Location, `Flat` on the fragment input. The direct form,
-`uint l [[render_target_array_index]]` as a fragment parameter, is still refused with `unsupported attribute`;
-Apple accepts it. The diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are
-0; a nonzero layer is not compared against Apple.
-## `[[sample_mask]]` on a fragment `stage_in` struct field
+Both lower on a vertex output field, a fragment `[[stage_in]]` field and a fragment parameter (#453, #513). The
+diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are 0.
 
-The parameter form, `uint m [[sample_mask]]`, lowers (#456) to BuiltIn `SampleMask`, read at element 0 of Vulkan's
-one-element array. A `[[sample_mask]]` field of a fragment `[[stage_in]]` struct is still refused ("not lowered
-yet"); Apple accepts it. The diffcheck probe draws to a single-sample target, so the mask it compares is 1.
+## `[[point_coord]]` and `[[sample_mask]]` values
+
+diffcheck draws triangle lists only, so `[[point_coord]]` has no value comparison (#513), and its draws are
+single-sample, so the `[[sample_mask]]` it compares is 1.
+
+## A fragment-only built-in in a vertex function's returned struct is refused
+
+`[[front_facing]]`, `[[point_coord]]`, `[[primitive_id]]`, `[[sample_id]]` and `[[sample_mask]]` are absent from the
+vertex outputs of MSL Table 5.4, so a struct carrying one cannot also be the vertex return type. Apple's compiler
+has not been asked about this case.
 ## `short`, `ushort`, `char` and `uchar` vertex attributes
 
 An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or uint component Vulkan makes of the
