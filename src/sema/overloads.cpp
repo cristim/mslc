@@ -775,8 +775,24 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 	}
 	if (viable.empty()) {
+		// The two arrays C++ does not pass to a pointer that looks like theirs.
+		std::string advice;
+		for (size_t i = 0; i < arguments.size(); ++i) {
+			const OverloadArgument& argument = arguments[i];
+			if (argument.kind != OverloadArgument::Kind::Array || !std::any_of(lists.begin(), lists.end(),
+					[&](const std::vector<Parameter>* list) { return i < list->size() && (*list)[i].type.isPointer; })) {
+				continue;
+			}
+			if (argument.binding->pointeeMsl.isStdArray) {
+				advice = "; a metal::array is a class and converts to no pointer, so take it as "
+					"\"thread array<T, N> &\" or pass a built-in array";
+			} else if (argument.binding->pointeeMsl.isPacked) {
+				advice = "; a packed vector and an unpacked one are different types, so a pointer parameter has "
+					"to name the array's";
+			}
+		}
 		throw CompileError("no matching function for call to \"" + name + "\"; candidates: "
-			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
+			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList) + advice);
 	}
 
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {

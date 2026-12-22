@@ -506,7 +506,8 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
-		&& fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
+		&& fit.element.isPacked == fit.wanted.isPacked && fit.element.namedType == fit.wanted.namedType
+		&& fit.shape == fit.wantedShape;
 	return fit;
 }
 
@@ -1683,6 +1684,24 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
 		const Binding* binding = findBinding(argument);
+		// array<T, N> is a class: unlike T[N] it converts to no pointer.
+		std::optional<Type> given;
+		if (binding) {
+			given = binding->pointeeMsl;
+		} else if (argument.kind == ExpressionKind::Index || argument.kind == ExpressionKind::Member) {
+			given = sizeofExpressionType(argument);
+		}
+		if (given && given->isStdArray && given->arrayLength) {
+			Parameter instead;
+			instead.type = *given;
+			instead.type.addressSpace = AddressSpace::Thread;
+			instead.type.isConst = parameter.type.isConst || (binding && binding->readOnly);
+			instead.isReference = true;
+			throw CompileError(what + " is a metal::array, a class, which converts to no pointer: "
+				+ (threadgroup ? std::string("pass a built-in threadgroup array")
+					: "give parameter \"" + parameter.name + "\" the type \"" + parameterSignature(instead)
+						+ "\", or pass a built-in array"));
+		}
 		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength
 			|| binding->storageClass != storage || binding->isAddress) {
 			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array "
@@ -1709,7 +1728,9 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 				return name;
 			};
 			throw CompileError(what + " is an array of " + spelled(element, shape) + ", and parameter \""
-				+ parameter.name + "\" points at " + spelled(wanted, wantedShape));
+				+ parameter.name + "\" points at " + spelled(wanted, wantedShape)
+				+ (element.isPacked == wanted.isPacked ? "" : "; a packed vector and an unpacked one are different "
+					"types, so declare the array and the parameter with the same one"));
 		}
 		if (binding->readOnly && !parameter.type.isConst) {
 			throw CompileError(what + " is const, and parameter \"" + parameter.name
