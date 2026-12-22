@@ -154,7 +154,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	loadStageInputs();
 	loadThreadsPerThreadgroup();
 	loadDerivedBuiltins();
-	copyWrittenBuiltins();
+	localizeBuiltins();
 	emitGridMask();
 	emitFunctionBody(*_entryPoint->body);
 	if (!_terminated) {
