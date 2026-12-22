@@ -1,4 +1,4 @@
-// EXPECT: error this use of rgba8unorm<half4> is not lowered
+// EXPECT: error this use of metal::rgba8unorm<half4> is not lowered
 //
 // Apple refuses compound assignment to a pixel data type.
 #include <metal_stdlib>

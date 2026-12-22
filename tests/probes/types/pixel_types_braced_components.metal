@@ -1,4 +1,4 @@
-// EXPECT: error brace initialization of rgba8unorm<half4> takes one value
+// EXPECT: error brace initialization of metal::rgba8unorm<half4> takes one value
 //
 // Apple refuses a list of components.
 #include <metal_stdlib>
