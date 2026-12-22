@@ -155,6 +155,8 @@ miscompiles in the SPIR-V of the real output (`tests/diffcheck_mutate_mslc.py`, 
   required and printed in the report. Use it for reads of uninitialised memory, out-of-bounds
   accesses, races, and the Apple quirks listed in the handover (bool-index dynamic stores write
   lanes j and j+2, vector long/ulong to bool, `half(1e-8)`, fast math).
+- `// DIFFCHECK-EXCLUDE`, `-RANGE`, `-ULP` and `-UNUSED` work by name, so a line applies to every member that shares
+  the name.
 - `// DIFFCHECK-RANGE: <buffer> <lo> <hi>` bounds the integer leaves of an index buffer.
 - `// DIFFCHECK-FLOAT-RANGE: <buffer> <lo> <hi>` draws the float leaves of a buffer from the integers
   `lo..hi`, for a float the kernel converts to an index or a loop bound (so the conversion is

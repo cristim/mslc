@@ -2,8 +2,8 @@
 // MSL specification 2.12.2: a struct of buffers, a member read and another written; a member without an attribute
 // takes the lowest free index, as a parameter does.
 // REFLECT: "metal_index": 3, "descriptor"
-// REFLECT: "name": "f.p"
-// REFLECT: "name": "f.in.q"
+// REFLECT: "name": "p"
+// REFLECT: "name": "q"
 // DISASM: OpStore
 #include <metal_stdlib>
 using namespace metal;

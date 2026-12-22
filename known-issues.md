@@ -1656,7 +1656,9 @@ A by-value parameter of an entry point or helper that is a struct, or nested str
 pointers, textures and samplers is one parameter per member, in declaration order; at an entry point each has the
 member's `[[buffer]]`, `[[texture]]` or `[[sampler]]`. A call passing such a struct, or a struct in it, to a helper
 passes the members. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected
-name is its dotted path (`s.a`). Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
+name is its own (`a`, not `s.a`), as in Apple's reflection (measured for buffers,
+textures and samplers), so two may share a name and `metal_index` tells them apart. Error messages use the dotted
+path. Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
 
 A helper is expanded only when it has one definition and can be rewritten. It is left as written, and passing it
 such a struct is an error, when: it is an operator; another function or template has its unqualified name; its body

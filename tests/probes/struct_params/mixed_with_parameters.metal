@@ -1,8 +1,8 @@
 // EXPECT: valid
 // MSL specification 5.2.1: members and parameters number as one list.
-// REFLECT: "metal_index": 1, "descriptor": { "set": 0, "binding": 0 }, "member": 1, "param_index": 1, "name": "all.p"
-// REFLECT: "name": "all.c"
-// REFLECT: "name": "all.t"
+// REFLECT: "metal_index": 1, "descriptor": { "set": 0, "binding": 0 }, "member": 1, "param_index": 1, "name": "p"
+// REFLECT: "name": "c"
+// REFLECT: "name": "t"
 #include <metal_stdlib>
 using namespace metal;
 struct All { device float* p; constant float* c [[buffer(3)]]; texture2d<float> t; };

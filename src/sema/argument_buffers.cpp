@@ -222,7 +222,7 @@ void Emitter::declareArgumentBufferResources() {
 		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", " + metalIndexJson(buffer.metalIndex)
 			+ ", \"param_index\": " + std::to_string(buffer.index)
 			+ gateJson(buffer.parameter->attributes.functionConstant)
-			+ ", \"name\": \"" + buffer.parameter->name + "\", \"address_space\": \""
+						+ ", \"name\": \"" + buffer.parameter->reflectedName() + "\", \"address_space\": \""
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(buffer.encodedLength) + ", \"alignment\": " + std::to_string(buffer.alignment)
 			// What a host has to support beyond binding the members' descriptors; it refuses one it does not know.

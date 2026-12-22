@@ -355,7 +355,7 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 		+ ", \"member\": " + std::to_string(memberIndex)
 		+ ", \"param_index\": " + std::to_string(index)
 		+ gateJson(parameter.attributes.functionConstant)
-		+ ", \"name\": \"" + parameter.name + "\" }");
+				+ ", \"name\": \"" + parameter.reflectedName() + "\" }");
 }
 
 // Binds every entry point parameter: a builtin or resource attribute gets

@@ -180,7 +180,6 @@ foreach(struct IN LISTS structs)
 		-DMACRO=${struct}
 		-DEXPANDED=${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence/${name}.params.metal
 		-DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/equivalence/${name}
-		-DDOTTED_NAMES=1
 		-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_equivalence.cmake)
 endforeach()
 
