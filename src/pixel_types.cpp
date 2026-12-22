@@ -55,8 +55,9 @@ const PixelFormat* findPixelFormat(std::string_view name) {
 	return nullptr;
 }
 
+// Qualified, so that no user struct or class template instance has the same name.
 std::string pixelTypeName(const PixelFormat& format, ScalarKind alu) {
-	return std::string(format.name) + (alu == ScalarKind::Half ? "<half" : "<float")
+	return "metal::" + std::string(format.name) + (alu == ScalarKind::Half ? "<half" : "<float")
 		+ (format.channels > 1 ? std::to_string(format.channels) : "") + ">";
 }
 
