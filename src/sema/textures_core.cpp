@@ -325,9 +325,24 @@ Id Emitter::appendLayers(Id coordinate, ResourceKind kind, const std::vector<Exp
 
 
 // A texel offset that is a compile-time constant int vector, as the OpConstantComposite ConstOffset takes,
-// or InvalidId for any other expression. Vulkan guarantees offsets of -8 to 7 only, which is Metal's
-// documented range, so a constant beyond it is refused.
+// or InvalidId for any other expression and for a constant outside -8 to 7, the range Vulkan guarantees and
+// Metal documents: those take the computed offset where the form has one. A literal outside it is refused.
 Id Emitter::constantOffset(const Expression& expression, uint32_t width) {
+	const bool written = expression.kind == ExpressionKind::Construct && expression.constructType
+		&& expression.constructType->scalar == ScalarKind::Int && expression.constructType->vectorWidth == width
+		&& (expression.arguments.size() == width || expression.arguments.size() == 1);
+	if (written) {
+		for (const ExpressionPtr& argument: expression.arguments) {
+			int32_t value = 0;
+			if (!literalInteger(*argument, value)) {
+				break;
+			}
+			if (value < -8 || value > 7) {
+				throw CompileError("the texel offset " + std::to_string(value) + " is outside -8 to 7, the range Vulkan "
+					"guarantees and Metal documents");
+			}
+		}
+	}
 	const auto values = constantIntVector(expression, width);
 	if (!values) {
 		return InvalidId;
@@ -335,8 +350,7 @@ Id Emitter::constantOffset(const Expression& expression, uint32_t width) {
 	std::vector<uint32_t> parts;
 	for (const int32_t value: *values) {
 		if (value < -8 || value > 7) {
-			throw CompileError("the texel offset " + std::to_string(value) + " is outside -8 to 7, the range Vulkan "
-				"guarantees and Metal documents");
+			return InvalidId;
 		}
 		auto cached = _intConstants.find(value);
 		if (cached == _intConstants.end()) {

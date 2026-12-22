@@ -115,7 +115,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 				}
 			} else if (offset == InvalidId) {
 				throw CompileError("the offset of sample has to be a constant int" + std::to_string(offsetWidth)
-					+ ": Vulkan takes a constant texel offset");
+					+ " from -8 to 7: Vulkan takes a constant texel offset");
 			}
 		}
 	}
