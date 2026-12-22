@@ -105,7 +105,7 @@ Stage stageForKeyword(std::string_view word) {
 // tokens, the signature and whether it has a body, and returns the name. A member also takes "const" after
 // its parameters.
 std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
-	std::pair<size_t, size_t>* explicitArguments) {
+	std::pair<size_t, size_t>* explicitArguments, std::pair<size_t, size_t> stageLists, const std::string& stage) {
 	// The declarator, up to the parameter list. The name is the identifier right before
 	// the first "(" outside angle brackets, and only a group that is followed by what a
 	// function can have after its parameters is taken as the list. Attributes are
@@ -242,6 +242,12 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 	}
 
 	for (size_t i = headerStart; i < signatureEnd; ++i) {
+		// A prototype and its definition spell one signature whether the stage is in a list or a keyword.
+		if (i == stageLists.first && stageLists.second > i) {
+			declaration.signature += stage;
+			i = stageLists.second - 1;
+			continue;
+		}
 		// A standard attribute makes no other template.
 		if (_tokens[i].kind == TokenKind::LBracket && _tokens[i + 1].kind == TokenKind::LBracket) {
 			std::vector<std::pair<size_t, size_t>> items;
@@ -603,16 +609,8 @@ void Parser::parseTemplateDeclaration() {
 	}
 	const bool keyword = kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None;
 
-	const std::string name = readTemplateFunction(declaration, headerStart, false);
-	// A prototype and its definition spell one signature whether the stage is in a list or a keyword.
-	if (listEnd != listStart) {
-		std::string lists;
-		for (size_t i = listStart; i < listEnd; ++i) {
-			lists += std::string(_tokens[i].text) + " ";
-		}
-		declaration.signature.replace(declaration.signature.find(lists), lists.size(),
-			keyword ? std::string() : stageName + " ");
-	}
+	const std::string name = readTemplateFunction(declaration, headerStart, false, nullptr, { listStart, listEnd },
+		keyword ? std::string() : stageName + " ");
 
 	const std::string qualified = qualify(name);
 	declaration.name = qualified;

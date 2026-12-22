@@ -538,7 +538,8 @@ private:
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
 	void refuseBarePointers(size_t first, const std::set<std::string>& typeParameters);
 	std::string readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
-		std::pair<size_t, size_t>* explicitArguments = nullptr);
+		std::pair<size_t, size_t>* explicitArguments = nullptr, std::pair<size_t, size_t> stageLists = {},
+		const std::string& stage = {});
 	void parseExplicitSpecialization(size_t headerStart);
 	// "template <...> R f(...) const {...}" in a struct body: kept as tokens until the struct is complete,
 	// then declared as a function template whose first parameter is the object (see finishStructFunctions).
