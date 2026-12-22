@@ -2331,7 +2331,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		std::vector<AccessStep> steps;
 		accessChain(argument, rootName, steps);
 		passed.push_back({ &root, root.name, argument.kind != ExpressionKind::Identifier
-			|| (bound && bound->isAddress), std::move(steps) });
+			|| (bound && (bound->isAddress || bound->isElement)), std::move(steps) });
 	};
 	if (first && receiver && definition.parameters[0].isMutableReference()) {
 		consider(*receiver);
