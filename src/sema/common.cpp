@@ -799,14 +799,16 @@ bool callsFunction(const Statement& statement, const std::function<bool(const st
 	return false;
 }
 
+bool isBarrier(std::string_view name) {
+	return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier;
+}
+
 bool callsBarrier(const Expression& expression) {
-	return callsFunction(expression, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
+	return callsFunction(expression, isBarrier);
 }
 
 bool callsBarrier(const Statement& statement) {
-	return callsFunction(statement, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
+	return callsFunction(statement, isBarrier);
 }
 
 // The identifiers a body names where no parameter or local of that name is in
