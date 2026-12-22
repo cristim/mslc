@@ -375,6 +375,12 @@ bool Parser::atInterpolant(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
 	}
+	// Through a namespace alias of metal: "namespace m = metal; m::interpolant<T, P>".
+	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolant"
+		&& lookahead(prefix + 1).kind == TokenKind::Less) {
+		nameTokens = prefix + 1;
+		return true;
+	}
 	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
 	if (first.kind != TokenKind::Identifier || (first.text != "interpolant" && first.text != "metal")) {
 		return false;
@@ -419,7 +425,10 @@ void Parser::parseInterpolant(Type& type, size_t nameTokens) {
 			throw refuse();
 		}
 	};
-	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
+	// libraryPrefixTokens leaves the plain "metal::" to its callers.
+	const bool plainPrefix = kind() == TokenKind::Identifier && current().text == kStdlibNamespace
+		&& lookahead().kind == TokenKind::ColonColon;
+	if (const size_t prefix = plainPrefix ? 2 : libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
 		requireLibrary(std::string(current().text));
 		for (size_t i = 0; i < prefix; ++i) {
 			advance();
