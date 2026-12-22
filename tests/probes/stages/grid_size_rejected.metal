@@ -1,5 +1,5 @@
-// EXPECT: error describes the grid of a kernel's [[stage_in]] data
-// MSL 5.2.3.6: it belongs to kernel [[stage_in]], which mslc does not lower.
+// EXPECT: error which is not passed to mslc's modules yet
+// MSL 5.2.3.6: it reads the stage-in region, which mslc's modules are not given.
 kernel void k(device uint* o [[buffer(0)]],
               uint2 g [[grid_size]])
 {

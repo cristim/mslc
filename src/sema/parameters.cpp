@@ -47,6 +47,12 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 	return "unknown";
 }
 
+// builtinName of the parameter's builtin, or the alias the source wrote for it.
+static const char* writtenBuiltinName(const Parameter& parameter) {
+	return parameter.attributes.executionWidthAlias ? "thread_execution_width"
+		: builtinName(*parameter.attributes.builtin);
+}
+
 // Whether Vulkan allows this builtin in this execution model. The dispatch
 // ids are compute only and frag_coord is fragment only, and a module that
 // used one in the wrong stage is rejected by validation rather than being a
@@ -626,7 +632,7 @@ void Emitter::declareParameters() {
 			// stage's terms and is wrong on another's. Checked before the
 			// decoration, so a rejected builtin is never emitted.
 			if (!builtinAllowedInStage(*parameter.attributes.builtin, _entryPoint->stage)) {
-				throw CompileError(std::string("builtin \"") + builtinName(*parameter.attributes.builtin)
+				throw CompileError(std::string("builtin \"") + writtenBuiltinName(parameter)
 					+ "\" is not available in a "
 					+ (_entryPoint->stage == Stage::Kernel ? "kernel"
 						: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
@@ -655,7 +661,7 @@ void Emitter::declareParameters() {
 
 			if (spvBuiltin != spirv::BuiltIn::FragCoord && !inputBuiltinsSeen.insert(spvBuiltin).second) {
 				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+					writtenBuiltinName(parameter) + "]], which a function takes once");
 			}
 			checkPositionAttributes(parameter);
 
@@ -699,7 +705,7 @@ void Emitter::declareParameters() {
 			// Apple takes the simdgroup attributes of one function in a single type, uint or ushort.
 			if (subgroupParameter && subgroupScalar && *subgroupScalar != parameter.type.scalar) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which has to be the same type as the "
+					writtenBuiltinName(parameter) + "]], which has to be the same type as the "
 					"function's other simdgroup attributes");
 			}
 			if (subgroupParameter) {
@@ -727,7 +733,7 @@ void Emitter::declareParameters() {
 					|| parameter.type.isAtomic
 					|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort)) {
 					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint or ushort "
+						writtenBuiltinName(parameter) + "]], which has to be a uint or ushort "
 						"scalar");
 				}
 				if (subgroupParameter) {
