@@ -700,7 +700,7 @@ uint32_t descriptorSet() const {
 	ElementIndex elementIndex(const Expression& expression, uint32_t width);
 	Id emitMatrixValueColumn(Id matrixValue, const TypeTable::MatrixInfo& matrix, const Expression& index);
 	Id wordIndex(Id index, const char* what);
-	Id stepIndex(const Expression& expression, const char* what);
+	Id stepIndex(const Expression& expression, const char* what, uint32_t length = 0);
 	Id emitMember(const Expression& expression);
 	const Type* pointerMemberType(const Expression& expression);
 	std::optional<Binding> pointerMemberBinding(const Expression& expression);
