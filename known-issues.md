@@ -882,7 +882,7 @@ through "this" and a class template instance. What is not lowered:
   conditional or comma expression. Two mutable references do not have this: such a call is refused ("passes the same
   variable through two reference parameters"), except where one of them is named through a pointer.
 - Because such a parameter is a pointer, a write through another parameter of the same type now counts for a
-  reference a function returned: `const thread C &id(const thread C &a)` with `r += id(a)` or `g(id(a), b.n++)`,
+  reference a function returned: `const thread C &id(const thread C &a)` with `g(id(a), b.n++)`, or `r += id(a)` for a struct with `operator+=`,
   where `r` or `b` is a `thread C &` beside `a`, is refused. Copy the result to a local first (`C t = a; r += t;`).
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
