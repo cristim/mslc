@@ -1,6 +1,6 @@
 // EXPECT: valid
 // Refs #565 (C++17 [temp.res]; values from clang++ -std=c++17). Without typename a dependent S<T>::b is
-// not a type: the first of each pair drops out (41-47). A value, the correct spelling and S<int>::b keep it (51-55).
+// not a type: the first of each pair drops out (41-48). A value, the correct spelling and S<int>::b keep it (51-55).
 // DISASM: OpConstant %uint 41
 // DISASM: OpConstant %uint 42
 // DISASM: OpConstant %uint 43
@@ -13,11 +13,13 @@
 // DISASM: OpConstant %uint 54
 // DISASM: OpConstant %uint 55
 // DISASM: OpConstant %uint 47
+// DISASM: OpConstant %uint 48
 #include <metal_stdlib>
 using namespace metal;
 template <typename T> struct S { typedef uint b; };
 template <typename T> struct V { enum { b = 3 }; };
 template <typename T> struct K { static constexpr constant uint b = 3u; };
+namespace N { template <typename T> struct Q { typedef uint b; }; }
 template <typename T> struct P { typedef uint b; };
 template <> struct P<uint> { enum { b = 3 }; };
 template <typename T> enable_if_t<(sizeof(S<T>::b) > 0), uint> sized(uint v) { return 11u; }
@@ -44,6 +46,8 @@ template <typename T> enable_if_t<(sizeof(S<int>::b) > 0), uint> fixed(uint v) {
 template <typename T> uint fixed(float v) { return 65u; }
 template <typename T, int N = sizeof(S<T>::b)> uint dflt(uint v) { return 17u; }
 template <typename T> uint dflt(float v) { return 47u; }
+template <typename T> enable_if_t<(sizeof(N::Q<T>::b) > 0), uint> spaced(uint v) { return 18u; }
+template <typename T> uint spaced(float v) { return 48u; }
 kernel void k(device uint *o [[buffer(0)]]) {
 	o[0] = sized<int>(1u);
 	o[1] = aligned<int>(1u);
@@ -57,4 +61,5 @@ kernel void k(device uint *o [[buffer(0)]]) {
 	o[9] = specv<uint>(1u);
 	o[10] = fixed<int>(1u);
 	o[11] = dflt<int>(1u);
+	o[12] = spaced<int>(1u);
 }

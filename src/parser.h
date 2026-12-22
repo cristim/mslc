@@ -51,6 +51,8 @@ struct StructMember {
 	std::optional<ConstantInt> value;
 	std::optional<ConstantIntArray> array;
 	std::optional<EnumConstant> enumerator;
+	// A static data member's declared type, which sizeof takes where its global is not at hand.
+	std::optional<Type> object;
 	// Member functions of this name: static ones, ones that take an object, and whether any is a template.
 	bool staticFunction = false;
 	bool objectFunction = false;

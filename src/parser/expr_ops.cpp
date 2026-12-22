@@ -133,9 +133,11 @@ ExpressionPtr Parser::parseMultiplicative() {
 // as "T::b", "S<T>::b" and "N::S<T*>::I::b" are. Without "typename" such a name is not a type ([temp.res]).
 bool Parser::atDependentQualifiedName() const {
 	bool dependent = false;
-	size_t i = lookahead().kind == TokenKind::ColonColon ? 1 : 0;
+	// After "::" a name is a member, never a template parameter.
+	size_t i = at(TokenKind::ColonColon) ? 1 : 0;
 	while (lookahead(i).kind == TokenKind::Identifier) {
-		dependent = dependent || _ownTemplateParameters.count(std::string(lookahead(i).text));
+		dependent = dependent || ((i == 0 || lookahead(i - 1).kind != TokenKind::ColonColon)
+			&& _ownTemplateParameters.count(std::string(lookahead(i).text)));
 		if (lookahead(++i).kind == TokenKind::Less) {
 			// Through the matching ">". A "<" or ">" inside parentheses is an operator.
 			int angles = 0;
