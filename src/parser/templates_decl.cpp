@@ -376,7 +376,7 @@ const FunctionDecl& Parser::functionTypedefSignature(FunctionTypedef& typedefini
 			continue;
 		}
 		try {
-			FunctionDecl signature = instantiateTemplate(tmpl, arguments, false);
+			FunctionDecl signature = instantiateTemplate(tmpl, arguments, false, _unit);
 			if (chosen) {
 				throw CompileError("decltype(\"" + spelledText + "<...>\") names more than one entry-point template");
 			}

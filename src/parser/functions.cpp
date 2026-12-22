@@ -768,10 +768,10 @@ void Parser::resolveEntryInstantiations() {
 			}
 			if (!argsFit) { continue; }
 			try {
-				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false);
+				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!deduceEntryArguments(tmpl, pattern, pending.explicitArgs.size(), pending.parameters, arguments)) { continue; }
 				const FunctionDecl finalSig = pending.explicitArgs.size() == tmpl.parameters.size()
-					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false);
+					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!sameFullType(finalSig.returnType, pendingSig.returnType, false) || !sameParameterTypes(finalSig, pendingSig)) { continue; }
 			} catch (const SubstitutionFailure&) { continue; }
 			if (!tmpl.hasBody) { sawProtoMatch = true; continue; }
@@ -786,7 +786,7 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true);
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true, _unit);
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {
 			const auto givenKey = parameterAttributeKey(pending.parameters[i].attributes);
 			if (givenKey != parameterAttributeKey(ParameterAttributes{})

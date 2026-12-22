@@ -1233,6 +1233,8 @@ below the template that rebinds a name, and a later overload found by argument-d
   `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
   plain struct), overloaded constructors (also refused in a plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
+- `sizeof`, `alignof` and an array length in a function template see an instance that only the call names (#548).
+  One of a class template with a constructor does not ("not a struct this source has declared"); Apple takes it.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that
   reads a function template's instance cannot declare a struct, so it asks for the instance and the file is

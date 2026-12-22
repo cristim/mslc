@@ -2,10 +2,33 @@
 
 namespace mslc {
 
+// A class template instance first named by the call is made after the template was read, and sizeof or an array
+// length in the instance needs its layout. One with constructors stays unknown: what they were is not kept.
+void Parser::bringStruct(const std::string& name, const TranslationUnit& unit) {
+	if (name.empty() || _unit.findStruct(name)) {
+		return;
+	}
+	const StructDecl* found = unit.findStruct(name);
+	if (!found || found->hasConstructors) {
+		return;
+	}
+	_unit.structs.push_back(*found);
+	for (const StructField& field: found->fields) {
+		bringStruct(field.type.namedType, unit);
+	}
+}
+
 // One instance of a template as a helper. The declaration's tokens are the whole input.
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
-	bool withBody) {
+	bool withBody, const TranslationUnit& unit) {
 	restoreNames(*namesAt(declaration));
+	for (const std::vector<TemplateArgument>* bound: { &arguments, &declaration.ownerArguments }) {
+		for (const TemplateArgument& argument: *bound) {
+			if (argument.isType) {
+				bringStruct(argument.type.namedType, unit);
+			}
+		}
+	}
 	const LocalScope templateScope(*this);
 	_inInstance = true;
 	const bool member = !declaration.memberOf.empty();
@@ -333,11 +356,11 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 }
 
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody) {
+	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit) {
 	Parser parser(declaration.tokens);
 	parser._frozenAt = declaration.endAt;
 	try {
-		return parser.parseInstance(declaration, arguments, withBody);
+		return parser.parseInstance(declaration, arguments, withBody, unit);
 	} catch (const SubstitutionFailure& failure) {
 		// Only the signature is a substitution: a failure in the body, which a chosen instance reads, is an error.
 		if (!withBody) {
