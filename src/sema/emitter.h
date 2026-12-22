@@ -458,7 +458,6 @@ uint32_t descriptorSet() const {
 	Id computeDerivedConstant(const VariableDeclaration& declaration);
 	void placePrologue(size_t start, Id entry);
 	void requireScalarGates() const;
-	void requireScalarGate(const std::string& name) const;
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);

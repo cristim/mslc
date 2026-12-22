@@ -321,30 +321,28 @@ Id Emitter::gateValue(const std::string& name) {
 }
 
 // A gate is a bool fixed when the function is made, which a vector is not and a value computed at run time is not.
-void Emitter::requireScalarGate(const std::string& name) const {
-	const auto constant = _functionConstants.find(name);
-	if (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1) {
-		throw CompileError("the [[function_constant]] gate \"" + name + "\" is a vector; a gate is a scalar");
-	}
-	const auto derived = _derivedFunctionConstants.find(name);
-	if (derived != _derivedFunctionConstants.end() && derived->second.computed) {
-		throw CompileError("the [[function_constant]] gate \"" + name + "\" is a float, half or vector computed "
-			"from function constants; a gate is a bool");
-	}
-}
-
-// The gates the file declares. A function template's instance is checked when it is made.
+// The gates of entry point parameters and struct fields. A helper's parameter drops its attributes
+// (checkHelperParameterAttributes), so it has none to check.
 void Emitter::requireScalarGates() const {
-	for (const std::vector<FunctionDecl>* functions: { &_unit.functions, &_unit.helpers }) {
-		for (const FunctionDecl& function: *functions) {
-			for (const Parameter& parameter: function.parameters) {
-				requireScalarGate(parameter.attributes.functionConstant);
-			}
+	const auto require = [&](const std::string& name) {
+		const auto constant = _functionConstants.find(name);
+		if (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1) {
+			throw CompileError("the [[function_constant]] gate \"" + name + "\" is a vector; a gate is a scalar");
+		}
+		const auto derived = _derivedFunctionConstants.find(name);
+		if (derived != _derivedFunctionConstants.end() && derived->second.computed) {
+			throw CompileError("the [[function_constant]] gate \"" + name + "\" is a float, half or vector computed "
+				"from function constants; a gate is a bool");
+		}
+	};
+	for (const FunctionDecl& function: _unit.functions) {
+		for (const Parameter& parameter: function.parameters) {
+			require(parameter.attributes.functionConstant);
 		}
 	}
 	for (const StructDecl& decl: _unit.structs) {
 		for (const StructField& field: decl.fields) {
-			requireScalarGate(field.attributes.functionConstant);
+			require(field.attributes.functionConstant);
 		}
 	}
 }
