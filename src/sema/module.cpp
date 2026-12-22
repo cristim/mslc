@@ -498,14 +498,23 @@ namespace {
 // need none, and are emitted once), and keeps the last copy. Returns the reflection document.
 std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
 	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options, TextureFlagNeeds& needs,
-	bool* sawDeadCode = nullptr) {
+	bool lowerDeadCode = false, bool* sawDeadCode = nullptr) {
 	for (;;) {
-		const TextureFlagNeeds before = needs;
 		spirv::Builder attempt = builder;
 		TypeTable types(attempt, unit);
-		Emitter emitter(attempt, unit, entryPoints, options, types, needs);
+		TextureFlagNeeds found;
+		Emitter emitter(attempt, unit, entryPoints, options, types, needs, found);
+		if (lowerDeadCode) {
+			emitter.lowerDeadCode();
+		}
 		std::string document = emitter.run();
-		if (needs == before) {
+		bool grew = false;
+		for (const auto& [parameter, testsNull]: found) {
+			const auto [known, added] = needs.emplace(parameter, testsNull);
+			grew = grew || added || (testsNull && !known->second);
+			known->second = known->second || testsNull;
+		}
+		if (!grew) {
 			if (sawDeadCode) {
 				*sawDeadCode = emitter.sawDeadCode();
 			}
@@ -548,15 +557,12 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 	}
 	TextureFlagNeeds needs;
 	bool sawDeadCode = false;
-	std::string result = emitSettled(builder, unit, entryPoints, chosen, needs, &sawDeadCode);
+	std::string result = emitSettled(builder, unit, entryPoints, chosen, needs, false, &sawDeadCode);
 	if (sawDeadCode) {
 		// Apple type-checks code after a return, but lowering it would put its types and
 		// capabilities in the module, so it is lowered once more in a module that is dropped.
 		spirv::Builder scratch;
-		TypeTable scratchTypes(scratch, unit);
-		Emitter check(scratch, unit, entryPoints, chosen, scratchTypes, needs);
-		check.lowerDeadCode();
-		check.run();
+		emitSettled(scratch, unit, entryPoints, chosen, needs, true);
 	}
 	return result;
 }

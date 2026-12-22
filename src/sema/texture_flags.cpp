@@ -55,6 +55,7 @@ bool writesColour(const Type& type) {
 
 } // namespace
 
+// Template instances with one signature share a key, so what one of them needs applies to them all.
 std::string Emitter::textureParameterKey(const FunctionDecl& function, size_t parameter) {
 	return function.name + "(" + parameterSignature(function) + ")" + std::to_string(function.order) + "#"
 		+ std::to_string(parameter);
@@ -62,7 +63,7 @@ std::string Emitter::textureParameterKey(const FunctionDecl& function, size_t pa
 
 void Emitter::noteTextureFlagNeed(const Binding& texture, bool testsNull) {
 	if (!texture.textureParameter.empty()) {
-		_textureFlagNeeds[texture.textureParameter] |= testsNull;
+		_foundTextureFlagNeeds[texture.textureParameter] |= testsNull;
 	}
 }
 

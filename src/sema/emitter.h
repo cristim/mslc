@@ -6,7 +6,8 @@ namespace mslc {
 
 // The helper texture parameters whose body, or a helper it hands them to, reads the texture's flags, by
 // textureParameterKey; true when is_null_texture is among the reads. Each such parameter comes with the texture's
-// Metal index. It is known only once the bodies are emitted, so emitModule emits again until it stops growing.
+// Metal index. It is known only once the bodies are emitted, so emitModule emits again until none is new; one
+// emission reads what the earlier ones found and records its own apart, so all it types and declares agrees.
 using TextureFlagNeeds = std::map<std::string, bool>;
 
 class Emitter {
@@ -25,7 +26,8 @@ class Emitter {
 	FunctionDecl _libraryScope;
 	const ModuleOptions& _options;
 	TypeTable& _types;
-	TextureFlagNeeds& _textureFlagNeeds;
+	const TextureFlagNeeds& _textureFlagNeeds;
+	TextureFlagNeeds& _foundTextureFlagNeeds;
 
 	std::map<std::string, Binding> _bindings;
 	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
@@ -292,9 +294,11 @@ class Emitter {
 public:
 	Emitter(spirv::Builder& builder, const TranslationUnit& unit,
 		const std::vector<const FunctionDecl*>& entryPoints,
-		const ModuleOptions& options, TypeTable& types, TextureFlagNeeds& textureFlagNeeds):
+		const ModuleOptions& options, TypeTable& types,
+		const TextureFlagNeeds& textureFlagNeeds, TextureFlagNeeds& foundTextureFlagNeeds):
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
-		_options(options), _types(types), _textureFlagNeeds(textureFlagNeeds) {
+		_options(options), _types(types), _textureFlagNeeds(textureFlagNeeds),
+		_foundTextureFlagNeeds(foundTextureFlagNeeds) {
 		for (const FunctionTemplate& declaration: unit.templates) {
 			_templatesByName[declaration.name].push_back(&declaration);
 			if (!declaration.memberOf.empty()) {

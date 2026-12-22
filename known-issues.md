@@ -1580,7 +1580,7 @@ is missing in these cases (cristim/mslc#514):
 
 - an argument buffer member has no Metal index: a write to it is not sRGB encoded, in the entry point or in a
   helper, and handing it to a helper that calls `is_null_texture` on it is refused;
-- an exported helper of a linkage object (the `LinkageObject` artifact of the C API) keeps the signature its
+- an exported helper of a linkage object (`--compile-library`) keeps the signature its
   importers declare, so it does not encode its writes, even when an entry point of the same file calls it, and
   `is_null_texture` on its parameter keeps it from being exported.
 
