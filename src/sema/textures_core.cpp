@@ -187,7 +187,7 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		}
 		if (texture.pointeeMsl.isStorageTexture()) {
 			// OpImageQueryLevels needs a sampled image; the storage view is one level.
-			return constantU32(1);
+			return _options.storageMipCounts ? emitStorageMipCount(texture) : constantU32(1);
 		}
 		if (!_imageQueryDeclared) {
 			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });

@@ -112,10 +112,12 @@ class Emitter {
 	std::map<uint32_t, Id> _bufferMatrixTypes;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
-	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
+	// The push constant block of per-draw texture flags and storage mip counts (texture_flags.cpp).
 	struct TextureFlags {
-		Id variable = InvalidId;
+		Id variable = InvalidId;  // set only when the block has flags
 		uint32_t offset = 0;
+		Id mipVariable = InvalidId;  // the block, set only when it has mip counts
+		std::map<uint32_t, Id> mipCounts;  // Metal texture index to the constant naming its member
 	};
 	TextureFlags _textureFlags;
 	std::map<uint32_t, Id> _bufferBases;
@@ -369,6 +371,10 @@ uint32_t descriptorSet() const {
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
+	Id declarePushBlock(Id variable);
+	Id emitStorageMipCount(const Binding& texture);
+	void finishPushBlock();
+	std::string storageMipCountsJson() const;
 	Id textureFlagBit(uint32_t metalIndex, bool srgbVector);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);

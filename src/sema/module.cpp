@@ -418,6 +418,7 @@ std::string Emitter::run() {
 		_terminated = false;
 
 		emitEntryPoint(functionType);
+		finishPushBlock();
 
 		document += "\t\t{\n";
 		document += "\t\t\t\"name\": \"" + _entryPoint->name + "\",\n";
@@ -443,6 +444,7 @@ std::string Emitter::run() {
 			document += "\t\t\t\"function_constants\": [" + functionConstants + "\n\t\t\t],\n";
 		}
 		document += textureFlagsJson();
+		document += storageMipCountsJson();
 		document += "\t\t\t\"bindings\": [\n";
 		document += _reflection;
 		document += "\t\t\t],\n";

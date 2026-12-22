@@ -8,14 +8,32 @@ namespace mslc {
 // for writing has an sRGB pixel format, which Metal encodes on write while Vulkan has no sRGB storage image.
 // Both travel as data, in a push constant block that the host writes before each draw or dispatch: one bit
 // per Metal texture index (0 to 127) in each of two 128-bit vectors, "null" first and "srgb write" second.
-// An entry point has the block only when it asks for the bits, so a library that does neither is unchanged.
-// The reflection's "texture_flags" says where the block lives in the push constant range for the stage.
+// An entry point has the flags only when it asks for them, so a library that does neither is unchanged.
+// The reflection's "texture_flags" says where they live in the push constant range for the stage.
+//
+// With ModuleOptions::storageMipCounts the same block also carries the mip level count of each write or
+// read_write texture whose get_num_mip_levels() the entry point calls, which the shader cannot query (the
+// storage view is one level): one uint per Metal texture index, in ascending index order, from byte 64 (vertex
+// and compute) or 96 (fragment). Vulkan guarantees 128 bytes, so a vertex or fragment function has room for 8
+// and a kernel for 16. The reflection's "storage_mip_counts" names each one's index and offset. A block with
+// counts only has no flag members and no "texture_flags".
 
 namespace {
 
 constexpr uint32_t kFlagWords = 8;          // 4 words of null bits, 4 words of sRGB write bits
 constexpr uint32_t kFlagBytes = kFlagWords * 4;
 constexpr uint32_t kSrgbWordBase = 4;
+constexpr uint32_t kPushConstantBytes = 128;    // the range Vulkan guarantees
+constexpr uint32_t kMipCountBase = 2 * kFlagBytes;  // after both stages' flags
+
+// The first byte of the counts: the vertex range ends where the fragment one starts, and a kernel has both.
+uint32_t mipCountOffset(Stage stage) {
+	return stage == Stage::Fragment ? kMipCountBase + kFlagBytes : kMipCountBase;
+}
+
+uint32_t mipCountCapacity(Stage stage) {
+	return ((stage == Stage::Vertex ? kMipCountBase + kFlagBytes : kPushConstantBytes) - mipCountOffset(stage)) / 4;
+}
 
 bool isNullTextureName(const std::string& name) {
 	return name == "is_null_texture";
@@ -55,21 +73,98 @@ void Emitter::declareTextureFlags(const std::vector<std::pair<size_t, const Para
 	}
 
 	// Each stage has its own range: vertex and compute start at 0, fragment follows the vertex range.
-	const uint32_t base = _entryPoint->stage == Stage::Fragment ? kFlagBytes : 0;
-	std::vector<uint32_t> members(kFlagWords, _uintType);
+	_textureFlags.offset = _entryPoint->stage == Stage::Fragment ? kFlagBytes : 0;
+	// With the counts, the block's members are known only after the body, so only its id is taken here.
+	_textureFlags.variable = _options.storageMipCounts ? _builder.nextId() : declarePushBlock(InvalidId);
+	_interface.push_back(_textureFlags.variable);
+}
+
+// The one push constant block an entry point may have: the flag words when it has flags, then the mip counts in
+// ascending Metal index order. Declares the variable at the given id, or at a new one, and returns it.
+Id Emitter::declarePushBlock(Id variable) {
+	// Declared before the body it is for flags alone; after it, the flags have a variable if there are any.
+	const bool flags = _textureFlags.variable != InvalidId || _textureFlags.mipCounts.empty();
+	std::vector<uint32_t> offsets;
+	for (uint32_t word = 0; flags && word < kFlagWords; ++word) {
+		offsets.push_back(_textureFlags.offset + 4 * word);
+	}
+	for (uint32_t count = 0; count < _textureFlags.mipCounts.size(); ++count) {
+		offsets.push_back(mipCountOffset(_entryPoint->stage) + 4 * count);
+	}
+	const std::vector<uint32_t> members(offsets.size(), _uintType);
 	const Id block = _builder.emitDecl(spirv::OpTypeStruct, members);
 	_builder.emit(spirv::OpDecorate, { block, static_cast<uint32_t>(spirv::Decoration::Block) });
-	for (uint32_t word = 0; word < kFlagWords; ++word) {
-		_builder.emit(spirv::OpMemberDecorate, { block, word,
-			static_cast<uint32_t>(spirv::Decoration::Offset), base + 4 * word });
+	for (uint32_t member = 0; member < offsets.size(); ++member) {
+		_builder.emit(spirv::OpMemberDecorate, { block, member,
+			static_cast<uint32_t>(spirv::Decoration::Offset), offsets[member] });
 	}
 	const Id pointer = _builder.emitDecl(spirv::OpTypePointer,
 		{ static_cast<uint32_t>(spirv::StorageClass::PushConstant), block });
-	const Id variable = _builder.emitDeclTyped(spirv::OpVariable, pointer,
-		{ static_cast<uint32_t>(spirv::StorageClass::PushConstant) });
-	_textureFlags.variable = variable;
-	_textureFlags.offset = base;
-	_interface.push_back(variable);
+	const std::vector<uint32_t> storage { static_cast<uint32_t>(spirv::StorageClass::PushConstant) };
+	if (variable == InvalidId) {
+		return _builder.emitDeclTyped(spirv::OpVariable, pointer, storage);
+	}
+	_builder.emitDeclTypedAt(spirv::OpVariable, pointer, variable, storage);
+	return variable;
+}
+
+// get_num_mip_levels() on a write or read_write texture with ModuleOptions::storageMipCounts: a load of the
+// count the host pushed. The member's position depends on every index the entry point asks for, so the access
+// chain names a constant that finishPushBlock defines.
+Id Emitter::emitStorageMipCount(const Binding& texture) {
+	if (!texture.hasMetalIndex) {
+		throw CompileError("get_num_mip_levels on a write or read_write texture is lowered with storage mip counts "
+			"on a texture parameter of the entry point itself, not on one handed to a helper function or reached "
+			"through an argument buffer");
+	}
+	auto found = _textureFlags.mipCounts.find(texture.metalIndex);
+	if (found == _textureFlags.mipCounts.end()) {
+		const uint32_t capacity = mipCountCapacity(_entryPoint->stage);
+		if (_textureFlags.mipCounts.size() == capacity) {
+			throw CompileError("get_num_mip_levels is called on more than " + std::to_string(capacity)
+				+ " write or read_write textures, the most whose mip counts fit in the push constants of this stage");
+		}
+		found = _textureFlags.mipCounts.emplace(texture.metalIndex, _builder.nextId()).first;
+	}
+	if (_textureFlags.mipVariable == InvalidId) {
+		_textureFlags.mipVariable = _textureFlags.variable != InvalidId ? _textureFlags.variable : _builder.nextId();
+	}
+	const Id pointer = _builder.emitTyped(spirv::OpAccessChain,
+		_types.pointer(spirv::StorageClass::PushConstant, _uintType), { _textureFlags.mipVariable, found->second });
+	return _builder.emitTyped(spirv::OpLoad, _uintType, { pointer });
+}
+
+// Declares, after an entry point's body and with ModuleOptions::storageMipCounts, the block that
+// declareTextureFlags or emitStorageMipCount took an id for.
+void Emitter::finishPushBlock() {
+	if (!_options.storageMipCounts) {
+		return;
+	}
+	const bool flags = _textureFlags.variable != InvalidId;
+	if (!flags && _textureFlags.mipCounts.empty()) {
+		return;
+	}
+	uint32_t member = flags ? kFlagWords : 0;
+	for (const auto& [metalIndex, constant]: _textureFlags.mipCounts) {
+		(void)metalIndex;
+		_builder.emitDeclTypedAt(spirv::OpConstant, _uintType, constant, { member++ });
+	}
+	declarePushBlock(flags ? _textureFlags.variable : _textureFlags.mipVariable);
+	if (!flags) {
+		_builder.appendEntryPointInterface(_entryPointId, _textureFlags.mipVariable);
+	}
+}
+
+std::string Emitter::storageMipCountsJson() const {
+	std::string list;
+	uint32_t offset = mipCountOffset(_entryPoint->stage);
+	for (const auto& [metalIndex, constant]: _textureFlags.mipCounts) {
+		(void)constant;
+		list += std::string(list.empty() ? "" : ", ") + "{ \"metal_index\": " + std::to_string(metalIndex)
+			+ ", \"push_constant_offset\": " + std::to_string(offset) + " }";
+		offset += 4;
+	}
+	return list.empty() ? std::string() : "\t\t\t\"storage_mip_counts\": [" + list + "],\n";
 }
 
 std::string Emitter::textureFlagsJson() const {

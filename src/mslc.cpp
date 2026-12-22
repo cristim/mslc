@@ -146,6 +146,7 @@ namespace {
 		moduleOptions.localSizeZ = effective.localSizeZ ? effective.localSizeZ : 1;
 		moduleOptions.separateImageSet = effective.imageSetPolicy == MSLC_SET_IMAGES;
 		moduleOptions.maskGridSize = effective.maskGridSize != 0;
+		moduleOptions.storageMipCounts = effective.storageMipCounts != 0;
 		moduleOptions.linkageObject = object;
 		reflection = mslc::emitModule(builder, unit, entryPoints, moduleOptions);
 		if (object) {
@@ -271,6 +272,7 @@ void mslc_default_options(MslcOptions* options) {
 	options->macroValues = nullptr;
 	options->macroCount = 0;
 	options->maskGridSize = 0;
+	options->storageMipCounts = 0;
 }
 
 int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,

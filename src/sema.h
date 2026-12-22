@@ -310,6 +310,8 @@ struct ModuleOptions {
 	bool separateImageSet = false;
 	// Kernels without a barrier skip the threads outside a grid size given through specialization constants
 	bool maskGridSize = false;
+	// get_num_mip_levels() on a write or read_write texture reads a push constant instead of giving 1
+	bool storageMipCounts = false;
 	// A Linkage object rather than a Vulkan executable: it may have no entry point,
 	// exports the helpers it defines, and may call a helper it only declares.
 	bool linkageObject = false;
