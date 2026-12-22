@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -139,6 +140,9 @@ public:
 	// The recorded type of a value, or InvalidId when the id is unknown.
 	Id typeOf(Id value) const;
 
+	// The literal of an OpConstant of at most 32 bits, or nothing for any other value.
+	std::optional<uint32_t> literalOf(Id value) const;
+
 	// The section an opcode belongs in, given where the caller is emitting. An
 	// opcode with a required section ignores the current one, so a constant
 	// emitted from inside a function body still lands in the types block.
@@ -152,6 +156,9 @@ public:
 	// such as OpEntryPoint and OpName take the name inline rather than by id,
 	// so they need the words rather than a literal reference.
 	static void appendString(std::vector<uint32_t>& words, const std::string& text);
+
+	// Appends a global variable id to an already-emitted OpEntryPoint's interface list.
+	void appendEntryPointInterface(Id entryPointId, Id variable);
 
 	// Serialises to a SPIR-V module. Returns false when no entry point was
 	// emitted, since such a module is not loadable.
