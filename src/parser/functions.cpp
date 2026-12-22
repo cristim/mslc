@@ -213,23 +213,40 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			"yet; mslc takes a texture or sampler by value");
 	}
 
-	// "float values[4]" is an array suffix, "[[buffer(0)]]" is an attribute
-	// list, and both start with a bracket, so the second one has to be
-	// checked before the first is consumed.
-	const bool arraySuffix = at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
-	if (arraySuffix) {
+	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
+	if (!unnamed && param.type.arrayLength) {
+		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
+			"lowered; write a pointer to the element");
+	}
+
+	// "float values[]" and "float values[4]" are "float *values" (C++17 [dcl.fct]/5). The suffix and
+	// "[[buffer(0)]]" both start with a bracket, so the second one has to be told apart first.
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
+		if (param.type.resource != ResourceKind::None) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of textures or samplers, which is "
+				"not lowered");
+		}
+		if (param.type.isPointer || param.isReference) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
+				"which is not lowered");
+		}
+		if (param.type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
+		// The size is dropped with the array.
+		if (!at(TokenKind::RBracket) && parseConstantIndex("an array length") <= 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
 		expect(TokenKind::RBracket, "to close an array parameter");
-		param.arraySuffix = true;
+		param.type.isPointer = true;
 	}
 
 	if (at(TokenKind::LBracket)) {
 		param.attributes = parseParameterAttributes();
 	}
 
-	if (!arraySuffix) {
-		recordObjectType(param.name, param.type);
-	}
+	recordObjectType(param.name, param.type);
 	return param;
 }
 // thread and threadgroup position, index and size builtins a uint or ushort scalar or vector, and
