@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL 2.23: as_type reads and makes a bfloat's 16 bits, from any type of two bytes.
 // DISASM-MATCH: OpCompositeExtract %ushort
-// DISASM-MATCH: OpBitcast %ushort %\w+
+// DISASM-MATCH: OpBitcast %ushort %[0-9]+
 kernel void k(device ushort* o [[buffer(0)]], device bfloat* b [[buffer(1)]], device const uchar2* c [[buffer(2)]],
     device half* h [[buffer(3)]]) {
     o[0] = as_type<ushort>(b[0]);

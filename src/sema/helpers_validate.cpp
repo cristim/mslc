@@ -2,6 +2,24 @@
 
 namespace mslc {
 
+// A bfloat converts implicitly to float only, and no floating type converts to it (MSL 2.24).
+bool isRefusedBFloatConversion(ScalarKind from, ScalarKind to) {
+	return from != to && ((from == ScalarKind::BFloat && to != ScalarKind::Float)
+		|| (to == ScalarKind::BFloat && isFloatKind(from)));
+}
+
+// The type two constants meet in when one is floating point. An integer beside a bfloat converts to bfloat.
+ScalarKind commonFloatKind(ScalarKind left, ScalarKind right) {
+	const bool bfloat = left == ScalarKind::BFloat || right == ScalarKind::BFloat;
+	if (bfloat && (left == ScalarKind::Half || right == ScalarKind::Half)) {
+		throw CompileError("an operator does not take a bfloat beside a half");
+	}
+	if (left == ScalarKind::Float || right == ScalarKind::Float) {
+		return ScalarKind::Float;
+	}
+	return bfloat ? ScalarKind::BFloat : ScalarKind::Half;
+}
+
 FoldedConstant convertConstant(FoldedConstant constant, ScalarKind to) {
 	if (to == ScalarKind::Bool || constant.scalar == ScalarKind::Bool) {
 		return constant;

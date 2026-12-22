@@ -16,6 +16,12 @@ Id Emitter::emitConstant(const FoldedConstant& folded) {
 			: _builder.emitDeclTyped(spirv::OpConstantFalse, _boolType, { });
 	}
 
+	if (folded.scalar == ScalarKind::BFloat) {
+		const Id bits = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::UShort),
+			{ bfloatBitsOf(folded.number) });
+		return _builder.emitDeclTyped(spirv::OpConstantComposite, _types.scalar(ScalarKind::BFloat), { bits });
+	}
+
 	return _builder.emitDeclTyped(spirv::OpConstant,
 		_types.scalar(folded.scalar), constantWords(folded));
 }
@@ -27,7 +33,7 @@ Id Emitter::emitConstant(const FoldedConstant& folded) {
 std::vector<uint32_t> Emitter::constantWords(const FoldedConstant& folded) {
 	const ScalarKind kind = folded.scalar;
 
-	if (kind == ScalarKind::Double || kind == ScalarKind::BFloat) {
+	if (kind == ScalarKind::Double) {
 		throw CompileError("a constant of " + std::string(scalarKindName(kind))
 			+ " is not lowered yet");
 	}
@@ -104,7 +110,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 
 		case ExpressionKind::FloatLiteral:
 			if (expression.floatIsBFloat) {
-				throw CompileError("a bfloat in a constant expression is not lowered yet");
+				folded.scalar = ScalarKind::BFloat;
+				folded.number = roundedToKind(ScalarKind::BFloat, expression.floatValue);
+				return folded;
 			}
 			if (expression.floatIsHalf) {
 				folded.scalar = ScalarKind::Half;
@@ -188,7 +196,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 					throw CompileError("as_type of a NaN in a constant is not lowered yet, since its payload is not kept");
 				}
 				uint64_t bits = 0;
-				if (operand.scalar == ScalarKind::Half) {
+				if (operand.scalar == ScalarKind::BFloat) {
+					bits = bfloatBitsOf(operand.number);
+				} else if (operand.scalar == ScalarKind::Half) {
 					bits = halfBitsOf(operand.number);
 				} else if (operand.scalar == ScalarKind::Float) {
 					const auto narrowed = static_cast<float>(operand.number);
@@ -201,7 +211,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 
 				FoldedConstant folded;
 				folded.scalar = target;
-				if (target == ScalarKind::Half) {
+				if (target == ScalarKind::BFloat) {
+					folded.number = bfloatValueOf(static_cast<uint32_t>(bits));
+				} else if (target == ScalarKind::Half) {
 					folded.number = halfValueOf(static_cast<uint32_t>(bits));
 				} else if (target == ScalarKind::Float) {
 					const auto word = static_cast<uint32_t>(bits);
@@ -307,7 +319,7 @@ FoldedConstant Emitter::foldConditional(const Expression& expression) {
 	ScalarKind common = first;
 	if (first != second) {
 		if (isFloatKind(first) || isFloatKind(second)) {
-			common = first == ScalarKind::Float || second == ScalarKind::Float ? ScalarKind::Float : ScalarKind::Half;
+			common = commonFloatKind(first, second);
 		} else {
 			const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
 			common = commonIntegerKind(promote(first), promote(second));
@@ -464,8 +476,7 @@ FoldedConstant Emitter::foldComparison(BinaryOperator op, FoldedConstant left, F
 	FoldedConstant folded;
 	folded.scalar = ScalarKind::Bool;
 	if (isFloatKind(left.scalar) || isFloatKind(right.scalar)) {
-		const ScalarKind kind = left.scalar == ScalarKind::Float || right.scalar == ScalarKind::Float
-			? ScalarKind::Float : ScalarKind::Half;
+		const ScalarKind kind = commonFloatKind(left.scalar, right.scalar);
 		const auto valueOf = [&](const FoldedConstant& operand) {
 			return isFloatKind(operand.scalar) ? operand.number
 				: integerAsKind(kind, operand.scalar, operand.integer);
@@ -526,10 +537,9 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 	}
 
 	if (isFloatKind(left.scalar) || isFloatKind(right.scalar)) {
-		// A float beats a half, and either beats an integer, as in C.
+		// A float beats a half or a bfloat, and each beats an integer, as in C.
 		FoldedConstant folded;
-		folded.scalar = left.scalar == ScalarKind::Float || right.scalar == ScalarKind::Float
-			? ScalarKind::Float : ScalarKind::Half;
+		folded.scalar = commonFloatKind(left.scalar, right.scalar);
 		const auto valueOf = [&](const FoldedConstant& operand) {
 			return isFloatKind(operand.scalar) ? operand.number
 				: integerAsKind(folded.scalar, operand.scalar, operand.integer);

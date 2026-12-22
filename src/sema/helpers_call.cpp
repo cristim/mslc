@@ -470,9 +470,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
 	bool enumArgument) const {
-	// A bfloat converts implicitly to float only, and no floating type converts to it (MSL 2.24).
-	if (fromKind != toKind && ((fromKind == ScalarKind::BFloat && toKind != ScalarKind::Float)
-		|| (toKind == ScalarKind::BFloat && isFloatKind(fromKind)))) {
+	if (isRefusedBFloatConversion(fromKind, toKind)) {
 		return {};
 	}
 	const bool promotes = enumArgument || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char

@@ -11,7 +11,7 @@ ushort raw_bits(bfloat x) {
 }
 
 kernel void k(device ushort* converted [[buffer(0)]], device ushort* sums [[buffer(1)]],
-	device ushort* squares [[buffer(2)]], device float* widened [[buffer(3)]], device const uint* offset [[buffer(4)]],
+	device ushort* squares [[buffer(2)]], device float* widened [[buffer(3)]], device const uint* offset [[buffer(4)]], device ushort* scaled [[buffer(5)]],
 	uint i [[thread_position_in_grid]]) {
 	const uint table[16] = {
 		0x3f800000u, 0x3f808000u, 0x3f818000u, 0x3f808001u, 0xbf817fffu, 0x00000000u, 0x80000000u, 0x00018000u,
@@ -25,4 +25,6 @@ kernel void k(device ushort* converted [[buffer(0)]], device ushort* sums [[buff
 	sums[i] = raw_bits(x + y);
 	squares[i] = raw_bits(x * x);
 	widened[i] = x != x ? 0.0f : float(x);
+	// 257 is 256 as a bfloat, before the product.
+	scaled[i] = raw_bits(x * int(257u + offset[i] * 0u));
 }

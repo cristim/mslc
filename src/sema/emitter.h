@@ -973,6 +973,7 @@ uint32_t descriptorSet() const {
 	Id bfloatFromBits(Id bits);
 	Id bfloatToFloat(Id value);
 	Id floatToBFloat(Id value);
+	Id integerForBFloat(Id value, Id type);
 	Id convertBFloat(Id value, Id fromType, Id toType);
 	Id castBFloat(Id value, Id fromType, Id toType);
 	void rejectHalfBesideBFloat(Id left, Id right) const;
