@@ -317,11 +317,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
 		// reference, it and the address space are.
-		// An entry point's "T v[]" is "T *v"; a suffix leaves a texture or sampler its type.
-		const bool pointerX = x.isPointer || x.arrayLength.has_value()
-			|| (a.parameters[i].arraySuffix && x.resource == ResourceKind::None);
-		const bool pointerY = y.isPointer || y.arrayLength.has_value()
-			|| (b.parameters[i].arraySuffix && y.resource == ResourceKind::None);
+		const bool pointerX = x.isPointer || x.arrayLength.has_value();
+		const bool pointerY = y.isPointer || y.arrayLength.has_value();
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
 			|| x.innerArrayLengths != y.innerArrayLengths) {
