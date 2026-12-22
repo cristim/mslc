@@ -360,6 +360,17 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
 			return none;
 		}
+		if (argument.kind == OverloadArgument::Kind::Array && argument.binding->pointeeMsl.isStdArray) {
+			// array<T, N> is a class: it binds a parameter of its own type and decays to no pointer.
+			const bool inThread = argument.binding->storageClass != spirv::StorageClass::Workgroup;
+			const bool readOnly = argument.binding->readOnly;
+			if (type.isPointer || !sameArrayType(type, argument.binding->pointeeMsl)
+				|| (parameter.isReference && (!inThread || type.addressSpace != AddressSpace::Thread))
+				|| (parameter.isMutableReference() && readOnly)) {
+				return none;
+			}
+			return exact(!parameter.isReference ? -1 : type.isConst && !readOnly ? 1 : 0);
+		}
 		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
