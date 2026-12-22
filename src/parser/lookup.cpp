@@ -399,7 +399,7 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (!stdlibTargets.empty()) {
 			return pick(stdlibTargets, last);
 		}
-		if ((last == "component" || last == "simd_vote" || last == "quad_vote") && libraryNominatedFromHere()) {
+		if ((last == "component" || last == "simd_vote" || last == "quad_vote" || last == "mem_flags") && libraryNominatedFromHere()) {
 			return "metal::" + last;
 		}
 		return last;

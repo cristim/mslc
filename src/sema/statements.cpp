@@ -444,6 +444,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		}
 	}
 	if (target && *target != "<anonymous>") {
+		if (*target == kMemFlagsType && compound) {
+			throw CompileError("a compound assignment to a mem_flags is not lowered; write f = f | g");
+		}
 		if (!target->empty() && compound) {
 			throw CompileError("a compound assignment does not apply to the enum " + *target
 				+ "; Apple does not convert the integer result back to it");

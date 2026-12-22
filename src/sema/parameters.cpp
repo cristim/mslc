@@ -121,6 +121,17 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 	return bound;
 }
 
+// Whether a buffer of this type would hold a mem_flags, directly, in a member or behind a member pointer.
+static bool holdsMemFlags(const TranslationUnit& unit, const Type& type, std::set<std::string>& seen) {
+	if (type.enumName == kMemFlagsType) {
+		return true;
+	}
+	const StructDecl* decl = type.namedType.empty() || !seen.insert(type.namedType).second
+		? nullptr : unit.findStruct(type.namedType);
+	return decl && std::any_of(decl->fields.begin(), decl->fields.end(),
+		[&](const StructField& field) { return holdsMemFlags(unit, field.type, seen); });
+}
+
 // A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
 // Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
 // own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
@@ -136,6 +147,12 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 	if (space != AddressSpace::Device && space != AddressSpace::Constant) {
 		throw CompileError("parameter \"" + parameter.name + "\" needs a device or constant "
 			"address space to be a buffer binding, not " + std::string(addressSpaceName(space)));
+	}
+
+	// The host would read and write mslc's own bit values there, which are not Apple's.
+	if (std::set<std::string> seen; holdsMemFlags(_unit, parameter.type, seen)) {
+		throw CompileError("parameter \"" + parameter.name + "\": a buffer cannot hold mem_flags, since the "
+			"specification gives its values no representation");
 	}
 
 	Id pointeeType = InvalidId;

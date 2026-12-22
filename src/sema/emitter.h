@@ -929,6 +929,7 @@ uint32_t descriptorSet() const {
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void declareSubgroupLaneInputs();
+	void checkModulo(const Expression& argument, const std::string& function, bool quad);
 	Id helperInvocationInput();
 	Id atomicSemantics(uint32_t order, uint32_t memory);
 	uint32_t atomicMemory(const Expression* flags, const std::string& function);

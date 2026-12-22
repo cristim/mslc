@@ -1,7 +1,7 @@
 // The quad-group functions on long and ulong (MSL 6.10.3), whose two halves differ in every value.
 #include <metal_stdlib>
 using namespace metal;
-// RUN: grid=4 local=4 seed=1 cases=6 elems=256
+// RUN: grid=8 local=8 seed=1 cases=6 elems=256
 
 kernel void quad_ops_long(
     device const uint* a [[buffer(0)]], device ulong* o [[buffer(1)]],
@@ -39,17 +39,28 @@ kernel void quad_ops_long(
     os[i * 8 + 1] = quad_max(sx);
     os[i * 8 + 2] = quad_sum(sx);
     os[i * 8 + 3] = quad_shuffle_rotate_down(sy, 1);
+    // All negative and all positive, so that the starting value of a maximum or a minimum shows.
+    long negative = long(x | 0x8000000000000000ul), positive = long(x & 0x7ffffffffffffffful);
+    os[i * 8 + 4] = quad_max(negative);
+    os[i * 8 + 5] = quad_min(positive);
     // Divergent: only some lanes of the quad are active, and the scans and reductions skip the others.
     ulong dv = 0, dw = 0;
+    long dmin = 0, dmax = 0;
     if (a[i + 24] & 1) {
         dv = quad_prefix_inclusive_sum(x) + quad_min(x);
         dw = quad_prefix_exclusive_product(x) + quad_max(x) + quad_broadcast_first(x);
+        dmin = quad_min(positive);
+        dmax = quad_max(negative);
     } else if (a[i + 28] & 1) {
         dv = quad_sum(x) + quad_and(x);
         dw = quad_or(x) + quad_xor(y);
+        dmin = quad_min(sx);
+        dmax = quad_max(sx);
     }
     o[i * 32 + 23] = dv;
     o[i * 32 + 24] = dw;
+    os[i * 8 + 6] = dmin;
+    os[i * 8 + 7] = dmax;
     ulong3 v = ulong3(x, y, x ^ y);
     ov[i * 4] = quad_shuffle_rotate_up(v, 1);
     ov[i * 4 + 1] = quad_sum(v);

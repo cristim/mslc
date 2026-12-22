@@ -332,19 +332,9 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 		// of the filling operand. M is a power of two, which Apple requires of a modulo.
 		Id width = InvalidId;
 		if (modulo) {
-			// A constant modulo has to be one the specification lists (MSL 6.10.2, 6.10.3). One held at run time
-			// cannot be checked here and is taken as it is.
-			if (canFoldExpression(*expression.arguments[3], std::string())) {
-				const FoldedConstant constant = foldExpression(*expression.arguments[3]);
-				const uint64_t m = constant.integer;
-				if (!constant.isComposite && !isFloatKind(constant.scalar)
-					&& m != 2 && m != 4 && (function.quad || (m != 8 && m != 16 && m != 32))) {
-					throw CompileError(name + " takes a modulo of " + (function.quad ? "2 or 4" : "2, 4, 8, 16 or 32")
-						+ ", and this one is " + integerText(constant));
-				}
-			}
 			const Id given = emitNonComponent(*expression.arguments[3], name);
 			width = convert(given, _builder.typeOf(given), _uintType);
+			checkModulo(*expression.arguments[3], name, function.quad);
 		} else if (function.quad) {
 			width = constantOf(4);
 		} else {
@@ -529,6 +519,24 @@ Id Emitter::emitSimdCall(const Expression& expression, const std::string& name) 
 	}
 	_types.requireCapability(spirv::Capability::GroupNonUniformArithmetic);
 	return _builder.emitTyped(opcode, type, { scope, function.groupOperation, value });
+}
+
+// A constant modulo has to be one the specification lists (MSL 6.10.2, 6.10.3). One held at run time cannot be
+// checked here and is taken as it is.
+void Emitter::checkModulo(const Expression& argument, const std::string& function, bool quad) {
+	if (!canFoldExpression(argument)) {
+		return;
+	}
+	const FoldedConstant constant = foldExpression(argument);
+	const bool isBool = constant.scalar == ScalarKind::Bool;
+	const bool isFloat = !isBool && isFloatKind(constant.scalar);
+	const double m = isBool ? 0 : isFloat ? constant.number : static_cast<double>(constant.integer);
+	if (m != 2 && m != 4 && (quad || (m != 8 && m != 16 && m != 32))) {
+		std::string given = isBool ? (constant.boolean ? "true" : "false")
+			: isFloat ? std::to_string(constant.number) : integerText(constant);
+		throw CompileError(function + " takes a modulo of " + (quad ? "2 or 4" : "2, 4, 8, 16 or 32")
+			+ ", and this one is " + given);
+	}
 }
 
 // A subgroup builtin as a variable of its own, for the functions that need a lane's index or the subgroup's

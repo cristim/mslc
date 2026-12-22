@@ -185,6 +185,7 @@ and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features th
   shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are added
   to the interface of an entry point whose module calls one of these. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
   (6.10.2, 6.10.3); one known only at run time is not checked and has to be one of them.
+  An element of a constant array is not folded at the call, so it is not checked either.
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
 - `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
   sum, as on Apple (`quad_ops.metal` compares signed zeros).
@@ -336,7 +337,10 @@ Apple takes the first.
 folded. Vulkan takes constant memory semantics, so for a value held at run time a barrier, a fence or an atomic orders
 every memory `mem_flags` can name (buffers, threadgroup memory and textures), and a `threadgroup_barrier` without a
 scope argument has Device scope: stronger than asked, never weaker. Casts between `mem_flags` and another type are
-refused, since the specification gives the flags no values.
+refused, since the specification gives the flags no values. A buffer cannot hold a `mem_flags`, for the same reason.
+
+Still refused with `mem_flags`: `auto f = ...`, a non-type template parameter of the type, deducing a type
+parameter from one, choosing among overloads by it, `|=` (write `f = f | g`), `&` and `~`.
 
 ## Missing math builtins found by the 2026-11-30 sweep
 
