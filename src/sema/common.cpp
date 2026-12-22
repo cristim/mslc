@@ -315,7 +315,7 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "step", 2, MathShape::Componentwise, 48, kNoInstruction, kNoInstruction, false },
 	{ "smoothstep", 3, MathShape::Componentwise, 49, kNoInstruction, kNoInstruction, false },
 	{ "fma", 3, MathShape::Componentwise, 50, kNoInstruction, kNoInstruction },
-	{ "ilogb", 1, MathShape::Ilogb, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "ilogb", 1, MathShape::Ilogb, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "divide", 2, MathShape::Divide, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "nextafter", 2, MathShape::NextAfter, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "length_squared", 1, MathShape::LengthSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
