@@ -112,6 +112,10 @@ void Parser::parseLocalInitializer(VariableDeclaration& declaration) {
 		parseAutoInitializer(declaration);
 		return;
 	}
+	if (isDeducedClass(declaration.type)) {
+		parseDeducedInitializer(declaration);
+		return;
+	}
 
 	if (declaration.type.isConst && !declaration.type.isPointer && !at(TokenKind::Assign)
 		&& !at(TokenKind::LParen) && !at(TokenKind::LBracket) && !at(TokenKind::LBrace)) {
@@ -414,6 +418,9 @@ StatementPtr Parser::parseStatement() {
 				|| isTypeQualifier(name) || isResourceTypeName(name)
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| stdArrayType
+			// "P p(...)" of a class template, whose arguments the initialiser gives.
+			|| (kind() == TokenKind::Identifier && !isLocal(name) && _classTemplates.count(name)
+				&& lookahead(nameTokens).kind == TokenKind::Identifier)
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
 			|| atKeyword("threadgroup") || atKeyword("thread") || atElaboratedStructLocal();
@@ -434,6 +441,8 @@ StatementPtr Parser::parseStatement() {
 			leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
+			// The arguments that are deduced may depend on a template parameter.
+			_localIndependent = _localIndependent && !isDeducedClass(declaration.type);
 			// An array alias ends in its name; written brackets end in "]".
 			if (declaration.type.arrayLength && !declaration.type.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
 				throw CompileError("brackets are not allowed here; write the array length after the name, as float v[N]");
@@ -508,6 +517,10 @@ StatementPtr Parser::parseStatement() {
 				if (declaration.type.isAuto) {
 					throw CompileError("several declarators after auto are not lowered yet; Apple requires each to "
 						"deduce the same type, so declare each variable on its own line");
+				}
+				if (isDeducedClass(base)) {
+					throw CompileError("several declarators after a class template without arguments are not lowered; "
+						"declare each variable on its own line");
 				}
 				advance();
 				auto next = std::make_unique<Statement>();

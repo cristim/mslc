@@ -521,6 +521,28 @@ ExpressionPtr Parser::parsePrimary() {
 			return instantiateVariable(*declaration, parseTemplateArguments(declaration->name));
 		}
 
+		// "P(1u, 2u)" and "P{1u, 2u}" of a class template: its arguments are deduced.
+		if (const auto primary = _classTemplates.find(resolved); primary != _classTemplates.end()
+			&& (fileScoped || !isLocal(resolved))
+			&& (lookahead(spelledTokens).kind == TokenKind::LParen || lookahead(spelledTokens).kind == TokenKind::LBrace)) {
+			const std::shared_ptr<const ClassTemplate> declaration = primary->second;
+			const size_t atLine = line();
+			consumeName();
+			const bool braced = at(TokenKind::LBrace);
+			if (!braced) {
+				advance();
+			}
+			std::vector<ExpressionPtr> arguments = braced ? parseBracedArguments()
+				: parseArgumentList("to close a constructor's argument list");
+			Type type;
+			ExpressionPtr made = constructDeduced(*declaration, std::move(arguments), type, atLine);
+			if (made->kind != ExpressionKind::Call && made->kind != ExpressionKind::InitList) {
+				throw CompileError("a copy written as \"" + declaration->spelled + "(object)\" inside an expression is not "
+					"lowered; write the object");
+			}
+			return made;
+		}
+
 		Type type;
 		const bool tagHidden = objectHidesTag(resolved);
 		if (!tagHidden && resolveTypeName(text, type) && type.namedType.empty()) {

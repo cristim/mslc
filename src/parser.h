@@ -489,11 +489,20 @@ private:
 	ExpressionPtr instantiateVariable(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// Marks the names that a local where the caller is would hide, as "::name" would be, and refuses a call.
 	void keepFileScopeNames(Expression& expression) const;
-	// Appends the defaults of the parameters that the arguments leave out.
+	// Appends the parameters that the arguments leave out: what was deduced for one, or else its default.
 	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
-		std::vector<TemplateArgument>& arguments);
+		std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced = {});
+	// Class template argument deduction ([over.match.class.deduct]): a class template named without arguments takes
+	// them from the constructor its initialiser calls, or is a copy of an instance of itself.
+	bool isDeducedClass(const Type& type) const;
 	// The type of an expression, where the parser is certain of it; nothing otherwise.
 	std::optional<Type> argumentType(const Expression& expression) const;
+	// The initialiser of an object of the instance that the arguments deduce, whose name is put in type.
+	ExpressionPtr constructDeduced(const ClassTemplate& primary, std::vector<ExpressionPtr> arguments, Type& type,
+		size_t atLine);
+	// The elements of the braced list that starts here, as a constructor's arguments.
+	std::vector<ExpressionPtr> parseBracedArguments();
+	void parseDeducedInitializer(VariableDeclaration& declaration);
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.

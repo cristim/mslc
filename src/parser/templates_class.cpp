@@ -722,14 +722,18 @@ std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplat
 }
 
 void Parser::completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
-	std::vector<TemplateArgument>& arguments) {
+	std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced) {
 	const std::vector<TemplateParameter>& parameters = declaration.parameters;
 	try {
 		for (size_t index = arguments.size(); index < parameters.size(); ++index) {
 			const TemplateParameter& parameter = parameters[index];
+			if (index < deduced.size() && deduced[index]) {
+				arguments.push_back(*deduced[index]);
+				continue;
+			}
 			if (!parameter.hasDefault) {
 				throw CompileError("too few template arguments for " + quoted + ": \"" + parameter.name
-					+ "\" has no default");
+					+ "\" has no default" + (deduced.empty() ? "" : " and is not deduced"));
 			}
 			// Only the parameters before this one are in scope.
 			const TemplateRead read(*this, parameter.defaultTokens, declaration, parameters, index, arguments);

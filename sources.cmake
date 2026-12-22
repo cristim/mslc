@@ -41,6 +41,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_argument_type.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_class.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_decl.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_deduce.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_inst.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_var.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/types.cpp
