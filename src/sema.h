@@ -380,10 +380,10 @@ struct ModuleOptions {
 // "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,
 // Sampler, Pointer or Data. "requires", absent when empty, names what the host has to support beyond their
 // descriptors: "buffer_memory" is that the shader reads the buffer's memory, bound as the Buffer entry
-// of the same metal_index. A host must refuse an ArgumentBuffer entry with a member kind or a
-// requirement it does not know.
+// of the same metal_index. A host must refuse an ArgumentBuffer entry it does not support (the kind, a
+// member kind or a requirement): binding the Buffer entry alone would run with unbound textures.
 // reflection_version stays 2 because bindings are additive: a consumer switches
-// on "kind" and ignores kinds it does not know.
+// on "kind" and ignores kinds it does not know, except ArgumentBuffer, as above.
 //
 // Emits the module for every given entry point: one OpEntryPoint and one
 // function each, with the descriptor set, the execution modes and the interface

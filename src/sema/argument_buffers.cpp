@@ -45,8 +45,10 @@ uint64_t idsTaken(const Type& type, const TranslationUnit& unit) {
 			}
 			count += idsTaken(field.type, unit);
 		}
-		// An empty struct keeps an id, so that no two members share one.
-		count = std::max<uint64_t>(1, count);
+		if (nested->fields.empty()) {
+			throw CompileError("\"" + nested->name + "\" is an empty struct, which is not lowered as a member of an "
+				"argument buffer");
+		}
 	}
 	if (type.arrayLength) {
 		count *= *type.arrayLength;
@@ -94,10 +96,9 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 	if (layout.size > UINT32_MAX) {
 		throw CompileError("an argument buffer is larger than 4 GiB, which a buffer offset cannot hold");
 	}
-	buffer.encodedLength = layout.size;
-	buffer.alignment = layout.alignment;
 
 	int64_t previousMax = -1;
+	uint64_t end = 0;
 	for (size_t i = 0; i < decl.fields.size(); ++i) {
 		const StructField& field = decl.fields[i];
 		const Type& type = field.type;
@@ -154,10 +155,15 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 		entry.id = static_cast<uint32_t>(id);
 		previousMax = id + static_cast<int64_t>(idsTaken(type, _unit)) - 1;
 		entry.offset = layout.offsets[i];
-		entry.size = memberLayout(type, &_unit).size;
+		const VectorLayout placed = memberLayout(type, &_unit);
+		entry.size = placed.size;
+		end = entry.offset + entry.size;
+		// The members' alignment, not the struct's own alignas, which MTLArgumentEncoder does not report.
+		buffer.alignment = std::max({ buffer.alignment, placed.alignment, field.alignment });
 		buffer.readsMemory = buffer.readsMemory || type.resource == ResourceKind::None;
 		buffer.members.push_back(entry);
 	}
+	buffer.encodedLength = alignTo(end, buffer.alignment);
 	if (buffer.readsMemory) {
 		declareBufferParameter(parameter, index, metalIndex);
 	}

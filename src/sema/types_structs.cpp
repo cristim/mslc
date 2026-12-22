@@ -220,7 +220,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		return false;
 	}
 
-	// An argument buffer's own memory holds its handles' 8 bytes; no other struct lays one out.
+	// Only an argument buffer parameter's own memory holds its handles (bufferParamTypes refuses other pointers).
 	if (!isArgumentBufferStruct(*decl)) {
 		requireNoResourceMembers(*decl);
 	}

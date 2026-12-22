@@ -1576,14 +1576,19 @@ handles and pointers.
 A struct of pointers only, with no `[[id]]`, is a plain buffer with no `ArgumentBuffer` entry, though the
 specification calls it an argument buffer.
 
+A member's `alignas` raises the reported alignment and rounds the reported length up to it, also for a struct of
+textures and samplers only, which used to report 8 and the unrounded end. An `alignas` on the struct itself is not
+reported.
+
 A struct member of plain data is one `Data` entry at its first id: the ids 2.13 gives its own members are counted
 and not reflected.
 
 Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
-a nested struct with `[[id]]` members, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+a nested struct with `[[id]]` members, an empty struct member, a union of textures or samplers, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
 buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
 past element 0 (Tier 2), taking it by value, passing or copying it as a whole, storing into a texture or sampler
-member, shadowing its name with a local, a member in a union or with `[[function_constant]]`, a C array of textures
+member, a cast, pointer local or helper parameter that points at a struct with textures or samplers, shadowing its name
+with a local, a member in a union or with `[[function_constant]]`, a C array of textures
 or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N

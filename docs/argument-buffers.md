@@ -95,17 +95,19 @@ textures and samplers in `bindings`:
 - **Memory layout.** The C layout of the struct, with a texture or sampler handle as 8 bytes aligned to
   8 and an array of them as 8 bytes per element (so a `float3` takes 16 bytes). The offset is not `id * 8` (ids may be sparse; they name
   the slot, not the byte). Per member `offset` and `size` in bytes; per argument buffer `alignment` (the
-  largest member's) and `encoded_length` (the end of the last member rounded up to it). These are the
-  offsets the shader reads at, and `sizeof` and `alignof` in the shader give the same two numbers. The
+  largest member's, with a member's `alignas`) and `encoded_length` (the end of the last member rounded up
+  to it). These are the offsets the shader reads at, and `sizeof` and `alignof` in the shader give the same
+  two numbers, except for an `alignas` on the struct itself: the reflection leaves it out, as
+  `MTLArgumentEncoder` does. The
   specification does not define the layout; it has been compared with `MTLArgumentEncoder` for handles and
   pointers only, so a layout with data members is mslc's choice.
 - **`requires`** lists what a host must do beyond binding each member's descriptor. It is absent when
   there is nothing. The one value is `buffer_memory`: allocate `encoded_length` bytes at `alignment`, bind
   them as the `Buffer` entry of the same `metal_index`, and have every non-handle member written at its
   `offset` (a pointer as the buffer's device address).
-- A host **must refuse** an `ArgumentBuffer` entry that has a member `kind` or a `requires` value it does
-  not know: binding only what it recognises would leave the shader reading wrong data. A consumer that
-  does not know `ArgumentBuffer` at all skips the entry. `reflection_version` stays 2.
+- A host **must refuse** an `ArgumentBuffer` entry it does not support: the kind itself, a member `kind`
+  or a `requires` value. Skipping it and binding the `Buffer` entry of the same `metal_index` would run the
+  shader with unbound textures or wrong data. `reflection_version` stays 2.
 
 ## Stage 2: arrays of resources (descriptor indexing)
 
