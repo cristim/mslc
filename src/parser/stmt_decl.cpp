@@ -921,10 +921,6 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 		const auto clamps = [](SamplerAddress mode) {
 			return mode == SamplerAddress::ClampToZero || mode == SamplerAddress::ClampToEdge;
 		};
-		if (state.bias != 0.0f) {
-			throw CompileError("a sampler bias with coord::pixel is not lowered: MSL does not say what it does "
-				"where Vulkan fixes the level at 0");
-		}
 		if (assigned.count("anisotropy") || assigned.count("lod")) {
 			throw CompileError("invalid values combination in sampler initialization: with coord::pixel, Vulkan "
 				"needs anisotropy off and no lod range, so max_anisotropy and lod_clamp are refused");

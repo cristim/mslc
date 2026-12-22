@@ -2170,8 +2170,11 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 ## A constexpr sampler's bias is lowered for implicit levels only (#569)
 
 `bias(b)` (MSL 2.10) is added in the shader, as the Bias operand of `sample` and `sample_compare` with no level or
-gradients, in a fragment function; the reflection's sampler carries none. Refused until Apple's answer is measured: a
-`level` or gradients through such a sampler, a kernel or vertex function, `gather`, `gather_compare`,
-`calculate_clamped_lod`, `coord::pixel`, and passing the sampler to a helper (also inside a struct). A file-scope
-sampler named in a helper works. The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
+gradients, in a fragment function; the reflection's sampler carries none. `gather` and `gather_compare` ignore it (Apple
+reads level 0 with a biased sampler, measured in a kernel), as does a `coord::pixel` sampler in a kernel. Refused until
+Apple's answer is measured: a `level` or gradients through such a sampler, a kernel or vertex function (Apple compiles
+the kernel cases, but the probes' numbers could not show a bias: the texel read was 0 and level 1 was never written),
+`calculate_clamped_lod`, `coord::pixel` outside a kernel, and passing the sampler to a helper (also inside a struct): a
+helper with a sampler parameter is one function whatever it is given. A file-scope sampler named in a helper works.
+The value is a number literal; MSL gives no range, and a Vulkan device clamps the sum
 of the biases to `maxSamplerLodBias`. No GPU family without sampler bias support is detected.

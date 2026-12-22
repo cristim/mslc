@@ -13,7 +13,8 @@ namespace mslc {
 // In a vertex or kernel function bias(b) lowers to explicit Lod b and min_lod_clamp
 // without gradients is dropped, matching Apple GPU; an offset has to be a vector of
 // integer literals (ConstOffset). The bias(b) of a constexpr sampler is added to
-// the Bias operand, in a fragment function only, and refused with level or gradients.
+// the Bias operand, in a fragment function only, and refused with level or gradients; a
+// coord::pixel sampler in a kernel ignores it.
 // The comparison value of sample_compare and gather_compare, a float.
 Id Emitter::compareValue(const Expression& argument, const std::string& callName) {
 	const Id value = emitNonComponent(argument, callName);
@@ -127,7 +128,13 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	const bool library = _entryPoint == &_libraryScope;
 	// MSL 2.10 applies a sampler's bias "to the level of detail"; it does not say whether that includes a level or
 	// gradients given at the call, or a function with no derivatives, so only the implicit level takes it.
-	if (sampler.samplerBias != 0.0f) {
+	if (sampler.samplerBias != 0.0f && sampler.unnormalizedSampler) {
+		// Apple's kernel reads the same level through a coord::pixel sampler with and without a bias.
+		if (library || _entryPoint->stage != Stage::Kernel) {
+			throw StageError("a coord::pixel sampler with a bias is lowered in a kernel only, which is where Apple's "
+				"answer is measured");
+		}
+	} else if (sampler.samplerBias != 0.0f) {
 		if (lod != InvalidId || gradientX != InvalidId) {
 			throw CompileError(callName + " with level(...) or gradients through a sampler with a bias is not "
 				"lowered: MSL does not say whether the sampler's bias applies to them");
