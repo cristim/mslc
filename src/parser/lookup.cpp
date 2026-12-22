@@ -354,6 +354,12 @@ std::string Parser::resolveName(const QualifiedName& name, std::vector<std::stri
 				"declare it above the template");
 		}
 	}
+	// A struct copied in for an argument is reached through the parameter; its own name is not visible here.
+	if (_broughtStructs.count(resolved) && resolved.find('<') == std::string::npos && !_declared.count(resolved)
+		&& !isLocal(resolved)) {
+		throw CompileError("the struct \"" + resolved + "\" is declared after the template that names it; declare it "
+			"above the template");
+	}
 	return resolved;
 }
 
