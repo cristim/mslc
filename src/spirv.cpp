@@ -133,6 +133,16 @@ void Builder::emitNoResult(uint16_t opcode, std::vector<uint32_t> operands) {
 	_sections[pickSection(opcode)].push_back(std::move(instruction));
 }
 
+void Builder::appendEntryPointInterface(Id entryPointId, Id variable) {
+	for (Instruction& instruction: _sections[Section::EntryPoints]) {
+		if (instruction.opcode == OpEntryPoint && instruction.words.size() >= 2
+			&& instruction.words[1] == entryPointId) {
+			instruction.words.push_back(variable);
+			return;
+		}
+	}
+}
+
 Id Builder::emitTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> operands) {
 	// A value-producing instruction is laid out as
 	// [result type, result id, operands...]. Both leading words are needed:

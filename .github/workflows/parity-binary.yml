@@ -27,7 +27,7 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DMSLC_INDIUM_DIR=$PWD/indium-src -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel -- -k
 
       - name: Package
         run: tar czf mslc-arm64.tar.gz -C build mslc mslc-corpus
