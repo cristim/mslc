@@ -1233,8 +1233,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   reference parameter (`thread T&`, `const thread T&`) given an lvalue in device, constant or threadgroup
   memory makes Apple deduce `T = device float` and bind it, where a function taking `thread float&` cannot
   bind that lvalue. mslc has no qualified `T`. A by-value `T x` is unaffected (T is `float`).
-- Partial ordering is not modelled: two templates that rank alike are reported ambiguous even where C++
-  prefers the more specialised one.
+- Partial ordering covers values, pointers, vectors, class template instances and the `const` of a reference.
+  Other templates that rank alike (arrays) are reported ambiguous even where C++ prefers one.
 - The result type of `f(x)` is known only once T is deduced, so `f(s).field` on a struct result is refused
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
