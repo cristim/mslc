@@ -1048,7 +1048,6 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	const ExpressionPtr completed = takeDefaultArguments(written, definition, receiver ? 1 : 0, prepared);
 	const Expression& call = completed ? *completed : written;
 	noteCall(definition);
-	written.calledType = returnTypeOf(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&written);
 	}
@@ -1344,6 +1343,8 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
+	// Here, since an auto result is deduced only once the callee has been emitted.
+	written.calledType = returnTypeOf(definition);
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
 		_builder.emit(spirv::OpStore, { place, loadFrom(temporary, type) });
