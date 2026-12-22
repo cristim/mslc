@@ -107,7 +107,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 
-		if (parameter.isMutableReference()) {
+		if (parameter.isMutableReference() || isConstReferenceByPointer(definition, i)) {
 			bindLocal(parameter.name, values[i], declaredTypeOf(parameter.type), parameter.type);
 			continue;
 		}

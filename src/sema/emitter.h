@@ -275,6 +275,8 @@ class Emitter {
 	};
 	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
 	std::optional<ReadPlace> stablePlace(const Expression& operand);
+	bool isConstReferenceByPointer(const FunctionDecl& function, size_t index);
+	Id wholeVariable(const Expression& argument, Id type);
 	Id loadPlace(const ReadPlace& place);
 	// What a returned reference may refer to, and the calls that copied it (cristim/mslc#551): C++ would read
 	// it only later, so a write between such a call and what uses the copy is refused.
