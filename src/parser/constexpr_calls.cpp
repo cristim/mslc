@@ -45,7 +45,7 @@ const FunctionDecl* Parser::ConstexprEvaluator::instance(size_t index, const std
 		auto found = parser._evaluatorInstances.find(key);
 		if (found == parser._evaluatorInstances.end()) {
 			found = parser._evaluatorInstances.emplace(key, std::make_shared<const FunctionDecl>(
-				instantiateTemplate(declaration, arguments, true))).first;
+				instantiateTemplate(declaration, arguments, true, parser._unit))).first;
 		}
 		return found->second.get();
 	} catch (const SubstitutionFailure&) {
