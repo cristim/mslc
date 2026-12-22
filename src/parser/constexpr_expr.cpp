@@ -1,0 +1,336 @@
+#include "parser/constexpr_eval.h"
+
+namespace mslc {
+
+Parser::ScalarValue Parser::ConstexprEvaluator::run(const Expression& expression) {
+	ScalarValue value = eval(expression);
+	if (value.kind == ScalarKind::Void) {
+		throw notConstant("a void value is not a constant");
+	}
+	return value;
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::initial(const Expression& initializer, ScalarKind kind, const std::string& enumName) {
+	const Expression* expression = &initializer;
+	while (expression->kind == ExpressionKind::InitList && !expression->constructType) {
+		if (expression->elements.empty()) {
+			return {kind, 0, 0.0, enumName};
+		}
+		if (expression->elements.size() != 1 || !expression->elements.front().fieldName.empty()) {
+			throw unsupported("a braced list of several values is not evaluated");
+		}
+		expression = expression->elements.front().value.get();
+	}
+	ScalarValue value = convert(eval(*expression), kind);
+	value.enumName = enumName;
+	return value;
+}
+
+std::optional<ScalarKind> Parser::ConstexprEvaluator::kindOf(const Expression& expression) {
+	const Guard guard(*this);
+	switch (expression.kind) {
+		case ExpressionKind::IntLiteral: return expression.isSizeof ? ScalarKind::ULong : expression.intKind;
+		case ExpressionKind::FloatLiteral: return expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float;
+		case ExpressionKind::BoolLiteral: return ScalarKind::Bool;
+		case ExpressionKind::Identifier:
+			if (const Local* local = findLocal(expression)) {
+				return local->kind;
+			}
+			try {
+				return global(expression).kind;
+			} catch (const EvalError&) {
+				return std::nullopt;
+			}
+		case ExpressionKind::Assign: return kindOf(*expression.left);
+		case ExpressionKind::Comma: return kindOf(*expression.right);
+		case ExpressionKind::Unary: {
+			if (expression.unaryOperator == UnaryOperator::Not) {
+				return ScalarKind::Bool;
+			}
+			const auto operand = kindOf(*expression.left);
+			const bool step = expression.unaryOperator != UnaryOperator::Negate
+				&& expression.unaryOperator != UnaryOperator::Plus && expression.unaryOperator != UnaryOperator::BitNot;
+			return !operand || step || isFloatKind(*operand) ? operand
+				: std::optional(*operand == ScalarKind::Bool ? ScalarKind::Int : promotedKind(*operand));
+		}
+		case ExpressionKind::Binary: {
+			const BinaryOperator op = expression.binaryOperator;
+			if (isComparisonOperator(op) || op == BinaryOperator::LogicalAnd || op == BinaryOperator::LogicalOr) {
+				return ScalarKind::Bool;
+			}
+			const auto left = kindOf(*expression.left);
+			if (op == BinaryOperator::ShiftLeft || op == BinaryOperator::ShiftRight) {
+				return left ? std::optional(arithmeticKind(*left, *left)) : left;
+			}
+			const auto right = kindOf(*expression.right);
+			return left && right ? std::optional(arithmeticKind(*left, *right)) : std::nullopt;
+		}
+		case ExpressionKind::Conditional: {
+			const auto first = kindOf(*expression.arguments[0]);
+			const auto second = kindOf(*expression.arguments[1]);
+			if (!first || !second) {
+				return std::nullopt;
+			}
+			return *first == *second ? *first : arithmeticKind(*first, *second);
+		}
+		case ExpressionKind::Construct:
+		case ExpressionKind::InitList:
+			return expression.constructType && isScalarValueType(*expression.constructType)
+				? std::optional(expression.constructType->scalar) : std::nullopt;
+		case ExpressionKind::Index:
+			if (const ConstantIntArray* array = findArray(expression)) {
+				return array->kind;
+			}
+			return std::nullopt;
+		case ExpressionKind::Call: {
+			std::vector<ScalarValue> arguments;
+			for (const ExpressionPtr& argument: expression.arguments) {
+				const auto kind = kindOf(*argument);
+				if (!kind) {
+					return std::nullopt;
+				}
+				arguments.push_back({*kind, 0, 0.0, {}});
+			}
+			try {
+				const Type& type = resolve(expression, arguments).definition->returnType;
+				return isScalarValueType(type) && !type.isAuto ? std::optional(type.scalar) : std::nullopt;
+			} catch (const EvalError&) {
+				return std::nullopt;
+			}
+		}
+		default: return std::nullopt;
+	}
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::binary(BinaryOperator op, const ScalarValue& left, const ScalarValue& right) const {
+	if ((scopedEnum(left.enumName) || scopedEnum(right.enumName))
+		&& !(isComparisonOperator(op) && left.enumName == right.enumName)) {
+		throw notConstant("an operator takes a value of a scoped enum without a cast");
+	}
+	const FoldedConstant l = folded(left);
+	const FoldedConstant r = folded(right);
+	const char* domain = op == BinaryOperator::ShiftLeft || op == BinaryOperator::ShiftRight
+		? "a shift out of range"
+		: (op == BinaryOperator::Divide || op == BinaryOperator::Modulo) && !truth(right) ? "division by zero"
+		: "signed overflow, or a result that is not a number";
+	return fold(domain, [&](bool& error) { return foldScalarBinary(op, l, r, error); });
+}
+
+Parser::ConstexprEvaluator::Local* Parser::ConstexprEvaluator::findLocal(const Expression& identifier) {
+	if (frames.empty() || identifier.fileScope) {
+		return nullptr;
+	}
+	auto& scopes = frames.back().scopes;
+	for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+		const auto found = scope->find(identifier.name);
+		if (found != scope->end()) {
+			return &found->second;
+		}
+	}
+	return nullptr;
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::global(const Expression& identifier) const {
+	const std::string& name = identifier.name;
+	if (frames.empty() && !identifier.fileScope) {
+		for (auto block = parser._blocks.rbegin(); block != parser._blocks.rend(); ++block) {
+			if (!block->names.count(name)) {
+				continue;
+			}
+			if (const auto value = block->values.find(name); value != block->values.end()) {
+				return value->second;
+			}
+			if (const auto constant = block->constants.find(name); constant != block->constants.end()) {
+				return {constant->second.kind, static_cast<uint64_t>(constant->second.value), 0.0, {}};
+			}
+			// A constexpr or non-scalar local is a constant that only is not kept here.
+			const auto type = block->objectTypes.find(name);
+			if (type != block->objectTypes.end() && (type->second.isConstexpr || !isScalarValueType(type->second))) {
+				throw unsupported("the value of \"" + name + "\" is not evaluated");
+			}
+			throw notConstant("\"" + name + "\" is read, which is not a constant");
+		}
+	}
+	if (const auto value = parser._constantValues.find(name); value != parser._constantValues.end()) {
+		return value->second;
+	}
+	if (const auto constant = parser._constantInts.find(name); constant != parser._constantInts.end()) {
+		return {constant->second.kind, static_cast<uint64_t>(constant->second.value), 0.0, {}};
+	}
+	const auto declared = parser._declared.find(name);
+	if (declared != parser._declared.end() && declared->second == "variable") {
+		for (const VariableDeclaration& other: parser._unit.globals) {
+			if (other.name == name && other.functionConstantIndex) {
+				throw notConstant("\"" + name + "\" is a function constant, whose value is given at pipeline creation");
+			}
+		}
+		throw unsupported("the value of \"" + name + "\" is not evaluated");
+	}
+	throw notConstant("\"" + name + "\" is read, which is not a constant declared before this");
+}
+
+const Parser::ConstantIntArray* Parser::ConstexprEvaluator::findArray(const Expression& element) {
+	if (element.isDereference || !element.left || element.left->kind != ExpressionKind::Identifier
+		|| element.arguments.size() != 1 || findLocal(*element.left)) {
+		return nullptr;
+	}
+	const std::string& name = element.left->name;
+	if (frames.empty() && !element.left->fileScope) {
+		for (auto block = parser._blocks.rbegin(); block != parser._blocks.rend(); ++block) {
+			if (block->names.count(name)) {
+				const auto array = block->constantArrays.find(name);
+				return array == block->constantArrays.end() ? nullptr : &array->second;
+			}
+		}
+	}
+	const auto array = parser._constantIntArrays.find(name);
+	return array == parser._constantIntArrays.end() ? nullptr : &array->second;
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::eval(const Expression& expression) {
+	const Guard guard(*this);
+	switch (expression.kind) {
+		case ExpressionKind::IntLiteral: {
+			const ScalarKind kind = expression.isSizeof ? ScalarKind::ULong : expression.intKind;
+			return {kind, normalizeInteger(kind, expression.intValue), 0.0, expression.enumName};
+		}
+		case ExpressionKind::FloatLiteral: {
+			const ScalarKind kind = expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float;
+			return {kind, 0, roundedToKind(kind, expression.floatValue), {}};
+		}
+		case ExpressionKind::BoolLiteral: return {ScalarKind::Bool, expression.boolValue, 0.0, {}};
+		case ExpressionKind::Identifier:
+			if (const Local* local = findLocal(expression)) {
+				if (!local->value) {
+					throw notConstant("\"" + expression.name + "\" is read before it has a value");
+				}
+				return *local->value;
+			}
+			return global(expression);
+		case ExpressionKind::Unary: return unary(expression);
+		case ExpressionKind::Binary: {
+			const BinaryOperator op = expression.binaryOperator;
+			const ScalarValue left = eval(*expression.left);
+			if (op == BinaryOperator::LogicalAnd || op == BinaryOperator::LogicalOr) {
+				const bool isAnd = op == BinaryOperator::LogicalAnd;
+				const bool result = truth(left) != isAnd ? !isAnd : truth(eval(*expression.right));
+				return {ScalarKind::Bool, result, 0.0, {}};
+			}
+			return binary(op, left, eval(*expression.right));
+		}
+		case ExpressionKind::Assign: {
+			ScalarValue value = expression.right->kind == ExpressionKind::InitList
+				? initialOfTarget(expression) : eval(*expression.right);
+			Local& target = assigned(*expression.left);
+			if (expression.compoundOperator) {
+				value = binary(*expression.compoundOperator, eval(*expression.left), value);
+			}
+			return store(target, value);
+		}
+		case ExpressionKind::Comma:
+			eval(*expression.left);
+			return eval(*expression.right);
+		case ExpressionKind::Conditional: {
+			if (expression.arguments.size() != 2) {
+				throw unsupported("this conditional is not evaluated");
+			}
+			const bool taken = truth(eval(*expression.left));
+			ScalarValue value = eval(*expression.arguments[taken ? 0 : 1]);
+			const auto other = kindOf(*expression.arguments[taken ? 1 : 0]);
+			if (!other || *other == value.kind || value.kind == ScalarKind::Void) {
+				return value;
+			}
+			return convert(value, arithmeticKind(value.kind, *other));
+		}
+		case ExpressionKind::Construct:
+		case ExpressionKind::InitList: return construct(expression);
+		case ExpressionKind::Index: {
+			const ConstantIntArray* array = findArray(expression);
+			if (!array) {
+				throw unsupported("an element of this array is not evaluated");
+			}
+			const ScalarValue index = eval(*expression.arguments.front());
+			if (isFloatKind(index.kind) || index.integer >= array->values.size()) {
+				throw notConstant("an index is outside the array \"" + expression.left->name + "\"");
+			}
+			return {array->kind, static_cast<uint64_t>(array->values[index.integer]), 0.0, {}};
+		}
+		case ExpressionKind::Call: return call(expression);
+		case ExpressionKind::Member: throw unsupported("a member or a vector component is not evaluated");
+		case ExpressionKind::Sizeof: throw unsupported("the size of an expression is not evaluated");
+		default: throw unsupported("this expression is not evaluated");
+	}
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::construct(const Expression& expression) {
+	if (!expression.constructType || !isScalarValueType(*expression.constructType) || expression.isPointerCast) {
+		throw unsupported("only a scalar is constructed in a constant");
+	}
+	const Type& type = *expression.constructType;
+	const size_t count = expression.kind == ExpressionKind::InitList
+		? expression.elements.size() : expression.arguments.size();
+	if (count == 0) {
+		return {type.scalar, 0, 0.0, type.enumName};
+	}
+	if (count != 1) {
+		throw unsupported("only a scalar is constructed in a constant");
+	}
+	const ScalarValue operand = eval(expression.kind == ExpressionKind::InitList
+		? *expression.elements.front().value : *expression.arguments.front());
+	if (!type.enumName.empty() && isFloatKind(operand.kind)) {
+		throw unsupported("a float converted to an enum is not evaluated in a function");
+	}
+	ScalarValue value = convert(operand, type.scalar);
+	value.enumName = type.enumName;
+	return value;
+}
+
+Parser::ConstexprEvaluator::Local& Parser::ConstexprEvaluator::assigned(const Expression& target) {
+	if (target.kind != ExpressionKind::Identifier) {
+		throw unsupported("only a scalar local is assigned in a constant");
+	}
+	Local* local = findLocal(target);
+	if (!local) {
+		throw notConstant("\"" + target.name + "\" is assigned, which is not a local of the function");
+	}
+	return *local;
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::initialOfTarget(const Expression& assignment) {
+	const Local& target = assigned(*assignment.left);
+	return initial(*assignment.right, target.kind, target.enumName);
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::store(Local& target, const ScalarValue& value) {
+	ScalarValue stored = convert(value, target.kind);
+	stored.enumName = target.enumName;
+	target.value = stored;
+	return stored;
+}
+
+Parser::ScalarValue Parser::ConstexprEvaluator::unary(const Expression& expression) {
+	const UnaryOperator op = expression.unaryOperator;
+	if (op == UnaryOperator::AddressOf) {
+		throw unsupported("an address is not evaluated");
+	}
+	if (op == UnaryOperator::Negate || op == UnaryOperator::Plus || op == UnaryOperator::Not
+		|| op == UnaryOperator::BitNot) {
+		const ScalarValue operand = eval(*expression.left);
+		if (scopedEnum(operand.enumName)) {
+			throw notConstant("an operator takes a value of a scoped enum without a cast");
+		}
+		const FoldedConstant constant = folded(operand);
+		return fold("signed overflow", [&](bool& error) { return foldScalarUnary(op, constant, error); });
+	}
+	Local& target = assigned(*expression.left);
+	const ScalarValue old = eval(*expression.left);
+	if (old.kind == ScalarKind::Bool || !target.enumName.empty()) {
+		throw notConstant("++ and -- take no bool and no enum");
+	}
+	const bool increment = op == UnaryOperator::PreIncrement || op == UnaryOperator::PostIncrement;
+	const ScalarValue next = store(target, binary(increment ? BinaryOperator::Add : BinaryOperator::Subtract,
+		old, {ScalarKind::Int, 1, 0.0, {}}));
+	return op == UnaryOperator::PreIncrement || op == UnaryOperator::PreDecrement ? next : old;
+}
+
+} // namespace mslc
