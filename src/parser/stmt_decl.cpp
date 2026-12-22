@@ -391,10 +391,35 @@ StatementPtr Parser::parseStatement() {
 			&& _tokens[i].kind != TokenKind::LParen; ++i) {
 			hint += std::string(_tokens[i].text);
 		}
-		const bool unroll = hint == "unroll" || hint == "clang::loop_unroll";
+		const bool loopUnroll = hint == "clang::loop_unroll";
+		const bool unroll = hint == "unroll" || loopUnroll;
 		if (unroll || hint == "likely" || hint == "unlikely") {
+			// likely takes no argument, unroll none or a count, loop_unroll a mode or a count.
+			_position = items[0].first + (loopUnroll ? 3 : 1);
+			const bool argument = match(TokenKind::LParen);
+			if (argument ? !unroll : loopUnroll) {
+				throw CompileError("[[" + hint + "]] takes " + (unroll ? "one argument" : "no argument"));
+			}
+			if (argument) {
+				const std::string_view mode = current().text;
+				if (loopUnroll && (mode == "enable" || mode == "disable" || mode == "full")) {
+					advance();
+				} else if (at(TokenKind::RParen) || parseConstantIndex("attribute \"" + hint + "\"") < 1) {
+					throw CompileError("[[" + hint + "]] takes a positive integer constant");
+				}
+				expect(TokenKind::RParen, "to close the argument of an unroll hint");
+			}
+			if (_position != items[0].second) {
+				throw CompileError("expected , or ] after the attribute [[" + hint + "]]");
+			}
 			_position = end;
-			const bool loop = atKeyword("for") || atKeyword("while") || atKeyword("do");
+			// "[[unroll]] [[likely]] for": the loop may follow further lists.
+			size_t lists = 0;
+			while (const size_t list = attributeTokensAhead(lists)) {
+				lists += list;
+			}
+			const std::string_view next = lookahead(lists).text;
+			const bool loop = next == "for" || next == "while" || next == "do";
 			StatementPtr hinted = parseStatement();
 			if (hinted->kind == StatementKind::DeclarationStatement || (unroll && !loop)) {
 				throw CompileError("the attribute [[" + hint + "]] applies to a " + (unroll ? "loop" : "statement"));

@@ -982,6 +982,10 @@ void Parser::skipBalanced(TokenKind open, TokenKind close) {
 // Skips one statement without reading it: a block, a control statement with its body (and else), or tokens up
 // to the next ';' outside brackets. For the branch "if constexpr" discards, which is not instantiated.
 void Parser::skipStatement() {
+	// "[[likely]] {...}": without this the search for ";" below runs past the block into what follows it.
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		skipBalanced(TokenKind::LBracket, TokenKind::RBracket);
+	}
 	if (at(TokenKind::LBrace)) {
 		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 		return;

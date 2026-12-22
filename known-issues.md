@@ -1847,11 +1847,14 @@ Valid and refused here:
 - A list, also an empty one, between a type and its name (`uint [[]] x`): "expected a variable name, found [" (a
   parameter or a member says the same of its own name).
 - A hint ahead of a `case` label (`[[likely]] case 1:`): the label is not read after a list.
+- A trailing comma ahead of a constant or a typedef (`[[maybe_unused,]] constant uint c = 1;`): "expected an attribute name in [[...]]".
+- An empty list after a function's parameters (`uint h() [[]]`): "attributes on helper function ... are not lowered yet".
 - `[[gnu::...]]`, other `[[clang::...]]` and `[[no_unique_address]]`; whether Apple takes the last needs a Mac probe.
 
 A scoped enum in a struct body (`struct A { enum class [[maybe_unused]] E { e0 }; };`) is refused with or without the
 attribute. Accepted although C++17 refuses it: two Metal attributes without a comma (`[[buffer(0) function_constant(c)]]`),
-and a list between the specifiers of a function (`static [[maybe_unused]] inline`). Where C++17 forbids a standard
+and a list between the specifiers of a function (`static [[maybe_unused]] inline`). Also accepted: a standard attribute after a parenthesised local
+(`uint (x) [[maybe_unused]] = 1;`). Where C++17 forbids a standard
 attribute in type position (`uint [[maybe_unused]] x;`) mslc refuses without naming it.
 
 ## C++-spelled function attributes: what stays refused

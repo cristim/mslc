@@ -606,8 +606,26 @@ size_t Parser::attributeItems(size_t open, std::vector<std::pair<size_t, size_t>
 }
 
 bool Parser::isStandardItem(const std::pair<size_t, size_t>& item) const {
-	return _tokens[item.first].kind == TokenKind::Identifier && isStandardAttribute(_tokens[item.first].text)
-		&& (item.first + 1 == item.second || _tokens[item.first + 1].kind != TokenKind::ColonColon);
+	size_t end = item.first + 1;
+	if (_tokens[item.first].kind != TokenKind::Identifier || !isStandardAttribute(_tokens[item.first].text)
+		|| (end < item.second && _tokens[end].kind == TokenKind::ColonColon)) {
+		return false;
+	}
+	// The name, or the name and one parenthesised argument: anything more is another attribute without its comma.
+	if (end < item.second && _tokens[end].kind == TokenKind::LParen) {
+		for (size_t depth = 0; end < item.second;) {
+			depth += _tokens[end].kind == TokenKind::LParen;
+			depth -= _tokens[end].kind == TokenKind::RParen;
+			++end;
+			if (depth == 0) {
+				break;
+			}
+		}
+	}
+	if (end != item.second) {
+		throw CompileError("expected , or ] after the attribute [[" + std::string(_tokens[item.first].text) + "]]");
+	}
+	return true;
 }
 
 void Parser::skipStandardAttributes(AttributeTarget target, bool leaveOthers) {

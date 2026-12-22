@@ -808,6 +808,7 @@ private:
 	void skipStandardAttributes(AttributeTarget target, bool leaveOthers = false);
 	// The items of the list whose first "[" is token "open", as [first, end) token indices; returns where it ends.
 	size_t attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const;
+	// True for a standard attribute; throws when more than its argument follows the name.
 	bool isStandardItem(const std::pair<size_t, size_t>& item) const;
 	// The lists ahead of a declaration in a body: the first attribute's name, or "" when they name none.
 	std::string skipDeclarationAttributes();
