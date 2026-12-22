@@ -62,8 +62,13 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 		}
 		// A type of the file scope associates the file scope: its f is found from inside a namespace too.
 		// A namespace that is inline associates its enclosing one, and a namespace its inline members.
-		const size_t scope = type.rfind("::");
-		std::vector<std::string> spaces { scope == std::string::npos ? std::string() : type.substr(0, scope) };
+		// A member of a struct associates the namespace around the struct, not the struct's own functions.
+		std::string around = type;
+		do {
+			const size_t scope = around.substr(0, around.find('<')).rfind("::");
+			around = scope == std::string::npos ? std::string() : around.substr(0, scope);
+		} while (_unit.findStruct(around));
+		std::vector<std::string> spaces { around };
 		for (size_t k = 0; k < spaces.size(); ++k) {
 			const std::string current = spaces[k];
 			const auto add = [&](const std::string& space) {
