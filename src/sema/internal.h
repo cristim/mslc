@@ -407,6 +407,11 @@ struct ConstantBinding {
 };
 
 FoldedConstant convertConstant(FoldedConstant constant, ScalarKind to);
+// The scalar arithmetic of constant folding, shared with the parser's constexpr evaluator. Each sets domainError
+// for an operation no constant expression holds, and throws for one it cannot fold.
+FoldedConstant foldScalarConversion(FoldedConstant folded, ScalarKind to, bool& domainError);
+FoldedConstant foldScalarUnary(UnaryOperator op, FoldedConstant operand, bool& domainError);
+FoldedConstant foldScalarBinary(BinaryOperator op, FoldedConstant left, FoldedConstant right, bool& domainError);
 const char* cxxTypeName(ScalarKind kind);
 std::string integerText(const FoldedConstant& constant);
 void requireNotNarrowing(const FoldedConstant& constant, ScalarKind to);
