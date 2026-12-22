@@ -1,4 +1,6 @@
+// NEEDS-METAL: 4.1
 // The quad-group functions on long and ulong (MSL 6.10.3), whose two halves differ in every value.
+// The specification lists the two types; Apple's Metal 4.0 compiler has no such overloads.
 #include <metal_stdlib>
 using namespace metal;
 // RUN: grid=8 local=8 seed=1 cases=6 elems=256
