@@ -424,7 +424,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 
 // One explicit template argument: a type, or an integer constant that stops at the "," or ">"
 // that ends it (a larger expression needs parentheses, as in C++).
-TemplateArgument Parser::parseTemplateArgument() {
+TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 	TemplateArgument argument;
 	Type probe;
 	size_t nameTokens = 0;
@@ -435,7 +435,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
-		|| atTraitType(vecTokens);
+		|| atTraitType(vecTokens) || (allowStdArray && atStdArray(vecTokens));
 	// A texture or sampler type ("TextureEnv<metal::texture2d<float>>"): what the template makes of it, a pointer
 	// or a reference, is a compile-time name for a descriptor, as anywhere else.
 	const std::string_view unqualified = std::string_view(name).substr(name.compare(0, 7, "metal::") == 0 ? 7 : 0);
@@ -443,7 +443,11 @@ TemplateArgument Parser::parseTemplateArgument() {
 	if (isTypeArgument || resourceArgument) {
 		argument.type = parseType(resourceArgument);
 		argument.type.aligned = 0;
-		if (argument.type.isPointer || argument.type.arrayLength || !argument.type.enumName.empty()
+		// array<T, N> of a parameter still to deduce would be matched as T itself, and one of textures is only an
+		// argument buffer member.
+		const bool stdArray = allowStdArray && argument.type.isStdArray && !isDeductionMarker(argument.type)
+			&& argument.type.resource == ResourceKind::None;
+		if (argument.type.isPointer || (argument.type.arrayLength && !stdArray) || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "
 				"in an address space is not lowered");

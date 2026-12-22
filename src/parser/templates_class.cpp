@@ -438,7 +438,7 @@ std::vector<TemplateArgument> Parser::parseTemplateArguments(const std::string& 
 	std::vector<TemplateArgument> arguments;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		do {
-			arguments.push_back(parseTemplateArgument());
+			arguments.push_back(parseTemplateArgument(true));
 		} while (match(TokenKind::Comma));
 	}
 	closeAngle(("to close the template arguments of \"" + owner + "\"").c_str());

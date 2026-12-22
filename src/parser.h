@@ -480,7 +480,8 @@ private:
 	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
-	TemplateArgument parseTemplateArgument();
+	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
+	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
 	void parseTemplateHeader(FunctionTemplate& declaration);
 	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.

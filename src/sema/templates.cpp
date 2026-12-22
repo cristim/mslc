@@ -43,7 +43,8 @@ bool sameValueType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.vectorWidthParam == b.vectorWidthParam
 		&& a.matrixColumns == b.matrixColumns && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.enumName == b.enumName
-		&& a.isAtomic == b.isAtomic;
+		&& a.isAtomic == b.isAtomic && a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
+		&& a.isStdArray == b.isStdArray;
 }
 
 // Checks that value is an unpacked numeric vector matching patternType's width, binding

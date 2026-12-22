@@ -497,7 +497,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& slot->second.addressSpace == type.addressSpace);
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
-			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
+			if (!have.isVector() || have.isMatrix() || have.isPacked || have.arrayLength || !have.enumName.empty()
 				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
 				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;
