@@ -270,7 +270,7 @@ function or a function template, indexing, stepping or reassigning a pointer to 
 selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
-a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
+a `bool` pointee on a buffer pointer local. A conditional of two buffer pointers runs only the chosen arm when
 either has a side effect or a load that could fault, and selects between them otherwise.
 
 ## Pointer members of buffer structs (#519)
