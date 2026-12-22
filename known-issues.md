@@ -1232,8 +1232,15 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   reference parameter (`thread T&`, `const thread T&`) given an lvalue in device, constant or threadgroup
   memory makes Apple deduce `T = device float` and bind it, where a function taking `thread float&` cannot
   bind that lvalue. mslc has no qualified `T`. A by-value `T x` is unaffected (T is `float`).
-- Partial ordering is not modelled: two templates that rank alike are reported ambiguous even where C++
-  prefers the more specialised one.
+- Partial ordering covers values, pointers, vectors, class template instances and the `const` of a reference.
+  Reported ambiguous even where C++ prefers one: a value beside a reference (`B<T>` or `vec<T, 3>` by value beside
+  `const thread T &`, `T` beside `const thread B<T> &`, `vec<T, 3>` beside `const thread vec<T, N> &`), arrays. If either
+  of two templates cannot be read without the call's explicit arguments, both are compared with them put in, which
+  can leave a call ambiguous that C++ resolves, accept one that C++ calls ambiguous, or silently pick another
+  template than C++: `f(C<T, N>, R)` beside `f(C<T, 3>, U)`, with R and N explicit, takes the first. Some calls with an
+  explicit const argument are ambiguous too: `f(const thread T &, thread T &)` beside
+  `f(thread T &, const thread U &)` called `f<const uint>(c, c)` (clang++ picks the first; the preference for
+  `const` is applied per parameter).
 - The result type of `f(x)` is known only once T is deduced, so `f(s).field` on a struct result is refused
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
@@ -1301,8 +1308,8 @@ below the template that rebinds a name, and a later overload found by argument-d
   Refused: `Box<T>*` or an array of instances as a parameter; a constant parameter deduced through an instance
   (`Vn<T, N>`, which Apple accepts); an instance that leaves an argument to its default while a parameter is still
   to be deduced (`D<T>` for `D<T, U = int>`); an instance over a deduced parameter in a return type used as
-  `make(x).field` (`f(x).field` is refused for every template). `f(Box<T>)` beside `f(T)` is an ambiguity here and
-  Apple picks the first by partial ordering (not modelled).
+  `make(x).field` (`f(x).field` is refused for every template). `f(Box<T>)` beside `f(T)` takes the first, as in
+  C++.
 - Every member function of an instance is read when the instance is made, so an unused member whose body does
   not compile for that argument is an error here and not in Apple. Apple reads a member only when it is used.
 - Member functions count as declared where the template is. Clang instantiates at the end of the file, where an
@@ -1365,8 +1372,7 @@ receiver, and `Box<T>` members: no value differed.
   template returns its own parameter (it reads as a swizzle), as for a function template. A result that does not
   name a template parameter (`P f(U) const`) is a struct value as usual.
 - An instance of another class template that names the member template's parameter (`Box<U>` inside it) works (slice 5d, see above).
-- Overload resolution among member templates is the function templates': partial ordering is not modelled, so
-  `f(U, U)` beside `f(U, int)` called with two ints is reported ambiguous where Apple prefers the second.
+- Overload resolution among member templates is the function templates', partial ordering included.
 - A member template of a class template instance is subject to the class template's late-declaration rules (see
   above), so a function or constant declared below the class template that its body names is refused.
 - `v.f<float>(x)` is read as template arguments only when some struct declares a member template `f` and a `>(` closes
