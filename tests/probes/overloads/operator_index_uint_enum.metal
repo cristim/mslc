@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM: %int_11
-// DISASM: %int_8
+// DISASM: %ulong_8
 // DISASM-NOT: %int_99
 // operator[] with an enumeration index picks the overload of that enumeration (11), also inside
 // sizeof, where it returns an 8 byte long and the uint one a 1 byte char.

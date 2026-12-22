@@ -1197,6 +1197,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
 - Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
   differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
   anywhere else either.
+- A trait of a type parameter inside `conditional_t` inside `enable_if_t` in a return type
+  (`enable_if_t<true, conditional_t<!is_enum_v<T>, T, int>>`) is refused for every `T`.
 - Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused. An
   overloaded call to a template that returns its own `T`, with an enum for `T`, is refused where its enum is
   asked for before the arguments are evaluated (an argument of another overloaded call, an assignment to an enum).

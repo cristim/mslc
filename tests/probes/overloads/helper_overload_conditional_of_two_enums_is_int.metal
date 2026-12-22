@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM: %int_11
-// DISASM: %int_4
+// DISASM: %ulong_4
 // DISASM-NOT: %int_99
 // Enumerators of two different uchar enums meet in the usual arithmetic conversions: int, 4 bytes.
 #include <metal_stdlib>
