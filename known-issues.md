@@ -2415,8 +2415,6 @@ mslc is stricter than Apple, each with a loud error:
   `(&t)->v.x`). A conditional with a vector condition (`iv ? a : b`), of two matrices, of two null pointer constants
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
-- `sizeof`/`alignof` of an entry point's array parameter (`device float in[]`, a pointer in Apple, 8) and of anything
-  reached from it (`in[0]`, `*in`): refused, since mslc binds the parameter as its element.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
   without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
   `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
@@ -2571,3 +2569,12 @@ leaves it out.
 MSL 5.2.3.1 wants `[[vertex_id]]` and `[[base_vertex]]` of one type, and `[[instance_id]]` and `[[base_instance]]`
 likewise. mslc does not check it, so a `uint` id beside a `ushort` base is accepted. What Apple's compiler does with
 that was not measured.
+
+## Array parameters of entry points (#545)
+
+`T v[]` and `T v[4]` are lowered as `T *v` (C++17 [dcl.fct]/5), so `sizeof(v)` is 8. Apple's compiler (Metal 4.0)
+refuses `T v[] [[buffer(n)]]` ("'buffer' attribute cannot be applied to types"), so portable sources write `T *v`;
+its warning about `sizeof(v)` speaks of the pointer too. Refused: a parameter `v[2][3]` or `v[][3]`, which C++
+accepts, with a message about an attribute; a named parameter whose type is itself an array (`float4[4] v`, or
+through an alias), an array of textures or samplers, and an unnamed `constant float []` in an explicit instantiation,
+which C++ accepts.

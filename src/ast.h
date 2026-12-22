@@ -317,9 +317,6 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
-	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
-	// decays it to a pointer, which sizeof and alignof of the name would have to read.
-	bool arraySuffix = false;
 	// A helper's "device atomic_int& r" or threadgroup one: parsed as a pointer (type.isPointer), so the
 	// argument is a place whose address is passed.
 	bool atomicReference = false;
