@@ -872,11 +872,40 @@ reference-argument lowering, `referenceArgument`). A `const` member function sti
 Compared with Apple by value (diffcheck) for a local, a member, an element with a dynamic index, a call chain
 through "this" and a class template instance. What is not lowered:
 
+- An object and a reference operand are found before the arguments run and loaded right before the call
+  (`c.get(c.bump(1))`, #550). A reference returned by a call is not a
+  place (#551): its value is copied at the call, so code that may then write what it refers to before the copy is
+  used is refused (`same(c).get(c.bump(1))`), where Apple reads the new value. The way round is to copy the result
+  to a local first, or to name the object itself. A helper's write is read from its body, but what it refers to is
+  the whole of any variable the returning function takes by reference or pointer, so these are refused although
+  nothing changes: a write of another member (`inner(h).get(h.other.bump(1))`), another element
+  (`same(a[0]).get(a[1].bump(1))`, also in a sum of two such calls, and `at(a, 0).get(a[1].bump(1))`), a reference
+  argument that is not the one returned (`second(c, d).get(c.bump(1))`), and two reference parameters of a helper,
+  which may name one variable (`same(c).get(d.bump(1))` inside `f(thread C &c, thread C &d)`). So is a write in a
+  branch that is not taken. A conditional's condition and indices are
+  evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
+  with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
+  where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
+- A `const thread T &` parameter, and the object of a `const` member function, is a copy, except where the function
+  has another parameter that can write a `thread T` (a non-const reference or pointer, or the object of a non-const
+  member function): then it is a pointer, and a whole variable or a reference parameter is passed itself (#574).
+  Anything else is still copied, so it does not see a write made through the other parameter during the call, and
+  silently gives the old value: a member or element beside its object (`el(c.n, c)`, `c.go(c.seed)`, `f(a[1], a)`),
+  the whole object beside a member of it (`w(c, c.d)` with `uint w(const thread C &a, thread D &d) { d.x += 1u;
+  return a.d.x; }`), `*p`, a reference bound to an element, `*this` in an inlined `operator[]` on an element, and a
+  conditional or comma expression. Two mutable references are mostly refused there ("passes the same variable
+  through two reference parameters"), but are as silent where one place is named through a pointer or a local
+  reference to the whole object (`thread C &r = c; w(c.n, r)`, `w(r.n, c)`), or where two reference parameters are
+  one object (`uint h(thread C &p, thread C &q) { return w(p.n, q); }` called as `h(c, c)`, `p.w(q.n)`); master too.
+- Because such a parameter is a pointer, a write through another parameter of the same type now counts for a
+  reference a function returned: with `const thread C &id(const thread C &a)`, `g(id(a), b.n++)`, or `r += id(a)`
+  for a struct with `operator+=`, where `r` or `b` is a `thread C &` beside `a`, is refused. Copy the result to a
+  local first (`C t = a; r += t;`).
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
-- A receiver whose expression has a side effect (`a[next(i)].add(1.0f)`) is refused, because the receiver is named
-  twice by the lowering; Apple accepts it.
+- A receiver whose expression has a side effect is evaluated once when it is an element of a thread array
+  (`a[j++].add(1.0f)`); otherwise it is refused, where Apple accepts it.
 - A non-const member function template (`template <typename T> T g(T)`) is still refused as "is not const".
 - A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
 - The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root
