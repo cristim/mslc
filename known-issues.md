@@ -2179,5 +2179,5 @@ A function template deduces a `[N]` written as a constant's name alone. Refused:
 A template chosen by overload ranking for an array of another length is refused at the call, where Apple finds it not
 viable.
 
-`enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500),
-although #570 asks for it. `__attribute__((aligned(N)))` on an enumeration works.
+`enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500).
+`__attribute__((aligned(N)))` on an enumeration works.
