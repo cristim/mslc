@@ -146,7 +146,7 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 		|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name)
 			&& !(kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && memberHidesName(name))
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
-				|| coherentQualifierAt(_tokens, _position)
+				|| atCoherentQualifier(_position)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
 		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
@@ -432,7 +432,7 @@ ExpressionPtr Parser::parseCast() {
 	}
 
 	// "(device const T *)p": a qualifier or an address space only a type can begin.
-	if (isTypeQualifier(first.text) || addressSpaceFor(first.text) || coherentQualifierAt(_tokens, _position + 1)) {
+	if (isTypeQualifier(first.text) || addressSpaceFor(first.text) || atCoherentQualifier(_position + 1)) {
 		return parsePointerCast();
 	}
 

@@ -193,13 +193,7 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 
 TranslationUnit Parser::parse() {
 	// Over the tokens, since a template's body is not parsed until it is instantiated.
-	for (size_t i = 0; i < _tokens.size(); ++i) {
-		if ((coherentQualifierAt(_tokens, i)
-				&& !(_tokens[i + 1].kind == TokenKind::LParen && _tokens[i + 2].text == "threadgroup"))
-			|| (_tokens[i].kind == TokenKind::Identifier && _tokens[i].text == "memory_coherence_device")) {
-			_unit.deviceCoherence = true;
-		}
-	}
+	_unit.deviceCoherence = spellsDeviceCoherence(_tokens);
 
 	while (!at(TokenKind::EndOfFile)) {
 		parseTopLevel();
@@ -432,7 +426,7 @@ bool Parser::atAttributedVariable() const {
 
 bool Parser::atFileScopeConstant() {
 	return libraryResourcePrefixTokens() || (at(TokenKind::Identifier)
-		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text) || coherentQualifierAt(_tokens, _position)
+		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text) || atCoherentQualifier(_position)
 			|| isResourceTypeName(current().text)
 			|| (current().text == "metal" && lookahead().kind == TokenKind::ColonColon
 				&& lookahead(2).kind == TokenKind::Identifier && isResourceTypeName(lookahead(2).text))));

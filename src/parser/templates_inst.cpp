@@ -409,7 +409,7 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const std::string name = named ? peekResolved(nameTokens) : std::string();
 	const bool localHides = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && isLocal(name);
 	size_t vecTokens = 0;
-	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || coherentQualifierAt(_tokens, _position)
+	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || atCoherentQualifier(_position)
 		|| (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
@@ -449,7 +449,8 @@ bool isScalarOrVector(const Type& type) {
 
 bool sameTraitType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.matrixColumns == b.matrixColumns
-		&& a.isPacked == b.isPacked && a.namedType == b.namedType && a.enumName == b.enumName && a.isConst == b.isConst;
+		&& a.isPacked == b.isPacked && a.namedType == b.namedType && a.enumName == b.enumName && a.isConst == b.isConst
+		&& a.coherent == b.coherent;
 }
 
 

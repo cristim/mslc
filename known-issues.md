@@ -9,17 +9,18 @@
 - No run on one GPU proves the decoration: a GPU may behave coherently without it, and passing a test there
   says nothing about another. The probes check the module's text and `spirv-val` only, and `spirv-val` accepts
   an access that lacks the flags.
-- `access::read` and `access::sample` textures with `memory_coherence_device` are refused, though Apple compiles
-  `read()` on them: mslc reads them as sampled images (`OpImageFetch`), and `MakeTexelVisible` is valid only on a
-  storage image read.
+- A device-coherent `access::read` or `access::sample` texture has `read()` only. It is read with
+  `OpImageFetch`, which cannot be `MakeTexelVisible`; the fetch is `NonPrivateTexel` and sees a write through the
+  barrier or fence that orders them, which carries `MakeVisible`. `coherent` written on a texture is refused.
 - A library compile refuses coherence, since linked modules share one memory model and a library cannot know
   its caller's.
 - Under the Vulkan memory model a data race is undefined behaviour to the driver's compiler, so a racy shader in
   such a module may behave differently.
 - A pointer read through a plain pointer member of a coherent struct is treated as coherent when a plain local
   reference is bound to what it points at, and is refused.
-- A template's `T` deduced from a coherent pointer carries `coherent`, so `is_same_v<T, uint>` is false there;
-  Apple's value is not measured. `coherent(threadgroup)` is accepted on a pointer of any address space.
+- `coherent(threadgroup)` is accepted on a pointer of any address space. A source that names a type `coherent`
+  cannot also use the qualifier. Whether `is_floating_point_v<T>` and the other one-type predicates hold for a
+  `T` that carries `coherent` is not measured; mslc ignores the qualifier there.
 
 ## simdgroup_matrix: every thread holds the whole matrix, and what is not lowered (#477)
 

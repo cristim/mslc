@@ -162,6 +162,9 @@ Id Emitter::emitTextureCall(const Expression& call) {
 			+ (access == TextureAccess::Read ? "get_num_mip_levels() and " : "statement write() and ")
 			+ "the size queries; \"" + method + "\" is not lowered yet");
 	}
+	if (texture.pointeeMsl.coherent && (method.rfind("sample", 0) == 0 || method.rfind("gather", 0) == 0)) {
+		throw CompileError("a texture with memory_coherence_device has no " + method + ", only read()");
+	}
 	if (method == "sample" && access == TextureAccess::Sample) {
 		return emitTextureSample(call, texture);
 	}

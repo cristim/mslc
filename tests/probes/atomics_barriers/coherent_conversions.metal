@@ -17,5 +17,5 @@ kernel void k(device uint coherent *a [[buffer(0)]], device uint *b [[buffer(1)]
     q = p + 1;
     coherent device uint &r = a[2];
     auto t = a;
-    r = *p + *q + *t + (q == p ? 1 : 0);
+    r = *p + *q + *t + (p == q ? 1 : 0);
 }

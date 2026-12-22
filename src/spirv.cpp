@@ -307,20 +307,40 @@ bool Builder::makeDeviceCoherent(Id deviceScope) {
 				}
 				break;
 			}
+			// Every instruction that reads or writes a texel is non-private, so that barriers order it. A
+			// storage image read or write is also visible or available itself; a fetch, sample or gather
+			// cannot be, and sees a write through the barrier that orders them.
 			case OpImageRead:
-			case OpImageWrite: {
-				const size_t mask = instruction.opcode == OpImageRead ? 4 : 3;
+			case OpImageWrite:
+			case OpImageFetch:
+			case OpImageSampleImplicitLod:
+			case OpImageSampleExplicitLod:
+			case OpImageSampleDrefImplicitLod:
+			case OpImageSampleDrefExplicitLod:
+			case OpImageGather:
+			case OpImageDrefGather: {
+				// Where the optional image operands mask is, after the fixed operands.
+				const size_t mask = instruction.opcode == OpImageWrite ? 3
+					: instruction.opcode == OpImageSampleDrefImplicitLod
+						|| instruction.opcode == OpImageSampleDrefExplicitLod
+						|| instruction.opcode == OpImageGather || instruction.opcode == OpImageDrefGather ? 5 : 4;
 				if (words.size() == mask) {
 					words.push_back(0);
 				}
-				// NonPrivateTexel, with MakeTexelVisible on a read and MakeTexelAvailable on a write.
-				words[mask] |= 0x400 | (instruction.opcode == OpImageRead ? 0x200 : 0x100);
-				words.push_back(deviceScope);
+				words[mask] |= 0x400;  // NonPrivateTexel
+				if (instruction.opcode == OpImageRead || instruction.opcode == OpImageWrite) {
+					// MakeTexelVisible or MakeTexelAvailable, whose scope follows the other operands.
+					words[mask] |= instruction.opcode == OpImageRead ? 0x200 : 0x100;
+					words.push_back(deviceScope);
+				}
 				break;
 			}
 			case OpCopyMemory:
 			case OpCopyMemorySized:
 			case OpImageSparseRead:
+			case OpImageSparseFetch:
+			case OpImageSparseSampleImplicitLod:
+			case OpImageSparseSampleExplicitLod:
 				return false;
 			default:
 				break;

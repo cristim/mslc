@@ -716,6 +716,15 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		pointer.isPointer = true;
 		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;
 		pointer.isPointerConst = declaration.type.isConst;
+		// A conditional of a plain and a coherent pointer is a coherent one.
+		const std::function<bool(const Expression&)> coherent = [&](const Expression& arm) {
+			if (arm.kind == ExpressionKind::Conditional) {
+				return coherent(*arm.arguments[0]) || coherent(*arm.arguments[1]);
+			}
+			const Binding* from = pointerRoot(arm);
+			return from && from->pointeeMsl.coherent;
+		};
+		pointer.coherent = coherent(initializer);
 		checkDeclarationAlignment(declaration, 8);
 		declarePointerLocal(declaration, pointer);
 		return;
