@@ -426,6 +426,10 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 		throw CompileError(callName + " through a coord::pixel sampler is not lowered: Vulkan allows no gather on an "
 			"unnormalized sampler");
 	}
+	if (sampler.samplerBias != 0.0f) {
+		throw CompileError(callName + " through a sampler with a bias is not lowered: MSL does not say whether the bias "
+			"moves the level it reads");
+	}
 	const Id coordinate = samplingCoordinate(*arguments[1], kind, arrayed ? arguments[2].get() : nullptr, callName);
 	const Id reference = compare ? compareValue(*arguments[fixed - 1], callName) : InvalidId;
 

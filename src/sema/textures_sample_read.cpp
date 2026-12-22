@@ -13,8 +13,7 @@ namespace mslc {
 // In a vertex or kernel function bias(b) lowers to explicit Lod b and min_lod_clamp
 // without gradients is dropped, matching Apple GPU; an offset has to be a vector of
 // integer literals (ConstOffset). The bias(b) of a constexpr sampler is added to
-// the Bias operand where the derivatives give the level, and ignored everywhere else; a
-// coord::pixel sampler takes one in a kernel only.
+// the Bias operand where the derivatives give the level, and refused everywhere else.
 // The comparison value of sample_compare and gather_compare, a float.
 Id Emitter::compareValue(const Expression& argument, const std::string& callName) {
 	const Id value = emitNonComponent(argument, callName);
@@ -126,26 +125,22 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	}
 
 	const bool library = _entryPoint == &_libraryScope;
-	// MSL 2.10 applies a sampler's bias "to the level of detail". On Apple's GPU that is the level the derivatives give:
-	// a level or gradients given at the call, and a function with no derivatives, ignore it.
-	if (sampler.samplerBias != 0.0f && sampler.unnormalizedSampler) {
-		// Apple's kernel reads the same level through a coord::pixel sampler with and without a bias.
-		if (library || _entryPoint->stage != Stage::Kernel) {
-			throw StageError("a coord::pixel sampler with a bias is lowered in a kernel only, which is where Apple's "
-				"answer is measured");
+	// MSL 2.10 applies a sampler's bias "before sampling". It does not say whether that moves a level or gradients given
+	// at the call, or the level 0 of a function with no derivatives, so only the level the derivatives give is lowered.
+	if (sampler.samplerBias != 0.0f) {
+		if (sampler.unnormalizedSampler || lod != InvalidId || gradientX != InvalidId) {
+			throw CompileError("a sample with level, gradients or coord::pixel through a sampler with a bias is not lowered: "
+				"MSL does not say whether the bias is added there");
 		}
-	} else if (sampler.samplerBias != 0.0f && lod == InvalidId && gradientX == InvalidId) {
-		if (library) {
-			throw StageError("a sample through a sampler with a bias in a library helper: its lowering depends on "
-				"the stage of the entry point that calls it, which a library does not know");
+		if (library || _entryPoint->stage != Stage::Fragment) {
+			throw StageError("a sample through a sampler with a bias is lowered in a fragment function only: MSL does not "
+				"say whether the bias is added where there are no derivatives");
 		}
-		if (_entryPoint->stage == Stage::Fragment) {
-			uint32_t word = 0;
-			std::memcpy(&word, &sampler.samplerBias, sizeof word);
-			const Id samplerBias = _builder.emitDeclTyped(spirv::OpConstant, floatType, { word });
-			bias = bias == InvalidId ? samplerBias
-				: _builder.emitTyped(spirv::OpFAdd, floatType, { bias, samplerBias });
-		}
+		uint32_t word = 0;
+		std::memcpy(&word, &sampler.samplerBias, sizeof word);
+		const Id samplerBias = _builder.emitDeclTyped(spirv::OpConstant, floatType, { word });
+		bias = bias == InvalidId ? samplerBias
+			: _builder.emitTyped(spirv::OpFAdd, floatType, { bias, samplerBias });
 	}
 
 	const bool derivatives = bias != InvalidId || (lod == InvalidId && gradientX == InvalidId);
