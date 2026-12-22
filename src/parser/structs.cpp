@@ -993,6 +993,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			}
 			if (delegation) {
 				delegates = true;
+				if (at(TokenKind::LBrace)) {
+					delegated = constructFromList(self, parseInitializerList(), false);
+					continue;
+				}
 				expect(TokenKind::LParen, "after the class name in an initialiser list");
 				const size_t atLine = line();
 				std::vector<ExpressionPtr> arguments = parseArgumentList("to close a delegating initialiser");

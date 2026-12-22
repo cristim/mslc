@@ -512,6 +512,9 @@ StatementPtr Parser::parseForStatement() {
 			if (declaration.type.isAuto) {
 				rejectParameterListInitializer(declaration);
 				parseAutoInitializer(declaration);
+			} else if (_constructors.count(declaration.type.namedType)) {
+				// A struct with constructors takes every form a local of a block does.
+				parseLocalInitializer(declaration);
 			} else if (match(TokenKind::Assign)) {
 				declaration.initializer = parseInitializer();
 			} else if (at(TokenKind::LBrace)) {

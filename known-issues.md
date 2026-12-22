@@ -104,7 +104,9 @@ A struct's constructors are one overload set, ranked as overloaded functions are
 - A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
   it, where `S` or a member has a default constructor that runs.
 - Default initialisation of a struct with a union beside a member that has such a constructor.
-- A `for` initialiser spelled `S s(..)` or `S s{..}`: only `S s;` and `S s = ..` are read there.
+- `S s{..}` of an aggregate whose only constructors are `= default` and `= delete`: a deleted one can be chosen
+  for the braces, which C++ does not do.
+- A file-scope constant built by a constructor.
 - In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
   constructor there.
 - A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a

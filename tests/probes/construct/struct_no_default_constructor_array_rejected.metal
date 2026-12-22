@@ -1,4 +1,4 @@
-// EXPECT: error no constructor of "N" takes 0 arguments
+// EXPECT: error no matching function for call to "N::N": it is called with 0 arguments
 // N has no default constructor at all, so its array elements cannot be left to one. Apple: no matching constructor.
 #include <metal_stdlib>
 using namespace metal;

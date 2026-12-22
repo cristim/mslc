@@ -867,6 +867,22 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();
 }
 
+bool Emitter::typedOnlyByEmission(const Expression& expression) {
+	if (const Expression* op = operatorCall(expression)) {
+		return typedOnlyByEmission(*op);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return typedOnlyByEmission(*expression.right);
+		case ExpressionKind::Conditional:
+			return typedOnlyByEmission(*expression.arguments.at(0)) || typedOnlyByEmission(*expression.arguments.at(1));
+		// A call of a function template or of an overloaded function; a member call may be either.
+		case ExpressionKind::Call:
+			return !expression.constructorCall && (expression.left->kind != ExpressionKind::Identifier
+				|| !templatesCalled(expression).empty() || helpersCalled(expression).size() > 1);
+		default: return false;
+	}
+}
+
 const Expression* Emitter::impliedCopy(const Expression& call) {
 	if (!call.constructorCall || call.arguments.size() != 1) {
 		return nullptr;
@@ -881,12 +897,32 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 		|| form.pointerLike || form.resourceStruct) {
 		return nullptr;
 	}
-	// The type of the value decides: a call of a template or an overloaded function has none before emission.
-	Id value = InvalidId;
-	discardLifted([&] { value = emitExpression(argument); });
-	const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
-	if (!source || *source != call.constructType->namedType) {
+	const std::string& type = call.constructType->namedType;
+	const StructDecl* found = nullptr;
+	try {
+		found = adlStructOf(argument);
+	} catch (const CompileError&) {
+		// The overloads of a call in it differ in what they return.
+	}
+	if (!found && typedOnlyByEmission(argument)) {
+		Id value = InvalidId;
+		discardLifted([&] { value = emitExpression(argument); });
+		const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+		found = source ? _unit.findStruct(*source) : nullptr;
+	}
+	if (!found || found->name != type) {
 		return nullptr;
+	}
+	// A prvalue of the class is the object itself: C++17 runs no copy constructor for it.
+	const bool prvalue = argument.kind == ExpressionKind::InitList || argument.kind == ExpressionKind::Binary
+		|| (argument.kind == ExpressionKind::Call && (argument.constructorCall
+			|| (argument.left->kind == ExpressionKind::Identifier && [&] {
+				const std::vector<HelperFunction*> called = helpersCalled(argument);
+				return std::none_of(called.begin(), called.end(),
+					[](const HelperFunction* entry) { return entry->definition->returnsReference; });
+			}())));
+	if (prvalue) {
+		return &argument;
 	}
 	const auto isDeclaredCopy = [](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); };
 	const std::vector<HelperFunction*> declared = helpersCalled(call);
@@ -915,8 +951,8 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 			return std::any_of(own.begin(), own.end(), isDeclaredCopy) || self(self, name);
 		});
 	};
-	if (memberDeclaresCopy(memberDeclaresCopy, *source)) {
-		throw CompileError("a copy of \"" + *source + "\", a member of which declares a copy constructor, is not "
+	if (memberDeclaresCopy(memberDeclaresCopy, type)) {
+		throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
 			"lowered yet");
 	}
 	return &argument;
