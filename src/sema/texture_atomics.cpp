@@ -28,9 +28,15 @@ void collectReceivers(const Statement& statement, std::set<std::string>& names) 
 
 void collectReceivers(const Expression& expression, std::set<std::string>& names) {
 	if (expression.kind == ExpressionKind::Call && expression.left && expression.left->kind == ExpressionKind::Member
-		&& expression.left->memberName.rfind("atomic_", 0) == 0 && expression.left->left
-		&& expression.left->left->kind == ExpressionKind::Identifier) {
-		names.insert(expression.left->left->name);
+		&& expression.left->memberName.rfind("atomic_", 0) == 0 && expression.left->left) {
+		// t.atomic_...() and, for an array of textures, t[i].atomic_...().
+		const Expression* receiver = expression.left->left.get();
+		if (receiver->kind == ExpressionKind::Index && receiver->left) {
+			receiver = receiver->left.get();
+		}
+		if (receiver->kind == ExpressionKind::Identifier) {
+			names.insert(receiver->name);
+		}
 	}
 	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
 		if (child) collectReceivers(*child, names);

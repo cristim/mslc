@@ -137,7 +137,9 @@ descriptor per entry refuses the function instead of building a layout the modul
 
 What a host has to do (indium and darling-metal do not yet): read the two kinds and `array_length`; declare
 the binding with `descriptorCount` N and `VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT`; write element `j` with the
-texture or sampler set at index `metal_index + j`; and count N descriptors in the pool and in the per-stage limits.
+texture or sampler set at index `metal_index + j`; set the `texture_flags` bits of each of those indices, when the
+function has the block; and count N descriptors in the pool and in the per-stage limits. A texture buffer array has
+the kind `TextureBufferArray` and a `descriptor_type`.
 
 ## (c) Refused, each with an error naming the construct
 

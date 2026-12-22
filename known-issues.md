@@ -1557,9 +1557,12 @@ its own reflection kind (`docs/argument-buffers.md`). indium and darling-metal d
 such a function does not run until they do. Values are not compared with Apple's GPU: the diffcheck hosts bind
 no resource arrays.
 
-Apple accepts, and mslc refuses (each a loud error): an array of writable textures or of texture buffers, a
-helper taking the array, `array_ref<T>` and `make_array_ref`, a local array of textures or samplers, a
-program scope array of samplers, and `is_null_texture` on an element.
+Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a helper
+taking the array, `array_ref<T>` and `make_array_ref`, a local array of textures or samplers, a
+program scope array of samplers.
+
+A host also has to set the texture flag bits (null, sRGB write) of every element of an array, at
+`metal_index + j`; `is_null_texture(t[i])` reads the bit of the element picked.
 
 ## `metal::array<T, N>` (#362)
 

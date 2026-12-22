@@ -203,16 +203,15 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			&& (textureType.scalar == ScalarKind::Int || textureType.scalar == ScalarKind::UInt);
 		const bool texelBuffer = entry.parameter->type.resource == ResourceKind::TextureBuffer;
 		const uint32_t length = textureType.arrayLength.value_or(0);
-		if (length && (texelBuffer || textureType.isStorageTexture())) {
-			throw CompileError("parameter \"" + entry.parameter->name + "\" is an array of " + typeName(textureType)
-				+ ", which is not lowered yet");
+		// The image of an atomic has a format of its own, which is chosen by the parameter's name only.
+		if (length && atomicReceivers.count(entry.parameter->name) != 0) {
+			throw CompileError("an atomic on an element of \"" + entry.parameter->name + "\", an array of textures, "
+				"is not lowered");
 		}
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, length, atomic);
-		if (!length) {
-			Binding& declared = _bindings[entry.parameter->name];
-			declared.hasMetalIndex = true;
-			declared.metalIndex = entry.metalIndex;
-		}
+		Binding& declared = _bindings[entry.parameter->name];
+		declared.hasMetalIndex = true;
+		declared.metalIndex = entry.metalIndex;
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -827,6 +826,11 @@ Binding Emitter::resourceArrayElement(const Expression& indexExpression, const B
 	}
 	Binding element = array;
 	element.resourceArrayLength = 0;
+	if (literal) {
+		element.metalIndex += static_cast<uint32_t>(*literal);
+	} else {
+		element.metalIndexOffset = index;
+	}
 	element.id = _builder.emitTyped(spirv::OpAccessChain,
 		_types.pointer(spirv::StorageClass::UniformConstant, array.pointeeType), { array.id, index });
 	if (!literal) {
