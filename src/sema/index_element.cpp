@@ -747,7 +747,8 @@ bool Emitter::isElementAccess(const Expression& expression) const {
 
 	const Binding* found = findBinding(*expression.left);
 	if (!found) {
-		return _constants.count(expression.left->name) > 0;
+		return _constants.count(expression.left->name) > 0 || functionConstantNamed(expression.left->name)
+			|| _derivedFunctionConstants.count(expression.left->name) > 0;
 	}
 	return !found->isBuffer && !_types.matrixInfo(found->pointeeType)
 		&& _types.arrayElement(found->pointeeType) == InvalidId;

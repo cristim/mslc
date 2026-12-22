@@ -2166,3 +2166,16 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## Vector function constants and derived float, half and vector constants: what the host and mslc lack (#515)
+
+A vector function constant is reflected with a type such as `float4`, `component_spec_ids` (one SpecId per
+component, `spec_id` being the first) and one `defined_spec_id`. The host fills scalars only, so darling-metal
+reports a function that reads a vector one as unusable until it sets each listed SpecId from the component.
+
+A float, half or vector constant derived from function constants is computed at run time where it is read, so it
+cannot gate or size an array. Its initialiser takes operators, conversions, constructors and `as_type`, not calls.
+A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` and is still refused when its
+initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Function constants as
+binding indices and gates on `[[stage_in]]` members are not lowered. A computed constant's values were not
+compared with Apple's GPU: the diffcheck hosts set no function constants.
