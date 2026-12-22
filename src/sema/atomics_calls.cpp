@@ -30,13 +30,15 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 		throw CompileError(function + " takes a device atomic, and this member is in the constant address space");
 	}
 	const Expression& root = storeRoot(element);
-	const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root) : nullptr;
+	// The root is a variable, or a pointer member whose pointee holds the atomic (&s.p->n).
+	const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root)
+		: isBufferPointerMember(root) ? pointerRoot(root) : nullptr;
 	if (!binding) {
 		throw CompileError(function + " takes the address of an atomic member of a buffer or a threadgroup struct, "
 			"and this one is not");
 	}
 	if (binding->readOnly && function != "atomic_load_explicit") {
-		throw CompileError(function + " changes the atomic, and \"" + root.name
+		throw CompileError(function + " changes the atomic, and \"" + (root.name.empty() ? root.memberName : root.name)
 			+ "\" is const; only atomic_load_explicit reads it");
 	}
 	const bool inBuffer = binding->bufferPointeeType != InvalidId;
@@ -51,6 +53,32 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 }
 
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
+	// A device atomic pointer that is a value: a pointer parameter or local, one element of it, or a step from a
+	// buffer. It is the address itself.
+	if (pointerForm(argument)) {
+		const Binding* root = pointerRoot(argument);
+		if (root && root->pointeeMsl.isAtomic && (root->elementPointer
+				|| argument.kind == ExpressionKind::Binary || argument.kind == ExpressionKind::Conditional)) {
+			if (root->pointeeMsl.addressSpace == AddressSpace::Constant) {
+				throw CompileError(function + " takes a device atomic, and this pointer is in the constant "
+					"address space");
+			}
+			if (root->readOnly && function != "atomic_load_explicit") {
+				throw CompileError(function + " changes the atomic, and this pointer is to const; only "
+					"atomic_load_explicit reads it");
+			}
+			Parameter target;
+			target.type = root->pointeeMsl;
+			target.type.isPointer = true;
+			target.type.isConst = root->readOnly;
+			target.name = function;
+			isSigned = root->pointeeMsl.scalar == ScalarKind::Int;
+			if (isFloat) {
+				*isFloat = root->pointeeMsl.scalar == ScalarKind::Float;
+			}
+			return bufferPointerArgument(argument, target, "the pointer given to " + function);
+		}
+	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;

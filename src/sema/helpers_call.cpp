@@ -76,6 +76,9 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		argument.pointerLike = true;
 		argument.binding = pointerForm(expression) ? pointerRoot(expression) : nullptr;
 		argument.offsetPointer = argument.binding != nullptr;
+	} else if (expression.kind == ExpressionKind::Member && pointerForm(expression)) {
+		argument.pointerLike = true;
+		argument.binding = pointerRoot(expression);
 	} else if (expression.kind == ExpressionKind::Binary && pointerForm(expression)) {
 		// a + n and a - n point into what a points at: the same pointer type chooses the overload.
 		// (c ? a : b) + n has the arms' common type, which one root does not give: it stays unranked.
@@ -1230,10 +1233,19 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	return result;
 }
 
+bool Emitter::isBufferPointerMember(const Expression& expression) {
+	const Type* type = pointerMemberType(expression);
+	return type && type->resource == ResourceKind::None
+		&& (type->addressSpace == AddressSpace::Device || type->addressSpace == AddressSpace::Constant);
+}
+
 // Whether an expression is a device or constant pointer into a buffer that
 // bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
 // step p + n or p - n, or a conditional of two of those.
 bool Emitter::pointerForm(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Member) {
+		return isBufferPointerMember(expression);
+	}
 	if (expression.kind == ExpressionKind::Identifier) {
 		if (expression.fileScope) {
 			return false;
@@ -1251,7 +1263,7 @@ bool Emitter::pointerForm(const Expression& expression) {
 		&& expression.unaryOperator == UnaryOperator::AddressOf) {
 		const Expression& element = *expression.left;
 		return element.kind == ExpressionKind::Index && !element.isDereference
-			&& element.left->kind == ExpressionKind::Identifier
+			&& (element.left->kind == ExpressionKind::Identifier || element.left->kind == ExpressionKind::Member)
 			&& element.arguments.size() == 1
 			&& pointerForm(*element.left);
 	}
@@ -1291,6 +1303,14 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 			return pointerRoot(*expression.arguments[0]);
 		case ExpressionKind::Construct:
 			return expression.isPointerCast ? castRoot(expression) : nullptr;
+		case ExpressionKind::Member: {
+			const auto known = _castRoots.find(&expression);
+			if (known != _castRoots.end()) {
+				return &known->second;
+			}
+			return !isBufferPointerMember(expression) ? nullptr
+				: &_castRoots.emplace(&expression, pointeeBinding(*pointerMemberType(expression))).first->second;
+		}
 		case ExpressionKind::Binary:
 			return pointerRoot(pointerForm(*expression.left) ? *expression.left : *expression.right);
 		default:
@@ -1312,6 +1332,10 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 		throw CompileError("a cast to " + typeName(target) + " is not lowered: its pointee is an atomic, "
 			"a bool, a matrix or not a struct, scalar or vector");
 	}
+	return &_castRoots.emplace(&cast, pointeeBinding(target)).first->second;
+}
+
+Binding Emitter::pointeeBinding(const Type& target) {
 	Binding bound;
 	bound.pointeeType = bufferParamTypes(target).first;
 	bound.isPointer = true;
@@ -1322,7 +1346,7 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 	bound.pointeeMsl = target;
 	bound.pointeeMsl.isPointer = false;
 	bound.pointeeMsl.isConst = false;
-	return &_castRoots.emplace(&cast, std::move(bound)).first->second;
+	return bound;
 }
 
 // The address a C-style cast to a device or constant pointer holds, as a pointer to the target's
@@ -1391,6 +1415,9 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
+				// Only s.p, whose struct is there to be read: a load through n->next could fault.
+				case ExpressionKind::Member:
+					return !arm.isArrow && arm.left->kind == ExpressionKind::Identifier;
 				case ExpressionKind::Unary:
 					return !isStep(arm.unaryOperator) && pure(*arm.left->left)
 						&& isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
@@ -1422,6 +1449,8 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const Expression* offset = nullptr;
 	Id base = InvalidId;
 	bool negate = false;
+	// The buffer a pointer member holds the address of, loaded once it is used.
+	std::optional<Binding> member;
 	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(expression); };
 	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
 		if (expression.kind == ExpressionKind::Identifier) {
@@ -1453,6 +1482,11 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 					+ " address space and takes one");
 			}
 			root = &binding->second;
+			return;
+		}
+		if (expression.kind == ExpressionKind::Member && isBufferPointerMember(expression)) {
+			member = pointerMemberBinding(expression);
+			root = &*member;
 			return;
 		}
 		if (expression.kind == ExpressionKind::Construct && expression.isPointerCast) {
@@ -1487,7 +1521,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			// pointer is a pointer to a pointer, so neither is lowered.
 			const Expression& element = *expression.left;
 			if (element.kind != ExpressionKind::Index || element.isDereference
-				|| element.left->kind != ExpressionKind::Identifier
+				|| (element.left->kind != ExpressionKind::Identifier && !isBufferPointerMember(*element.left))
 				|| element.arguments.size() != 1) {
 				throw CompileError(what + " is & of something that is not a whole buffer or one "
 					+ "of its elements; &b[i] is the form a pointer argument takes, and &b[i].m "
@@ -2180,6 +2214,35 @@ bool Emitter::assignPointerLocal(const Expression& left, const Expression& right
 	}
 	_builder.emit(spirv::OpStore, { binding.id, value });
 	return true;
+}
+
+// d.p = s.p: the address the right side names, stored where the struct holds the member.
+void Emitter::assignPointerMember(const Expression& left, const Expression& right,
+	std::optional<BinaryOperator> compound) {
+	const Type type = *pointerMemberType(left);
+	const std::string quoted = "the pointer member \"" + left.memberName + "\"";
+	if (compound) {
+		throw CompileError("only = applies to " + quoted);
+	}
+	if (type.isPointerConst) {
+		throw CompileError("cannot assign to " + quoted + ", which is const");
+	}
+	// The pointer is part of its struct, so the struct says whether it can be written, not the pointee.
+	if (readOnlyRoot(storeRoot(*left.left))) {
+		throw CompileError("cannot assign to " + quoted + " of a struct in the constant address space or "
+			"declared const");
+	}
+	Parameter parameter;
+	parameter.type = type;
+	parameter.name = left.memberName;
+	Id value = bufferPointerArgument(right, parameter, "the value assigned to " + quoted);
+	Id slotType = InvalidId;
+	const Id address = emitMemberAddress(left, slotType);
+	// A pointer to a struct is held as its address, any other as a pointer to the whole buffer.
+	value = type.namedType.empty()
+		? _builder.emitTyped(spirv::OpBitcast, slotType, { value })
+		: _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { value });
+	storeIntoBuffer(address, value);
 }
 
 // p == q, p != q, p < q and so on between two pointers into buffers: the
