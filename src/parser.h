@@ -347,6 +347,8 @@ private:
 		bool withBody, const TranslationUnit& unit);
 	// Copies in a struct an argument names that this template's own tokens could not see, with its fields' ones.
 	void bringStruct(const std::string& name, const TranslationUnit& unit);
+	// Those, which a use of the class template still makes (or asks for) as if they were not here.
+	std::set<std::string> _broughtStructs;
 	// Binds the parameters of a template in an outermost block: a type as a typedef, a constant
 	// as an enumerator-like constant, each under a key no source spelling can reach.
 	void bindTemplateArguments(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments);

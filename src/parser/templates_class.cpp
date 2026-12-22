@@ -797,7 +797,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		_dependentInstances[marker.namedType] = DependentInstance { declaration.name, arguments };
 		return instance;
 	}
-	if (_unit.findStruct(instance) || _classInProgress.count(instance)) {
+	if ((_unit.findStruct(instance) && !_broughtStructs.count(instance)) || _classInProgress.count(instance)) {
 		return instance;
 	}
 	if (_frozenClasses) {

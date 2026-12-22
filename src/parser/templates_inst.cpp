@@ -12,6 +12,7 @@ void Parser::bringStruct(const std::string& name, const TranslationUnit& unit) {
 	if (!found || found->hasConstructors) {
 		return;
 	}
+	_broughtStructs.insert(name);
 	_unit.structs.push_back(*found);
 	for (const StructField& field: found->fields) {
 		bringStruct(field.type.namedType, unit);
