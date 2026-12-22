@@ -1,4 +1,4 @@
-// EXPECT: error give their fields Locations by declaration order
+// EXPECT: error gives their fields Locations by declaration order
 // The built-in fields take no Location and must not hide that b and a are swapped.
 struct V { float4 p [[position]]; float a; float b; };
 struct F { bool front [[front_facing]]; float b; uint m [[sample_mask]]; float a; };
