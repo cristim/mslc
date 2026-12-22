@@ -1,5 +1,7 @@
 #include "sema/emitter.h"
 
+#include <cstring>
+
 namespace mslc {
 
 // sample(sampler, coordinate [, array index] [, option] [, min_lod_clamp(m)] [, offset]).
@@ -10,7 +12,8 @@ namespace mslc {
 // sampler with pixel coordinates, which Vulkan does not allow an implicit lod on.
 // In a vertex or kernel function bias(b) lowers to explicit Lod b and min_lod_clamp
 // without gradients is dropped, matching Apple GPU; an offset has to be a vector of
-// integer literals (ConstOffset).
+// integer literals (ConstOffset). The bias(b) of a constexpr sampler is added to
+// the Bias operand where the derivatives give the level, and refused everywhere else.
 // The comparison value of sample_compare and gather_compare, a float.
 Id Emitter::compareValue(const Expression& argument, const std::string& callName) {
 	const Id value = emitNonComponent(argument, callName);
@@ -119,6 +122,24 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 					+ " of integer literals: Vulkan takes a constant texel offset");
 			}
 		}
+	}
+
+	// MSL 2.10 applies a sampler's bias "before sampling". It does not say whether that moves a level or gradients given
+	// at the call, or the level 0 of a function with no derivatives, so only the level the derivatives give is lowered.
+	if (sampler.samplerBias != 0.0f) {
+		if (sampler.unnormalizedSampler || lod != InvalidId || gradientX != InvalidId) {
+			throw CompileError("a sample with level, gradients or coord::pixel through a sampler with a bias is not lowered: "
+				"MSL does not say whether the bias is added there");
+		}
+		if (_entryPoint->stage != Stage::Fragment) {
+			throw StageError("a sample through a sampler with a bias is lowered in a fragment function only: MSL does not "
+				"say whether the bias is added where there are no derivatives");
+		}
+		uint32_t word = 0;
+		std::memcpy(&word, &sampler.samplerBias, sizeof word);
+		const Id samplerBias = _builder.emitDeclTyped(spirv::OpConstant, floatType, { word });
+		bias = bias == InvalidId ? samplerBias
+			: _builder.emitTyped(spirv::OpFAdd, floatType, { bias, samplerBias });
 	}
 
 	const bool derivatives = bias != InvalidId || (lod == InvalidId && gradientX == InvalidId);
