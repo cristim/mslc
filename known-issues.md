@@ -670,6 +670,27 @@ compared with the output at either source. Like Apple, the last two skip a field
   (`float4 a [[color(0)]]; float4 b [[color(0), function_constant(c)]];`), which Apple accepts.
   That holds without `[[index(n)]]` too.
 
+## Function constant resource indices and gated vertex attributes: limits (#528)
+
+`[[buffer(c)]]`, `[[texture(c)]]` and `[[sampler(c)]]` are lowered when `c` is a scalar integer
+function constant, or an `int` or `uint` constant initialised as one plus or minus an integer literal
+(any number of steps). The reflection gives `metal_index_constant` in place of `metal_index`. A gated
+`[[attribute(n)]]` field is lowered in a vertex function's `[[stage_in]]` struct. What is not covered:
+
+- mslc refuses, although Apple accepts or may accept them: any other index expression (`a * 2`,
+  `a + b`, `[[buffer(a + 1)]]` written in the attribute, an alias `constant int b = a;`), a `long` or
+  `ulong` constant, `[[color(c)]]` and `[[raster_order_group(c)]]`, a gated field of a vertex output, a
+  fragment input or a struct laid out in a buffer.
+- A parameter with no index is refused when another parameter of its kind takes one from a function
+  constant. What index Apple gives it has not been measured.
+- `is_null_texture` on such a texture, and a write to a float or half colour texture at such an index,
+  are refused: the per-draw flag words are found by Metal index. A write through a helper function is
+  not sRGB-encoded, whatever the index, as before.
+- A clash between indices is refused only when both are the same constant plus the same offset. The
+  host has to detect the others, and an index out of range.
+- No host resolves `metal_index_constant` yet, and nothing was run on a GPU. `tools/diffcheck` does not
+  read the field.
+
 ## half `fwidth` narrows each derivative to half before the sum (#173)
 
 `fwidth` on a `half`/`half2`/`half3`/`half4` argument widens the operand to
