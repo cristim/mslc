@@ -849,6 +849,21 @@ void Emitter::declareParameters() {
 			if (subgroupParameter) {
 				subgroupScalar = parameter.type.scalar;
 			}
+			// The vertex and instance indices and bases are a uint or ushort scalar by value (MSL 5.2.3.1; Apple
+			// refuses int, short and float for all four, uchar, ulong and uint2 for vertex_id, and a reference).
+			const bool vertexIndexOrBase = spvBuiltin == spirv::BuiltIn::VertexIndex
+				|| spvBuiltin == spirv::BuiltIn::InstanceIndex || spvBuiltin == spirv::BuiltIn::BaseVertex
+				|| spvBuiltin == spirv::BuiltIn::BaseInstance;
+			if (vertexIndexOrBase && (parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
+					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.type.isPointer
+					|| parameter.type.isAtomic || parameter.isReference
+					|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort))) {
+				const std::string attribute = builtinName(*parameter.attributes.builtin);
+				throw CompileError("parameter \"" + parameter.name + "\" is [[" + attribute + "]], which has to be a "
+					"uint or ushort scalar: type '" + typeName(parameter.type) + (parameter.isReference ? " &" : "")
+					+ "' is not valid for attribute '"
+					+ attribute + "'");
+			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
 				|| subgroupParameter;

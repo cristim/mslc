@@ -2556,3 +2556,9 @@ mslc converts every NaN to the integer 0 (MSL 8.6). Measured on an Apple GPU, th
 NaN read from a buffer and a scalar literal `NAN` also give 0, but in `int4(float4(a, b, NAN, -3.5f))` the third lane
 of thread n held n. Apple's value for that form is undefined, so `tests/diffcheck/kernel/float_to_int_nan.metal`
 leaves it out.
+
+## Vertex and instance ids and bases (#530)
+
+MSL 5.2.3.1 wants `[[vertex_id]]` and `[[base_vertex]]` of one type, and `[[instance_id]]` and `[[base_instance]]`
+likewise. mslc does not check it, so a `uint` id beside a `ushort` base is accepted. What Apple's compiler does with
+that was not measured.
