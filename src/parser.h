@@ -263,6 +263,12 @@ private:
 	bool atElaboratedStructLocal();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
+	// "static constant T k = v;" in a body, from the first declarator on: the file-scope constant "Struct::k",
+	// bound to "k" as a member type is.
+	void parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
+		const Type& base);
+	// Whether "Struct::member" is a static data member; "Struct" has to name a struct.
+	bool isStaticMember(const std::string& name) const;
 	void bindMemberTypes(const std::string& structName);
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);

@@ -257,6 +257,13 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 	// A texture or sampler member is lowered as a thread pointer only: a struct of them is a set of names for
 	// descriptors, resolved while compiling (see the emitter's resource structs).
 	const Type shared = parseType(true, false, &base);
+	if (shared.isStatic) {
+		if (leading) {
+			throw CompileError(misplaced);
+		}
+		parseStaticDataMembers(decl, memberScope, shared, base);
+		return;
+	}
 	for (bool first = true;; first = false) {
 		StructField field;
 		field.type = shared;
@@ -274,12 +281,8 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			throw CompileError("alignas between the type and the name of a member of \"" + decl.name
 				+ "\"; write it before the type, or after the name and before any array length");
 		}
-		if (leading && field.type.isStatic) {
-			throw CompileError(misplaced);
-		}
-		if (field.type.isStatic) {
-			throw CompileError("a static data member is not supported (\"" + field.name + "\" in \""
-				+ decl.name + "\")");
+		if (isStaticMember(decl.name + "::" + field.name)) {
+			throw CompileError("duplicate member \"" + field.name + "\" in \"" + decl.name + "\"");
 		}
 		if (at(TokenKind::LParen)) {
 			throw CompileError("a member function is not lowered yet (\"" + field.name + "\" in \"" + decl.name + "\")");
@@ -360,6 +363,68 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 	}
 
 	match(TokenKind::Semicolon);
+}
+
+bool Parser::isStaticMember(const std::string& name) const {
+	// A struct and a namespace cannot share a name, so a variable declared inside a struct's is its static member.
+	const auto declared = _declared.find(name);
+	return declared != _declared.end() && declared->second == "variable";
+}
+
+void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
+	const Type& base) {
+	if (decl.name.empty()) {
+		throw CompileError("a static data member of an unnamed struct is not lowered");
+	}
+	if (!memberScope) {
+		memberScope.emplace(*this);
+	}
+	bool first = true;
+	do {
+		VariableDeclaration declaration;
+		declaration.type = first ? shared : base;
+		if (!first) {
+			parseDeclaratorStars(declaration.type);
+		}
+		first = false;
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
+			throw CompileError("a static data member of \"" + decl.name + "\" that is not a plain constant (a reference, "
+				"for one) is not lowered");
+		}
+		const std::string bare = parseDeclaratorName();
+		const std::string quoted = "the static data member \"" + bare + "\" of \"" + decl.name + "\"";
+		const Type& type = declaration.type;
+		if (type.addressSpace != AddressSpace::Constant || type.isPointer || type.resource != ResourceKind::None) {
+			throw CompileError(quoted + " is not a constant; only \"static constant\" and \"static constexpr constant\" "
+				"values are lowered");
+		}
+		if (type.namedType == decl.name) {
+			throw CompileError(quoted + " has the type of the struct it is in, which is not lowered");
+		}
+		for (const StructField& field: decl.fields) {
+			if (field.name == bare) {
+				throw CompileError("duplicate member \"" + bare + "\" in \"" + decl.name + "\"");
+			}
+		}
+		const auto noInitialiser = [&] {
+			return CompileError(quoted + " has no initialiser; a value given outside the class is not lowered");
+		};
+		if (!at(TokenKind::Assign) && !at(TokenKind::LBrace) && !at(TokenKind::LBracket)) {
+			throw noInitialiser();
+		}
+		declaration.name = decl.name + "::" + bare;
+		declaration.isStaticMember = true;
+		declareName(declaration.name, "variable");
+		_blocks.back().names[bare] = declaration.name;
+		_memberTypeNames[decl.name].emplace_back(bare, declaration.name);
+		_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
+		// An attribute list in the initialiser's place reads as a function constant, which has none.
+		if (!_unit.globals.back().initializer) {
+			throw noInitialiser();
+		}
+		recordConstant(_unit.globals.back(), false);
+	} while (match(TokenKind::Comma));
+	expect(TokenKind::Semicolon, "after a static data member");
 }
 
 // "[__extension__] union { ... };" or "struct { ... };" in a struct body, without a declarator.

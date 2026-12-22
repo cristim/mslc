@@ -590,13 +590,14 @@ uint32_t descriptorSet() const {
 	Id emitArrayListValue(const Type& type, const Expression& list);
 	Id emitLocalArrayIndex(const Expression& expression, bool asAddress);
 	const Binding* arrayRootBinding(const Expression& expression, size_t& depth) const;
-	void declareFileScopeArray(const VariableDeclaration& declaration, size_t position);
+	void declareFileScopeArray(const VariableDeclaration& declaration, size_t visibleFrom);
 	void bindFileScopeArrays(size_t declaredBefore);
 	std::unique_ptr<FileScopeView> viewFileScope(const Expression& expression);
 	FileScopeView::Stack _fileScopeViews;
 	struct FileScopeArray {
 		std::string name;
-		size_t position = 0;
+		// Seen by a function with at least this many file-scope declarations above it.
+		size_t visibleFrom = 0;
 		Id variable = InvalidId;
 		Id type = InvalidId;
 		Type msl;

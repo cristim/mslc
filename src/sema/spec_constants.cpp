@@ -501,7 +501,8 @@ void Emitter::declareGlobals() {
 			}
 		}
 		if (global.type.arrayLength) {
-			declareFileScopeArray(global, position);
+			// A static member is named by its struct wherever that is, so no function is above it.
+			declareFileScopeArray(global, global.isStaticMember ? 0 : position + 1);
 			continue;
 		}
 		declareGlobalConstant(global);

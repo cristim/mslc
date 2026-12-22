@@ -509,6 +509,11 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 			}
 		}
 	}
+	// "S::k" inside the body of S, which is not declared yet.
+	if (!found && !name.global && parts.size() == 2 && _structBody && parts[0] == unqualifiedName(_structBody->name)
+		&& isStaticMember(_structBody->name + "::" + last)) {
+		return _structBody->name + "::" + last;
+	}
 	if (!found && parts.size() > 1) {
 		QualifiedName owner = name;
 		owner.parts.pop_back();
@@ -539,6 +544,14 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (Type dependent; resolveTypeName(ownerName, dependent) && _dependentInstances.count(dependent.namedType)) {
 			throw DependentClassInstance("a member of the instance \"" + ownerName + "\", which depends on a function "
 				"template parameter that is not deduced yet, is not lowered");
+		}
+		// A static data member, named by the struct or by a typedef of it.
+		if (isStaticMember(ownerName + "::" + last)) {
+			return ownerName + "::" + last;
+		}
+		if (Type aliased; resolveTypeName(ownerName, aliased) && !aliased.namedType.empty()
+			&& isStaticMember(aliased.namedType + "::" + last)) {
+			return aliased.namedType + "::" + last;
 		}
 		// "S::member": a member function of a struct is named by the struct.
 		if (!name.global && _unit.findStruct(ownerName)) {

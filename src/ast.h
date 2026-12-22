@@ -526,6 +526,9 @@ struct VariableDeclaration {
 	// T& name = lvalue; : a name for the place the initialiser denotes.
 	bool isReference = false;
 
+	// A static data member of a struct: a file-scope constant named "Struct::member".
+	bool isStaticMember = false;
+
 	// A sampler local: the state its options spell.
 	std::optional<SamplerState> sampler;
 
