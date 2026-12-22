@@ -1,4 +1,4 @@
-// EXPECT: error can only take apart an array or a struct
+// EXPECT: error can only take apart an array, a struct or a vector, not this type
 //
 // A scalar cannot be decomposed ([dcl.struct.bind]).
 #include <metal_stdlib>

@@ -46,6 +46,10 @@ ExpressionPtr elementList(const Type& type, const std::function<ExpressionPtr()>
 }
 
 Id Emitter::emitArrayAddress(const Expression& place) {
+	// A program-scope array is a Private variable, which emitPlaceAddress does not give.
+	if (const Binding* bound = findBinding(place); bound && bound->storageClass == spirv::StorageClass::Private) {
+		return bound->id;
+	}
 	Id elementType = InvalidId;
 	if (place.kind == ExpressionKind::Member) {
 		return emitMemberAddress(place, elementType, true);
@@ -98,7 +102,10 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		|| kind == ExpressionKind::BoolLiteral || kind == ExpressionKind::Sizeof || isTemporaryPart(initializer));
 	// A constant of the program has no storage to refer to, and as nothing writes it a copy reads the same.
 	const Expression& root = writtenRoot(initializer);
-	const bool constant = !temporary && root.kind == ExpressionKind::Identifier && !findBinding(root);
+	// A program-scope array has a binding, of the Private variable nothing writes.
+	const Binding* rootBound = findBinding(root);
+	const bool constant = !temporary && root.kind == ExpressionKind::Identifier
+		&& (!rootBound || rootBound->storageClass == spirv::StorageClass::Private);
 	const bool reference = declaration.isReference && !temporary && !constant;
 	// auto deduces const from such a source.
 	const bool constantReference = declaration.isReference && constant;
@@ -134,7 +141,11 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		copy.type = array;
 		copy.type.addressSpace = AddressSpace::None;
 		copy.initializer = elementList(array,
-			[&] { return nameOf(direct ? initializer.name : declaration.name, initializer.line); },
+			[&] {
+				ExpressionPtr name = nameOf(direct ? initializer.name : declaration.name, initializer.line);
+				name->fileScope = direct && initializer.fileScope;
+				return name;
+			},
 			initializer.line);
 		emitValueDeclaration(copy, copy.type, InvalidId, false);
 		holder = copy.name;
