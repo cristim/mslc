@@ -213,7 +213,7 @@ ScalarKind Parser::constantKind(const Expression& expression) const {
 }
 
 // The integer constant a name denotes, looked up as namedConstantValue looks it up, or nothing.
-const Parser::ConstantInt* Parser::findConstantInt(const Expression& identifier) const {
+const ConstantInt* Parser::findConstantInt(const Expression& identifier) const {
 	if (!identifier.fileScope) {
 		for (auto scope = _blocks.rbegin(); scope != _blocks.rend(); ++scope) {
 			if (scope->names.count(identifier.name)) {

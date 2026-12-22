@@ -343,12 +343,12 @@ std::string Parser::namespaceOf(const QualifiedName& name, size_t count, Namespa
 }
 
 std::string Parser::resolveName(const QualifiedName& name, std::vector<std::string>* alternatives) const {
-	_dependentMember = false;
-	std::string resolved = resolveNameUnchecked(name, alternatives);
+	bool dependentMember = false;
+	std::string resolved = resolveNameUnchecked(name, alternatives, dependentMember);
 	// A name an instance finds that was declared after its template (a typedef, a constant, a struct) is not
 	// what clang finds from the definition; reading it would give another value, so it is refused. Instances
 	// and their members (spelled with "<") and functions (ordered by their own rule) are exempt.
-	if (_definedNames && !_dependentMember && resolved.find('<') == std::string::npos) {
+	if (_definedNames && !dependentMember && resolved.find('<') == std::string::npos) {
 		if (const auto declared = _declared.find(resolved);
 			declared != _declared.end() && declared->second != "function" && !_definedNames->count(resolved)) {
 			throw ClassTemplateError("the name \"" + resolved + "\" is declared after the class template that uses it; "
@@ -358,7 +358,8 @@ std::string Parser::resolveName(const QualifiedName& name, std::vector<std::stri
 	return resolved;
 }
 
-std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives) const {
+std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives,
+	bool& dependentMember) const {
 	const auto pick = [&](const std::set<std::string>& found, const std::string& spelled) {
 		// [over.match]: functions that lookup finds in several scopes (using directives and
 		// declarations) are one overload set, which the emitter chooses from by the arguments.
@@ -398,13 +399,15 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 				if (Type type; resolveTypeName(*bound, type)) {
 					owner = type.namedType;
 				}
+			} else if (!name.instance.empty() && name.parts.back().find('<') == std::string::npos) {
+				owner = name.instance;
 			} else {
 				QualifiedName prefix = name;
 				prefix.parts.pop_back();
 				owner = resolveName(prefix);
 			}
 			if (!owner.empty() && const_cast<Parser&>(*this).findDependentMember(owner + "::" + last)) {
-				_dependentMember = true;
+				dependentMember = true;
 				return owner + "::" + last;
 			}
 		}
@@ -568,8 +571,10 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 			throw DependentClassInstance("a member of the instance \"" + ownerName + "\", which depends on a function "
 				"template parameter that is not deduced yet, is not lowered");
 		}
-		// A static data member, named by the struct or by a typedef of it.
-		if (isStaticMember(ownerName + "::" + last)) {
+		// A static data member, named by the struct or by a typedef of it. The struct has to be declared here: a
+		// member found earlier through a template parameter stays declared, and its struct may not be visible.
+		if ((_declared.count(ownerName) || (_structBody && _structBody->name == ownerName))
+			&& isStaticMember(ownerName + "::" + last)) {
 			return ownerName + "::" + last;
 		}
 		if (Type aliased; resolveTypeName(ownerName, aliased) && !aliased.namedType.empty()

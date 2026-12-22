@@ -1558,8 +1558,10 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
 
 - A member that is not a constant, one without an initialiser, an out-of-class definition, and a member whose type
   is the struct it is in.
-- `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast.
-  Write `S::k`.
+- `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast,
+  pointer arithmetic (`(s+1)->k`). Write `S::k`.
+- Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
+  is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
 - A member type `typename T::type` is found where `T` is bound to a struct; a member function `T::f()` and an
   enumerator `T::e` are not (as before #532).
 

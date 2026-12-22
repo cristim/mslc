@@ -435,7 +435,22 @@ void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalS
 		declareName(declaration.name, "variable");
 		_blocks.back().names[bare] = declaration.name;
 		_memberTypeNames[decl.name].emplace_back(bare, declaration.name);
+		const size_t initialiser = _position;
 		_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
+		// The member's name would otherwise find a file-scope one (Apple: invalid use of non-static data member).
+		for (size_t i = initialiser; i < _position; ++i) {
+			const TokenKind before = _tokens[i - 1].kind;
+			if (_tokens[i].kind != TokenKind::Identifier || before == TokenKind::Dot || before == TokenKind::Arrow
+				|| before == TokenKind::ColonColon || _tokens[i + 1].kind == TokenKind::ColonColon) {
+				continue;
+			}
+			for (const StructField& field: decl.fields) {
+				if (field.name == _tokens[i].text) {
+					throw CompileError(quoted + " names the non-static data member \"" + field.name
+						+ "\", which is not a constant");
+				}
+			}
+		}
 		// An attribute list in the initialiser's place reads as a function constant, which has none.
 		if (!_unit.globals.back().initializer) {
 			throw noInitialiser();
@@ -479,10 +494,14 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		const size_t before = decl.fields.size();
 		const bool aggregate = atAnonymousAggregate();
+		const size_t globals = _unit.globals.size();
 		if (aggregate) {
 			parseAnonymousAggregate(decl, memberScope, isUnion);
 		} else {
 			parseStructItem(decl, memberScope);
+		}
+		if (_unit.globals.size() != globals) {
+			throw CompileError("a static data member in an anonymous union of \"" + decl.name + "\" is not allowed");
 		}
 		if (!isUnion) {
 			continue;
