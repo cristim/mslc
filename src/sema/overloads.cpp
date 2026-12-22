@@ -463,9 +463,18 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	// Whether the second template's parameters can all be read off the first's, by value types, pointers,
 	// class template instances and consistent markers; anything else (arrays) is left unordered.
 	const auto deducibleFrom = [&](const TemplateCandidate& from, const TemplateCandidate& to) {
-		if (from.pattern->parameters.size() != to.pattern->parameters.size()) {
+		// A pack's expansion has as many parameters as there are arguments, and only those a call gives are
+		// ordered; a template with defaults may have more.
+		const bool expanded = from.declaration->packOrigin || to.declaration->packOrigin;
+		const size_t count = expanded ? arguments.size() : to.pattern->parameters.size();
+		if (expanded ? from.pattern->parameters.size() < count || to.pattern->parameters.size() < count
+				: from.pattern->parameters.size() != count) {
 			return false;
 		}
+		const auto packElement = [](const TemplateCandidate& candidate, size_t i) {
+			const FunctionTemplate* origin = candidate.declaration->packOrigin;
+			return origin && origin->packAt && i >= *origin->packAt;
+		};
 		const auto isParameter = [](const FunctionTemplate& declaration, const Type& type) {
 			return !type.isVector() && isTemplateMarker(type) && std::any_of(declaration.parameters.begin(), declaration.parameters.end(),
 				[&](const TemplateParameter& p) { return p.isType && templateMarker(p) == type.namedType; });
@@ -564,7 +573,11 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			}
 			return true;
 		};
-		for (size_t i = 0; i < to.pattern->parameters.size(); ++i) {
+		for (size_t i = 0; i < count; ++i) {
+			// A parameter that is no pack does not deduce from one ([temp.deduct.type] p10).
+			if (packElement(from, i) && !packElement(to, i)) {
+				return false;
+			}
 			const Parameter& a = from.pattern->parameters[i];
 			const Parameter& b = to.pattern->parameters[i];
 			const auto plain = [](const Parameter& p) {
@@ -792,11 +805,11 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
 	}
 
-	// Of two templates that each deduce from the other, the one without a pack is more specialized, then the
-	// one with more parameters before its pack ([temp.deduct.partial]).
+	// Of two templates that each deduce from the other, the one without a function parameter pack is more
+	// specialized, which only an empty pack leaves to decide ([temp.deduct.partial] p11).
 	const auto beforePack = [](const TemplateCandidate& candidate) {
 		const FunctionTemplate* origin = candidate.declaration->packOrigin;
-		return origin ? origin->packAt.value_or(0) : SIZE_MAX;
+		return origin && origin->packAt ? *origin->packAt : SIZE_MAX;
 	};
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {
 		const auto a = patternOf.find(first);

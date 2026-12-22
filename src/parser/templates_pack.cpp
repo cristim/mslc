@@ -25,57 +25,136 @@ struct Node {
 constexpr const char* kExpandedWhere = "a pack is expanded in a call's arguments, a braced list, a template "
 	"argument list, a parenthesised fold and the parameter list";
 
-// The tokens as a tree of bracket groups. A "<" opens a group only after a name isTemplate accepts.
-std::vector<Node> tokenTree(const std::vector<Token>& tokens,
+bool declarationBefore(const std::vector<Node>& nodes, size_t i) {
+	const auto typeEnd = [](const Node& node) {
+		if (node.group) {
+			return node.is(TokenKind::Less);
+		}
+		return node.is(TokenKind::Greater) || node.is(TokenKind::ShiftRight) || (node.identifier()
+			&& !node.word("return") && !node.word("else") && !node.word("do") && !node.word("case")
+			&& !node.word("sizeof"));
+	};
+	if (i == 0) {
+		return false;
+	}
+	const Node& before = nodes[i - 1];
+	if (before.is(TokenKind::Star) || before.is(TokenKind::Ampersand)) {
+		// "b = a * x" and "return a & x" compute: the type of a declaration is not after an operator.
+		return i >= 2 && typeEnd(nodes[i - 2]) && (i == 2 || nodes[i - 3].is(TokenKind::Semicolon)
+			|| nodes[i - 3].group || typeEnd(nodes[i - 3]));
+	}
+	return typeEnd(before);
+}
+
+bool endsDeclarator(const Node& next) {
+	return next.is(TokenKind::Assign) || next.is(TokenKind::Semicolon) || next.is(TokenKind::LBracket)
+		|| next.is(TokenKind::LBrace) || next.is(TokenKind::Comma) || next.is(TokenKind::Colon);
+}
+
+// The names declared as parameters or locals anywhere in "nodes", which hide a template of the same name.
+void declaredNames(const std::vector<Node>& nodes, std::set<std::string_view>& names) {
+	for (size_t i = 0; i < nodes.size(); ++i) {
+		declaredNames(nodes[i].children, names);
+		if (nodes[i].identifier() && declarationBefore(nodes, i)
+				&& (i + 1 == nodes.size() || endsDeclarator(nodes[i + 1]))) {
+			names.insert(nodes[i].token.text);
+		}
+	}
+}
+
+// The parameters of the function "function": they hide a template of their name in the whole body.
+std::set<std::string_view> parameterNames(const std::vector<Node>& nodes, std::string_view function) {
+	std::set<std::string_view> names;
+	for (size_t i = 1; i < nodes.size(); ++i) {
+		if (!nodes[i].group || !nodes[i].is(TokenKind::LParen) || !nodes[i - 1].word(function)) {
+			continue;
+		}
+		const std::vector<Node>& list = nodes[i].children;
+		for (size_t j = 0; j < list.size(); ++j) {
+			if (list[j].identifier() && declarationBefore(list, j) && (j + 1 == list.size()
+					|| list[j + 1].is(TokenKind::Comma) || list[j + 1].is(TokenKind::Assign))) {
+				names.insert(list[j].token.text);
+			}
+		}
+		break;
+	}
+	return names;
+}
+
+// Makes a group of each "<" ... ">" after the name of a template. After any other name a "<" compares. The
+// tokens keep their order either way; the groups only say which commas separate the elements of a list.
+void groupAngles(std::vector<Node>& nodes, const std::function<bool(std::string_view)>& isTemplate,
+	const std::set<std::string_view>& parameters, const std::set<std::string_view>& declared) {
+	for (Node& node: nodes) {
+		groupAngles(node.children, isTemplate, parameters, declared);
+	}
+	// Right to left, so that an inner list is a group before the one around it looks for its ">".
+	for (size_t i = nodes.size(); i-- > 1;) {
+		if (nodes[i].group || !nodes[i].is(TokenKind::Less) || !nodes[i - 1].identifier()
+				|| !isTemplate(nodes[i - 1].token.text) || parameters.count(nodes[i - 1].token.text)) {
+			continue;
+		}
+		const auto closes = [](const Node& node) {
+			return !node.group && (node.is(TokenKind::Greater) || node.is(TokenKind::ShiftRight));
+		};
+		size_t end = i + 1;
+		while (end < nodes.size() && !closes(nodes[end]) && !nodes[end].is(TokenKind::Semicolon)) {
+			++end;
+		}
+		if (end == nodes.size() || nodes[end].is(TokenKind::Semicolon)) {
+			continue;
+		}
+		if (declared.count(nodes[i - 1].token.text)) {
+			for (size_t j = i; j < nodes.size() && !nodes[j].is(TokenKind::Semicolon); ++j) {
+				if (nodes[j].is(TokenKind::Ellipsis)) {
+					throw CompileError("\"" + std::string(nodes[i - 1].token.text) + "\" is both a template and a "
+						"name declared here, so whether the \"<\" after it compares is not decided in a pack "
+						"expansion; rename one");
+				}
+			}
+			continue;
+		}
+		if (nodes[end].is(TokenKind::ShiftRight)) {
+			nodes[end].token.kind = TokenKind::Greater;
+			nodes[end].token.text = ">";
+			const Node half = nodes[end];
+			nodes.insert(nodes.begin() + end, half);
+		}
+		Node& open = nodes[i];
+		open.group = true;
+		open.close = nodes[end].token;
+		open.children.assign(std::make_move_iterator(nodes.begin() + i + 1), std::make_move_iterator(nodes.begin() + end));
+		nodes.erase(nodes.begin() + i + 1, nodes.begin() + end + 1);
+	}
+}
+
+// The tokens of the function "function" as a tree of bracket groups.
+std::vector<Node> tokenTree(const std::vector<Token>& tokens, std::string_view function,
 	const std::function<bool(std::string_view)>& isTemplate) {
 	std::vector<Node> stack(1);
 	const auto unbalanced = [] {
-		return CompileError("the brackets of a template with a parameter pack are not read; put a comparison "
-			"after a template's name in parentheses");
-	};
-	const auto opened = [&](TokenKind kind) { return stack.back().group && stack.back().is(kind); };
-	const auto shut = [&](const Token& token) {
-		Node done = std::move(stack.back());
-		stack.pop_back();
-		done.close = token;
-		stack.back().children.push_back(std::move(done));
+		return CompileError("the brackets of a template with a parameter pack do not match");
 	};
 	for (const Token& token: tokens) {
 		if (token.kind == TokenKind::EndOfFile) {
 			break;
 		}
-		if (token.kind == TokenKind::Greater && opened(TokenKind::Less)) {
-			shut(token);
-			continue;
-		}
-		if (token.kind == TokenKind::ShiftRight && opened(TokenKind::Less)) {
-			Token half = token;
-			half.kind = TokenKind::Greater;
-			half.text = ">";
-			shut(half);
-			if (!opened(TokenKind::Less)) {
-				throw unbalanced();
-			}
-			shut(half);
-			continue;
-		}
 		Node node;
 		node.token = token;
-		const std::vector<Node>& before = stack.back().children;
-		const bool angle = token.kind == TokenKind::Less && !before.empty() && before.back().identifier()
-			&& isTemplate(before.back().token.text);
-		if (angle || token.kind == TokenKind::LParen || token.kind == TokenKind::LBracket
-			|| token.kind == TokenKind::LBrace) {
+		if (token.kind == TokenKind::LParen || token.kind == TokenKind::LBracket || token.kind == TokenKind::LBrace) {
 			node.group = true;
 			stack.push_back(std::move(node));
 			continue;
 		}
 		if (token.kind == TokenKind::RParen || token.kind == TokenKind::RBracket || token.kind == TokenKind::RBrace) {
-			if (!opened(token.kind == TokenKind::RParen ? TokenKind::LParen
+			if (!stack.back().group || !stack.back().is(token.kind == TokenKind::RParen ? TokenKind::LParen
 					: token.kind == TokenKind::RBracket ? TokenKind::LBracket : TokenKind::LBrace)) {
 				throw unbalanced();
 			}
-			shut(token);
+			Node done = std::move(stack.back());
+			stack.pop_back();
+			done.close = token;
+			stack.back().children.push_back(std::move(done));
 			continue;
 		}
 		stack.back().children.push_back(std::move(node));
@@ -83,7 +162,11 @@ std::vector<Node> tokenTree(const std::vector<Token>& tokens,
 	if (stack.size() != 1) {
 		throw unbalanced();
 	}
-	return std::move(stack.front().children);
+	std::vector<Node> nodes = std::move(stack.front().children);
+	std::set<std::string_view> declared;
+	declaredNames(nodes, declared);
+	groupAngles(nodes, isTemplate, parameterNames(nodes, function), declared);
+	return nodes;
 }
 
 bool isBinaryOperator(const Node& node) {
@@ -99,7 +182,7 @@ bool isBinaryOperator(const Node& node) {
 		case TokenKind::PlusAssign: case TokenKind::MinusAssign: case TokenKind::StarAssign:
 		case TokenKind::SlashAssign: case TokenKind::PercentAssign: case TokenKind::AmpersandAssign:
 		case TokenKind::PipeAssign: case TokenKind::CaretAssign: case TokenKind::ShiftLeftAssign:
-		case TokenKind::ShiftRightAssign: case TokenKind::Comma: case TokenKind::Question: case TokenKind::Colon:
+		case TokenKind::ShiftRightAssign: case TokenKind::Comma:
 			return true;
 		default:
 			return false;
@@ -120,10 +203,20 @@ bool bracedList(const Node& node, const Node* before) {
 			&& !(before->group && !before->is(TokenKind::Less) && !before->is(TokenKind::LBracket))));
 }
 
-// The parameter list of the function named "name" (qualified): the first "(" group after that name.
-Node* parameterList(std::vector<Node>& nodes, const std::string& name) {
-	const size_t tail = name.rfind("::");
-	const std::string_view last = std::string_view(name).substr(tail == std::string::npos ? 0 : tail + 2);
+// Whether "name" is named in "nodes" other than as the operand of "sizeof...", which deduces nothing.
+bool namesOutsideSizeof(const std::vector<Node>& nodes, std::string_view name) {
+	for (size_t i = 0; i < nodes.size(); ++i) {
+		if (nodes[i].word("sizeof") && i + 1 < nodes.size() && nodes[i + 1].is(TokenKind::Ellipsis)) {
+			i += 2;
+		} else if (nodes[i].word(name) || namesOutsideSizeof(nodes[i].children, name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The parameter list of "name": the first "(" group after its unqualified spelling, "last".
+Node* parameterList(std::vector<Node>& nodes, const std::string& name, std::string_view last) {
 	for (size_t i = 1; i < nodes.size(); ++i) {
 		if (nodes[i].group && nodes[i].is(TokenKind::LParen) && nodes[i - 1].word(last)) {
 			return &nodes[i];
@@ -176,26 +269,12 @@ class PackExpander {
 
 	// Whether the name at "i" is being declared there, in a statement of "nodes".
 	static bool declares(const std::vector<Node>& nodes, size_t i, bool block) {
-		if (i == 0 || i + 1 >= nodes.size()) {
+		// "uint xs(5);" declares too.
+		if (i == 0 || i + 1 >= nodes.size()
+				|| !(endsDeclarator(nodes[i + 1]) || nodes[i + 1].is(TokenKind::LParen))) {
 			return false;
 		}
-		const Node& next = nodes[i + 1];
-		if (!(next.is(TokenKind::Assign) || next.is(TokenKind::Semicolon) || next.is(TokenKind::LBracket)
-				|| next.is(TokenKind::LBrace) || next.is(TokenKind::Comma) || next.is(TokenKind::Colon))) {
-			return false;
-		}
-		const auto typeEnd = [](const Node& node) {
-			if (node.group) {
-				return node.is(TokenKind::Less);
-			}
-			return node.identifier() && !node.word("return") && !node.word("else") && !node.word("do")
-				&& !node.word("case") && !node.word("sizeof");
-		};
-		const Node& before = nodes[i - 1];
-		if (before.is(TokenKind::Star) || before.is(TokenKind::Ampersand)) {
-			return i >= 2 && typeEnd(nodes[i - 2]);
-		}
-		return typeEnd(before) || (block && before.is(TokenKind::Comma));
+		return declarationBefore(nodes, i) || (block && nodes[i - 1].is(TokenKind::Comma));
 	}
 
 	// Marks the uses of the function pack's name that do not name it. "block" holds statements, "header" is
@@ -209,12 +288,12 @@ class PackExpander {
 					node.is(TokenKind::LParen) && controlKeyword(before), false, hidden);
 				continue;
 			}
-			if (_value.empty() || !node.word(_value)) {
+			if (!node.word(_value) && !node.word(_type)) {
 				continue;
 			}
 			const bool member = i > 0 && (nodes[i - 1].is(TokenKind::Dot) || nodes[i - 1].is(TokenKind::Arrow)
 				|| nodes[i - 1].is(TokenKind::ColonColon));
-			if (!member && (block || header) && declares(nodes, i, block)) {
+			if (!member && node.word(_value) && (block || header) && declares(nodes, i, block)) {
 				if (body) {
 					throw CompileError("redefinition of the parameter pack \"" + std::string(_value) + "\"");
 				}
@@ -224,7 +303,7 @@ class PackExpander {
 				}
 				hidden = true;
 			}
-			node.hidden = member || hidden;
+			node.hidden = member || (hidden && node.word(_value));
 		}
 	}
 
@@ -256,7 +335,7 @@ class PackExpander {
 
 	// Each element of the list that ends in "..." is written once per element of the pack. In the parameter
 	// list a name may follow, the pack's, and each copy declares its element.
-	void expandList(std::vector<Node>& nodes, bool declaration) {
+	void expandList(std::vector<Node>& nodes, const Token& open, bool declaration) {
 		std::vector<std::vector<Node>> elements(1);
 		for (Node& node: nodes) {
 			if (node.is(TokenKind::Comma) && !node.group) {
@@ -265,17 +344,11 @@ class PackExpander {
 				elements.back().push_back(std::move(node));
 			}
 		}
-		const Token comma = made(TokenKind::Comma, ",", Token());
-		std::vector<Node> result;
-		const auto append = [&](std::vector<Node> element) {
-			if (element.empty()) {
-				return;
-			}
-			if (!result.empty()) {
-				result.push_back(Node { comma, {}, {}, false, false });
-			}
-			std::move(element.begin(), element.end(), std::back_inserter(result));
-		};
+		// An element the source left empty stays, to be refused or taken as it would be; an empty pack leaves none.
+		std::vector<std::vector<Node>> written;
+		const auto append = [&](std::vector<Node> element) { written.push_back(std::move(element)); };
+		// Template arguments and parameters may end in "*" or "&".
+		const bool types = declaration || open.kind == TokenKind::Less;
 		for (std::vector<Node>& element: elements) {
 			size_t at = element.size();
 			while (at > 0 && !element[at - 1].is(TokenKind::Ellipsis)) {
@@ -283,7 +356,7 @@ class PackExpander {
 			}
 			const bool named = declaration && at > 0 && at + 1 == element.size() && element.back().identifier();
 			if (at == 0 || (at != element.size() && !named) || at == 1
-					|| (!declaration && isBinaryOperator(element[at - 2]))) {
+					|| (!types && isBinaryOperator(element[at - 2]))) {
 				append(std::move(element));
 				continue;
 			}
@@ -302,14 +375,23 @@ class PackExpander {
 				append(std::move(copy));
 			}
 		}
-		nodes = std::move(result);
+		const Node comma { made(TokenKind::Comma, ",", open), {}, {}, false, false };
+		nodes.clear();
+		for (size_t i = 0; i < written.size(); ++i) {
+			if (i) {
+				nodes.push_back(comma);
+			}
+			std::move(written[i].begin(), written[i].end(), std::back_inserter(nodes));
+		}
 	}
 
 	// An operand of a fold is a cast-expression: one with an operator of its own needs parentheses.
 	static void requireOperand(const std::vector<Node>& operand) {
 		for (size_t i = 1; i < operand.size(); ++i) {
 			const Node& before = operand[i - 1];
-			if (isBinaryOperator(operand[i]) && (before.group || before.identifier()
+			const bool op = isBinaryOperator(operand[i]) || operand[i].is(TokenKind::Question)
+				|| operand[i].is(TokenKind::Colon);
+			if (op && (before.group || before.identifier()
 					|| before.is(TokenKind::IntegerLiteral) || before.is(TokenKind::FloatLiteral)
 					|| before.is(TokenKind::Increment) || before.is(TokenKind::Decrement))) {
 				throw CompileError("an operand of a fold expression with an operator needs parentheses");
@@ -412,8 +494,9 @@ class PackExpander {
 			}
 			const Node* before = i ? &nodes[i - 1] : nullptr;
 			const bool control = controlKeyword(before);
-			const bool callee = before && !control && !before->word("return")
-				&& (before->identifier() || (before->group && before->is(TokenKind::Less)));
+			const bool callee = before && !control && !before->word("return") && !before->word("else")
+				&& !before->word("do") && !before->word("case") && (before->identifier()
+					|| (before->group && (before->is(TokenKind::Less) || before->is(TokenKind::LBracket))));
 			bool list = node.is(TokenKind::Less) || (node.is(TokenKind::LParen) && callee);
 			if (node.is(TokenKind::LParen) && !callee && !control && fold(node.children, node.token)) {
 				continue;
@@ -422,7 +505,7 @@ class PackExpander {
 				list = bracedList(node, before);
 			}
 			if (list) {
-				expandList(node.children, &node == parameters);
+				expandList(node.children, node.token, &node == parameters);
 			}
 		}
 	}
@@ -450,8 +533,8 @@ public:
 
 	const std::vector<std::string_view>& types() const { return _types; }
 
-	void expand(std::vector<Node>& nodes, const std::string& name) {
-		Node* parameters = parameterList(nodes, name);
+	void expand(std::vector<Node>& nodes, const std::string& name, std::string_view last) {
+		Node* parameters = parameterList(nodes, name, last);
 		const std::vector<Node>& list = parameters->children;
 		for (size_t i = 0; i + 1 < list.size(); ++i) {
 			if (list[i].is(TokenKind::Ellipsis) && list[i + 1].identifier()) {
@@ -484,11 +567,10 @@ void flatten(std::vector<Node>& nodes, std::vector<Token>& tokens) {
 
 } // namespace
 
-std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name) {
-	// Only the name and its parameters: they hold types, so every "<" after a name opens a list, which in
-	// the body it need not.
-	const size_t tail = name.rfind("::");
-	const std::string_view last = std::string_view(name).substr(tail == std::string::npos ? 0 : tail + 2);
+std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name,
+	const std::string& pack) {
+	// Only the name and its parameters are read: the body may hold anything.
+	const std::string last = Parser::unqualifiedName(name);
 	std::vector<Token> list;
 	int open = 0;
 	for (size_t i = 0; i + 1 < tokens.size(); ++i) {
@@ -502,19 +584,34 @@ std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, con
 			break;
 		}
 	}
-	std::vector<Node> nodes = tokenTree(list, [](std::string_view) { return true; });
+	// A declarator holds types, so every "<" after a name in it opens a list.
+	std::vector<Node> nodes = tokenTree(list, last, [](std::string_view) { return true; });
+	const std::vector<Node>& parameters = parameterList(nodes, name, last)->children;
 	std::optional<size_t> found;
 	size_t index = 0;
-	for (const Node& node: parameterList(nodes, name)->children) {
-		if (node.is(TokenKind::Comma) && !node.group) {
-			if (found) {
+	std::vector<Node> parameter;
+	bool isPack = false;
+	for (size_t i = 0; i <= parameters.size(); ++i) {
+		if (i == parameters.size() || (parameters[i].is(TokenKind::Comma) && !parameters[i].group)) {
+			// A pack deduced through another parameter's type would need that type matched element by element.
+			if (!isPack && !pack.empty() && namesOutsideSizeof(parameter, pack)) {
+				throw CompileError("\"" + name + "\" names its parameter pack \"" + pack + "\" in a parameter that "
+					"is not the function parameter pack; deducing a pack from inside a type is not lowered");
+			}
+			if (i < parameters.size() && found) {
 				throw CompileError("a function parameter pack that is not the last parameter is not lowered, in \""
 					+ name + "\"");
 			}
 			++index;
-		} else if (node.is(TokenKind::Ellipsis)) {
-			found = index;
+			parameter.clear();
+			isPack = false;
+			continue;
 		}
+		if (parameters[i].is(TokenKind::Ellipsis) && !(i > 0 && parameters[i - 1].word("sizeof"))) {
+			found = index;
+			isPack = true;
+		}
+		parameter.push_back(parameters[i]);
 	}
 	return found;
 }
@@ -533,12 +630,14 @@ std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& de
 			"lowered");
 	}
 	// The names a "<" opens an argument list after; after any other it compares.
-	std::set<std::string, std::less<>> words { "static_cast", "reinterpret_cast", "as_type", "vec", "array",
-		"atomic", "enable_if", "enable_if_t", "conditional", "conditional_t" };
-	const auto add = [&](const std::string& name) {
-		const size_t tail = name.rfind("::");
-		words.insert(tail == std::string::npos ? name : name.substr(tail + 2));
-	};
+	std::set<std::string, std::less<>> words { "static_cast", "reinterpret_cast", "as_type", "vec", "packed_vec",
+		"array", "matrix", "atomic", "simdgroup_matrix", "make_filled_simdgroup_matrix", "numeric_limits",
+		"enable_if", "enable_if_t", "conditional", "conditional_t", "make_scalar", "make_scalar_t", "make_signed",
+		"make_signed_t", "make_unsigned", "make_unsigned_t", "is_arithmetic", "is_class", "is_const", "is_enum",
+		"is_floating_point", "is_integral", "is_same", "is_same_v", "is_scalar", "is_signed", "is_unsigned",
+		"is_vector", "is_arithmetic_v", "is_class_v", "is_const_v", "is_enum_v", "is_floating_point_v",
+		"is_integral_v", "is_scalar_v", "is_signed_v", "is_unsigned_v", "is_vector_v" };
+	const auto add = [&](const std::string& name) { words.insert(Parser::unqualifiedName(name)); };
 	for (const FunctionTemplate& each: templates) {
 		add(each.name);
 	}
@@ -549,15 +648,15 @@ std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& de
 	for (const auto& each: names->aliasTemplates) {
 		add(each.first);
 	}
-	std::vector<Node> nodes = tokenTree(declaration.tokens, [&](std::string_view word) {
-		return words.count(word) > 0 || word.substr(0, 3) == "is_" || word.substr(0, 5) == "make_"
-			|| word.substr(0, 7) == "texture" || word.substr(0, 5) == "depth";
+	const std::string last = Parser::unqualifiedName(declaration.name);
+	std::vector<Node> nodes = tokenTree(declaration.tokens, last, [&](std::string_view word) {
+		return words.count(word) > 0 || isResourceTypeName(word);
 	});
 
 	auto spellings = std::make_shared<std::deque<std::string>>();
 	const TemplateParameter pack = declaration.parameters.back();
 	PackExpander expander(pack.name, count, *spellings);
-	expander.expand(nodes, declaration.name);
+	expander.expand(nodes, declaration.name, last);
 
 	auto expanded = std::make_unique<FunctionTemplate>(declaration);
 	expanded->packOrigin = &declaration;

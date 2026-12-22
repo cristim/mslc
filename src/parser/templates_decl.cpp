@@ -583,7 +583,8 @@ void Parser::parseTemplateDeclaration() {
 		if (declaration.stage != Stage::None) {
 			rejectPack(declaration.parameters, "an entry-point template");
 		}
-		declaration.packAt = functionPackPosition(declaration.tokens, qualified);
+		declaration.packAt = functionPackPosition(declaration.tokens, qualified,
+			declaration.parameters.back().name);
 	}
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
