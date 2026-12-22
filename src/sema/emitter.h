@@ -918,7 +918,10 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
-	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
+	// held is the scalar the atomic holds: Int, UInt, Float or Bool.
+	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);
+	Id atomicToBits(Id value);
+	Id atomicFromBits(Id bits, Id type);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);

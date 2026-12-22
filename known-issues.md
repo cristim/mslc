@@ -1887,21 +1887,28 @@ struct member function's `S&` and a local `float& b = a`. Apple rejects every on
 address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
 fixing it is a probe rewrite of its own and is left to a separate change.
 
-## atomic<T> spellings, atomic_bool and 64-bit atomics
+## atomic<T> spellings, atomic_bool and 64-bit atomics (#524)
 
 `atomic<int>`, `atomic<uint>`, `atomic<int32_t>`, `atomic<uint32_t>` and `atomic<float>` (with or without `metal::`) are read as
 `atomic_int`, `atomic_uint` and `atomic_float`, and `threadgroup atomic_int c[4]` is lowered as a Workgroup array whose
 elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
-refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
-bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
-type, and a two-dimensional threadgroup atomic array.
+refused, with a diagnostic: `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element type, and a
+two-dimensional threadgroup atomic array.
+
+`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup variables, arrays, and helper pointers and
+references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a uint holding 0 or 1,
+since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
+could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
+`[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
+`sizeof`/`alignof`. A Mac probe of `sizeof(atomic_bool)`, `alignof(atomic_bool)` and the reflected threadgroup and
+buffer strides is needed to lower them.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
 int offset.
 `alignof(T)` is not lowered for any type.
 
-Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<long>`, `atomic<ulong>`,
 `atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
 a template parameter as T (and `atomic<T>` inside any template); helper functions that return an atomic pointer; and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.

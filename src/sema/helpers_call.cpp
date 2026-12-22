@@ -535,7 +535,10 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted) && fit.shape == fit.wantedShape
-		&& fit.element.isAtomic == fit.wanted.isAtomic && fit.element.namedType == fit.wanted.namedType;
+		&& fit.element.isAtomic == fit.wanted.isAtomic
+		// atomic_bool and atomic_uint share a storage type and are still different types.
+		&& (!fit.wanted.isAtomic || fit.element.scalar == fit.wanted.scalar)
+		&& fit.element.namedType == fit.wanted.namedType;
 	return fit;
 }
 
