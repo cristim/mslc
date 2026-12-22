@@ -1550,6 +1550,17 @@ Apple accepts, and mslc refuses (each a loud error): reassigning a pointer, a po
 n other than 0, a pointer-returning helper whose body is more than one return statement or that takes a value that is
 not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
 
+## Arrays of textures and samplers (#512)
+
+`array<texture2d<float>, N>` and `array<sampler, N>` are entry point parameters: one descriptor array each, with
+its own reflection kind (`docs/argument-buffers.md`). indium and darling-metal do not read those kinds yet, so
+such a function does not run until they do. Values are not compared with Apple's GPU: the diffcheck hosts bind
+no resource arrays.
+
+Apple accepts, and mslc refuses (each a loud error): an array of writable textures or of texture buffers, a
+helper taking the array, `array_ref<T>` and `make_array_ref`, a local array of textures or samplers, a
+program scope array of samplers, and `is_null_texture` on an element.
+
 ## `metal::array<T, N>` (#362)
 
 `array<T, N>` (also `metal::array`, and a `typedef` of it) is read by the parser as the array `T[N]` with
@@ -1564,7 +1575,8 @@ file-scope `constant` array, a threadgroup local, `size()`, `max_size()`, `empty
 Apple accepts, and mslc refuses (each is a loud error):
 
 - `device`, `constant` or `threadgroup` pointers and references to an array (`device array<float,4>* b`), and any
-  `array<T,N>` entry point parameter: a buffer holds the array in a struct (which works).
+  `array<T,N>` entry point parameter of values: a buffer holds the array in a struct (which works). Arrays of
+  textures and samplers are parameters (next section).
 - `thread array<T,N>*` helper parameters, `array<T,N> a[2]` (an array of them), and a member of that kind.
 - `auto b = a;`, `a.data()`, `a.fill()` (Apple has none), `a == b` (Apple rejects it too), `array<T,0>` (Apple
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).

@@ -118,6 +118,27 @@ one binding, with descriptor count N. `array_length` is N in the reflection.
   small, so a 512 sampler array can exceed it), the matching `...UpdateAfterBind` limits if the layout
   uses UPDATE_AFTER_BIND, and `maxDescriptorSetSampledImages`. Lavapipe supports all of this.
 
+## Arrays as entry point parameters
+
+`array<texture2d<float>, N> t [[texture(k)]]` and `array<sampler, N> s [[sampler(k)]]` as parameters (MSL 2.12.1)
+are lowered like a stage 2 member: one variable of an array of N at one binding, with descriptor count N, and
+the same indexing rules, capabilities, device features and limits. The array takes the Metal indices `k` to
+`k+N-1`; without an attribute it takes the first run of N free ones.
+
+The reflection has one entry for the whole array, of a kind of its own, so that a host that binds one
+descriptor per entry refuses the function instead of building a layout the module does not fit:
+
+```json
+{ "kind": "TextureArray", "array_length": 4, "metal_index": 0, "descriptor": { "set": 0, "binding": 1 },
+  "texture_access": "Sample", "param_index": 1, "name": "t" }
+{ "kind": "SamplerArray", "array_length": 2, "metal_index": 0, "descriptor": { "set": 0, "binding": 2 },
+  "param_index": 2, "name": "s" }
+```
+
+What a host has to do (indium and darling-metal do not yet): read the two kinds and `array_length`; declare
+the binding with `descriptorCount` N and `VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT`; write element `j` with the
+texture or sampler set at index `metal_index + j`; and count N descriptors in the pool and in the per-stage limits.
+
 ## (c) Refused, each with an error naming the construct
 
 Apple rejects (mslc also rejects): the same `[[id]]` on two members, non-increasing ids,
