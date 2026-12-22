@@ -139,12 +139,20 @@ FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::
 	std::string last;
 	bool named = false;
 	int angles = 0;
+	bool isAuto = false;
+	bool spaced = false;
 	for (int depth = 0; !at(TokenKind::EndOfFile) && !(at(TokenKind::RParen) && depth == 0); advance()) {
 		depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
 		// Angles only say which commas separate parameters; a "<" in a default is no bracket, so they end nothing.
 		angles += at(TokenKind::Less) ? 1 : at(TokenKind::Greater) ? -1 : at(TokenKind::ShiftRight) ? -2 : 0;
 		declaration.tokens.push_back(current());
+		spaced = spaced || atKeyword("thread") || atKeyword("device") || atKeyword("constant")
+			|| atKeyword("threadgroup");
+		if (isAuto && !spaced && !named && (at(TokenKind::Ampersand) || at(TokenKind::AndAnd))) {
+			throw CompileError("reference type must have explicit address space qualifier");
+		}
 		if (atKeyword("auto")) {
+			isAuto = true;
 			TemplateParameter parameter;
 			spellings->push_back("auto:" + std::to_string(declaration.parameters.size() + 1));
 			parameter.name = spellings->back();
@@ -157,6 +165,9 @@ FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::
 				parameterNames.insert(last);
 			}
 			named = !at(TokenKind::Comma);
+			if (at(TokenKind::Comma)) {
+				isAuto = spaced = false;
+			}
 		} else if (kind() == TokenKind::Identifier) {
 			last = std::string(current().text);
 		}
