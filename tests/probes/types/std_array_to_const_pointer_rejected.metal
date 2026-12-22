@@ -1,4 +1,4 @@
-// EXPECT: error give parameter "a" the type "thread const array<uint, 3> &"
+// EXPECT: error give parameter "a" the type "thread const array<uint, 3>&"
 // MSL 2.12.1, C++17 [conv.array]: array<T, N> is a class and converts to no pointer.
 #include <metal_stdlib>
 using namespace metal;

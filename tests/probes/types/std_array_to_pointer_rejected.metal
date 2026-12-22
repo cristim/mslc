@@ -1,4 +1,4 @@
-// EXPECT: error is a metal::array, a class, which converts to no pointer: give parameter "a" the type "thread array<uint, 3> &", or pass a built-in array
+// EXPECT: error is a metal::array, a class, which converts to no pointer: give parameter "a" the type "thread array<uint, 3>&", or pass a built-in array
 // MSL 2.12.1, C++17 [conv.array]: array<T, N> is a class and converts to no pointer.
 #include <metal_stdlib>
 using namespace metal;
