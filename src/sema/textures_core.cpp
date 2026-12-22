@@ -562,7 +562,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 	const Id reference = compare ? compareValue(*arguments[fixed - 1], callName) : InvalidId;
 
 	Id offset = InvalidId;
-	bool constantOffset = false;
+	bool offsetIsConstant = false;
 	uint32_t component = 0;
 	bool componentSeen = false;
 	for (size_t i = fixed; i < arguments.size(); ++i) {
@@ -592,7 +592,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 		} else if (i == fixed && !isCubeKind(kind)) {
 			offset = constantOffset(argument, 2);
 			if (offset != InvalidId) {
-				constantOffset = true;
+				offsetIsConstant = true;
 			} else {
 				offset = emitExpression(argument);
 				if (_builder.typeOf(offset) != _types.vector(ScalarKind::Int, 2)) {
@@ -615,7 +615,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 		markNonUniform(combined);
 	}
 	std::vector<uint32_t> words { combined, coordinate, compare ? reference : constantU32(component) };
-	if (offset != InvalidId && constantOffset) {
+	if (offset != InvalidId && offsetIsConstant) {
 		words.push_back(0x8);  // ConstOffset
 		words.push_back(offset);
 	} else if (offset != InvalidId) {
