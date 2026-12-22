@@ -1,4 +1,4 @@
-// EXPECT: error expected an expression
+// EXPECT: error unexpected , "," in an expression
 #include <metal_stdlib>
 using namespace metal;
 uint g(uint a, uint b) { return a; }

@@ -1,4 +1,4 @@
-// EXPECT: error this pack expansion is not lowered
+// EXPECT: error "xs" names a parameter pack that is not expanded here
 #include <metal_stdlib>
 using namespace metal;
 template <typename... Ts> void f(Ts... xs) { xs...; }
