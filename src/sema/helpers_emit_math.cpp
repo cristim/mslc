@@ -20,21 +20,22 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		{ kFunctionControlNone, helper.type });
 
 	// Two Function memory objects a function declares are assumed distinct unless decorated Aliased, and one
-	// variable or array can reach a thread pointer and a second pointer or reference parameter. References
-	// alone are left undecorated.
+	// variable or array can reach a thread pointer, or a const reference passed by pointer, and a second pointer
+	// or reference parameter. Mutable references alone are left undecorated.
 	const auto threadPointer = [](const Parameter& p) {
 		return p.type.isPointer && p.type.addressSpace == AddressSpace::Thread && p.type.resource == ResourceKind::None;
 	};
 	size_t threadObjects = 0;
-	bool takesThreadPointer = false;
+	bool sharesObject = false;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
 		const Parameter& parameter = definition.parameters[i];
 		if (helper.parameterTypes[i] != InvalidId) {
-			takesThreadPointer = takesThreadPointer || threadPointer(parameter);
-			threadObjects += threadPointer(parameter) || parameter.isMutableReference();
+			const bool shares = threadPointer(parameter) || isConstReferenceByPointer(definition, i);
+			sharesObject = sharesObject || shares;
+			threadObjects += shares || parameter.isMutableReference();
 		}
 	}
-	const bool mayAlias = takesThreadPointer && threadObjects > 1;
+	const bool mayAlias = sharesObject && threadObjects > 1;
 
 	std::vector<Id> values;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
@@ -54,7 +55,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		if ((i < helper.argumentReferences.size() && helper.argumentReferences[i]) || (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
-			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()))) {
+			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()
+				|| isConstReferenceByPointer(definition, i)))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}
