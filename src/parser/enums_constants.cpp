@@ -690,9 +690,11 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 }
 
 // A local or a parameter keeps its type for sizeof once the declarator is complete. An auto, a
-// resource or an array with no length yet is left out, so a sizeof of it is not folded here.
+// resource or an array with no length yet is left out, so a sizeof of it is not folded here. An
+// array<T, N> of textures or samplers is kept: size() and its sizeof need the length.
 void Parser::recordObjectType(const std::string& name, const Type& type, uint32_t alignment) {
-	if (name.empty() || type.isAuto || type.resource != ResourceKind::None || _blocks.empty()) {
+	const bool loneResource = type.resource != ResourceKind::None && !(type.isStdArray && type.arrayLength);
+	if (name.empty() || type.isAuto || loneResource || _blocks.empty()) {
 		return;
 	}
 	_blocks.back().objectTypes[name] = type;
