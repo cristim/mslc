@@ -185,8 +185,16 @@ void Emitter::declareArgumentBufferResources() {
 }
 
 // A helper is emitted once per module, whichever entry point reaches it first, so whether its resource
-// parameters may be non-uniform is a property of the module: any argument buffer struct with a descriptor array.
+// parameters may be non-uniform is a property of the module: any argument buffer struct or entry point parameter
+// with a descriptor array.
 bool Emitter::hasResourceArrays() const {
+	for (const FunctionDecl& function: _unit.functions) {
+		for (const Parameter& parameter: function.parameters) {
+			if (parameter.type.resource != ResourceKind::None && parameter.type.arrayLength) {
+				return true;
+			}
+		}
+	}
 	return std::any_of(_unit.structs.begin(), _unit.structs.end(), [](const StructDecl& decl) {
 		return std::any_of(decl.fields.begin(), decl.fields.end(), [](const StructField& field) {
 			return field.type.resource != ResourceKind::None && field.type.arrayLength;

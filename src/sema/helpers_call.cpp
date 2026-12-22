@@ -65,6 +65,13 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 				&& (binding->pointeeMsl.isPointer || binding->pointeeMsl.arrayLength || binding->isBuffer
 					|| binding->elementPointer);
 		}
+	} else if (const Binding* array = expression.kind == ExpressionKind::Index && expression.left
+		&& expression.left->kind == ExpressionKind::Identifier
+		? findResourceBinding(expression.left->name, expression.left->fileScope) : nullptr;
+		array && array->resourceArrayLength) {
+		argument.kind = OverloadArgument::Kind::Resource;
+		argument.binding = array;
+		argument.arrayElement = true;
 	} else if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::AddressOf) {
 		argument.pointerLike = true;
 		argument.binding = pointerForm(expression) ? pointerRoot(expression) : nullptr;
@@ -354,7 +361,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	}
 	if (type.resource != ResourceKind::None) {
 		const Binding* binding = argument.kind == OverloadArgument::Kind::Resource ? argument.binding : nullptr;
-		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
+		return binding && (argument.arrayElement ? 0 : binding->resourceArrayLength) == type.arrayLength.value_or(0)
+			&& sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
 		const bool buffer = argument.buffer();
@@ -706,7 +714,9 @@ Id Emitter::helperParameterType(const Type& type) {
 		return declaredTypeOf(type);
 	}
 
-	return _types.pointer(spirv::StorageClass::UniformConstant, resourcePointee(type));
+	const Id element = resourcePointee(type);
+	return _types.pointer(spirv::StorageClass::UniformConstant,
+		type.arrayLength ? _types.array(element, *type.arrayLength) : element);
 }
 
 Id Emitter::resourcePointee(const Type& type, bool atomic) {
@@ -723,6 +733,17 @@ Id Emitter::resourcePointee(const Type& type, bool atomic) {
 Id Emitter::resourceArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& function) {
 	const std::string what = "the argument for parameter \"" + parameter.name + "\" of \"" + function + "\"";
+	// An array of textures or samplers is passed whole: its variable, or the caller's parameter.
+	if (parameter.type.arrayLength) {
+		const Binding* array = argument.kind == ExpressionKind::Identifier
+			? findResourceBinding(argument.name, argument.fileScope) : nullptr;
+		if (!array || array->resourceArrayLength != *parameter.type.arrayLength
+			|| !sameResourceType(array->pointeeMsl, parameter.type)) {
+			throw CompileError(what + " has to name an array of " + std::to_string(*parameter.type.arrayLength)
+				+ " textures or samplers of the parameter's type");
+		}
+		return array->id;
+	}
 	const std::optional<ResolvedResource> resolved = resourceOf(argument);
 	if (!resolved) {
 		throw CompileError(what + " has to name a texture or sampler parameter, a sampler declared "
