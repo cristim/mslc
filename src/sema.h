@@ -390,7 +390,7 @@ struct ModuleOptions {
 // [[host_name]] where it has one (MSL 5.1.10).
 // A kernel with [[required_threads_per_threadgroup]] (MSL 5.1.3) has that size in "local_size" and in
 // "required_threads_per_threadgroup": [x, y, z]. It is a literal LocalSize, so specialization constants 0 to 2 do
-// not change it; Metal refuses any other size at dispatch or pipeline creation, which is the host's to do.
+// not change it. Metal fails pipeline creation when the descriptor's required size differs, which is the host's to do.
 // An entry point's argument buffer parameter adds { "kind": "ArgumentBuffer", "metal_index": n,
 // "param_index": i, "name": ..., "address_space": ..., "encoded_length": bytes, "alignment": a,
 // "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,

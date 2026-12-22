@@ -747,6 +747,9 @@ struct FunctionTemplate {
 	bool hasBody = false;
 	// [[user_annotation("...")]] on an entry-point template, which its instantiations take.
 	std::optional<std::string> userAnnotation;
+	// The argument of an entry-point template's [[max_total_threads_per_threadgroup]], which may name a template
+	// parameter, so an instantiation evaluates it. Ends in an end-of-file token; empty without the attribute.
+	std::vector<Token> maxThreads;
 	// The header and declarator as one string: a prototype and its definition spell it alike.
 	std::string signature;
 	size_t line = 0;

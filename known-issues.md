@@ -1313,7 +1313,8 @@ below the template that rebinds a name, and a later overload found by argument-d
   anywhere after it (a loud false refusal when it is unrelated); and a using declaration or directive after the
   class template in a scope it reads from, checked at the end of the file. Explicit instantiation of an entry point
   (`template [[host_name("kf")]] kernel void k<float>(...)`, vertex and fragment included) is lowered (#341);
-  without `[[host_name("...")]]` the specialization has the template's qualified name (MSL 5.1.11).
+  without `[[host_name("...")]]` mslc gives the specialization the template's qualified name. MSL 5.1.11 says only
+  that specializations share a name; Apple's spelling for a template in a namespace is not measured.
   `[[host_name("...")]]` on a helper, conflicting parameter attributes on the instantiation, and an instantiation
   named like a helper function (with or without `host_name`) remain refused (Apple accepts a `host_name` shared with
   a helper, and ignores conflicting attributes on named instantiation parameters).
@@ -2020,11 +2021,13 @@ source name under two host names are refused (overloading an entry point is not 
 escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
 visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
 keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12); it is refused
-on a visible function, and an empty string is refused (Apple's behaviour is not measured).
+on a visible function, and an empty string is refused (Apple's behaviour is not measured). An annotated template
+prototype whose definition is not spelled the same way (parameter names included), and two different annotations on
+one template, are refused.
 `[[required_threads_per_threadgroup(x,y,z)]]` on a kernel is a literal `LocalSize`, and the reflection has
 `required_threads_per_threadgroup` (MSL 5.1.3; Apple takes it only at `-std=metal4.0`, and mslc has no
-language-version switch, so it is always accepted). Metal fails a dispatch or a pipeline of another size; mslc cannot,
-so the host has to. It is refused on an entry-point template or instantiation, and the size is not checked against
+language-version switch, so it is always accepted). Metal fails pipeline creation when
+`requiredThreadsPerThreadgroup` differs; mslc cannot, so the host has to. It is refused on an entry-point template or instantiation, and the size is not checked against
 `[[max_total_threads_per_threadgroup]]`. Still refused: a namespaced spelling such as
 `[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
 point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to

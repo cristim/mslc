@@ -565,13 +565,13 @@ void Parser::parseTemplateDeclaration() {
 	}
 
 	const size_t listStart = _position;
-	declaration.stage = parseEntryTemplateAttributes(declaration.userAnnotation);
+	declaration.stage = parseEntryTemplateAttributes(declaration);
 	const size_t listEnd = _position;
+	const std::string stageName = declaration.stage == Stage::Kernel ? "kernel"
+		: declaration.stage == Stage::Vertex ? "vertex" : "fragment";
 	if (declaration.stage != Stage::None
 		&& std::find(_namespacePath.begin(), _namespacePath.end(), kAnonymousNamespace) != _namespacePath.end()) {
-		throw CompileError(std::string(declaration.stage == Stage::Kernel ? "kernel"
-			: declaration.stage == Stage::Vertex ? "vertex" : "fragment")
-			+ " function cannot be declared in anonymous namespace");
+		throw CompileError(stageName + " function cannot be declared in anonymous namespace");
 	}
 	const bool keyword = kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None;
 
@@ -582,9 +582,8 @@ void Parser::parseTemplateDeclaration() {
 		for (size_t i = listStart; i < listEnd; ++i) {
 			lists += std::string(_tokens[i].text) + " ";
 		}
-		const char* const stageName = declaration.stage == Stage::Kernel ? "kernel "
-			: declaration.stage == Stage::Vertex ? "vertex " : "fragment ";
-		declaration.signature.replace(declaration.signature.find(lists), lists.size(), keyword ? "" : stageName);
+		declaration.signature.replace(declaration.signature.find(lists), lists.size(),
+			keyword ? std::string() : stageName + " ");
 	}
 
 	const std::string qualified = qualify(name);
@@ -611,6 +610,12 @@ void Parser::parseTemplateDeclaration() {
 		if (earlier.hasBody && declaration.hasBody) {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
 		}
+		// MSL 5.1.12 does not say which of two annotations of one template would hold.
+		if (earlier.userAnnotation && declaration.userAnnotation
+			&& earlier.userAnnotation != declaration.userAnnotation) {
+			throw CompileError("the entry-point template \"" + qualified + "\" is declared with two different "
+				"[[user_annotation]] strings");
+		}
 		const std::optional<std::string> annotation = declaration.userAnnotation
 			? declaration.userAnnotation : earlier.userAnnotation;
 		declaration.userAnnotation = earlier.userAnnotation = annotation;
@@ -623,7 +628,8 @@ void Parser::parseTemplateDeclaration() {
 	targetList.push_back(std::move(declaration));
 }
 
-Stage Parser::parseEntryTemplateAttributes(std::optional<std::string>& annotation) {
+Stage Parser::parseEntryTemplateAttributes(FunctionTemplate& declaration) {
+	std::optional<std::string>& annotation = declaration.userAnnotation;
 	const size_t start = _position;
 	Stage stage = Stage::None;
 	const auto takeStage = [&](Stage named) {
@@ -632,17 +638,24 @@ Stage Parser::parseEntryTemplateAttributes(std::optional<std::string>& annotatio
 		}
 		stage = named;
 	};
-	// Whether the list ahead names a stage or an annotation; any other list is left to readTemplateFunction.
+	// Whether any of the lists ahead names a stage or an annotation; otherwise they are left to readTemplateFunction.
 	const auto mine = [&] {
-		for (size_t i = 0; lookahead(i).kind != TokenKind::EndOfFile && lookahead(i).kind != TokenKind::RBracket; ++i) {
-			if (lookahead(i).kind == TokenKind::Identifier
-				&& (lookahead(i).text == "user_annotation" || stageForKeyword(lookahead(i).text) != Stage::None)) {
-				return true;
+		size_t i = 0;
+		while (lookahead(i).kind == TokenKind::LBracket && lookahead(i + 1).kind == TokenKind::LBracket) {
+			for (i += 2; lookahead(i).kind != TokenKind::EndOfFile && !(lookahead(i).kind == TokenKind::RBracket
+				&& lookahead(i + 1).kind == TokenKind::RBracket); ++i) {
+				if (lookahead(i).kind == TokenKind::Identifier
+					&& (lookahead(i).text == "user_annotation" || stageForKeyword(lookahead(i).text) != Stage::None)) {
+					return true;
+				}
 			}
+			i += 2;
 		}
 		return false;
 	};
-	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket && mine()) {
+	const bool read = mine();
+	while (read && at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		_deferredMaxThreads = &declaration.maxThreads;
 		std::set<std::string> seen;
 		parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
 			if (name == "user_annotation") {
@@ -656,6 +669,7 @@ Stage Parser::parseEntryTemplateAttributes(std::optional<std::string>& annotatio
 				throw CompileError("attribute \"" + name + "\" on an entry-point template is not lowered");
 			}
 		});
+		_deferredMaxThreads = nullptr;
 	}
 	if (kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None) {
 		takeStage(stageForKeyword(current().text));
@@ -663,6 +677,7 @@ Stage Parser::parseEntryTemplateAttributes(std::optional<std::string>& annotatio
 	if (stage == Stage::None) {
 		_position = start;
 		annotation.reset();
+		declaration.maxThreads.clear();
 	}
 	return stage;
 }

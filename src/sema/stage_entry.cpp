@@ -198,7 +198,7 @@ void Emitter::loadStageInputs() {
 }
 
 // [[threads_per_threadgroup]] and [[dispatch_threads_per_threadgroup]] are the workgroup size, which the
-// module holds as three spec constants for indium to fill in. In a partial threadgroup of a dispatchThreads
+// module holds as three spec constants for indium to fill in, or as literals where the kernel requires a size. In a partial threadgroup of a dispatchThreads
 // Metal's threads_per_threadgroup is smaller; mslc gives the dispatch value there too (known-issues.md).
 // [[threads_per_grid]] is the threadgroup count times that size, or in a kernel that skips threads the grid
 // size where the host set one: the constants default to the largest value, so the smaller of the two is

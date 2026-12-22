@@ -476,7 +476,8 @@ std::vector<const FunctionDecl*> selectEntryPoints(const TranslationUnit& unit, 
 		// set of ids per module. That is why a module carries one size, and it
 		// is also why it can carry several kernels: they all read the same
 		// three constants, and [[threads_per_threadgroup]] reads that same size
-		// rather than naming one of its own.
+		// rather than naming one of its own. A kernel with a required size is
+		// the exception: its LocalSize and what it reads are literals.
 		//
 		// A second set of spec constants is still not emitted: two decorated
 		// constants per SpecId validate and no driver can resolve them.
