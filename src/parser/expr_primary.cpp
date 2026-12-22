@@ -97,6 +97,10 @@ ExpressionPtr Parser::parsePostfix() {
 
 		if (at(TokenKind::LBracket)) {
 			advance();
+			if (at(TokenKind::LBracket)) {
+				throw CompileError("\"[[\" starts an attribute ([dcl.attr.grammar]/7); a lambda as an index is "
+					"written in parentheses");
+			}
 			auto index = std::make_unique<Expression>();
 			index->kind = ExpressionKind::Index;
 			index->line = expression->line;

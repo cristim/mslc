@@ -1,5 +1,7 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %int
+// DISASM-MATCH: OpTypeStruct %int
+// DISASM-NOT: OpFunctionParameter %_ptr_Function_int
 //
 // A mutable lambda's captures persist between its calls, and a copy of the lambda has its own
 // ([expr.prim.lambda.closure]).

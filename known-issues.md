@@ -1657,7 +1657,9 @@ Apple accepts, and mslc refuses (each a loud error):
   template, called from another lambda, or returned. Passing one to a template needs the template's instance and
   every call of it to take the same parameters.
 - Such a lambda called where a captured name is another variable.
-- A captured pointer that is changed after the lambda, and a captured array, atomic or threadgroup variable.
+- A pointer that is not const captured by copy, an init-capture of a pointer, texture or sampler, and a captured
+  thread or threadgroup pointer, array, atomic or threadgroup variable.
+- A constant that is not an integer, such as a `const` enum, used without capturing it.
 - A reference into device memory captured by reference, `this`, an init-capture by reference.
 - An `auto` parameter, `constexpr` or `noexcept`, a lambda in a function template or at program scope, and
   conversion to a function pointer.

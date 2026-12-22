@@ -758,7 +758,6 @@ private:
 	ExpressionPtr useInLambda(const std::string& name);
 	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
 	// Refuses a captured pointer the enclosing block reassigns after the lambda, which holds no copy of it.
-	void requireUnchangedPointers(const LambdaInfo& info, size_t from) const;
 	size_t _lambdaCount = 0;
 	// The order of the function whose body is being read, which a lambda in it takes.
 	size_t _bodyOrder = 0;

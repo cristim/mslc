@@ -27,5 +27,5 @@ kernel void k(device float* out [[buffer(0)]], uint i [[thread_position_in_grid]
 		};
 		results[n] += pick(n);
 	}
-	out[i] = results[0] + results[[](int x) { return x; }(1)];
+	out[i] = results[0] + results[([](int x) { return x; })(1)];
 }

@@ -158,6 +158,9 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	if (!owner && (unary || expression.kind == ExpressionKind::Call || expression.kind == ExpressionKind::Assign || !structValueOf(*second))) {
 		return nullptr;
 	}
+	if (expression.kind == ExpressionKind::Assign && owner && owner->lambda) {
+		throw CompileError("a lambda cannot be assigned: its type's copy assignment is deleted");
+	}
 	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
 	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
 		&& !second->constructType) {

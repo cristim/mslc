@@ -112,40 +112,10 @@ ExpressionPtr Parser::useInLambda(const std::string& name) {
 	return nullptr;
 }
 
-void Parser::requireUnchangedPointers(const LambdaInfo& info, size_t from) const {
-	for (const LambdaCapture& capture: info.captures) {
-		if (!capture.declared || !capture.declared->isPointer) {
-			continue;
-		}
-		int depth = 0;
-		for (size_t i = from; i + 1 < _tokens.size() && depth >= 0; ++i) {
-			const TokenKind token = _tokens[i].kind;
-			depth += token == TokenKind::LBrace ? 1 : token == TokenKind::RBrace ? -1 : 0;
-			if (token != TokenKind::Identifier || _tokens[i].text != capture.name) {
-				continue;
-			}
-			const TokenKind before = _tokens[i - 1].kind;
-			const TokenKind after = _tokens[i + 1].kind;
-			const bool assigned = after == TokenKind::Assign || after == TokenKind::PlusAssign
-				|| after == TokenKind::MinusAssign;
-			// "*p = x" stores through the pointer and "s.p = x" names a member; "*p++" steps the pointer.
-			if ((before == TokenKind::Star && assigned) || before == TokenKind::Dot || before == TokenKind::Arrow) {
-				continue;
-			}
-			if (assigned || after == TokenKind::Increment || after == TokenKind::Decrement || before == TokenKind::Increment
-				|| before == TokenKind::Decrement) {
-				throw CompileError("a lambda captures the pointer \"" + capture.name + "\", which is changed after "
-					"it; mslc does not copy a pointer into a lambda, so it is not lowered");
-			}
-		}
-	}
-}
-
 // [expr.prim.lambda] as the struct C++ describes: an instance of a type of its own whose operator() is the body.
 // The type's name has a space and parentheses, so no source can spell it and every diagnostic says "lambda".
 ExpressionPtr Parser::parseLambda() {
 	const size_t atLine = line();
-	const size_t from = _position;
 	// An instance of a function template is read by a parser whose structs sema never sees.
 	if (_inInstance || _frozenClasses) {
 		throw CompileError("a lambda in a function template is not lowered yet");
@@ -183,6 +153,11 @@ ExpressionPtr Parser::parseLambda() {
 			throw CompileError("expected a name to capture, found " + std::string(tokenKindName(kind())));
 		}
 		const std::string captured(advance().text);
+		// [expr.prim.lambda.capture]/2: beside a capture-default only what differs from it is named.
+		if (frame.byDefault && !at(TokenKind::Assign) && byReference == (frame.byDefault == '&')) {
+			throw CompileError("a lambda captures \"" + captured + "\" as its capture default \""
+				+ std::string(1, frame.byDefault) + "\" already does");
+		}
 		for (const LambdaCapture& earlier: info->captures) {
 			if (earlier.name == captured) {
 				throw CompileError("a lambda captures \"" + captured + "\" twice");
@@ -287,7 +262,6 @@ ExpressionPtr Parser::parseLambda() {
 	_lambdaMemberFunctions = outerLambdaFunctions;
 	_switchDepth = outerSwitchDepth;
 	_declaratorTail = std::move(outerTail);
-	requireUnchangedPointers(*info, from);
 
 	StructDecl closure;
 	closure.name = name;
