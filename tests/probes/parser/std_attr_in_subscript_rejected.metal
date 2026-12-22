@@ -1,4 +1,4 @@
-// EXPECT: error unexpected [ "[" in an expression
+// EXPECT: error "[[" starts an attribute
 // C++17 [dcl.attr.grammar]/7: two [ open an attribute only.
 #include <metal_stdlib>
 using namespace metal;
