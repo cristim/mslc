@@ -59,6 +59,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 
 	Id lod = InvalidId, bias = InvalidId, minLod = InvalidId, gradientX = InvalidId, gradientY = InvalidId, offset = InvalidId;
 	Id variableOffset = InvalidId;  // an offset that is not a constant, on a 2D texture
+	bool levelZero = false;  // level(0) written as a literal
 	int stage = 0;  // the option, then min_lod_clamp, then the offset, in this order
 	for (size_t i = fixed; i < arguments.size(); ++i) {
 		const Expression& option = *arguments[i];
@@ -73,6 +74,9 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			stage = 1;
 			if (name == "level") {
 				lod = scalarArgument(option, "level");
+				const Expression& written = *option.arguments[0];
+				levelZero = (written.kind == ExpressionKind::IntLiteral && written.intValue == 0)
+					|| (written.kind == ExpressionKind::FloatLiteral && written.floatValue == 0.0);
 			} else if (name == "bias") {
 				bias = scalarArgument(option, "bias");
 			} else {
@@ -160,7 +164,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	}
 
 	const bool noOption = lod == InvalidId && bias == InvalidId && gradientX == InvalidId;
-	const bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
+	bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
 		|| bias != InvalidId || (minLod != InvalidId && gradientX == InvalidId);
 
 	const Id image = loadFrom(texture.id, texture.pointeeType);
@@ -174,13 +178,28 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	Id sampleCoordinate = coordinate;
 	if (variableOffset != InvalidId) {
 		// The offset is in texels of the level that is read, so it is divided by that level's size.
-		const Id level = offsetMipLevel(sampler, image, combined, coordinate, lod, bias, minLod, gradientX, gradientY, implicit);
+		const Id level = offsetMipLevel(sampler, image, combined, coordinate, lod, bias, minLod, gradientX, gradientY,
+			implicit, levelZero);
 		const Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2), { image, level });
 		const Id float2 = _types.vector(ScalarKind::Float, 2);
 		const Id sizeAsFloat = _builder.emitTyped(spirv::OpConvertUToF, float2, { size });
 		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
 		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
 		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
+		if (implicit) {
+			// The shift can differ between the pixels of a quad, so the sample takes the derivatives of the unmoved
+			// coordinate. A bias scales them by 2^bias, which adds it to the lod; min_lod_clamp stays MinLod.
+			gradientX = _builder.emitTyped(spirv::OpDPdx, float2, { coordinate });
+			gradientY = _builder.emitTyped(spirv::OpDPdy, float2, { coordinate });
+			if (bias != InvalidId) {
+				constexpr uint32_t kExp2 = 29;
+				const Id scale = glslInstruction(kExp2, floatType, { bias });
+				gradientX = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientX, scale });
+				gradientY = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientY, scale });
+				bias = InvalidId;
+			}
+			implicit = false;
+		}
 	}
 
 	const Id float4 = _types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4);
@@ -189,7 +208,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			"depends on the stage of the entry point that calls it, which a library does not know; "
 			"pass level(...)");
 	}
-	if (noOption && !implicit) {
+	if (noOption && !implicit && gradientX == InvalidId) {
 		lod = _builder.emitDeclTyped(spirv::OpConstant, floatType, { 0u });
 	}
 	uint32_t mask = 0;
@@ -243,7 +262,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 // blends two levels and gets the offset of the nearer. The lod_clamp of a sampler is applied only by
 // OpImageQueryLod, that is, to implicit derivatives without a bias.
 Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
-	Id gradientX, Id gradientY, bool implicit) {
+	Id gradientX, Id gradientY, bool implicit, bool levelZero) {
 	// An embedded sampler with no mip filter reads level 0, whatever the lod.
 	const bool noMips = std::any_of(_embeddedSamplers.begin(), _embeddedSamplers.end(), [&](const EmbeddedSampler& other) {
 		return other.variable == sampler.id && other.state.mipFilter == SamplerMipFilter::None;
@@ -252,7 +271,7 @@ Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coo
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
 		_imageQueryDeclared = true;
 	}
-	if (noMips || (!implicit && lod == InvalidId && gradientX == InvalidId)) {
+	if (noMips || levelZero || (!implicit && lod == InvalidId && gradientX == InvalidId)) {
 		return constantU32(0);
 	}
 
@@ -272,8 +291,10 @@ Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coo
 		const auto length = [&](Id gradient) {
 			return glslInstruction(kLength, floatType, { _builder.emitTyped(spirv::OpFMul, float2, { gradient, texels }) });
 		};
+		// At least one texel, which is level 0: Log2 is undefined at zero.
+		const Id longer = glslInstruction(kFMax, floatType, { length(gradientX), length(gradientY) });
 		lambda = glslInstruction(kLog2, floatType,
-			{ glslInstruction(kFMax, floatType, { length(gradientX), length(gradientY) }) });
+			{ glslInstruction(kFMax, floatType, { longer, packFloatConstant(floatType, 1.0f) }) });
 	} else if (implicit) {
 		// x is the level that is accessed, y the lod before any clamp, which a bias is added to.
 		const Id query = _builder.emitTyped(spirv::OpImageQueryLod, float2, { combined, coordinate });

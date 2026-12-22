@@ -486,7 +486,7 @@ uint32_t descriptorSet() const {
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
 	Id constantOffset(const Expression& expression, uint32_t width);
 	Id offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
-		Id gradientX, Id gradientY, bool implicit);
+		Id gradientX, Id gradientY, bool implicit, bool levelZero);
 	std::optional<std::vector<int32_t>> constantIntVector(const Expression& expression, uint32_t width);
 	std::optional<int32_t> constantInt(const Expression& expression);
 	void recordIntVector(Id id, const Type& type, const Expression& initializer);

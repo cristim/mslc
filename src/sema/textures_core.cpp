@@ -413,7 +413,10 @@ std::optional<std::vector<int32_t>> Emitter::constantIntVector(const Expression&
 		if (values.size() == 1 && expression.arguments.size() == 1) {
 			values.resize(width, values.front());
 		}
-	} else if (expression.kind == ExpressionKind::InitList && !expression.constructType) {
+	} else if (expression.kind == ExpressionKind::InitList && (!expression.constructType
+		|| (expression.constructType->scalar == ScalarKind::Int && expression.constructType->vectorWidth == width
+			&& !expression.constructType->isMatrix() && !expression.constructType->isPointer
+			&& !expression.constructType->arrayLength))) {
 		for (const InitializerElement& element: expression.elements) {
 			const auto scalar = element.fieldName.empty() ? constantInt(*element.value) : std::nullopt;
 			if (!scalar) {
@@ -471,14 +474,10 @@ std::optional<int32_t> Emitter::constantInt(const Expression& expression) {
 	if (literalInteger(expression, literal)) {
 		return literal;
 	}
-	// The folder takes no vector constructor, even behind a unary operator.
-	const Expression* operand = &expression;
-	while (operand->kind == ExpressionKind::Unary && operand->left) {
-		operand = operand->left.get();
-	}
-	const bool vector = operand->kind == ExpressionKind::Construct && operand->constructType
-		&& operand->constructType->isVector();
-	if (vector || !canFoldExpression(expression)) {
+	// An enumerator stays with the lowering, which refuses a scoped one. A fold that fails means "not constant",
+	// never an error: canFoldExpression accepts some expressions that foldExpression then refuses.
+	const auto enumName = enumOf(expression);
+	if ((enumName && !enumName->empty()) || !provenByFolding(expression, {})) {
 		return std::nullopt;
 	}
 	const FoldedConstant folded = foldExpression(expression);
