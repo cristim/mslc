@@ -264,7 +264,9 @@ selecting between two different local arrays or variables, returning or storing 
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 null thread or threadgroup pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
-either has a side effect or a load that could fault, and selects between them otherwise.
+either has a side effect or a load that could fault, and selects between them otherwise. The value of an assignment to a
+thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: assign it in a
+statement of its own (#549).
 
 ## Pointer members of buffer structs (#519)
 

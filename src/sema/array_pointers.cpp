@@ -442,6 +442,11 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 				const auto found = _bindings.find(expression.left->name);
 				if (found != _bindings.end() && !found->second.pointerBase.empty()) {
 					const Binding& pointer = found->second;
+					// Its value is the pointer, and the int assignment below would give the offset.
+					if (!discarded) {
+						throw CompileError("the pointer \"" + expression.left->name + "\" is used as a value, which is "
+							"not lowered for an assignment to it; assign it in a statement of its own");
+					}
 					if (pointer.pointerOffset.empty()) {
 						rejectSinglePointerStep(expression.left->name);
 					}
@@ -484,18 +489,20 @@ ExpressionPtr Emitter::rewriteArrayPointers(const Expression& expression, bool d
 			requireStorableThroughPointer(*expression.left);
 			break;
 		case ExpressionKind::Conditional: {
+			// The arms of a conditional whose value is dropped are dropped with it.
 			ExpressionPtr chosen = cloneExpression(expression);
 			chosen->left = rewriteCondition(*expression.left);
 			for (size_t i = 0; i < expression.arguments.size(); ++i) {
-				chosen->arguments[i] = rewriteArrayPointers(*expression.arguments[i], false);
+				chosen->arguments[i] = rewriteArrayPointers(*expression.arguments[i], discarded);
 			}
 			setHeight(*chosen);
 			return chosen;
 		}
 		case ExpressionKind::Construct:
-			if (isBoolConversion(expression)) {
+			if (isBoolConversion(expression) || isVoidCast(expression)) {
 				ExpressionPtr converted = cloneExpression(expression);
-				converted->arguments[0] = rewriteCondition(*expression.arguments[0]);
+				converted->arguments[0] = isVoidCast(expression)
+					? rewriteArrayPointers(*expression.arguments[0], true) : rewriteCondition(*expression.arguments[0]);
 				setHeight(*converted);
 				return converted;
 			}
