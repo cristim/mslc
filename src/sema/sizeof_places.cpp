@@ -674,6 +674,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return std::nullopt;
 			}
 			if (yes->scalar == no->scalar && yes->vectorWidth == no->vectorWidth) {
+				// Two different enums, or an enum and an integer, stored alike still meet as int.
+				const auto first = enumOf(*expression.arguments[0]);
+				const auto second = enumOf(*expression.arguments[1]);
+				if (yes->isScalar() && first && second && *first != *second) {
+					return promoted(*yes);
+				}
 				return yes;
 			}
 			if (yes->isScalar() != no->isScalar()) {

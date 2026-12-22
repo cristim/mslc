@@ -457,6 +457,10 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
 - Only integer underlying types are taken. An anonymous enum and an enum without a body cannot name one.
+- A negative enumerator of a scoped enum with an int or long underlying type, named `S::n`, is refused as a unary
+  operator on a scoped enum (char and short ones are not).
+- An `E*` or an array of `E` passed where overloads take the underlying type's pointer (`uint*`) is not told apart
+  from it; Apple rejects the call.
 
 ## if constexpr (#431)
 

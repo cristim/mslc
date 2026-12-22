@@ -315,48 +315,39 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 	}
 }
 
-// A template that returns its T returns the enum T is deduced from, which its pattern does not say.
-// Nothing for any other call.
+// A template's pattern does not say which enum its instance returns for an enum argument (a returned T, a
+// conditional_t of it), so the call is resolved, and what it emits dropped, to read the chosen function.
+// Nothing for a call that names no template or passes no enum.
 std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
-	std::vector<const FunctionTemplate*> templates;
-	size_t others = 0;
-	size_t objects = 0;
+	bool templated = false;
 	if (call.left->kind == ExpressionKind::Identifier) {
-		templates = templatesCalled(call);
-		others = helpersCalled(call).size();
+		templated = !templatesCalled(call).empty();
 	} else if (call.left->kind == ExpressionKind::Member) {
-		if (const StructDecl* owner = structOf(*call.left->left)) {
-			templates = memberTemplatesOf(owner->name, call.left->memberName);
-			others = _helpers.count(owner->name + "::" + call.left->memberName);
-			objects = 1;
-		}
+		const StructDecl* owner = structOf(*call.left->left);
+		templated = owner && !memberTemplatesOf(owner->name, call.left->memberName).empty();
 	}
-	for (const FunctionTemplate* declaration: templates) {
-		std::vector<TemplateArgument> arguments;
-		const FunctionDecl* pattern = templatePattern(*declaration, call.left->templateArguments, arguments);
-		if (!pattern || !isTemplateMarker(pattern->returnType) || pattern->returnType.isVector()
-			|| pattern->returnType.isPointer) {
-			continue;
-		}
-		for (size_t i = objects; i < pattern->parameters.size() && i - objects < call.arguments.size(); ++i) {
-			const Type& parameter = pattern->parameters[i].type;
-			if (parameter.namedType != pattern->returnType.namedType || parameter.isPointer || parameter.arrayLength
-				|| parameter.isVector()) {
-				continue;
-			}
-			const auto tag = enumOf(*call.arguments[i - objects]);
-			if (!tag || tag->empty()) {
-				break;
-			}
-			if (templates.size() + others > 1) {
-				throw CompileError("an overload of \"" + declaration->name + "\" returns the enum of its argument, "
-					"and which one the call chooses is not known before its arguments are evaluated; assign the "
-					"call to a variable first");
-			}
-			return tag;
-		}
+	if (!templated || std::none_of(call.arguments.begin(), call.arguments.end(), [&](const ExpressionPtr& argument) {
+			const auto tag = enumOf(*argument);
+			return tag && !tag->empty();
+		})) {
+		return std::nullopt;
 	}
-	return std::nullopt;
+	const Id savedPending = std::exchange(_pendingObject, InvalidId);
+	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+	const HelperFunction* chosen = nullptr;
+	discardLifted([&] {
+		const Expression* receiver = nullptr;
+		std::vector<Id> prepared;
+		chosen = findHelper(call, receiver, prepared);
+	});
+	_pendingObject = savedPending;
+	_pendingAddress = savedAddress;
+	if (!chosen) {
+		return std::nullopt;
+	}
+	const Type& returned = returnTypeOf(*chosen->definition);
+	return returned.isAuto || returned.isPointer || returned.arrayLength
+		? std::nullopt : std::optional<std::string>(returned.enumName);
 }
 
 std::string Emitter::scopedEnumOf(const Expression& expression) {

@@ -9,6 +9,10 @@ enum class G { A = 1 };
 enum C : uchar { c1 = 1 };
 enum S : ushort { s1 = 1 };
 enum U : uint { u1 = 1 };
+enum M : char { m1 = -128 };
+enum N : short { n1 = -5 };
+int narrow(short x) { return 61; }
+int narrow(int x) { return 62; }
 int f(E x) { return 11; }
 int f(F x) { return 12; }
 int f(uint x) { return 13; }
@@ -34,13 +38,16 @@ kernel void k(device int *o [[buffer(0)]], uint g [[thread_position_in_grid]]) {
     C c = c1;
     S s = s1;
     U u = u1;
+    M m = m1;
     Table t = { int(g) };
-    o[g * 8 + 0] = f(e) * 10000 + f(F::A) * 100 + f(uint(g));
-    o[g * 8 + 1] = fromReference(e) * 100 + f(same(e));
-    o[g * 8 + 2] = own(c) * 10000 + own(s) * 100 + own(c + 1);
-    o[g * 8 + 3] = wide(c) * 10000 + wide(s) * 100 + wide(u);
-    o[g * 8 + 4] = scoped(G::A) * 100 + scoped(int(g));
-    o[g * 8 + 5] = of(int(g), e);
-    o[g * 8 + 6] = t[e] * 100 + t[g];
-    o[g * 8 + 7] = int(sizeof(same(c))) * 100 + int(sizeof(same(e)));
+    o[g * 10 + 0] = f(e) * 10000 + f(F::A) * 100 + f(uint(g));
+    o[g * 10 + 1] = fromReference(e) * 100 + f(same(e));
+    o[g * 10 + 2] = own(c) * 10000 + own(s) * 100 + own(c + 1);
+    o[g * 10 + 3] = wide(c) * 10000 + wide(s) * 100 + wide(u);
+    o[g * 10 + 4] = scoped(G::A) * 100 + scoped(int(g));
+    o[g * 10 + 5] = of(int(g), e);
+    o[g * 10 + 6] = t[e] * 100 + t[g];
+    o[g * 10 + 7] = int(sizeof(same(c))) * 100 + int(sizeof(same(e)));
+    o[g * 10 + 8] = (m == m1 ? m1 : 0) * 1000 + narrow(n1);
+    o[g * 10 + 9] = int(sizeof(n1)) * 100 + (same(n1) + 1);
 }

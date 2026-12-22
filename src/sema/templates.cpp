@@ -551,8 +551,8 @@ void Emitter::resolveSpecializations() {
 						}
 						value.vectorWidth = 0;
 					}
-					// A call cannot give these as an argument either (parseTemplateArgument, deduceTemplateArguments),
-					// and the instance's key does not tell an enum from its underlying type.
+					// Explicit template arguments of these are refused too (parseTemplateArgument), and a
+					// specialization for an enum that calls deduce is not lowered.
 					if (value.isPointer || value.arrayLength || value.resource != ResourceKind::None
 						|| !value.enumName.empty() || value.isVolatile) {
 						throw CompileError("the explicit specialization of \"" + written.name + "\" at line "

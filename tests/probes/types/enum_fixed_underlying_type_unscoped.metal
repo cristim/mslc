@@ -1,6 +1,8 @@
 // EXPECT: valid
 // DISASM: OpTypeInt 8 0
 // DISASM: %uchar_200
+// DISASM-MATCH: OpIAdd %int %\d+ %int_99
+// DISASM-NO-MATCH: OpIAdd %uchar
 // An unscoped enum with a fixed underlying type keeps that type; its enumerators are named bare and
 // are promoted in arithmetic ([conv.prom] 3), so 200 + 99 is not narrowed to the uchar.
 #include <metal_stdlib>
