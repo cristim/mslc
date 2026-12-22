@@ -6,8 +6,10 @@
 // DISASM-MATCH: OpFOrdGreaterThanEqual %v3bool
 // DISASM-MATCH: OpBitwiseAnd %v3uint
 // DISASM-MATCH: OpConstant %float 0x1p-126
+// A vector condition chooses lane by lane, a bool the whole array, which OpSelect takes since SPIR-V 1.4.
 // DISASM-MATCH: OpSelect %_struct_[0-9]+
-// DISASM-NOT: OpSelect %_arr_
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpAny %bool
+// DISASM-MATCH-CAPTURED: OpSelect %_arr_[0-9A-Za-z_]+ $1
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device bfloat3* o [[buffer(0)]], device const bfloat3* a [[buffer(1)]], device bfloat* s [[buffer(2)]],
