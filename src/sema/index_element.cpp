@@ -879,7 +879,7 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 				{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 			_builder.emit(spirv::OpStore, { variable, vector });
 			const Id address = _builder.emitTyped(spirv::OpAccessChain,
-				_types.pointer(spirv::StorageClass::Function, element), { variable, stepIndex(at, "array element") });
+				_types.pointer(spirv::StorageClass::Function, element), { variable, stepIndex(at, "array element", _types.arrayLength(type)) });
 			return loadFrom(address, element);
 		}
 		if (const auto* matrix = _types.matrixInfo(type)) {
