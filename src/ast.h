@@ -758,6 +758,8 @@ struct FunctionTemplate {
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+	// The member constants and types of every struct the file makes, which "T::name" in an instance reads.
+	std::shared_ptr<void> members;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R

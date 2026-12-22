@@ -1560,8 +1560,8 @@ constant `S::k`, for class templates one per instance. `static constexpr T k` wi
   is the struct it is in.
 - `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast.
   Write `S::k`.
-- `T::k` in a function template where the struct `T` is bound to is declared, or (an instance of a class template)
-  first made, after the function template. The message says `T` is not a namespace.
+- A member type `typename T::type` is found where `T` is bound to a struct; a member function `T::f()` and an
+  enumerator `T::e` are not (as before #532).
 
 `s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
 the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.

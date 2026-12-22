@@ -506,6 +506,7 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 				try {
 					std::vector<TemplateArgument> arguments = self.parseTemplateArguments(named->name);
 					at = self._position - saved;
+					self._namesInstanceMember = self.at(TokenKind::ColonColon);
 					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments))
 						: self.instantiateAlias(*alias, std::move(arguments));
 					out.parts.back() = instance.substr(named->name.size() - named->spelled.size());

@@ -727,6 +727,7 @@ std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplat
 // struct. A member function sees what the template's declaration sees: it counts as declared where the
 // template is, so a function written after the template is not one it can call.
 std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments) {
+	const bool namesMember = std::exchange(_namesInstanceMember, false);
 	const std::string quoted = "the class template \"" + declaration.name + "\"";
 	const std::vector<TemplateParameter>& parameters = declaration.parameters;
 	if (arguments.size() > parameters.size()) {
@@ -801,6 +802,11 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		return instance;
 	}
 	if (_frozenClasses) {
+		// "Box<T>::k" needs only the member, which an instance made after this template's names were taken has too.
+		if (const auto member = _structMembers->lower_bound(instance + "::"); namesMember
+			&& member != _structMembers->end() && member->first.rfind(instance + "::", 0) == 0) {
+			return instance;
+		}
 		if (const auto seeded = _seedKeys.find(instance); seeded != _seedKeys.end() && seeded->second <= _frozenAt) {
 			throw ClassTemplateError("the instance \"" + instance + "\" of " + quoted + " is named inside a function "
 				"template, but its argument types are declared after the template; declare them above it");

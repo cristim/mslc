@@ -16,7 +16,6 @@ template <typename T, int N> struct Kernel {
 template <> struct Kernel<int, 3> { static constexpr constant int size = 23; int w[2]; };
 static_assert(Kernel<float, 3>::size == 7, "primary");
 static_assert(Kernel<int, 3>::size == 23, "specialisation");
-// The instance is made above this template, as "K::size" needs.
 template <typename K> int sizeOfKernel() { return K::size; }
 kernel void m(device int* o [[buffer(0)]], device float* f [[buffer(1)]]) {
 	Kernel<float, 3> a;
@@ -25,6 +24,6 @@ kernel void m(device int* o [[buffer(0)]], device float* f [[buffer(1)]]) {
 	b.w[0] = f[1];
 	o[0] = a.length() + b.length();
 	o[1] = Kernel<int, 3>::size;
-	o[2] = sizeOfKernel<Kernel<float, 3>>() + a.size + Kernel<float, 5>::table[o[3]];
+	o[2] = sizeOfKernel<Kernel<float, 3> >() + a.size + Kernel<float, 5>::table[o[3]];
 	f[2] = a.w[0] + b.w[0];
 }

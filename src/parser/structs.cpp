@@ -371,6 +371,24 @@ bool Parser::isStaticMember(const std::string& name) const {
 	return declared != _declared.end() && declared->second == "variable";
 }
 
+bool Parser::findDependentMember(const std::string& name) {
+	if (const auto member = _structMembers->find(name); member != _structMembers->end() && !_declared.count(name)) {
+		const StructMember& found = member->second;
+		_declared[name] = found.alias ? "typedef" : "variable";
+		if (found.alias) {
+			_typedefs[name] = *found.alias;
+		}
+		if (found.value) {
+			_constantInts[name] = *found.value;
+		}
+		if (found.array) {
+			_constantIntArrays[name] = *found.array;
+		}
+	}
+	const auto declared = _declared.find(name);
+	return declared != _declared.end() && (declared->second == "variable" || declared->second == "typedef");
+}
+
 void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
 	const Type& base) {
 	if (decl.name.empty()) {
@@ -423,6 +441,13 @@ void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalS
 			throw noInitialiser();
 		}
 		recordConstant(_unit.globals.back(), false);
+		StructMember& member = (*_structMembers)[decl.name + "::" + bare];
+		if (const auto value = _constantInts.find(decl.name + "::" + bare); value != _constantInts.end()) {
+			member.value = value->second;
+		}
+		if (const auto array = _constantIntArrays.find(decl.name + "::" + bare); array != _constantIntArrays.end()) {
+			member.array = array->second;
+		}
 	} while (match(TokenKind::Comma));
 	expect(TokenKind::Semicolon, "after a static data member");
 }
@@ -596,6 +621,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
 	registerTypedef(prefix + name, target);
+	(*_structMembers)[prefix + name].alias = target;
 	bind(prefix + name);
 }
 

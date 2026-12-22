@@ -343,11 +343,12 @@ std::string Parser::namespaceOf(const QualifiedName& name, size_t count, Namespa
 }
 
 std::string Parser::resolveName(const QualifiedName& name, std::vector<std::string>* alternatives) const {
+	_dependentMember = false;
 	std::string resolved = resolveNameUnchecked(name, alternatives);
 	// A name an instance finds that was declared after its template (a typedef, a constant, a struct) is not
 	// what clang finds from the definition; reading it would give another value, so it is refused. Instances
 	// and their members (spelled with "<") and functions (ordered by their own rule) are exempt.
-	if (_definedNames && resolved.find('<') == std::string::npos) {
+	if (_definedNames && !_dependentMember && resolved.find('<') == std::string::npos) {
 		if (const auto declared = _declared.find(resolved);
 			declared != _declared.end() && declared->second != "function" && !_definedNames->count(resolved)) {
 			throw ClassTemplateError("the name \"" + resolved + "\" is declared after the class template that uses it; "
@@ -386,6 +387,28 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 	}
 
 	const std::string& last = name.parts.back();
+	// "T::k" and "Box<T>::k": a member of the bound type is found by the type, as of the instantiation, and not
+	// among the names the template's definition can see.
+	if (name.parts.size() > 1) {
+		const std::string* bound = name.parts.size() == 2 && !name.global ? blockName(name.parts[0]) : nullptr;
+		const bool parameter = bound && bound->rfind("<template ", 0) == 0;
+		if (parameter || name.parts[name.parts.size() - 2].find('<') != std::string::npos) {
+			std::string owner;
+			if (parameter) {
+				if (Type type; resolveTypeName(*bound, type)) {
+					owner = type.namedType;
+				}
+			} else {
+				QualifiedName prefix = name;
+				prefix.parts.pop_back();
+				owner = resolveName(prefix);
+			}
+			if (!owner.empty() && const_cast<Parser&>(*this).findDependentMember(owner + "::" + last)) {
+				_dependentMember = true;
+				return owner + "::" + last;
+			}
+		}
+	}
 	if (name.parts.size() == 1 && !name.global) {
 		// The innermost block that declares the name decides: a local hides every
 		// namespace's name, and a using declaration there is the answer.

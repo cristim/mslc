@@ -115,6 +115,23 @@ class Parser {
 		ScalarKind kind;
 	};
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
+	// A struct's static data member or member type, for a template that reaches the struct through a parameter and
+	// so may have been written, and have its names, before the struct was.
+	struct StructMember {
+		std::optional<Type> alias;
+		std::optional<ConstantInt> value;
+		std::optional<ConstantIntArray> array;
+	};
+	using StructMembers = std::map<std::string, StructMember>;
+	// By qualified name, shared with every function template of the file.
+	std::shared_ptr<StructMembers> _structMembers = std::make_shared<StructMembers>();
+	// The last name resolved was a member of a type a template parameter is bound to.
+	mutable bool _dependentMember = false;
+	// The class template instance being named is followed by "::".
+	bool _namesInstanceMember = false;
+	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or a
+	// member type, declaring it here if the names this parser started from are older than the struct.
+	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type

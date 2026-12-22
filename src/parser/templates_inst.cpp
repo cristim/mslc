@@ -6,6 +6,7 @@ namespace mslc {
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 	bool withBody) {
 	restoreNames(*namesAt(declaration));
+	_structMembers = std::static_pointer_cast<StructMembers>(declaration.members);
 	const LocalScope templateScope(*this);
 	_inInstance = true;
 	const bool member = !declaration.memberOf.empty();
@@ -360,6 +361,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	Parser parser(parameter.defaultTokens);
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
+	parser._structMembers = std::static_pointer_cast<Parser::StructMembers>(declaration.members);
 	const Parser::LocalScope scope(parser);
 	if (!declaration.memberOf.empty()) {
 		parser.bindMemberTypes(declaration.memberOf);

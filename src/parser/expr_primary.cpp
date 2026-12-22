@@ -91,7 +91,7 @@ ExpressionPtr Parser::staticMemberAccess(Expression& member) {
 		owner = type->namedType;
 	}
 	const std::string name = owner + "::" + member.memberName;
-	if (owner.empty() || !isStaticMember(name)) {
+	if (owner.empty() || !findDependentMember(name) || !isStaticMember(name)) {
 		return nullptr;
 	}
 	ExpressionPtr constant = makeIdentifier(name, member.line);
