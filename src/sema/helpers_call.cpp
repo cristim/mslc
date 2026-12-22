@@ -422,7 +422,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			}
 			if (argument.pointerLike) {
 				throw CompileError("a pointer argument other than a local array, a whole buffer or an offset "
-					"into one (&x of a variable, &s[i].member) chooses among overloads, which is not lowered yet");
+					"into one (&s.member, &s[i].member) chooses among overloads, which is not lowered yet");
 			}
 			return none;
 		}
@@ -1283,8 +1283,8 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 // bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
 // step p + n or p - n, or a conditional of two of those.
 bool Emitter::pointerForm(const Expression& expression) {
-	if (&withoutReference(expression) != &expression) {
-		return true;  // &r of an atomic reference.
+	if (const Expression& bare = withoutReference(expression); &bare != &expression) {
+		return pointerForm(bare);  // &r of an atomic reference is what r holds.
 	}
 	if (expression.kind == ExpressionKind::Identifier) {
 		if (expression.fileScope) {
