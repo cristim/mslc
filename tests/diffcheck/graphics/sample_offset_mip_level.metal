@@ -18,7 +18,10 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {
 	int2 off = int2(int(in.tri % 3u) - 1, 1);
 	float scale = float(1u << (in.tri % 3u)) * 0.25f;
 	float2 uv = in.pos.xy * scale;
-	// Every other row has a bias that differs inside the quad: the derivatives must not see the shift it moves.
+	// A bias that differs inside the quad: the derivatives must not see the shift it moves. Both samples are taken
+	// by every pixel, so their implicit derivatives are defined, and every other row keeps the biased one.
 	float b = float(uint(in.pos.x) & 1u);
-	return (uint(in.pos.y) & 1u) != 0u ? t.sample(s, uv, bias(b), off) : t.sample(s, uv, off);
+	float4 biased = t.sample(s, uv, bias(b), off);
+	float4 plain = t.sample(s, uv, off);
+	return (uint(in.pos.y) & 1u) != 0u ? biased : plain;
 }

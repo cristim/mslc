@@ -1,7 +1,9 @@
 // EXPECT: valid
 // A bias or min_lod_clamp that differs inside a quad moves each pixel differently, so the sample takes the unmoved
 // coordinate's derivatives: bias scales them, min_lod_clamp stays MinLod.
-// DISASM-MATCH: OpDPdx %v2float
+// DISASM-CAPTURE: OpImageQueryLod %v2float %[0-9A-Za-z_]+ (%[0-9A-Za-z_]+)
+// DISASM-MATCH-CAPTURED: OpDPdx %v2float $1
+// DISASM-MATCH-CAPTURED: OpDPdy %v2float $1
 // DISASM-MATCH: OpVectorTimesScalar %v2float
 // DISASM-MATCH: OpImageSampleExplicitLod .* Grad\|MinLod
 // DISASM-NOT: OpImageSampleImplicitLod
