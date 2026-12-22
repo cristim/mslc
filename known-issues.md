@@ -1583,6 +1583,10 @@ Apple accepts, and mslc refuses (each is a loud error):
   elements of a braced list); `typedef array<float,3> v3; v3 m[2];`; `array<float,3> a{...}` and `b(a)`
   (brace and paren initialisation of a declaration); the chained assignment `b = a = c`.
 
+Also refused: as an argument of an overloaded function, an `array<T, N>` that is a struct member, an element of an array
+of arrays, a function result, a braced temporary or a file-scope constant ("no matching function"), and one beside an
+overload taking `bool`. A local or a parameter of the calling function works; copy the others to a local first.
+
 Accepted though Apple rejects or reports them differently: an unqualified `array<float,3>` without
 `using namespace metal`, `metal::array` without the include, `volatile array<...>`, and a file's own
 `struct array` or `constant int array` beside `using namespace metal` (Apple reports the name ambiguous).

@@ -321,8 +321,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
 		// reference, it and the address space are.
-		const bool pointerX = x.isPointer || x.arrayLength.has_value();
-		const bool pointerY = y.isPointer || y.arrayLength.has_value();
+		const bool pointerX = x.isPointer || (x.arrayLength && !x.isStdArray);
+		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
 			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
