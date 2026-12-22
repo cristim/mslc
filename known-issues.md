@@ -200,7 +200,8 @@ instruction needs `shaderSubgroupExtendedTypes`, which a host would have to enab
 moves the two 32-bit halves separately (a literal lane included, without the Quad instructions), and `quad_sum`,
 `quad_product`, `quad_min`, `quad_max` and the bit reductions combine the four shuffled lanes over the active ones, as
 the scans do. They need `shaderInt64` and `GroupNonUniformShuffle`, and Ballot for the reductions and scans.
-`tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU yet.
+`tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU:
+the Metal 4.0 compiler refuses `quad_shuffle` of a `ulong`, although the specification (4.1, 6.10.3) allows it.
 
 The quad base, `lane & ~3`, is 0 in a subgroup of four lanes (lavapipe on some hosts), so no value test there can show a
 wrong one; the probe `quad_shuffle_quad_base` pins it.
