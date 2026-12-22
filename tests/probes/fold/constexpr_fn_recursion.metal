@@ -19,6 +19,6 @@ constant int B = fib(15);
 kernel void k(device int* o [[buffer(0)]], uint i [[thread_position_in_grid]]) {
 	int t[isOdd(9) ? 13 : 2] = { 0 };
 	constexpr int c = fact(4);
-	const int d = fib(10);
+	constexpr int d = fib(10);
 	o[0] = t[i % 13] + A + B + c + d;
 }

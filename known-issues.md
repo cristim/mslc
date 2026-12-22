@@ -2169,20 +2169,31 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 
 ## Constant evaluation of constexpr functions (#533)
 
-A call of a constexpr function is evaluated by an interpreter of its body (`src/parser/constexpr_eval.cpp`), with
-the arithmetic of constant folding. It takes bool, integer, enum, half and float values. Refused where a constant is
-needed, though Apple accepts them:
+Where the language needs a constant (an array length, a template argument, a case label, an enumerator,
+`static_assert`, `if constexpr`, the initialiser of a constexpr variable or a program-scope constant, and a const
+integer local that one of these reads), a call of a constexpr function is evaluated by an interpreter of its body
+(`src/parser/constexpr_expr.cpp` and its neighbours), with the arithmetic of constant folding. Every other call runs,
+so a recursive function called there, also in a const local that no constant reads, is refused.
+It takes bool, integer, enum, half and float values. Refused where a constant is needed, though Apple accepts them:
 
 - vectors, matrices, arrays, structs, pointers and references in a body, as a parameter or as the result, and member
   functions that are called on an object;
-- builtin functions (`min`, `max`, `clamp`, `abs`, `as_type` and the rest) and `sizeof` of an expression in a body;
-- a function template whose arguments are deduced (write them: `f<int>(x)`), one with an explicit specialization,
-  and a function template called from the constant expressions that a template's own instance reads;
-- evaluation past 4194304 steps, 512 active calls or 4000 nested levels.
+- builtin functions (`min`, `max`, `clamp`, `abs`, `as_type` and the rest) and `sizeof` of an expression in a body,
+  also in the arm of a conditional that is not taken;
+- a function template whose arguments are deduced (write them: `f<int>(x)`), also next to a plain function of the
+  name; one with an explicit specialization; and one called from the constant expressions that a template's own
+  instance reads;
+- an unqualified call with an enum argument when a namespace declares another function of the name;
+- among overloads, a call that none of them matches exactly, and a function whose parameters or arguments are also
+  those of a standard library function visible beside it;
+- a declaration in a switch body outside a block of its own;
+- evaluation past 4194304 steps in the file, 512 active calls or 4000 nested levels.
 
-A constexpr local or a const integer local whose initialiser is folded is emitted as the constant, not as a call.
-Recursion is refused only where a call that was not folded reaches it.
+A constexpr local or a program-scope constant with one of these forms (not one past a limit, which is an error) is
+left to lowering, which runs the call in a local as before and refuses it at file scope. A folded constexpr local is
+emitted as the constant, not as a call, so a float in it is rounded as constant folding rounds it, not as the device
+would. A constexpr local whose call divides by zero, overflows, shifts out of range, narrows in braces or reaches a
+function that is not constexpr is now an error.
 
 A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
-constant expression is accepted when it is only called at run time. A constexpr local whose initialiser is one of
-the refused forms above is left as a run-time call, as before.
+constant expression is accepted when it is only called at run time.
