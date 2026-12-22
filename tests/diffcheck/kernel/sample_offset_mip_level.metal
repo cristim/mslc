@@ -11,7 +11,8 @@ kernel void k(texture2d<float> t [[texture(0)]], device float4 *lods [[buffer(0)
 	int2 off = int2(int(i % 3u) - 1, int(i / 3u % 3u) - 1);
 	uint l = i / 9u % 3u;
 	float g = float(1u << l) * 0.25f;
-	lods[i] = t.sample(s, float2(0.125f, 0.625f), level(float(l)), off);
+	// A third of a level either side of l, which rounds back to l, and past both ends, which clamps.
+	lods[i] = t.sample(s, float2(0.125f, 0.625f), level(float(l) + ((i / 27u) & 1u ? 0.3f : -0.3f)), off);
 	grads[i] = t.sample(s, float2(0.125f, 0.625f), gradient2d(float2(g, 0.0f), float2(0.0f, g)), off);
 	fixed_[i] = t.sample(s, float2(0.125f, 0.625f), level(float(l)), one * 2);
 }
