@@ -883,6 +883,23 @@ bool Emitter::typedOnlyByEmission(const Expression& expression) {
 	}
 }
 
+// The class of an expression, evaluating it on trial where only that tells.
+const StructDecl* Emitter::classOf(const Expression& expression) {
+	const StructDecl* found = nullptr;
+	try {
+		found = adlStructOf(expression);
+	} catch (const CompileError&) {
+		// The overloads of a call in it differ in what they return.
+	}
+	if (!found && typedOnlyByEmission(expression)) {
+		Id value = InvalidId;
+		discardLifted([&] { value = emitExpression(expression); });
+		const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+		found = source ? _unit.findStruct(*source) : nullptr;
+	}
+	return found;
+}
+
 const Expression* Emitter::impliedCopy(const Expression& call) {
 	if (!call.constructorCall || call.arguments.size() != 1) {
 		return nullptr;
@@ -898,18 +915,7 @@ const Expression* Emitter::impliedCopy(const Expression& call) {
 		return nullptr;
 	}
 	const std::string& type = call.constructType->namedType;
-	const StructDecl* found = nullptr;
-	try {
-		found = adlStructOf(argument);
-	} catch (const CompileError&) {
-		// The overloads of a call in it differ in what they return.
-	}
-	if (!found && typedOnlyByEmission(argument)) {
-		Id value = InvalidId;
-		discardLifted([&] { value = emitExpression(argument); });
-		const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
-		found = source ? _unit.findStruct(*source) : nullptr;
-	}
+	const StructDecl* found = classOf(argument);
 	if (!found || found->name != type) {
 		return nullptr;
 	}

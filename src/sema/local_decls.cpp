@@ -460,6 +460,7 @@ Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 			requireEnumValue(leaf.enumName, *entry, "an element of the initializer list");
 		}
 		const Id value = emitExpression(*entry);
+		refuseUnrunCopy(*entry, leaf, value, "an array element");
 		return leaf.namedType.empty() && leaf.isScalar()
 			? convertListScalar(value, leaf, *entry)
 			: convertImplicit(value, declaredTypeOf(leaf));
@@ -544,7 +545,9 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 		if (!declaration.initializer) {
 			initial = constructs ? emitDefaultValue(type) : _types.zero(arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList && type.isStdArray) {
-			initial = convertImplicit(emitExpression(*declaration.initializer), arrayType);
+			const Id value = emitExpression(*declaration.initializer);
+			refuseUnrunCopy(*declaration.initializer, type, value, "the array \"" + declaration.name + "\"");
+			initial = convertImplicit(value, arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList) {
 			throw CompileError("array initializer must be an initializer list");
 		} else {
@@ -722,8 +725,16 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		declarePointerLocal(declaration, pointer);
 		return;
 	}
-	const Id value = emitExpression(initializer);
+	// Only a unit with a copy constructor needs the class before the value.
+	const StructDecl* source = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), isCopyConstructor)
+		? classOf(initializer) : nullptr;
+	Type copied;
+	copied.namedType = source ? source->name : std::string();
+	const Id value = emitExpression(copyInitialiser(copied, initializer));
 	Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
+	if (type.arrayLength) {
+		refuseUnrunCopy(initializer, type, value, "the array \"" + declaration.name + "\"");
+	}
 	if (vote) {
 		type.enumName = *given;
 	}
@@ -857,7 +868,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	} else if (!storageOnly && declaration.initializer) {
 		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
-			: emitExpression(*declaration.initializer);
+			: emitExpression(copyInitialiser(type, *declaration.initializer));
 		initial = convertImplicit(initializer, typeId);
 	} else if (!storageOnly && declaration.listedMembers) {
 		// A constructor's own object: its constructor is the one running, so only its members are.

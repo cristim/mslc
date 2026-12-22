@@ -17,6 +17,7 @@ Q pick(bool c, uint v) { Q x; x.a = v; Q y; y.a = v + 1u; if (c) return x; retur
 Q local(uint v) { Q r; r.a = v; return (r); }
 Q either(uint v) { Q x; x.a = v; Q y; y.a = v + 1u; return v > 7u ? x : y; }
 Q forwarded(uint v) { return local(v); }
+Q assigned(thread const Q &x) { Q r = x; return r; }
 kernel void constructor_return_copy(device const uint *in [[buffer(0)]], device uint *o [[buffer(1)]],
 	uint g [[thread_position_in_grid]])
 {
@@ -33,4 +34,5 @@ kernel void constructor_return_copy(device const uint *in [[buffer(0)]], device 
 	p[2] = (q + 1u).a + q.self().a * 3u;
 	p[3] = second(x).a + pick(x > 7u, x).a * 3u;
 	p[4] = local(x).a + either(x).a * 3u + forwarded(x).a * 5u;
+	p[5] = assigned(q).a;
 }

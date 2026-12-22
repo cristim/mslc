@@ -365,8 +365,7 @@ static bool namesValueParameter(const Expression& expression, const FunctionDecl
 
 const Expression& Emitter::returnedExpression(const Statement& statement, const Type& type) {
 	const Expression& returned = *statement.expression;
-	if (_helper->isConstructor || _helper->returnsReference || type.isPointer || type.arrayLength
-		|| !declaresCopy(type.namedType)) {
+	if (_helper->isConstructor || _helper->returnsReference || type.isPointer || !declaresCopy(type.namedType)) {
 		return returned;
 	}
 	Visible none;
@@ -391,20 +390,53 @@ const Expression& Emitter::returnedExpression(const Statement& statement, const 
 		})) {
 		return returned;
 	}
+	if (type.arrayLength) {
+		refuseUnrunCopy(returned, type, InvalidId, "\"" + _helper->name + "\" returning an array");
+		return returned;
+	}
+	return copiedExpression(type.namedType, returned);
+}
+
+const Expression& Emitter::copiedExpression(const std::string& type, const Expression& source) {
 	auto call = std::make_unique<Expression>();
 	call->kind = ExpressionKind::Call;
-	call->line = returned.line;
+	call->line = source.line;
 	call->constructorCall = true;
 	call->constructType = Type();
-	call->constructType->namedType = type.namedType;
+	call->constructType->namedType = type;
 	call->left = std::make_unique<Expression>();
 	call->left->kind = ExpressionKind::Identifier;
-	const size_t tail = type.namedType.rfind("::");
-	call->left->name = type.namedType + "::"
-		+ (tail == std::string::npos ? type.namedType : type.namedType.substr(tail + 2));
-	call->arguments.push_back(cloneExpression(returned));
+	const size_t tail = type.rfind("::");
+	call->left->name = type + "::" + (tail == std::string::npos ? type : type.substr(tail + 2));
+	call->arguments.push_back(cloneExpression(source));
 	_defaultCalls.push_back(std::move(call));
 	return *_defaultCalls.back();
+}
+
+const Expression& Emitter::copyInitialiser(const Type& type, const Expression& source) {
+	if (type.isPointer || type.arrayLength || type.namedType.empty() || source.kind == ExpressionKind::InitList
+		|| source.constructorCall || !declaresCopy(type.namedType)) {
+		return source;
+	}
+	const StructDecl* found = classOf(source);
+	return found && found->name == type.namedType ? copiedExpression(type.namedType, source) : source;
+}
+
+// For a place that copies a value and runs no constructor: C++ would run one for an lvalue.
+void Emitter::refuseUnrunCopy(const Expression& source, const Type& target, Id value, const std::string& place) {
+	if (target.isPointer || target.namedType.empty() || !declaresCopy(target.namedType)) {
+		return;
+	}
+	if (!target.arrayLength) {
+		const std::string* name = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+		if (!name || *name != target.namedType) {
+			return;
+		}
+	}
+	if (!isPrvalue(source).value_or(false)) {
+		throw CompileError(place + " copies \"" + target.namedType + "\", which has a copy constructor to run, "
+			"and that is not lowered yet (#559)");
+	}
 }
 
 // What a function returning a reference returns has to be a place the reference binds to: a variable, an

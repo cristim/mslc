@@ -566,6 +566,7 @@ Id Emitter::emitInitSlot(const Type& field, const InitSlot& slot, std::vector<st
 	}
 	if (!values[slot.index]) { values[slot.index] = emitExpression(expression); }
 	const Id value = *values[slot.index];
+	refuseUnrunCopy(expression, field, value, "a braced member");
 	return field.namedType.empty() && field.isScalar()
 		? convertListScalar(value, field, expression)
 		: convertImplicit(value, declaredTypeOf(field));
@@ -675,6 +676,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 			values[0] = emitExpression(*list.elements.front().value);
 			const std::string* sourceName = _types.structNameOf(_builder.typeOf(*values[0]), nullptr);
 			if (sourceName && *sourceName == target.namedType) {
+				refuseUnrunCopy(*list.elements.front().value, target, *values[0], "a braced list");
 				return convertImplicit(*values[0], toType);
 			}
 		}

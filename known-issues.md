@@ -127,8 +127,19 @@ parameter passed by value (`Q id(Q x) { return x; }`, which master compiled, rig
 temporary), returning from an `auto` function, and returning, other than as above, a struct a member of which
 declares one.
 
-Still wrong: `T b = a;`, an argument and a member copy do not run a declared copy constructor, of the struct or
-of a member (#559), so `T r = x; return r;` gives one copy fewer than C++.
+A variable initialised with `=` (also `auto`, in a for header, among several declarators and the variable of a
+range-based for) runs a declared copy constructor as C++ does. Of #559, these copies run no constructor and are
+refused where the source is not a temporary, for a struct that declares one or has a member that does:
+
+- an argument or a default argument passed by value;
+- an element or member of a braced list, `T a[2] = {x, x}` and `H h = {x}`, and a copy of a whole array;
+- a member initialiser of a member with no constructor of its own, and any copy of a struct a member of which
+  declares the constructor;
+- a conditional with one temporary arm.
+
+Master compiled these and ran nothing, so `uint f(T x)` called as `f(a)` is refused even where the constructor
+only copies. Still wrong, as on master: a constructor template taking `U &` is not run by `T b = a;`, an argument
+or a return.
 
 Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
 

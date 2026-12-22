@@ -764,6 +764,13 @@ uint32_t descriptorSet() const {
 	bool declaresCopy(const std::string& type);
 	// What a return has to evaluate so that a copy constructor runs where C++ runs it.
 	const Expression& returnedExpression(const Statement& statement, const Type& type);
+	// The constructor call "type(source)".
+	const Expression& copiedExpression(const std::string& type, const Expression& source);
+	// What "T x = source;" evaluates, so that a copy constructor runs where C++ runs it.
+	const Expression& copyInitialiser(const Type& type, const Expression& source);
+	void refuseUnrunCopy(const Expression& source, const Type& target, Id value, const std::string& place);
+	const StructDecl* classOf(const Expression& expression);
+	void refuseMixedCopy(const Expression& conditional, Id value);
 	// Whether the struct an expression gives, if adlStructOf finds none, is known only by emitting it.
 	bool typedOnlyByEmission(const Expression& expression);
 	// The value of an object with no initialiser: what its default constructor gives, or else each member and
