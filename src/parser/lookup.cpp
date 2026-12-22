@@ -354,6 +354,14 @@ std::string Parser::resolveName(const QualifiedName& name, std::vector<std::stri
 				"declare it above the template");
 		}
 	}
+	// A struct copied in for an argument is reached through the parameter; its own name is not visible here. A name
+	// of the library ("max") still means the library's, and a local hides only the unqualified name.
+	const bool qualified = name.global || name.parts.size() > 1;
+	if (_broughtStructs.count(resolved) && resolved.find('<') == std::string::npos && !_declared.count(resolved)
+		&& (qualified || (!isLocal(resolved) && !stdlibLookup(kStdlibNamespace, resolved).hasName))) {
+		throw CompileError("the struct \"" + resolved + "\" is declared after the template that names it; declare it "
+			"above the template");
+	}
 	return resolved;
 }
 
