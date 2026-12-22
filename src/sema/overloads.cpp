@@ -139,7 +139,7 @@ std::vector<const FunctionTemplate*> Emitter::templatesNamed(const std::string& 
 
 // The templates a call's names denote that are declared above the call.
 std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector<std::string>& names,
-	const std::set<std::string>& adl) const {
+	const std::set<std::string>& adl, const Expression& call) const {
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
@@ -153,7 +153,28 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 			visible.push_back(declaration);
 		}
 	}
-	return visible;
+	return withPacksExpanded(std::move(visible), call);
+}
+
+std::vector<const FunctionTemplate*> Emitter::withPacksExpanded(std::vector<const FunctionTemplate*> templates,
+	const Expression& call) const {
+	for (const FunctionTemplate*& declaration: templates) {
+		if (declaration->parameters.empty() || !declaration->parameters.back().isPack) {
+			continue;
+		}
+		const size_t count = packSizeFor(*declaration, call.left->templateArguments.size(), call.arguments.size());
+		std::unique_ptr<FunctionTemplate>& slot = _packExpansions[{ declaration, count }];
+		if (!slot) {
+			try {
+				slot = expandParameterPack(*declaration, count, _unit.templates);
+			} catch (const CompileError& error) {
+				throw CompileError("in the function template \"" + declaration->name + "\" (declared at line "
+					+ std::to_string(declaration->line) + "), which a call instantiates: " + error.what());
+			}
+		}
+		declaration = slot.get();
+	}
+	return templates;
 }
 
 // What a call can denote before its arguments are known: the templates of the names the parser found.
@@ -165,7 +186,7 @@ std::vector<const FunctionTemplate*> Emitter::templatesCalled(const Expression& 
 			all.insert(all.end(), named.begin(), named.end());
 		}
 	}
-	return all;
+	return withPacksExpanded(std::move(all), call);
 }
 
 // The type a call's result has before it is emitted, for one aspect (its struct, its enum): the
@@ -771,11 +792,17 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
 	}
 
+	// Of two templates that each deduce from the other, the one without a pack is more specialized, then the
+	// one with more parameters before its pack ([temp.deduct.partial]).
+	const auto beforePack = [](const TemplateCandidate& candidate) {
+		const FunctionTemplate* origin = candidate.declaration->packOrigin;
+		return origin ? origin->packAt.value_or(0) : SIZE_MAX;
+	};
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {
 		const auto a = patternOf.find(first);
 		const auto b = patternOf.find(second);
 		return a != patternOf.end() && b != patternOf.end() && deducibleFrom(*a->second, *b->second)
-			&& !deducibleFrom(*b->second, *a->second);
+			&& (!deducibleFrom(*b->second, *a->second) || beforePack(*a->second) > beforePack(*b->second));
 	};
 	return chosen(selectBestOverload(name, viable, moreSpecialized));
 }

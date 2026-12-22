@@ -488,6 +488,8 @@ private:
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	TemplateArgument parseTemplateArgument();
+	// Refuses a template parameter pack on a template that does not take one.
+	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
 	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.

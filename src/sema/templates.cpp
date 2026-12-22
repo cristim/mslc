@@ -145,10 +145,7 @@ const FunctionDecl* Emitter::readPattern(const FunctionTemplate& declaration,
 		arguments.push_back(std::move(argument));
 	}
 
-	std::string key = std::to_string(&declaration - _unit.templates.data()) + "<";
-	for (const TemplateArgument& argument: arguments) {
-		key += templateArgumentName(argument) + ",";
-	}
+	const std::string key = instanceKey(declaration, arguments);
 	std::unique_ptr<FunctionDecl>& slot = _patterns[key];
 	if (!slot) {
 		try {
@@ -466,7 +463,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 std::string Emitter::instanceKey(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments) const {
-	std::string key = std::to_string(&declaration - _unit.templates.data()) + "<";
+	// An expansion of a pack is its template's instance: the number of arguments tells the sizes apart.
+	const FunctionTemplate* listed = declaration.packOrigin ? declaration.packOrigin : &declaration;
+	std::string key = std::to_string(listed - _unit.templates.data()) + "<";
 	for (const TemplateArgument& argument: arguments) {
 		key += templateArgumentName(argument) + ",";
 	}
@@ -499,9 +498,14 @@ void Emitter::resolveSpecializations() {
 		};
 		std::vector<std::pair<const FunctionTemplate*, std::vector<TemplateArgument>>> matches;
 		const auto found = _templatesByName.find(written.name);
+		bool packs = false;
 		for (const FunctionTemplate* primary: found == _templatesByName.end()
 				? std::vector<const FunctionTemplate*>() : found->second) {
 			if (primary->order > written.order || !primary->memberOf.empty()) {
+				continue;
+			}
+			if (!primary->parameters.empty() && primary->parameters.back().isPack) {
+				packs = true;
 				continue;
 			}
 			std::vector<TemplateArgument> arguments;
@@ -593,6 +597,9 @@ void Emitter::resolveSpecializations() {
 		}
 		const std::string where = "the explicit specialization of \"" + written.name + "\" at line "
 			+ std::to_string(written.line);
+		if (matches.empty() && packs) {
+			throw CompileError(where + " is of a function template with a parameter pack, which is not lowered");
+		}
 		if (matches.empty()) {
 			throw CompileError(where + " matches no function template of that name declared above it");
 		}

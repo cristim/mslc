@@ -738,7 +738,12 @@ uint32_t descriptorSet() const {
 	const ExplicitSpecialization* specializationFor(const TemplateInstance& instance) const;
 	std::vector<const FunctionTemplate*> templatesNamed(const std::string& name) const;
 	std::vector<const FunctionTemplate*> visibleTemplates(const std::vector<std::string>& names,
-		const std::set<std::string>& adl) const;
+		const std::set<std::string>& adl, const Expression& call) const;
+	// The templates a call is resolved against: one with a parameter pack is expanded for the pack size the
+	// call gives it, once per size.
+	std::vector<const FunctionTemplate*> withPacksExpanded(std::vector<const FunctionTemplate*> templates,
+		const Expression& call) const;
+	mutable std::map<std::pair<const FunctionTemplate*, size_t>, std::unique_ptr<FunctionTemplate>> _packExpansions;
 	std::vector<const FunctionTemplate*> templatesCalled(const Expression& call) const;
 	const FunctionDecl* templatePattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
 		std::vector<TemplateArgument>& arguments);

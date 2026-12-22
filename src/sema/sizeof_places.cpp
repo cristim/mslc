@@ -706,7 +706,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return std::nullopt;
 			}
 			const std::vector<HelperFunction*> set = helpersNamed(names.front());
-			const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
+			const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl, expression);
 			std::set<std::string> beside = expression.left->stdlibBeside;
 			if (names.front().compare(0, stdlibPrefix.size(), stdlibPrefix) == 0 && !isMemberName(names.front())) {
 				beside.insert(names.front().substr(stdlibPrefix.size()));
