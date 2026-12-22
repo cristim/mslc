@@ -899,14 +899,16 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
 				// The parameter is a pointer to one element, so p[i] is a byte step
-				// from the argument's element 0 or n.
+				// from the argument's element 0 or n. A bool element is its stored bytes, as
+				// the argument's pointer is (pointerValueOf maps them back).
 				if (parameter.type.scalar == ScalarKind::BFloat && parameter.type.namedType.empty()) {
 					// The buffer holds ushorts, which a pointer to the value type cannot point at.
 					throw CompileError("a bfloat pointer parameter of a helper function (\"" + parameter.name
 						+ "\") is not lowered yet");
 				}
-				helper.parameterTypes.push_back(_types.pointer(
-					spirv::StorageClass::PhysicalStorageBuffer, bufferParamTypes(parameter.type).first));
+				const Id element = bufferParamTypes(parameter.type).first;
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
+					_types.isBool(element) ? _types.boolStorage(element) : element));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function, helper.arrayLengths[i]
@@ -1522,7 +1524,8 @@ Id Emitter::pointerCastValue(const Expression& cast) {
 // local is a variable that holds one.
 Id Emitter::pointerValueOf(const Binding& binding) {
 	if (!binding.pointerVariable) {
-		return binding.id;
+		// A pointer to bool addresses bytes, so what is read or written through it converts.
+		return _types.isBool(binding.pointeeType) ? boolAddress(binding.id, binding.pointeeType) : binding.id;
 	}
 	return _builder.emitTyped(spirv::OpLoad,
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, binding.pointeeType), { binding.id });
