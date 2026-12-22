@@ -143,6 +143,9 @@ partial last threadgroup differs. Same for `dispatch_simdgroups_per_threadgroup`
 Apple's rule that `[[thread_position_in_grid]]` and its siblings agree in width ("all scalar or all vectors of the same
 size") is not checked by mslc.
 
+A scalar `ushort` built-in input, even an unused one, is a 16-bit value in the module and declares `Int16`, so a device
+without `shaderInt16` rejects the shader.
+
 ## simd_* reductions, scans, votes and broadcasts
 
 `simd_sum`, `simd_product`, `simd_min`, `simd_max`, `simd_and`, `simd_or`, `simd_xor`, the four `simd_prefix_*` forms,
