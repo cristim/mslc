@@ -212,7 +212,6 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 		call.arguments.emplace_back(second);
 	}
 	if (member && expression.kind == ExpressionKind::Call && owner->lambda) {
-		resolveLambda(*expression.left);
 		for (ExpressionPtr& argument: hiddenArguments(*owner, expression.line)) {
 			built->own.insert(argument.get());
 			call.arguments.push_back(std::move(argument));

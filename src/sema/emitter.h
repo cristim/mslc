@@ -889,6 +889,7 @@ uint32_t descriptorSet() const {
 	};
 	std::map<std::string, LambdaHome> _lambdaHomes;
 	// Types a lambda's captures, at the initialiser that creates it; nothing for any other expression.
+	void resolveLambdas(const Expression* expression);
 	void resolveLambda(const Expression& list);
 	Id emitLambda(const Expression& list);
 	// The arguments a call of a lambda passes for its hidden captures.

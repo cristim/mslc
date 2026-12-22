@@ -13,5 +13,8 @@ kernel void k(device float* out [[buffer(0)]], constant float* in [[buffer(1)]],
 	auto both = [=](uint at) { [&] { out[at] += in[at]; }(); };
 	store(i);
 	both(i);
+	device float* const second = out;
+	auto again = [second](uint at) { second[at] += 1.0f; };
+	again(i);
 	paint(out[i]);
 }

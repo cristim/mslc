@@ -193,6 +193,7 @@ ExpressionPtr Parser::parseLambda() {
 				throw CompileError("a lambda's init-capture by reference (\"&" + captured + " = ...\") is not lowered");
 			}
 			addCapture(frame, captured, false, parseAssignment());
+			info->captures.back().isInit = true;
 		} else {
 			if (!isLocal(captured)) {
 				throw CompileError("a lambda captures \"" + captured + "\", which is not a local variable or "

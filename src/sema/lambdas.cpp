@@ -8,6 +8,23 @@ bool Emitter::hasHiddenCaptures(const std::string& structName) const {
 		closure->lambda->captures.end(), [](const LambdaCapture& capture) { return capture.hidden; });
 }
 
+// Every lambda of a statement's expression gets its type here, before any of it is lowered: a declaration or a
+// call's overload resolution may ask for the closure's struct, which is cached as it is first seen.
+void Emitter::resolveLambdas(const Expression* expression) {
+	if (!expression) {
+		return;
+	}
+	resolveLambdas(expression->left.get());
+	resolveLambdas(expression->right.get());
+	for (const ExpressionPtr& argument: expression->arguments) {
+		resolveLambdas(argument.get());
+	}
+	for (const InitializerElement& element: expression->elements) {
+		resolveLambdas(element.value.get());
+	}
+	resolveLambda(*expression);
+}
+
 void Emitter::resolveLambda(const Expression& list) {
 	if (list.kind != ExpressionKind::InitList || !list.constructType) {
 		return;
@@ -33,9 +50,20 @@ void Emitter::resolveLambda(const Expression& list) {
 			const std::string what = "a lambda captures \"" + capture.name + "\", ";
 			const Binding* resource = value.kind == ExpressionKind::Identifier
 				? findResourceBinding(value.name, value.fileScope) : nullptr;
+			const bool isResource = resource && resource->pointeeMsl.resource != ResourceKind::None;
+			const Binding* binding = value.kind == ExpressionKind::Identifier ? findBinding(value) : nullptr;
+			// An auto pointer has no declared type, so its binding says what it is.
+			const bool isPointer = capture.declared ? capture.declared->isPointer : value.kind == ExpressionKind::Identifier
+				? binding && (binding->pointerVariable || binding->elementPointer || !binding->pointerBase.empty())
+				: pointerForm(value);
+			// A hidden parameter is passed the variable of the capture's name, which an init-capture's is not.
+			if (capture.isInit && (isResource || isPointer)) {
+				throw CompileError("a lambda's init-capture \"" + capture.name + "\" of a pointer, texture or sampler "
+					"is not lowered");
+			}
 			Parameter parameter;
 			parameter.name = capture.name;
-			if (resource && resource->pointeeMsl.resource != ResourceKind::None) {
+			if (isResource) {
 				if (resource->resourceArrayLength) {
 					throw CompileError(what + "an array of textures or samplers, which is not lowered");
 				}
@@ -44,10 +72,24 @@ void Emitter::resolveLambda(const Expression& list) {
 				parameter.type.addressSpace = AddressSpace::None;
 			} else if (capture.declared && capture.declared->isAtomic) {
 				throw CompileError(what + "an atomic or a pointer to one, which is not lowered");
-			} else if (capture.declared && capture.declared->isPointer) {
-				// The pointer itself is passed at each call; the parser has refused one that changes.
+			} else if (isPointer) {
+				if (binding && !binding->pointerBase.empty()) {
+					throw CompileError(what + "a thread or threadgroup pointer, which is not lowered");
+				}
+				// The pointer is passed at each call, which reads what a reference reads; a copy is the same only of
+				// a pointer that cannot change.
+				if (!capture.byReference && binding && binding->pointerVariable && !binding->pointerConst) {
+					throw CompileError(what + "a pointer that is not const, by copy; mslc does not copy a pointer into "
+						"a lambda, so declare it const or capture it by reference");
+				}
 				capture.hidden = true;
-				parameter.type = *capture.declared;
+				if (capture.declared) {
+					parameter.type = *capture.declared;
+				} else {
+					parameter.type = binding->pointeeMsl;
+					parameter.type.isPointer = true;
+					parameter.type.isConst = binding->readOnly;
+				}
 			} else {
 				std::optional<Type> type = capture.declared;
 				if (!type && value.kind == ExpressionKind::Identifier) {
@@ -65,7 +107,6 @@ void Emitter::resolveLambda(const Expression& list) {
 				if (type->addressSpace == AddressSpace::Threadgroup) {
 					throw CompileError(what + "a threadgroup variable, which is not lowered");
 				}
-				const Binding* binding = value.kind == ExpressionKind::Identifier ? findBinding(value) : nullptr;
 				const bool constant = type->addressSpace == AddressSpace::Constant;
 				const bool readOnly = type->isConst || (binding && binding->readOnly);
 				// Constant memory cannot change, so a reference into it reads what a copy holds.
@@ -101,7 +142,8 @@ void Emitter::resolveLambda(const Expression& list) {
 					local.name = capture.name;
 					local.type = field.type;
 					local.type.addressSpace = AddressSpace::Thread;
-					local.type.isConst = !info.isMutable || (!capture.byReference && readOnly);
+					// A reference to constant memory is read from a copy, which a write must not reach.
+					local.type.isConst = !info.isMutable || readOnly || constant;
 					local.isReference = true;
 					local.initializer = std::move(member);
 					capture.local = std::move(local);
@@ -121,6 +163,11 @@ void Emitter::resolveLambda(const Expression& list) {
 	for (const LambdaCapture& capture: info.captures) {
 		const auto binding = _bindings.find(capture.name);
 		if (capture.hidden && binding != _bindings.end()) {
+			// Without an id of its own a variable cannot be told from one that shadows it.
+			if (binding->second.id == InvalidId) {
+				throw CompileError("a lambda refers to \"" + capture.name + "\", which has no storage of its own; "
+					"that is not lowered");
+			}
 			home.captured[capture.name] = binding->second.id;
 		}
 	}

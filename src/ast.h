@@ -678,6 +678,7 @@ struct LambdaCapture {
 	std::optional<Type> declared;
 	// Set by sema at the first construction. A hidden capture (a reference, a pointer, a texture or a sampler) is
 	// a parameter of operator(); any other is a field, which "local" names in the body.
+	bool isInit = false;
 	bool hidden = false;
 	std::optional<VariableDeclaration> local;
 };
