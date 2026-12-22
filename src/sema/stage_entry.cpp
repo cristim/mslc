@@ -484,11 +484,36 @@ void Emitter::checkStageInterfacesAgree() const {
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
 void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
+	if (declaration.type.isAtomic) {
+		// The reference is a const pointer to the atomic.
+		VariableDeclaration pointer;
+		pointer.type = declaration.type;
+		pointer.type.isPointer = true;
+		pointer.type.isPointerConst = true;
+		pointer.name = declaration.name;
+		pointer.initializer = cloneExpression(atomicPointerTo(*declaration.initializer));
+		if (pointer.type.addressSpace == AddressSpace::Device) {
+			declarePointerLocal(pointer, pointer.type);
+		} else if (pointer.type.addressSpace == AddressSpace::Threadgroup) {
+			declareArrayPointerLocal(pointer, pointer.type);
+		} else {
+			throw CompileError("the reference \"" + declaration.name + "\" to an atomic has to be in the device "
+				"or threadgroup address space");
+		}
+		_bindings[declaration.name].atomicReference = true;
+		return;
+	}
+	// T& r = *p through a pointer local names the array element or variable p points at.
+	if (!declaration.type.isConst) {
+		requireStorableThroughPointer(*declaration.initializer);
+	}
+	const Expression* lowered = lowerArrayPointers(*declaration.initializer);
+	const Expression& initializer = lowered ? *lowered : *declaration.initializer;
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
-	const Expression* referred = bindIndexOperatorPlace(*declaration.initializer,
+	const Expression* referred = bindIndexOperatorPlace(initializer,
 		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
-	const Expression& place = referred ? *referred : *declaration.initializer;
+	const Expression& place = referred ? *referred : initializer;
 	if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "

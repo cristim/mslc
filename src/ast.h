@@ -283,6 +283,9 @@ struct Parameter {
 	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
 	// decays it to a pointer, which sizeof and alignof of the name would have to read.
 	bool arraySuffix = false;
+	// A helper's "device atomic_int& r" or threadgroup one: parsed as a pointer (type.isPointer), so the
+	// argument is a place whose address is passed.
+	bool atomicReference = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
