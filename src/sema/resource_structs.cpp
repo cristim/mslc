@@ -177,6 +177,10 @@ void Emitter::resourceStructLeaves(const Binding& aggregate, const std::string& 
 				"parameter of the calling helper, and mslc passes a struct of texture and sampler pointers "
 				"built from the entry point's own only");
 		}
+		if (found->second.samplerBias != 0.0f) {
+			throw CompileError(what + ": its member \"" + named.substr(1) + "\" names a sampler with a bias, which "
+				"a helper function does not take");
+		}
 		ids.push_back(found->second.id);
 	}
 }
