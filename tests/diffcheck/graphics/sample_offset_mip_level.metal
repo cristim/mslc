@@ -17,5 +17,8 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {
 	constexpr sampler s(address::repeat, filter::nearest, mip_filter::nearest);
 	int2 off = int2(int(in.tri % 3u) - 1, 1);
 	float scale = float(1u << (in.tri % 3u)) * 0.25f;
-	return t.sample(s, in.pos.xy * scale, off);
+	float2 uv = in.pos.xy * scale;
+	// Every other row has a bias that differs inside the quad: the derivatives must not see the shift it moves.
+	float b = float(uint(in.pos.x) & 1u);
+	return (uint(in.pos.y) & 1u) != 0u ? t.sample(s, uv, bias(b), off) : t.sample(s, uv, off);
 }
