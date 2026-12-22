@@ -840,13 +840,16 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 }
 
 // A helper with a body is emitted once per stage that reaches it, or once per entry point
-// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable. One the unit
+// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable, or
+// when the entry point has interpolant inputs, which the helper's methods name. One the unit
 // only declares, and one a library exports, belong to no stage.
 std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction& helper) const {
 	if (!helper.definition->body) {
 		return { Stage::None, nullptr };
 	}
-	return { _entryPoint->stage, _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
+	const bool interpolants = std::any_of(_stageInputs.begin(), _stageInputs.end(),
+		[](const StageVariable& input) { return input.interpolantType != InvalidId; });
+	return { _entryPoint->stage, interpolants || _samplerDependent.count(helper.definition) ? _entryPoint : nullptr };
 }
 
 // A default names file-scope entities only, so its identifiers (not a callee's) are looked up there: a local of the

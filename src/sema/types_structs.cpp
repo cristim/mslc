@@ -286,7 +286,15 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 // offsets, and no Block decoration. Vulkan requires a struct nested inside a
 // Block to be laid out, and rejects a Block-decorated struct inside an array, so
 // this is a third form between the value struct and the buffer's block.
+// A buffer holds no interpolant: it names an input of one fragment function.
+static void rejectInterpolantInMemory(const TranslationUnit& unit, const std::string& name) {
+	if (unit.holdsInterpolant(name)) {
+		throw CompileError("struct \"" + name + "\" is or holds an interpolant, which has no memory layout");
+	}
+}
+
 Id TypeTable::arrayElementStruct(const std::string& name) {
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _elementStructs.find(name);
 	if (cached != _elementStructs.end()) {
 		return cached->second;
@@ -366,6 +374,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 }
 
 Id TypeTable::namedStruct(const std::string& name) {
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _structs.find(name);
 	if (cached != _structs.end()) {
 		return cached->second;

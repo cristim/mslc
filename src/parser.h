@@ -575,6 +575,8 @@ private:
 	// Whether the cursor is at metal::atomic<, spelled with or without the namespace unless the file
 	// declares its own atomic; nameTokens is how many tokens the name takes.
 	bool atLibraryAtomic(size_t& nameTokens) const;
+	bool atInterpolant(size_t& nameTokens) const;
+	void parseInterpolant(Type& type, size_t nameTokens);
 	// atomic<T> after its qualifiers, folded into type as the atomic_int, atomic_uint or atomic_float it spells.
 	void parseLibraryAtomic(Type& type, size_t nameTokens);
 	// Whether the cursor is at metal::as_type<, spelled with or without the namespace unless the file

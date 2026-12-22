@@ -240,6 +240,46 @@ bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
 	});
 }
 
+std::string interpolantName(const Type& value, bool noPerspective) {
+	return "metal::interpolant<" + typeName(value) + ", interpolation::"
+		+ (noPerspective ? "no_perspective>" : "perspective>");
+}
+
+const StructDecl* interpolantStruct(const std::string& name) {
+	static const std::vector<StructDecl> all = [] {
+		std::vector<StructDecl> made;
+		for (const ScalarKind scalar: { ScalarKind::Float, ScalarKind::Half }) {
+			for (const uint32_t width: { 0u, 2u, 3u, 4u }) {
+				for (const bool noPerspective: { false, true }) {
+					StructDecl decl;
+					decl.interpolant = Type { scalar, width };
+					decl.noPerspective = noPerspective;
+					decl.name = interpolantName(*decl.interpolant, noPerspective);
+					StructField input;
+					input.type = Type { ScalarKind::UInt };
+					input.name = "interpolant input";   // no source can spell it
+					decl.fields.push_back(std::move(input));
+					made.push_back(std::move(decl));
+				}
+			}
+		}
+		return made;
+	}();
+	for (const StructDecl& decl: all) {
+		if (decl.name == name) {
+			return &decl;
+		}
+	}
+	return nullptr;
+}
+
+bool TranslationUnit::holdsInterpolant(const std::string& name, int depth) const {
+	const StructDecl* decl = name.empty() || depth > 16 ? nullptr : findStruct(name);
+	return decl && (decl->interpolant || std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
+		return !field.type.isPointer && holdsInterpolant(field.type.namedType, depth + 1);
+	}));
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {
@@ -247,7 +287,7 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 		}
 	}
 
-	return nullptr;
+	return interpolantStruct(name);
 }
 
 bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {

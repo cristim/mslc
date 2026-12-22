@@ -493,6 +493,9 @@ Id Emitter::emitCall(const Expression& expression) {
 	if (isAsTypeCall(expression)) {
 		return emitAsType(expression);
 	}
+	if (const StructDecl* interpolant = interpolantReceiver(expression)) {
+		return emitInterpolation(expression, *interpolant);
+	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
 	HelperFunction* helper = findHelper(expression, receiver, prepared);

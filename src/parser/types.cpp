@@ -371,6 +371,60 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 	type.isAtomic = true;
 }
 
+bool Parser::atInterpolant(size_t& nameTokens) const {
+	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+		return false;
+	}
+	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
+	if (first.kind != TokenKind::Identifier || (first.text != "interpolant" && first.text != "metal")) {
+		return false;
+	}
+	// A local or a member of the enclosing struct named interpolant hides the library's, unless qualified.
+	if (kind() == TokenKind::Identifier && current().text == "interpolant" && lookahead().kind != TokenKind::ColonColon
+		&& (isLocal("interpolant") || memberHidesName("interpolant"))) {
+		return false;
+	}
+	const std::string name = peekResolved(nameTokens);
+	if (name != "metal::interpolant" && (name != "interpolant" || _declared.count("interpolant"))) {
+		return false;
+	}
+	return lookahead(nameTokens).kind == TokenKind::Less;
+}
+
+// interpolant<T, P>: the type is the name of its hidden struct (interpolantStruct).
+void Parser::parseInterpolant(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	expect(TokenKind::Less, "to open the template arguments of interpolant");
+	const Type value = parseType(false, false);
+	if ((value.scalar != ScalarKind::Float && value.scalar != ScalarKind::Half) || value.isPointer || value.isMatrix()
+		|| value.isPacked || value.arrayLength || !value.namedType.empty() || value.vectorWidth > 4) {
+		throw CompileError("the T of interpolant<T, P> has to be written as float, half or a vector of 2 to 4 of them");
+	}
+	expect(TokenKind::Comma, "before the second template argument of interpolant");
+	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
+		for (size_t i = 0; i < prefix; ++i) {
+			advance();
+		}
+	}
+	const auto refuse = [] {
+		return CompileError("the P of interpolant<T, P> has to be interpolation::perspective or "
+			"interpolation::no_perspective");
+	};
+	if (kind() != TokenKind::Identifier || current().text != "interpolation") {
+		throw refuse();
+	}
+	advance();
+	expect(TokenKind::ColonColon, "after \"interpolation\"");
+	if (kind() != TokenKind::Identifier || (current().text != "perspective" && current().text != "no_perspective")) {
+		throw refuse();
+	}
+	const bool noPerspective = advance().text == "no_perspective";
+	closeAngle("to close the template arguments of interpolant");
+	type.namedType = interpolantName(Type { value.scalar, value.vectorWidth }, noPerspective);
+}
+
 bool Parser::atAsType(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
@@ -637,6 +691,8 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		parseLibraryVec(type, vecTokens);
 	} else if (size_t atomicTokens = 0; atLibraryAtomic(atomicTokens)) {
 		parseLibraryAtomic(type, atomicTokens);
+	} else if (size_t interpolantTokens = 0; atInterpolant(interpolantTokens)) {
+		parseInterpolant(type, interpolantTokens);
 	} else if (!name.empty() && resolveTypeName(name, type)) {
 		if (type.isPointer && prefixQualified) {
 			throw CompileError("a const or an address space written before a pointer alias is not supported; "
