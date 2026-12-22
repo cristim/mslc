@@ -6,7 +6,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-static ushort bits(bfloat x) {
+ushort raw_bits(bfloat x) {
 	return x != x ? ushort(0x7fc0) : as_type<ushort>(x);
 }
 
@@ -21,8 +21,8 @@ kernel void k(device ushort* converted [[buffer(0)]], device ushort* sums [[buff
 	uint at = i + offset[i] * 0u;
 	bfloat x = bfloat(as_type<float>(table[at % 16u]));
 	bfloat y = bfloat(as_type<float>(table[(at + at / 16u + 1u) % 16u]));
-	converted[i] = bits(x);
-	sums[i] = bits(x + y);
-	squares[i] = bits(x * x);
+	converted[i] = raw_bits(x);
+	sums[i] = raw_bits(x + y);
+	squares[i] = raw_bits(x * x);
 	widened[i] = x != x ? 0.0f : float(x);
 }
