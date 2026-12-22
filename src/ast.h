@@ -355,6 +355,9 @@ struct Expression {
 	// The type the literal has: int, uint, long or ulong, by C's rules for its
 	// spelling and value. A long that did not fit holds the wrapped bits.
 	ScalarKind intKind = ScalarKind::Int;
+	// A char or short literal (a negative enumerator or template constant; no spelling makes one) holds its
+	// value sign-extended in intValue.
+	bool isNarrowSigned() const { return intKind == ScalarKind::Char || intKind == ScalarKind::Short; }
 	double floatValue = 0.0;
 	// An enumerator: the tag of the enum it belongs to, on the literal it became.
 	std::string enumName;

@@ -624,8 +624,9 @@ ExpressionPtr Parser::parsePrimary() {
 			}
 			expression->intKind = constant->second.kind;
 			expression->enumName = constant->second.owner;
-			expression->intValue = static_cast<uint64_t>(value < 0 ? -value : value);
-			if (value >= 0) {
+			// A negated literal of a char or short would be promoted to int, and not have the enum's type.
+			expression->intValue = static_cast<uint64_t>(value < 0 && !expression->isNarrowSigned() ? -value : value);
+			if (value >= 0 || expression->isNarrowSigned()) {
 				return expression;
 			}
 

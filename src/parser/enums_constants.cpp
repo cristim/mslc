@@ -304,7 +304,7 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 			}
 			// A sizeof is a ulong, which unsigned arithmetic would wrap but this does not, so
 			// the operators below refuse the one case where a signed result differs.
-			if (expression.isSizeof) {
+			if (expression.isSizeof || expression.isNarrowSigned()) {
 				return fit(static_cast<int64_t>(expression.intValue));
 			}
 			if (nested && expression.intValue > INT_MAX && constantKind(expression) == ScalarKind::Int) {

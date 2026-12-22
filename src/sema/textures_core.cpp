@@ -505,7 +505,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 bool literalInteger(const Expression& expression, int32_t& value) {
 	if (expression.kind == ExpressionKind::IntLiteral && expression.enumName != "metal::component") {
 		value = static_cast<int32_t>(expression.intValue);
-		return expression.intValue <= INT32_MAX;
+		return expression.isNarrowSigned() || expression.intValue <= INT32_MAX;
 	}
 	if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::Negate
 		&& expression.left && literalInteger(*expression.left, value)) {
