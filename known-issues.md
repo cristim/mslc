@@ -879,11 +879,14 @@ through "this" and a class template instance. What is not lowered:
   silently gives the old value: a member or element beside its object (`el(c.n, c)`, `c.go(c.seed)`, `f(a[1], a)`),
   the whole object beside a member of it (`w(c, c.d)` with `uint w(const thread C &a, thread D &d) { d.x += 1u;
   return a.d.x; }`), `*p`, a reference bound to an element, `*this` in an inlined `operator[]` on an element, and a
-  conditional or comma expression. Two mutable references do not have this: such a call is refused ("passes the same
-  variable through two reference parameters"), except where one of them is named through a pointer.
+  conditional or comma expression. Two mutable references are mostly refused there ("passes the same variable
+  through two reference parameters"), but are as silent where one place is named through a pointer or a local
+  reference to the whole object (`thread C &r = c; w(c.n, r)`, `w(r.n, c)`), or where two reference parameters are
+  one object (`uint h(thread C &p, thread C &q) { return w(p.n, q); }` called as `h(c, c)`, `p.w(q.n)`); master too.
 - Because such a parameter is a pointer, a write through another parameter of the same type now counts for a
-  reference a function returned: `const thread C &id(const thread C &a)` with `g(id(a), b.n++)`, or `r += id(a)` for a struct with `operator+=`,
-  where `r` or `b` is a `thread C &` beside `a`, is refused. Copy the result to a local first (`C t = a; r += t;`).
+  reference a function returned: with `const thread C &id(const thread C &a)`, `g(id(a), b.n++)`, or `r += id(a)`
+  for a struct with `operator+=`, where `r` or `b` is a `thread C &` beside `a`, is refused. Copy the result to a
+  local first (`C t = a; r += t;`).
 - A receiver that is a call returning a struct by value (`make().add(1.0f)`) works on a temporary copy (#471). One that
   is a call returning a reference (`(a += b) += c`) is refused, because a reference-returning call returns a copy.
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
