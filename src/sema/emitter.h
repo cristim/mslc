@@ -265,6 +265,48 @@ class Emitter {
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
 	Id _pendingAddress = InvalidId;
+	// An object or const reference operand names its object, so it is loaded again right before the call, from
+	// the place found before the arguments ran (c.get(c.bump(1))). A conditional one holds its arms' places.
+	struct ReadPlace {
+		Id type = InvalidId;
+		Id address = InvalidId;
+		Id condition = InvalidId;
+		std::vector<ReadPlace> arms;
+	};
+	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
+	std::optional<ReadPlace> stablePlace(const Expression& operand);
+	bool isConstReferenceByPointer(const FunctionDecl& function, size_t index);
+	Id wholeVariable(const Expression& argument, Id type);
+	std::set<Id> _pointerConstReferences; // their parameter ids
+	Id loadPlace(const ReadPlace& place);
+	// What a returned reference may refer to, and the calls that copied it (cristim/mslc#551): C++ would read
+	// it only later, so a write between such a call and what uses the copy is refused.
+	struct Referred {
+		std::set<Id> variables;
+		std::vector<Id> calls; // their result ids
+	};
+	// "consumer" is the result id of what uses the copy. Looked into once every function has its body.
+	struct ReferenceCheck {
+		Id consumer = InvalidId;
+		Referred referred;
+		std::string what;
+	};
+	std::map<const Expression*, Referred> _referenceRoots; // by the call returning the reference
+	std::map<Id, Referred> _referenceCopies; // by the value copied
+	std::vector<ReferenceCheck> _referenceChecks;
+	std::map<Id, Id> _copyPlaces; // by the temporary a reference argument is passed through
+	bool referredRoots(const Expression& expression, Referred& referred);
+	void copyReferred(const Expression& to, const Expression& from);
+	void checkReferenceWrites();
+	// A conditional operand with no place to read again is evaluated before the arguments, which is only
+	// right when they write nothing.
+	bool onlyReads(const Expression& expression);
+	bool isTemporaryChoice(const Expression& expression);
+	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
+	bool canSaveEffects(const Expression& place);
+	void saveEffects(ExpressionPtr& node, std::vector<std::string>& saved);
+	// The value of an operand, remembering in _readPlaces where an object it names is.
+	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -660,6 +702,7 @@ uint32_t descriptorSet() const {
 	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
 	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
 	void rejectAtomicMemberUse(const Expression& place);
+	Id emitIndexValue(const Expression& expression, bool asAddress, bool allowVoid);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);
@@ -875,8 +918,7 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
-		Id preAddress = InvalidId);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
