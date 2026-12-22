@@ -314,6 +314,10 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 	for (size_t i = 0; i < a.parameters.size(); ++i) {
 		const Type& x = a.parameters[i].type;
 		const Type& y = b.parameters[i].type;
+		// array<T, N> is a class, and its length part of it.
+		if (x.isStdArray != y.isStdArray || (x.isStdArray && x.arrayLength != y.arrayLength)) {
+			return false;
+		}
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
 		// reference, it and the address space are.
