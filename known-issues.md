@@ -1010,7 +1010,8 @@ Compared with Apple by value (diffcheck) for a local, a member, an element with 
 through "this" and a class template instance. What is not lowered:
 
 - An object and a reference operand are found before the arguments run and loaded right before the call
-  (`c.get(c.bump(1))`, #550). A conditional's condition and indices are
+  (`c.get(c.bump(1))`, #550). The exception is an operand that is a reference returned by a call
+  (`ident(c, 1).get(c.bump(1))`), which is still copied before the arguments. A conditional's condition and indices are
   evaluated once and saved, each arm's in its branch. Refused, when an argument does more than read: a conditional
   with an arm that mslc cannot load again, namely a reference returned by a call or by a user `operator[]`, or,
   where the conditional has a side effect, an arm through a pointer or one that is an assignment or a step.
