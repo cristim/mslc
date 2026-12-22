@@ -884,8 +884,18 @@ struct FunctionDecl {
 	// from this expression, read where the parameters are in scope.
 	std::shared_ptr<const Expression> decltypeReturn;
 
+	// The closures of the lambdas a function template's instance writes; see LambdaDecls.
+	std::shared_ptr<struct LambdaDecls> lambdas;
+
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
+};
+
+// A template instance is read by a parser of its own, so the closure types of its lambdas and their operator()
+// reach the unit through the instance: the emitter adds them when it commits the instance.
+struct LambdaDecls {
+	std::deque<StructDecl> structs;
+	std::deque<FunctionDecl> helpers;
 };
 
 // Two declarations of one function name take the same parameters: a redeclaration,
@@ -910,7 +920,8 @@ struct TranslationUnit {
 	std::vector<FunctionDecl> functions;
 
 	// The file's helper functions, prototypes and definitions, in source order.
-	std::vector<FunctionDecl> helpers;
+	// A deque: the operator() of a lambda in a template instance is added while the emitter holds others.
+	std::deque<FunctionDecl> helpers;
 
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.
@@ -934,6 +945,10 @@ struct TranslationUnit {
 	// File-scope declarations, in the order the source declares them. A
 	// "constant" refers to the ones before it, so the order is the meaning.
 	std::vector<VariableDeclaration> globals;
+
+	// The number that names the lambdas of each template instance, by the instance's key: the same in every
+	// emitter run over this unit, so a closure the first one added is found again.
+	std::map<std::string, size_t> lambdaScopes;
 
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;

@@ -116,9 +116,9 @@ ExpressionPtr Parser::useInLambda(const std::string& name) {
 // The type's name has a space and parentheses, so no source can spell it and every diagnostic says "lambda".
 ExpressionPtr Parser::parseLambda() {
 	const size_t atLine = line();
-	// An instance of a function template is read by a parser whose structs sema never sees.
-	if (_inInstance || _frozenClasses) {
-		throw CompileError("a lambda in a function template is not lowered yet");
+	// A frozen parser that reads no instance reads a template's default argument, whose structs go nowhere.
+	if (_frozenClasses && !_inInstance) {
+		throw CompileError("a lambda in a template's default argument is not lowered");
 	}
 	if (_blocks.empty()) {
 		throw CompileError("a lambda outside a function body is not lowered");
@@ -183,14 +183,14 @@ ExpressionPtr Parser::parseLambda() {
 		}
 	}
 
-	const std::string name = "(lambda " + std::to_string(++_lambdaCount) + ")";
+	const std::string name = "(lambda " + std::to_string(++_lambdaCount) + _lambdaTag + ")";
 	const std::string quoted = "a lambda";
 
 	FunctionDecl call;
 	call.name = name + "::operator()";
 	call.line = atLine;
 	call.order = _bodyOrder;
-	call.globalsBefore = _unit.globals.size();
+	call.globalsBefore = _inInstance ? _instanceGlobals : _unit.globals.size();
 	call.isLocal = true;
 	call.returnType.isAuto = true;
 	Parameter object;

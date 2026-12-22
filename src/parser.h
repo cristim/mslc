@@ -41,7 +41,7 @@ public:
 // the signature is read, so that a call can be ranked before an instance is committed to.
 // A CompileError says what in the template the subset does not lower.
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody);
+	const std::vector<TemplateArgument>& arguments, bool withBody, const std::string& lambdaTag = std::string());
 
 // The default of template parameter "index", read under the arguments bound before it.
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
@@ -339,7 +339,8 @@ private:
 	void noteAutoConstruction(const std::string& name, size_t from);
 	// An instance of a class template, or of a member template of one, is read: its class names are not tracked.
 	bool _classMemberInstance = false;
-	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool);
+	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool,
+		const std::string&);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 		bool withBody);
@@ -758,6 +759,9 @@ private:
 	ExpressionPtr useInLambda(const std::string& name);
 	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
 	size_t _lambdaCount = 0;
+	// An instance being read: what tells its lambdas from those of another, and the globals above its template.
+	std::string _lambdaTag;
+	size_t _instanceGlobals = 0;
 	// The order of the function whose body is being read, which a lambda in it takes.
 	size_t _bodyOrder = 0;
 	LambdaFrame* _lambdaFrame = nullptr;

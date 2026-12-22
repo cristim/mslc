@@ -145,10 +145,7 @@ const FunctionDecl* Emitter::readPattern(const FunctionTemplate& declaration,
 		arguments.push_back(std::move(argument));
 	}
 
-	std::string key = std::to_string(&declaration - _unit.templates.data()) + "<";
-	for (const TemplateArgument& argument: arguments) {
-		key += templateArgumentName(argument) + ",";
-	}
+	std::string key = instanceKey(declaration, arguments);
 	std::unique_ptr<FunctionDecl>& slot = _patterns[key];
 	if (!slot) {
 		try {
@@ -466,7 +463,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 std::string Emitter::instanceKey(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments) const {
-	std::string key = std::to_string(&declaration - _unit.templates.data()) + "<";
+	std::string key = std::to_string(_templateIndex.at(&declaration)) + "<";
 	for (const TemplateArgument& argument: arguments) {
 		key += templateArgumentName(argument) + ",";
 	}
@@ -664,8 +661,11 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 			+ " (instantiating " + spelled + "); Apple's limit is 1024");
 	}
 	const std::vector<Parameter> primaryParameters = instance.decl.parameters;
-	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true)
-		: instantiateTemplate(declaration, instance.arguments, true);
+	auto& scopes = const_cast<TranslationUnit&>(_unit).lambdaScopes;
+	const std::string lambdaTag = " of instance " + std::to_string(
+		scopes.try_emplace(instanceKey(declaration, instance.arguments), scopes.size() + 1).first->second);
+	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true, lambdaTag)
+		: instantiateTemplate(declaration, instance.arguments, true, lambdaTag);
 	if (specialization) {
 		// A specialization gives no default of its own; it takes the primary template's ([temp.expl.spec]).
 		for (size_t i = 0; i < primaryParameters.size() && i < instance.decl.parameters.size(); ++i) {
@@ -679,14 +679,15 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 	}
 	instance.depth = depth;
 	instance.committed = true;
+	adoptLambdas(instance);
 
 	// The scans for file-scope samplers and imports ran before any instance existed.
-	ScopeStack scopes(1);
+	ScopeStack shadows(1);
 	for (const Parameter& parameter: instance.decl.parameters) {
-		scopes.back().insert(parameter.name);
+		shadows.back().insert(parameter.name);
 	}
 	std::set<std::string> names;
-	collectUnshadowed(instance.decl.body.get(), scopes, names);
+	collectUnshadowed(instance.decl.body.get(), shadows, names);
 	for (size_t i = 0; i < instance.decl.globalsBefore && i < _unit.globals.size(); ++i) {
 		if (_unit.globals[i].sampler && names.count(_unit.globals[i].name)) {
 			throw CompileError("the instance " + spelled + " names the file-scope sampler \""

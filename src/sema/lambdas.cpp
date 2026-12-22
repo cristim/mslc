@@ -211,6 +211,36 @@ std::vector<ExpressionPtr> Emitter::hiddenArguments(const StructDecl& closure, s
 	return arguments;
 }
 
+// The instance's lambdas behave as its body does: lookups from them are a template's.
+void Emitter::adoptLambdas(TemplateInstance& instance) {
+	if (!instance.decl.lambdas) {
+		return;
+	}
+	TranslationUnit& unit = const_cast<TranslationUnit&>(_unit);
+	for (StructDecl& closure: instance.decl.lambdas->structs) {
+		const std::string operatorName = closure.name + "::operator()";
+		// An earlier emitter over this unit may have added it.
+		if (!unit.findStruct(closure.name)) {
+			unit.structs.push_back(std::move(closure));
+			for (FunctionDecl& call: instance.decl.lambdas->helpers) {
+				if (call.name == operatorName) {
+					unit.helpers.push_back(std::move(call));
+				}
+			}
+		}
+		for (const FunctionDecl& call: unit.helpers) {
+			if (call.name == operatorName) {
+				HelperFunction& helper = _helpers[operatorName];
+				helper.definition = &call;
+				helper.firstOrder = call.order;
+				_instanceOf[&call] = &instance;
+				_declaresOperators = true;
+			}
+		}
+	}
+	instance.decl.lambdas.reset();
+}
+
 // A captured copy is named in the body as a reference to the member of this object that holds it.
 void Emitter::bindCaptures(const FunctionDecl& definition) {
 	const size_t tail = definition.name.rfind("::operator()");

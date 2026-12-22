@@ -1647,7 +1647,8 @@ Apple accepts, and mslc refuses (each a loud error):
 
 ## Lambdas
 
-A lambda is a struct of its own with an `operator()`. A capture by copy is a field. A capture by reference, and a
+A lambda is a struct of its own with an `operator()`; one in a function template has a type and a body per
+instance. A capture by copy is a field. A capture by reference, and a
 captured buffer pointer, texture or sampler, is a parameter of `operator()` that each call passes. Tests:
 `tests/probes/lambdas/`, `tests/diffcheck/kernel/lambdas.metal`.
 
@@ -1661,8 +1662,8 @@ Apple accepts, and mslc refuses (each a loud error):
   thread or threadgroup pointer, array, atomic or threadgroup variable.
 - A constant that is not an integer, such as a `const` enum, used without capturing it.
 - A reference into device memory captured by reference, `this`, an init-capture by reference.
-- An `auto` parameter, `constexpr` or `noexcept`, a lambda in a function template or at program scope, and
-  conversion to a function pointer.
+- An `auto` parameter, `constexpr` or `noexcept`, a lambda at program scope (Apple declares one there and cannot
+  call it) or in a template's default argument, and conversion to a function pointer.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 

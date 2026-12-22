@@ -284,6 +284,7 @@ public:
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
 		_options(options), _types(types) {
 		for (const FunctionTemplate& declaration: unit.templates) {
+			_templateIndex.emplace(&declaration, _templateIndex.size());
 			_templatesByName[declaration.name].push_back(&declaration);
 			if (!declaration.memberOf.empty()) {
 				_memberTemplateNames.insert(declaration.name.substr(declaration.name.rfind("::") + 2));
@@ -730,6 +731,7 @@ uint32_t descriptorSet() const {
 		size_t rootOrder = 0;
 	};
 	std::map<std::string, std::vector<const FunctionTemplate*>> _templatesByName;
+	std::map<const FunctionTemplate*, size_t> _templateIndex;
 	std::map<std::string, std::unique_ptr<TemplateInstance>> _instances;
 	std::map<const FunctionDecl*, TemplateInstance*> _instanceOf;
 	std::map<std::string, std::unique_ptr<FunctionDecl>> _patterns;
@@ -751,6 +753,8 @@ uint32_t descriptorSet() const {
 		size_t given, const std::vector<OverloadArgument>& arguments, std::vector<TemplateArgument>& deduced);
 	TemplateInstance& templateInstance(const FunctionTemplate& declaration, std::vector<TemplateArgument> arguments);
 	void commitInstance(TemplateInstance& instance);
+	// Adds the closures of an instance's lambdas to the unit and registers their operator().
+	void adoptLambdas(TemplateInstance& instance);
 	bool isInstance(const FunctionDecl* function) const { return function && _instanceOf.count(function) != 0; }
 	bool callsDependentTemplate(const Expression& call);
 	bool deducedResultIsFundamental(const Expression& call);

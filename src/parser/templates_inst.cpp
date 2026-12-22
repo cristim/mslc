@@ -8,6 +8,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	restoreNames(*namesAt(declaration));
 	const LocalScope templateScope(*this);
 	_inInstance = true;
+	_bodyOrder = declaration.bodyOrder;
+	_instanceGlobals = declaration.globalsBefore;
 	const bool member = !declaration.memberOf.empty();
 	if (member) {
 		// The struct's own typedefs, usings and enumerators hide a file-scope name of the same spelling.
@@ -270,7 +272,19 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			initialisers.emplace_back(field, std::move(value));
 		} while (match(TokenKind::Comma));
 	}
+	const size_t structsBefore = _unit.structs.size();
 	decl.body = parseCompoundStatement(true);
+	for (size_t i = structsBefore; i < _unit.structs.size(); ++i) {
+		if (_unit.structs[i].lambda) {
+			if (!decl.lambdas) {
+				decl.lambdas = std::make_shared<LambdaDecls>();
+			}
+			decl.lambdas->structs.push_back(_unit.structs[i]);
+		}
+	}
+	if (decl.lambdas) {
+		decl.lambdas->helpers = std::move(_unit.helpers);
+	}
 	if (!at(TokenKind::EndOfFile)) {
 		throw CompileError("unexpected \"" + std::string(current().text) + "\" after the body of " + quoted);
 	}
@@ -347,9 +361,10 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 }
 
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody) {
+	const std::vector<TemplateArgument>& arguments, bool withBody, const std::string& lambdaTag) {
 	Parser parser(declaration.tokens);
 	parser._frozenAt = declaration.endAt;
+	parser._lambdaTag = lambdaTag;
 	try {
 		return parser.parseInstance(declaration, arguments, withBody);
 	} catch (const SubstitutionFailure& failure) {

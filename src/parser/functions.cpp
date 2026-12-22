@@ -787,7 +787,17 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true);
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
+			" of entry " + std::to_string(pending.slotIndex));
+		if (instantiated.lambdas) {
+			for (StructDecl& closure: instantiated.lambdas->structs) {
+				_unit.structs.push_back(std::move(closure));
+			}
+			for (FunctionDecl& call: instantiated.lambdas->helpers) {
+				_unit.helpers.push_back(std::move(call));
+			}
+			instantiated.lambdas.reset();
+		}
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {
 			const auto givenKey = parameterAttributeKey(pending.parameters[i].attributes);
 			if (givenKey != parameterAttributeKey(ParameterAttributes{})

@@ -986,6 +986,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		return;
 	}
 
+	_bodyOrder = fn.order;
 	fn.body = parseCompoundStatement(true);
 	fn.isLocal = true;
 	if (!isConstructor) {
