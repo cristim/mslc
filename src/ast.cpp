@@ -341,7 +341,9 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 
 std::string parameterSignature(const Parameter& parameter) {
 	Type type = parameter.type;
-	const bool pointer = type.isPointer || type.arrayLength.has_value();
+	// An array of textures or samplers is not a pointer to one, and its length tells overloads apart.
+	const bool resourceArray = type.resource != ResourceKind::None && type.arrayLength.has_value();
+	const bool pointer = type.isPointer || (type.arrayLength.has_value() && !resourceArray);
 	if (pointer) {
 		type.arrayLength.reset();
 		type.isPointer = true;
@@ -352,7 +354,15 @@ std::string parameterSignature(const Parameter& parameter) {
 	if (!type.enumName.empty()) {
 		type.namedType = type.enumName;
 	}
+	const uint32_t length = resourceArray ? *type.arrayLength : 0;
+	if (resourceArray) {
+		type.arrayLength.reset();
+		type.isStdArray = false;
+	}
 	std::string name = typeName(type);
+	if (resourceArray) {
+		name = "array<" + name + ", " + std::to_string(length) + ">";
+	}
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
 	}

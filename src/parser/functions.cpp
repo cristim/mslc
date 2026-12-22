@@ -80,7 +80,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	{
 		const bool enclosing = _resourceArrayParameter;
 		struct Restore { bool& flag; bool value; ~Restore() { flag = value; } } restore { _resourceArrayParameter, enclosing };
-		_resourceArrayParameter = !helper;
+		_resourceArrayParameter = true;
 		param.type = parseType(true);
 	}
 

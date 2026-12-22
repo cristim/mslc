@@ -811,6 +811,8 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// t[i] on an array of textures or samplers: binding is the array's, and the argument is one element.
+		bool arrayElement = false;
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer

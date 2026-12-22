@@ -117,7 +117,7 @@ class Parser {
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
-	// The type of an entry point's parameter is being parsed, where array<T, N> may hold textures or samplers.
+	// The type of a parameter is being parsed, where array<T, N> may hold textures or samplers.
 	bool _resourceArrayParameter = false;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;

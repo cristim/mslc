@@ -1552,14 +1552,14 @@ not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
 
 ## Arrays of textures and samplers (#512)
 
-`array<texture2d<float>, N>` and `array<sampler, N>` are entry point parameters: one descriptor array each, with
-its own reflection kind (`docs/argument-buffers.md`). indium and darling-metal do not read those kinds yet, so
-such a function does not run until they do. Values are not compared with Apple's GPU: the diffcheck hosts bind
-no resource arrays.
+`array<texture2d<float>, N>` and `array<sampler, N>` are parameters of entry points and of helpers (by value or
+thread reference). An entry point's is one descriptor array with its own reflection kind
+(`docs/argument-buffers.md`). indium and darling-metal do not read those kinds yet, so such a function does not
+run until they do. Values are not compared with Apple's GPU: the diffcheck hosts bind no resource arrays.
 
-Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a helper
-taking the array, `array_ref<T>` and `make_array_ref`, a local array of textures or samplers, a
-program scope array of samplers.
+Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a function
+template deducing an array of them, `is_null_texture` in a helper, `array_ref<T>` and `make_array_ref`, a local
+array of textures or samplers, and a program scope array of samplers.
 
 A host also has to set the texture flag bits (null, sRGB write) of every element of an array, at
 `metal_index + j`; `is_null_texture(t[i])` reads the bit of the element picked.
