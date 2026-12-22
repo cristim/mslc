@@ -291,6 +291,10 @@ bool Parser::tryParseHelperFunction() {
 		throw CompileError(quoted + " has the name of a builtin type");
 	}
 	decl.name = qualify(decl.name);
+	// MSL 1.5.4. Apple allows it on an entry point.
+	if (decl.name == "main") {
+		throw CompileError("a function that is not an entry point cannot be called \"main\"");
+	}
 	declareName(decl.name, "function");
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);

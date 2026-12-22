@@ -637,6 +637,9 @@ void Emitter::declareParameters() {
 					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
 			}
 			checkPositionAttributes(parameter);
+			if (spvBuiltin == spirv::BuiltIn::FrontFacing && declaredTypeOf(parameter.type) != _boolType) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
+			}
 
 			// Apple takes a compute id as uint or ushort, scalar or up to three
 			// wide, and rejects int, float and a fourth lane.

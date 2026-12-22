@@ -1850,7 +1850,8 @@ them, alone or after `metal::`. Any other argument (`uniform<S>`, `uniform<float
 `uniform<array<..>>`, a typedef name) stops the parse, as Apple rejects those too. A variable named
 `uniform` is never read as the template, and a user-defined `make_uniform` is kept.
 
-mslc accepts what Apple rejects around it: `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
+mslc accepts what Apple rejects around it: an implicit conversion from T, `uniform<int> b = z` with `z` an `int`
+that is not a constant (Apple needs `make_uniform(z)`), `y += x` with `x` a `uniform<int>` (ambiguous in Apple), a member
 access such as `.y` on a `uniform<ushort2>`, `make_uniform(n, 1)` (the comma expression becomes `(n, 1)`),
 and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform elements). `is_uniform`
 and `is_uniform_v` are not lowered.
