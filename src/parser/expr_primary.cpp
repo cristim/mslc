@@ -640,6 +640,11 @@ ExpressionPtr Parser::parsePrimary() {
 		}
 
 		Type type;
+		// "sizeof(S<T>::b(x))": in a signature a dependent name is a value, so a type here takes the candidate out.
+		if (_signatureOnly && atDependentQualifiedName() && resolveTypeName(text, type)) {
+			throw SubstitutionFailure("\"" + std::string(text) + "\" is a type, which a member named through a template "
+				"parameter is only with \"typename\" before it");
+		}
 		const bool tagHidden = objectHidesTag(resolved);
 		if (!tagHidden && resolveTypeName(text, type) && type.namedType.empty()) {
 			// A type name in expression position constructs a value: float(x),

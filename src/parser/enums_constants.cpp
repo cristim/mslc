@@ -804,6 +804,11 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool i
 			return type;
 		}
 	}
+	// A template's signature is read without the file's globals, and names "S::b" all the same.
+	const auto member = _structMembers->find(operand.name);
+	if (member != _structMembers->end() && member->second.object) {
+		return member->second.object;
+	}
 	return std::nullopt;
 }
 
