@@ -1070,8 +1070,8 @@ Id Emitter::emitPackBuiltin(const PackBuiltin& builtin, const std::vector<Expres
 	return word;
 }
 
-// The unorm10a2 and unorm565 functions, field by field because the fields differ in width: pack is
-// roundeven(clamp(f * max, 0, max)) per component, a NaN being 0, unpack the correctly rounded c / max
+// The unorm10a2 and unorm565 functions, whose fields differ in width: pack is roundeven(f * max) for f clamped to
+// [0, 1], a NaN being 0 (packFields), unpack goes field by field and is the correctly rounded c / max
 // (normalizedQuotient, one scalar per field; unorm565 as Apple has it, c * (1 / max)). The result of a 565 pack is a ushort.
 Id Emitter::emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments) {
 	const std::string name = builtin.name;
