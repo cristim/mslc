@@ -254,7 +254,10 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			continue;
 		}
 		const Interpolation interpolation = field.attributes.interpolation;
-		if (field.attributes.position && interpolation != Interpolation::None) {
+		// MSL 5.4: center_no_perspective is the one interpolation [[position]] takes, and it is what Vulkan's
+		// FragCoord already means, so nothing is decorated for it.
+		if (field.attributes.position && interpolation != Interpolation::None
+			&& interpolation != Interpolation::CenterNoPerspective) {
 			throw CompileError(what + " is [[position]], which cannot also have an interpolation attribute");
 		}
 		if (field.attributes.pointSize) {

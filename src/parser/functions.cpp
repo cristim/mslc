@@ -331,6 +331,8 @@ ParameterAttributes Parser::parseParameterAttributes() {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
 			attributes.stageIn = true;
+		} else if (name == "center_no_perspective") {
+			attributes.centerNoPerspective = true;
 		} else if (name == "color") {
 			if (!argument) {
 				throw CompileError("[[color]] needs an index");
@@ -349,6 +351,9 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		parseAttributeList(seen, visit);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
 
+	if (attributes.centerNoPerspective && attributes.builtin != ParameterAttributes::Builtin::Position) {
+		throw CompileError("[[center_no_perspective]] on a parameter goes with [[position]] and nothing else");
+	}
 	if (!attributes.functionConstant.empty() && attributes.stageIn) {
 		throw CompileError("[[function_constant]] on a [[stage_in]] parameter is not lowered yet");
 	}

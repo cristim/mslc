@@ -612,6 +612,11 @@ void Emitter::declareParameters() {
 					+ " function (parameter \"" + parameter.name + "\")");
 			}
 
+			if (spvBuiltin == spirv::BuiltIn::FrontFacing
+				&& (parameter.type.isPointer || declaredTypeOf(parameter.type) != _boolType)) {
+				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
+			}
+
 			// A direct FragCoord-mapped parameter (either MSL spelling) has to
 			// declare a float4: nothing else reinterprets the builtin's fixed
 			// Vulkan type, so a narrower or wider declaration would silently
