@@ -408,12 +408,11 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 						"deduces an address-space-qualified type");
 				}
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
+				// A value does not carry packing: T is the packed type, and packed_vec<T, N> and vec<T, N> each take
+				// their own kind of argument only, as on Apple.
+				value.isPacked = argument.packed.value_or(false);
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
-					// A value does not carry packing. Apple takes a packed argument for packed_vec<T, N> only, never for
-					// vec<T, N>, so it is read from the argument as written.
-					const std::optional<Type> written = loweredExpressionType(*argument.expression);
-					value.isPacked = written && written->isPacked;
 					if (!matchShapePattern(declaration, given, parameter.type, value, deduced, known)) {
 						return false;
 					}

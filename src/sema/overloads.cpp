@@ -430,12 +430,58 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		argument.value = emitExpression(*argument.expression);
 		anyEvaluated = true;
+		if (const Id type = _builder.typeOf(argument.value); !_types.matrixInfo(type) && _types.componentOf(type) != InvalidId) {
+			argument.width = _types.vectorWidth(type);
+			argument.packed = writtenPacking(*argument.expression);
+		}
 	}
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
 	if (anyEvaluated) {
 		prepared.clear();
 		for (size_t i = objects; i < arguments.size(); ++i) {
 			prepared.push_back(arguments[i].value);
+		}
+	}
+
+	// Where a vector's packing cannot be told and the choice depends on it, neither choice is safe.
+	for (size_t i = objects; i < arguments.size(); ++i) {
+		if (!arguments[i].width || arguments[i].packed) {
+			continue;
+		}
+		size_t takers = 0;
+		bool templated = false, packedOnly = false, packed = false, plain = false;
+		const auto consider = [&](const Parameter& parameter, const FunctionDecl* pattern) {
+			const Type& type = parameter.type;
+			if (type.isPointer || type.arrayLength || type.isMatrix() || type.resource != ResourceKind::None) {
+				return;
+			}
+			const bool anyType = pattern && !type.isVector() && isTemplateMarker(type)
+				&& !pattern->dependentInstances.count(type.namedType);
+			if (!anyType && !(type.isVector() && (type.hasSizeParam() || type.vectorWidth == arguments[i].width))) {
+				return;
+			}
+			++takers;
+			templated = templated || pattern;
+			packed = packed || type.isPacked;
+			packedOnly = packedOnly || (pattern && type.isPacked);
+			plain = plain || anyType;
+		};
+		for (const HelperFunction* entry: candidates) {
+			consider(entry->definition->parameters[i], nullptr);
+		}
+		for (const TemplateCandidate& candidate: patterns) {
+			consider(candidate.pattern->parameters[i], candidate.pattern);
+		}
+		// T itself takes the packing: in a unit whose templates name packed types, the instance may depend on it.
+		const bool forwarded = plain && std::any_of(_unit.templates.begin(), _unit.templates.end(),
+			[](const FunctionTemplate& declaration) {
+				return std::any_of(declaration.tokens.begin(), declaration.tokens.end(),
+					[](const Token& token) { return token.text.substr(0, 7) == "packed_"; });
+			});
+		if (packedOnly || forwarded || (takers > 1 && (templated || packed))) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
+				+ "\" may be a packed vector, which mslc cannot tell from this expression, and that chooses the "
+				"function; assign it to a variable of its type first, or convert it, as float3(x) or packed_float3(x)");
 		}
 	}
 

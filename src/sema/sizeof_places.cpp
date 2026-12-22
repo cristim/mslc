@@ -1024,6 +1024,74 @@ bool Emitter::mayBePacked(const Expression& expression) {
 		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
 }
 
+std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
+	if (const std::optional<Type> type = loweredExpressionType(expression)) {
+		return type->isPacked;
+	}
+	if (const Expression* call = operatorCall(expression)) {
+		return writtenPacking(*call);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Identifier:
+			return std::nullopt;
+		case ExpressionKind::Member:
+			// A swizzle is a vector; a field the walk did not type may be anything.
+			return structOf(*expression.left) ? std::nullopt : std::optional<bool>(false);
+		case ExpressionKind::Index: {
+			// *(p + i), *q++: the pointee of the pointer that is stepped.
+			const Binding* root = pointerForm(*expression.left) ? pointerRoot(*expression.left) : nullptr;
+			return root ? std::optional<bool>(root->pointeeMsl.isPacked) : std::nullopt;
+		}
+		case ExpressionKind::Call: {
+			const Expression& callee = *expression.left;
+			std::vector<const Type*> results;
+			if (callee.kind == ExpressionKind::Member) {
+				const StructDecl* owner = structOf(*callee.left);
+				if (!owner) {
+					return false; // a texture's or another library member
+				}
+				for (const HelperFunction* member: helpersNamed(owner->name + "::" + callee.memberName)) {
+					results.push_back(&returnTypeOf(*member->definition));
+				}
+				if (results.empty()) {
+					return std::nullopt;
+				}
+			} else {
+				for (const HelperFunction* helper: helpersCalled(expression)) {
+					results.push_back(&returnTypeOf(*helper->definition));
+				}
+				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
+					std::vector<TemplateArgument> arguments;
+					if (const FunctionDecl* pattern = templatePattern(*declaration, callee.templateArguments, arguments)) {
+						results.push_back(&pattern->returnType);
+					}
+				}
+				if (results.empty()) {
+					// A library function returns a vector; a lambda or another object that is called may not.
+					return _bindings.count(callee.name) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			for (const Type* result: results) {
+				if (result->isAuto || isTemplateMarker(*result) || result->isPacked != results.front()->isPacked) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			return results.front()->isPacked;
+		}
+		default: {
+			// An operator the walk does not model: a vector only where no operand is packed.
+			bool unknown = false;
+			const auto operand = [&](const ExpressionPtr& child) {
+				unknown = unknown || (child && writtenPacking(*child) != std::optional<bool>(false));
+			};
+			operand(expression.left);
+			operand(expression.right);
+			std::for_each(expression.arguments.begin(), expression.arguments.end(), operand);
+			return unknown ? std::nullopt : std::optional<bool>(false);
+		}
+	}
+}
+
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector
 // element requested").
 bool Emitter::isAddressable(const Expression& operand) {

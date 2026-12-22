@@ -1190,9 +1190,6 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
-  differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
-  anywhere else either.
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
   types, default function arguments, enum-typed non-type parameters.
@@ -1972,9 +1969,10 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
   Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
   Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
-- A packed vector is refused for `vec<T, N>`, as on Apple, where the argument is known to be written packed. Where
-  its type is only known once the call is lowered (the result of a template returning a packed type from a `vec` or
-  `packed_vec` parameter), it is taken as a vector, which Apple rejects (no wrong value).
+- A packed argument deduces a packed `T`, and `vec<T, N>` does not take it, as on Apple. A value does not say whether
+  it is packed, so this is read from the expression. Where it cannot be (the result of overloads that differ in
+  packing, an `auto` local of a template's result) and the choice of function depends on it, the call is refused; where
+  it does not, the argument is taken as a vector, which Apple may reject (no wrong value).
 
 ## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
 
@@ -1984,6 +1982,9 @@ above says of `vec<T, N>` holds for them, except:
 - A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
 - `packed_vec<bool, n>`, which Apple compiles, is refused: a packed bool vector has no storage layout in mslc.
 - A partial specialization over them is refused, as over `vec<T, N>`.
+- `matrix<T, C>` is `matrix<T, C, C>`. The specification (2.3) lists three arguments; the source is the declaration
+  Apple's compiler prints in a diagnostic (`template <typename T, int Cols, int Rows = Cols, ...>`, metalfe-32023).
+- A `packed_vec<T, N + 1>` that comes to 5 in a signature (N = 4) is an error even when another overload is viable.
 
 ## alignas (#497, #500)
 
