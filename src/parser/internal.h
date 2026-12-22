@@ -79,6 +79,8 @@ public:
 };
 
 bool isDeductionMarker(const Type& type);
+// The token that closes the template arguments a "<" at `less` opens, or 0 when it is an operator.
+size_t closingAngle(const std::vector<Token>& tokens, size_t less);
 bool isScalarOrVector(const Type& type);
 bool sameTraitType(const Type& a, const Type& b);
 bool traitHolds(const std::string& trait, const std::vector<Type>& operands, const TranslationUnit& unit);

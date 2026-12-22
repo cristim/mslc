@@ -101,6 +101,115 @@ Stage stageForKeyword(std::string_view word) {
 }
 
 
+namespace {
+
+// One parameter's tokens, its default left out, without its name and a top-level const or volatile. nested
+// marks the tokens inside brackets and template arguments, which are kept as they are.
+std::string canonicalParameter(std::vector<std::pair<std::string_view, bool>> words) {
+	const auto top = [&](size_t i, std::string_view text) { return !words[i].second && words[i].first == text; };
+	// Where a const is part of the type: before the last "*", and anywhere with a reference or an array.
+	size_t kept = 0;
+	for (size_t i = 0; i < words.size(); ++i) {
+		// "[[" opens an attribute and no array.
+		const bool array = top(i, "[") && i + 1 < words.size() && words[i + 1].first != "[";
+		kept = top(i, "&") || top(i, "&&") || top(i, "(") || array ? words.size() : top(i, "*") ? std::max(kept, i) : kept;
+	}
+	for (size_t i = words.size(); i-- > kept;) {
+		if (top(i, "const") || top(i, "volatile")) {
+			words.erase(words.begin() + i);
+		}
+	}
+	// The name follows a type, "*" or "&", and ends the parameter or comes before its "[" or ")".
+	for (size_t i = 1; i < words.size(); ++i) {
+		const std::string_view word = words[i].first;
+		const std::string_view before = words[i - 1].first;
+		const std::string_view after = i + 1 < words.size() ? words[i + 1].first : std::string_view("[");
+		const bool pointed = before == "*" || before == "&" || before == "&&";
+		// "const S" and "unsigned int" are types, and so is what follows "::" or "struct".
+		const bool typed = before == ">" || (before != "::" && before != "struct" && before != "enum"
+			&& !isTypeQualifier(before) && !addressSpaceFor(before)
+			&& !(isIntegerSpecifier(before) && (isTypeName(word) || isIntegerSpecifier(word))));
+		const bool identifier = std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_';
+		const bool grouped = pointed && after == ")" && i >= 2 && words[i - 2].first == "(";
+		if (identifier && ((!words[i].second && (pointed || typed) && after == "[") || grouped)) {
+			words.erase(words.begin() + i);
+			break;
+		}
+	}
+	std::string result;
+	for (const auto& word: words) {
+		result += std::string(word.first) + " ";
+	}
+	return result == "void " ? std::string() : result;
+}
+
+// What two declarations of one function template share, from the declarator's tokens [first, end), whose
+// parameter list is between open and close. Template parameters are written by position. defaults takes
+// which function parameters have a default argument.
+std::string canonicalSignature(const std::vector<Token>& tokens, const std::vector<TemplateParameter>& parameters,
+	size_t first, size_t open, size_t close, size_t end, std::vector<bool>& defaults) {
+	std::string result;
+	std::deque<std::string> positions;
+	for (const TemplateParameter& parameter: parameters) {
+		result += parameter.isType ? "typename," : std::string(scalarKindName(parameter.kind)) + ",";
+		positions.push_back("#" + std::to_string(positions.size()));
+	}
+	std::vector<std::pair<std::string_view, bool>> words;
+	int depth = 0;
+	size_t angleEnd = 0;
+	bool defaulted = false;
+	for (size_t i = first; i < end; ++i) {
+		const TokenKind kind = tokens[i].kind;
+		std::string_view text = tokens[i].text;
+		if (text == "inline") {
+			continue;
+		}
+		for (size_t p = 0; p < parameters.size() && tokens[i - 1].kind != TokenKind::ColonColon; ++p) {
+			text = parameters[p].name == text ? std::string_view(positions[p]) : text;
+		}
+		text = kind == TokenKind::ShiftRight ? "> >" : text;
+		if (i <= open || i > close) {
+			result += std::string(text) + " ";
+		} else if (i == close || (depth == 0 && i > angleEnd && kind == TokenKind::Comma)) {
+			if (const std::string parameter = canonicalParameter(std::move(words)); !parameter.empty()) {
+				result += parameter + ",";
+				defaults.push_back(defaulted);
+			}
+			words.clear();
+			defaulted = false;
+		} else {
+			depth -= kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace ? 1 : 0;
+			const bool nested = depth > 0 || (angleEnd && i <= angleEnd);
+			defaulted = defaulted || (!nested && kind == TokenKind::Assign);
+			if (!defaulted) {
+				words.emplace_back(text, nested);
+			}
+			if (kind == TokenKind::Less && tokens[i - 1].kind == TokenKind::Identifier) {
+				angleEnd = std::max(angleEnd, closingAngle(tokens, i));
+			}
+			depth += kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace ? 1 : 0;
+		}
+	}
+	return result;
+}
+
+// Whether a declaration that is dropped for another one has a default argument the other lacks.
+bool losesDefaults(const FunctionTemplate& dropped, const FunctionTemplate& kept) {
+	for (size_t i = 0; i < dropped.parameters.size(); ++i) {
+		if (dropped.parameters[i].hasDefault && !kept.parameters[i].hasDefault) {
+			return true;
+		}
+	}
+	for (size_t i = 0; i < dropped.parameterDefaults.size(); ++i) {
+		if (dropped.parameterDefaults[i] && !kept.parameterDefaults[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
 // The declarator of a function template, after its header, to the end of its body or ';': fills the
 // tokens, the signature and whether it has a body, and returns the name. A member also takes "const" after
 // its parameters.
@@ -191,7 +300,9 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 		throw CompileError("constructor template \"" + name + "\" takes no arguments, which is not lowered yet");
 	}
 
+	const size_t open = _position;
 	skipBalanced(TokenKind::LParen, TokenKind::RParen);
+	const size_t close = _position - 1;
 	if (!(at(TokenKind::EndOfFile) || at(TokenKind::LBrace) || at(TokenKind::Semicolon) || at(TokenKind::Assign)
 		|| at(TokenKind::Arrow) || atKeyword("__attribute__") || (member && atKeyword("const"))
 		|| (declaration.constructorMember && at(TokenKind::Colon)))) {
@@ -241,9 +352,8 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 		advance();
 	}
 
-	for (size_t i = headerStart; i < signatureEnd; ++i) {
-		declaration.signature += std::string(_tokens[i].text) + " ";
-	}
+	declaration.signature = canonicalSignature(_tokens, declaration.parameters, declaratorStart, open, close,
+		signatureEnd, declaration.parameterDefaults);
 	declaration.tokens.assign(_tokens.begin() + declaratorStart, _tokens.begin() + _position);
 	declaration.tokens.emplace_back();
 	refuseBarePointers(headerStart, typeParameterNames(declaration.parameters));
@@ -591,6 +701,10 @@ void Parser::parseTemplateDeclaration() {
 		}
 		if (earlier.hasBody && declaration.hasBody) {
 			throw CompileError("redefinition of the function template \"" + qualified + "\"");
+		}
+		if (declaration.hasBody ? losesDefaults(earlier, declaration) : losesDefaults(declaration, earlier)) {
+			throw CompileError("a default argument of the function template \"" + qualified + "\" given on a "
+				"declaration and not on the definition is not lowered; write it on the definition");
 		}
 		if (declaration.hasBody) {
 			declaration.order = earlier.order;

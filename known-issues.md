@@ -1163,9 +1163,15 @@ measured with `xcrun metal` and `mslc` on the same source.
   parameter (`bool B = is_same<T, float>::value`) where the signature itself needs that constant
   (`enable_if_t<B, int> f(T)`), as it is then evaluated before the type is deduced. Elsewhere such a default is
   evaluated after deduction (#499).
-- Not diagnosed (mslc is more lenient than Apple, no wrong value): two templates of one name and signature
-  that differ only in their defaults, or a default repeated on a redeclaration (Apple: "template parameter
-  redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
+- A function template's prototype and definition are one template when they differ only in names, `class` or
+  `typename`, a top-level `const` and `inline`. Refused: a default argument given on one of them and not on the
+  definition, which C++ uses. Accepted where C++ rejects (no wrong value): a function default first given by the
+  definition. Still taken for two templates, so a call is ambiguous: another spelling of one type (`unsigned int`
+  and `uint`, `metal::float4` and `float4`), `T a[4]` and `T *a`, attributes written on only one of them,
+  `const T &` and `T const &`, `const` in another place in the return type, and a parameter named in a later
+  condition.
+- Not diagnosed (mslc is more lenient than Apple, no wrong value): a default repeated on a redeclaration
+  (Apple: "template parameter redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
   instantiated, and an enable_if whose condition does not name a template parameter and is false
   (`enable_if_t<false, int>`, `is_same_v<float, int>`), which drops the template silently where Apple rejects
   it at the definition.

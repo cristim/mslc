@@ -723,8 +723,11 @@ struct FunctionTemplate {
 	// end-of-file token.
 	std::vector<Token> tokens;
 	bool hasBody = false;
-	// The header and declarator as one string: a prototype and its definition spell it alike.
+	// The header and declarator as one string, without what a redeclaration may change: the names, the default
+	// arguments, inline and a top-level const. A prototype and its definition have the same one.
 	std::string signature;
+	// Which function parameters have a default argument.
+	std::vector<bool> parameterDefaults;
 	size_t line = 0;
 	// Where the template is first declared, which is where a call can first use it, and where its
 	// body is: they differ when a prototype comes first. The instances take the second, and
