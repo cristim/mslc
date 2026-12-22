@@ -429,7 +429,8 @@ constexpr std::string_view stdlibPrefix = "metal::";
 std::set<std::string> overloadedNames(const TranslationUnit& unit);
 std::string helperKey(const FunctionDecl& helper, const std::set<std::string>& overloaded);
 
-enum ConversionRank : int { kExact, kPromotion, kConversion, kSplat, kNoConversion };
+// The pixel ranks are a user-defined conversion (a pixel data type to its ALU type), ordered by what follows it.
+enum ConversionRank : int { kExact, kPromotion, kConversion, kSplat, kPixelExact, kPixelConversion, kNoConversion };
 
 void validateHelpers(const TranslationUnit& unit, bool allowImports);
 

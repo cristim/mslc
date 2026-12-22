@@ -433,6 +433,15 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			&& type.enumName == (argument.tag ? *argument.tag : std::string()) ? exact(0) : none;
 	}
 	const int qualification = parameter.isReference ? 1 : -1;
+	if (const StructDecl* pixel = pixelOf(from); pixel && type.namedType.empty() && type.enumName.empty()
+			&& !parameter.isMutableReference()) {
+		const Id alu = pixelAluType(*pixel);
+		if (to == alu) {
+			return { kPixelExact, qualification };
+		}
+		return _types.vectorWidth(alu) == 1 && _types.vectorWidth(to) == 1 && _types.scalarKindOf(to)
+			? ConversionCost { kPixelConversion, -1 } : none;
+	}
 	// A reference to thread memory cannot bind a variable of another address space.
 	if (parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread
 		&& from == to && type.enumName == (argument.tag ? *argument.tag : std::string())) {

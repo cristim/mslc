@@ -150,7 +150,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 		std::vector<uint32_t> columns;
 		for (const ExpressionPtr& argument: expression.arguments) {
-			const Id column = emitExpression(*argument);
+			const Id column = pixelValue(emitExpression(*argument));
 			if (_builder.typeOf(column) != _types.matrixInfo(toType)->column) {
 				throw CompileError("a column of " + spelled + " has to be a "
 					+ std::string(scalarKindName(target.scalar))
@@ -401,6 +401,7 @@ bool Emitter::provenByFolding(const Expression& expression, const std::string& e
 
 Id Emitter::convertListScalar(Id value, const Type& target, const Expression& expression) {
 	requireEnumValue(target.enumName, expression, "an element of the initializer list");
+	value = pixelValue(value);
 	const auto from = _types.scalarKindOf(_builder.typeOf(value));
 	if (!from) { throw CompileError("a scalar initializer list needs a scalar value"); }
 	const ScalarKind to = target.scalar;
@@ -681,7 +682,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 					+ std::to_string(target.vectorWidth) + " values in braces");
 			}
 			Id column = element.value->kind == ExpressionKind::InitList
-				? emitInitListValue(columnType, *element.value) : emitExpression(*element.value);
+				? emitInitListValue(columnType, *element.value) : pixelValue(emitExpression(*element.value));
 			// A scalar fills the whole column, as it does in Apple's compiler.
 			if (_types.scalarKindOf(_builder.typeOf(column)) && element.value->kind != ExpressionKind::InitList) {
 				Type component = columnType;
@@ -709,7 +710,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	uint32_t width = 0;
 	for (const InitializerElement& element: list.elements) {
 		Id value = element.value->kind == ExpressionKind::InitList
-			? emitListScalarValue(component, *element.value) : emitExpression(*element.value);
+			? emitListScalarValue(component, *element.value) : pixelValue(emitExpression(*element.value));
 		const Id valueType = _builder.typeOf(value);
 		if (_types.scalarKindOf(valueType)) {
 			if (element.value->kind != ExpressionKind::InitList) { value = convertListScalar(value, component, *element.value); }
