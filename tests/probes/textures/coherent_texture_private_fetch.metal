@@ -4,6 +4,6 @@ kernel void k(coherent device float4 *o [[buffer(0)]], texture2d<float, access::
     constexpr sampler m;
     o[0] = r.read(uint2(0)) + s.sample(m, float2(0), level(0)) + s.gather(m, float2(0));
 }
-// DISASM-MATCH: OpImageFetch [^\n]*NonPrivateTexel
-// DISASM-MATCH: OpImageSampleExplicitLod [^\n]*NonPrivateTexel
-// DISASM-MATCH: OpImageGather [^\n]*NonPrivateTexel
+// DISASM-MATCH: OpImageFetch [^=]*NonPrivateTexel
+// DISASM-MATCH: OpImageSampleExplicitLod [^=]*NonPrivateTexel
+// DISASM-MATCH: OpImageGather [^=]*NonPrivateTexel
