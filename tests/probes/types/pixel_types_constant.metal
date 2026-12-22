@@ -1,4 +1,4 @@
-// EXPECT: error a constant rgba8unorm<half4> is not lowered
+// EXPECT: error a constant metal::rgba8unorm<half4> is not lowered
 //
 // A constant would hold the bits its list names.
 #include <metal_stdlib>
