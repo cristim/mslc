@@ -251,8 +251,8 @@ void Emitter::loadDerivedBuiltins() {
 		}
 
 		const Type& type = derived.parameter->type;
-		// A ushort is held as the 32-bit value, as the simdgroup attributes' are: no Int16 capability.
-		const Id declared = _uintType;
+		const Id declared = declaredTypeOf(type);
+		value = convert(value, _uintType, declared);
 		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, declared),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
