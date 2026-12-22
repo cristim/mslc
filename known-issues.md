@@ -1963,7 +1963,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
+  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, and a `device vec<T, N>&`
   parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
   is known and in range, and `constant vec<T, N + 1>&` works).
 - A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
@@ -1977,6 +1977,17 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
   The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
   accepted, where Apple finds no match.
+
+## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
+
+They are read as the types `floatCxR`, `halfCxR` and `packed_Tn`, and deduced as `vec<T, N>` is, so what the section
+above says of `vec<T, N>` holds for them, except:
+
+- A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
+- A function template takes a `packed_vec<T, n>` only where the argument is known to be written packed. With a
+  `vec<T, N>` template of the same name, a packed argument fits both (see above) and the call is refused as
+  ambiguous, where Apple chooses `packed_vec`.
+- A partial specialization over them is refused, as over `vec<T, N>`.
 
 ## alignas (#497, #500)
 
