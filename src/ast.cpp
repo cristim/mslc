@@ -268,6 +268,7 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->floatIsHalf = expression.floatIsHalf;
 	copy->boolValue = expression.boolValue;
 	copy->isSizeof = expression.isSizeof;
+	copy->isWritten = expression.isWritten;
 	copy->isAlignof = expression.isAlignof;
 	copy->name = expression.name;
 	copy->memberName = expression.memberName;

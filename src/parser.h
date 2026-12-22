@@ -766,6 +766,7 @@ private:
 	bool parseQualifier(Type& type, bool afterPointer);
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
+	static void rejectKeywordName(const std::string& name);
 	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
 		uint32_t leadingAligned);
 	void parseSamplerLocal(VariableDeclaration& declaration);

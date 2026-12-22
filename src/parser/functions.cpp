@@ -124,6 +124,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	if (!unnamed) {
 		param.name = std::string(advance().text);
+		rejectKeywordName(param.name);
 		declareLocal(param.name);
 	}
 	if (arrayReference) {

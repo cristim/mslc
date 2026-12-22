@@ -1364,9 +1364,9 @@ bool Emitter::pointerForm(const Expression& expression) {
 }
 
 bool Emitter::isNullPointerConstant(const Expression& expression) {
-	return isNullptr(expression) || (expression.kind == ExpressionKind::IntLiteral && expression.intValue == 0
-		&& !expression.isSizeof && expression.enumName.empty()
-		&& promotedKind(expression.intKind) == expression.intKind);
+	// A character literal is no null pointer constant, and neither is a named constant that happens to be 0.
+	return isNullptr(expression) || (expression.kind == ExpressionKind::IntLiteral && expression.isWritten
+		&& expression.intValue == 0 && promotedKind(expression.intKind) == expression.intKind);
 }
 
 bool Emitter::isBoolConversion(const Expression& expression) {
