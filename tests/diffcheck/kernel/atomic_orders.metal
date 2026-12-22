@@ -1,6 +1,7 @@
 // RUN: grid=64 local=8 cases=2
+// NEEDS-METAL: 4.1
 // acquire, release and acq_rel (MSL 6.16.1, Metal 4.1) on each thread's own threadgroup and device atomics, so
-// the values do not depend on scheduling. Apple's compiler has to know Metal 4.1, or this is skipped.
+// the values do not depend on scheduling. An older Apple compiler skips this.
 #include <metal_stdlib>
 using namespace metal;
 kernel void atomic_orders(device atomic_uint* d [[buffer(0)]], device uint* out [[buffer(1)]],
