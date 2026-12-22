@@ -1231,8 +1231,8 @@ no value differed in those, but two shapes found by review differed and are now 
 below the template that rebinds a name, and a later overload found by argument-dependent lookup).
 
 - Refused, with a diagnostic naming the template and the arguments: partial and explicit specialisation,
-  `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
-  plain struct), overloaded constructors (also refused in a plain struct),
+  `class` and `union` templates, a base list, a forward declaration, overloaded constructors (also refused in a
+  plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that
@@ -1549,6 +1549,22 @@ emitted. The module is the one the same shader written with plain names gives. T
 Apple accepts, and mslc refuses (each a loud error): reassigning a pointer, a pointer from a conditional, `p[n]` for
 n other than 0, a pointer-returning helper whose body is more than one return statement or that takes a value that is
 not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
+
+## Static data members (#532)
+
+A `static constant` or `static constexpr constant` member with an initialiser in the class is the file-scope
+constant `S::k`, for class templates one per instance. `static constexpr T k` without `constant` is refused, as
+`constexpr T k` is at file scope. Valid source that is refused:
+
+- A member that is not a constant, one without an initialiser, an out-of-class definition, and a member whose type
+  is the struct it is in.
+- `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast.
+  Write `S::k`.
+- `T::k` in a function template where the struct `T` is bound to is declared, or (an instance of a class template)
+  first made, after the function template. The message says `T` is not a namespace.
+
+`s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
+the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.
 
 ## `metal::array<T, N>` (#362)
 

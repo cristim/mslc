@@ -269,6 +269,8 @@ private:
 		const Type& base);
 	// Whether "Struct::member" is a static data member; "Struct" has to name a struct.
 	bool isStaticMember(const std::string& name) const;
+	// "s.k" and "p->k" naming a static data member, as that constant; null for any other member access.
+	ExpressionPtr staticMemberAccess(Expression& member);
 	void bindMemberTypes(const std::string& structName);
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
