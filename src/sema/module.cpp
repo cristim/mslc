@@ -388,6 +388,7 @@ std::string Emitter::run() {
 		_bufferMembers.clear();
 		_bufferBoolTypes.clear();
 		_bufferMatrixTypes.clear();
+		_bufferPackedMembers.clear();
 		_bufferBases.clear();
 		_interface.clear();
 		for (const FileScopeArray& array: _fileScopeArrays) {
