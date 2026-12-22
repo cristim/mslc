@@ -23,6 +23,10 @@ void requireNoResourceMembers(const StructDecl& decl) {
 				+ typeName(field.type) + ", which has no memory layout; a struct of textures and samplers is "
 				"lowered only as an argument buffer parameter (constant or device S& s)");
 		}
+		if (field.attributes.bufferIndex || field.attributes.textureIndex || field.attributes.samplerIndex) {
+			throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" has [[buffer]], [[texture]] "
+				"or [[sampler]], which mslc lowers only in a struct passed to a function by value");
+		}
 	}
 }
 

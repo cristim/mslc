@@ -223,8 +223,9 @@ constexpr uint32_t kNumSamplesSpecializationID = 0x40003;
 constexpr uint32_t kFunctionConstantSpecializationID = 0x10000;
 constexpr uint32_t kFunctionConstantDefinedSpecializationID = 0x20000;
 
-// Refuses a struct with a texture or sampler member, which has no memory layout: such a struct is lowered
-// only as an argument buffer parameter (argument_buffers.cpp).
+// Refuses to lay out a struct with a texture or sampler member, which has no memory layout (such a struct is
+// lowered only as an argument buffer or struct-of-resources parameter, argument_buffers.cpp), or with a member
+// bound by [[buffer]], [[texture]] or [[sampler]].
 void requireNoResourceMembers(const StructDecl& decl);
 // A struct whose members are all textures and samplers by value, or such structs: names for descriptors.
 bool isValueResourceStruct(const TranslationUnit& unit, const StructDecl& decl, unsigned depth = 0);

@@ -1527,8 +1527,8 @@ descriptors, as a struct of texture pointers is. Tests: `tests/probes/struct_par
 Apple accepts, and mslc refuses (each a loud error): a struct with a buffer member used as a whole (copied, or
 passed to a helper; pass its members), an array of textures or samplers as a member, a member of a local struct
 assigned twice or under a condition, and assigning a member of a by-value struct parameter. A member's
-`[[buffer]]`, `[[texture]]` or `[[sampler]]` in a struct taken by reference as an argument buffer is refused. In a
-buffer struct of pointers it is ignored. A struct with `[[id]]` is not expanded. Visible and stitchable functions
+`[[buffer]]`, `[[texture]]` or `[[sampler]]` is refused in a struct that is laid out in memory or flattened as an
+argument buffer, also when the same struct is passed by value elsewhere. A struct with `[[id]]` is not expanded. Visible and stitchable functions
 taking such a struct are not lowered.
 
 ## Argument buffers (#450)
