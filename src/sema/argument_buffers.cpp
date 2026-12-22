@@ -404,7 +404,14 @@ struct Named {
 	const StructDecl* decl;
 	bool isPointer;
 	AddressSpace space = AddressSpace::None;
+	bool isConst = false;
+	// The buffer's own name, which its textures and samplers are bound by.
+	std::string root = {};
 };
+
+// What a buffer in device memory is called under a const reference or pointer local: the same memory, bound read
+// only (rewriteArgumentBufferUses). No source name can be spelled so. Constant memory is read only as it is.
+const std::string kConstView = "const ";
 
 // A local reference or pointer bound to an argument buffer or a struct in one: the place it names.
 struct Alias {
@@ -547,8 +554,23 @@ struct Rewriter {
 			throw CompileError(quoted + " is declared here and already names an argument buffer or a part of one; "
 				"mslc resolves its members by name, so it cannot be shadowed");
 		}
-		aliases[declaration.name] = { std::shared_ptr<const Expression>(target ? std::move(target)
-			: cloneExpression(**source)), type.isPointer };
+		if (!target) {
+			target = cloneExpression(**source);
+		}
+		Expression* from = target.get();
+		while (from->left) {
+			from = from->left.get();
+		}
+		const Named& buffer = buffers.at(from->name);
+		if (buffer.space == AddressSpace::Device) {
+			if (buffer.isConst && !type.isConst && !type.isAuto) {
+				throw CompileError(quoted + " is not const, and \"" + found->path + "\" is const");
+			}
+			if (!buffer.isConst && type.isConst) {
+				from->name = kConstView + from->name;
+			}
+		}
+		aliases[declaration.name] = { std::shared_ptr<const Expression>(std::move(target)), type.isPointer };
 		return true;
 	}
 
@@ -605,7 +627,7 @@ struct Rewriter {
 			if (found == buffers.end() || found->second.isPointer) {
 				return std::nullopt;
 			}
-			return Place{ node.name, nullptr, found->second.decl, {}, false };
+			return Place{ found->second.root, nullptr, found->second.decl, {}, false };
 		}
 		if (node.kind == ExpressionKind::Index && node.left && node.arguments.size() == 1) {
 			std::optional<Place> base = place(*node.left);
@@ -627,7 +649,7 @@ struct Rewriter {
 		}
 		std::optional<Place> base;
 		if (const auto* found = bufferOf(*node.left, node.isArrow)) {
-			base = Place{ found->first, nullptr, found->second.decl, {}, false };
+			base = Place{ found->second.root, nullptr, found->second.decl, {}, false };
 		} else if (!node.isArrow) {
 			base = place(*node.left);
 		}
@@ -893,7 +915,15 @@ void rewriteBufferNames(const TranslationUnit& unit, Statement& body, const std:
 	const ResourceCallees noCallees;
 	const ResourceRefusals noRefusals;
 	const ArgumentCallees byReference = findArgumentCallees(unit);
-	Rewriter{ unit, buffers, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
+	std::map<std::string, Named> named;
+	for (const auto& [name, buffer]: buffers) {
+		named[name] = buffer;
+		named[name].root = name;
+		if (!buffer.isConst && buffer.space == AddressSpace::Device) {
+			named[kConstView + name] = { buffer.decl, buffer.isPointer, buffer.space, true, name };
+		}
+	}
+	Rewriter{ unit, named, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
 }
 
 }
@@ -909,9 +939,17 @@ void Emitter::rewriteArgumentBufferUses() {
 	std::map<std::string, Named> buffers;
 	for (const ArgumentBuffer& buffer: _argumentBuffers) {
 		buffers[buffer.parameter->name] = { argumentBufferStructOf(buffer.parameter->type),
-			buffer.parameter->type.isPointer, buffer.parameter->type.addressSpace };
+			buffer.parameter->type.isPointer, buffer.parameter->type.addressSpace, buffer.parameter->type.isConst };
 	}
 	rewriteBufferNames(_unit, const_cast<Statement&>(*_entryPoint->body), buffers);
+	for (const auto& [name, buffer]: buffers) {
+		if (const auto bound = _bindings.find(name); bound != _bindings.end()) {
+			Binding view = bound->second;
+			view.readOnly = true;
+			view.pointeeMsl.isConst = true;
+			_bindings[kConstView + name] = view;
+		}
+	}
 }
 
 // The same for a helper's parameters that are references to argument buffer structs: each call binds the names
