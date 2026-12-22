@@ -292,11 +292,30 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			}
 			continue;
 		}
+		const OverloadArgument& argument = arguments[i];
+		// "T (&a)[K]" takes K from the length of the array or array reference given.
+		if (!parameter.referencedLengthParam.empty()) {
+			const uint32_t length = argument.kind == OverloadArgument::Kind::Array || argument.buffer()
+				? argument.arrayElements() : 0;
+			size_t k = deduced.size();
+			for (size_t j = 0; j < declaration.parameters.size(); ++j) {
+				if (!declaration.parameters[j].isType
+					&& parameter.referencedLengthParam == "<template " + declaration.parameters[j].name + ">") {
+					k = j;
+				}
+			}
+			if (!length || k >= deduced.size()
+				|| !fitsTemplateConstant(declaration.parameters[k].kind, length)
+				|| (!deduced[k].unbound && deduced[k].value != static_cast<int64_t>(length))) {
+				return false;
+			}
+			deduced[k].unbound = false;
+			deduced[k].value = length;
+		}
 		const size_t index = parameterIndex(parameter.type);
 		if (index == declaration.parameters.size() && parameter.type.vectorWidthParam.empty()) {
 			continue;
 		}
-		const OverloadArgument& argument = arguments[i];
 		Type value;
 		if (parameter.type.isPointer) {
 			const bool buffer = argument.buffer();

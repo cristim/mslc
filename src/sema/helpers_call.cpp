@@ -357,6 +357,20 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
+		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
+			return none;
+		}
+		if (argument.kind == OverloadArgument::Kind::Array && argument.binding->pointeeMsl.isStdArray) {
+			// array<T, N> is a class: it binds a parameter of its own type and decays to no pointer.
+			const bool inThread = argument.binding->storageClass != spirv::StorageClass::Workgroup;
+			const bool readOnly = argument.binding->readOnly;
+			if (type.isPointer || !sameArrayType(type, argument.binding->pointeeMsl)
+				|| (parameter.isReference && (!inThread || type.addressSpace != AddressSpace::Thread))
+				|| (parameter.isMutableReference() && readOnly)) {
+				return none;
+			}
+			return exact(!parameter.isReference ? -1 : type.isConst && !readOnly ? 1 : 0);
+		}
 		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
@@ -1642,6 +1656,25 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const std::string what = "argument " + std::to_string(i + 1) + " of the call to \""
 			+ definition.name + "\"";
 		const Expression& argument = *call.arguments[i];
+
+		// "T (&a)[N]" binds an array of N elements and nothing else: a buffer declared so, or an array.
+		if (parameter.referencedLength) {
+			const Binding* named = findBinding(argument);
+			if (!named || named->arrayElements() != parameter.referencedLength) {
+				if (named && named->pointeeMsl.isStdArray) {
+					throw CompileError(what + " is a metal::array, a class, which parameter \"" + parameter.name
+						+ "\", a reference to a built-in array, does not bind");
+				}
+				const std::optional<Type> type = argument.kind == ExpressionKind::Index
+					|| argument.kind == ExpressionKind::Member ? sizeofExpressionType(argument) : std::nullopt;
+				if (type && !type->isStdArray && type->arrayLength == parameter.referencedLength) {
+					throw CompileError(what + " is a row of an array or an array member, which parameter \""
+						+ parameter.name + "\", a reference to an array, does not bind yet; name a whole array");
+				}
+				throw CompileError(what + " is not an array of " + std::to_string(parameter.referencedLength)
+					+ " elements, and parameter \"" + parameter.name + "\" is a reference to one");
+			}
+		}
 
 		// A device or constant pointer takes a whole buffer: an entry point's
 		// own buffer parameter, or the pointer parameter of the calling helper.

@@ -92,6 +92,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				bound.structType = parameter.type.namedType.empty()
 					? nullptr : _unit.findStruct(parameter.type.namedType);
 				bound.elementPointer = true;
+				bound.referencedLength = parameter.referencedLength;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
 				bound.pointeeMsl = parameter.type;
@@ -104,6 +105,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bindLocal(parameter.name, values[i], arrayTypeOf(array), array,
 				parameter.type.addressSpace == AddressSpace::Threadgroup
 					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
+			_bindings[parameter.name].referencedLength = parameter.referencedLength;
 			continue;
 		}
 

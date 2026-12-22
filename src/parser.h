@@ -163,6 +163,8 @@ class Parser {
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
+		// The parameters written "T (&a)[N]": their object type is the array, also where the name is template-dependent.
+		std::set<std::string> arrayReferences;
 		// The alignas of each object declared with one, for alignof of its name.
 		std::map<std::string, uint32_t> objectAlignments;
 		std::vector<std::string> directives;
@@ -787,6 +789,7 @@ private:
 	// helperName is set for a helper function's parameter, which has fewer forms
 	// than an entry point's: no attribute, no resource, no pointer or reference.
 	Parameter parseParameter(const std::string& helperName = std::string(), bool allowUnnamed = false);
+	Type parseReferencedArray(Parameter& param, bool helper);
 	ParameterAttributes parseParameterAttributes();
 	// The attributes on a parameter of a function that is not an entry point: read, checked against the
 	// parameter's type, and dropped.
