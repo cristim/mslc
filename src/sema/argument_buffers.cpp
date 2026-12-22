@@ -7,7 +7,7 @@ namespace mslc {
 // An argument buffer is a struct with a texture or sampler member or one carrying [[id]] (the MSL
 // specification, 2.13). A struct of thread pointers to textures and samplers is not one: it is a set of
 // names (resource_structs.cpp).
-static bool isArgumentBufferStruct(const StructDecl& decl) {
+bool isArgumentBufferStruct(const StructDecl& decl) {
 	for (const StructField& field: decl.fields) {
 		if ((field.type.resource != ResourceKind::None && !field.type.isPointer) || field.attributes.id) {
 			return true;

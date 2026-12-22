@@ -243,22 +243,27 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name
 				+ "\") has to point at device or constant memory to be lowered");
 		}
-		if (field.type.isPointer && (!field.type.namedType.empty() || field.type.isAtomic)) {
-			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name
-				+ "\") to a struct or to atomics is not lowered yet");
+		// A pointer to a struct is held as its 64-bit address and converted where it is used, so a struct that
+		// points at itself or at another that points back needs no recursive SPIR-V type.
+		const bool structPointer = field.type.isPointer && !field.type.namedType.empty();
+		const StructDecl* pointee = structPointer ? _unit.findStruct(field.type.namedType) : nullptr;
+		if (pointee && isArgumentBufferStruct(*pointee)) {
+			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name + "\") to the argument "
+				"buffer \"" + pointee->name + "\" (textures, samplers or [[id]] members) is not lowered");
 		}
 
 		const uint32_t components = field.type.vectorWidth > 1 ? field.type.vectorWidth : 1;
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
-		Id valueType = nested ? valueStruct(field.type.namedType)
+		Id valueType = structPointer ? scalar(ScalarKind::ULong)
+			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: components > 1
 			? vector(field.type.scalar, field.type.vectorWidth)
 			: scalar(field.type.scalar);
-		// A device or constant pointer member holds a buffer's GPU address, so it is
+		// A device or constant pointer member holds a buffer's GPU address. To a scalar or a vector it is
 		// the pointer a pointer parameter is: to the { T runtime_array[] } of its pointee.
-		if (field.type.isPointer) {
+		if (field.type.isPointer && !structPointer) {
 			valueType = bufferPointer(blockStructFor(valueType, field.type.isPacked));
 		}
 		if (field.type.arrayLength) {

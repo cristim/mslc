@@ -858,6 +858,10 @@ uint32_t descriptorSet() const {
 	bool pointerForm(const Expression& expression);
 	const Binding* pointerRoot(const Expression& expression);
 	const Binding* castRoot(const Expression& cast);
+	// A device or constant pointer member used as a pointer, as s.p or n->next is.
+	bool isBufferPointerMember(const Expression& expression);
+	// One element of what a pointer of this type points at: what a cast or a pointer member is typed by.
+	Binding pointeeBinding(const Type& target);
 	Id pointerCastValue(const Expression& cast);
 	Id pointerValueOf(const Binding& binding);
 	Binding pointerTempBinding(const Expression& expression);
