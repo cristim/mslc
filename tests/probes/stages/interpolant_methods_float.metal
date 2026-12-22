@@ -2,9 +2,9 @@
 // DISASM: OpCapability InterpolationFunction
 // DISASM: OpCapability SampleRateShading
 // DISASM-CAPTURE: (%[0-9]+) = OpVariable %_ptr_Input_v4float Input
-// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpConstantComposite %v2float %float_0_5 %float_0_5
-// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpFSub %v2float %[0-9A-Za-z_]+ %[0-9A-Za-z_]+
-// DISASM-MATCH-CAPTURED: $3 = OpFSub %v2float %[0-9A-Za-z_]+ $2
+// DISASM-CAPTURE: = OpFSub %v2float %[0-9A-Za-z_]+ (%[0-9A-Za-z_]+)
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpFSub %v2float
+// DISASM-MATCH-CAPTURED: $2 = OpConstantComposite %v2float %float_0_5(_[0-9]+)? %float_0_5(_[0-9]+)?[^0-9_]
 // DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtOffset $1 $3
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpConstantNull %v2float
 // DISASM-MATCH-CAPTURED: OpExtInst %v4float %[0-9A-Za-z_]+ InterpolateAtOffset $1 $4
