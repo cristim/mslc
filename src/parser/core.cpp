@@ -448,6 +448,7 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	rejectDeductionGuide();
 	if (tryParseHelperFunction()) {
 		return;
 	}
@@ -967,6 +968,31 @@ static void rejectParameterNames(const Expression& expression, const std::vector
 	}
 }
 
+size_t closingAngle(const std::vector<Token>& tokens, size_t less) {
+	int angles = 1;
+	int parentheses = 0;
+	size_t close = less + 1;
+	for (; close < tokens.size() && angles > 0; ++close) {
+		const TokenKind token = tokens[close].kind;
+		if (token == TokenKind::LParen) {
+			++parentheses;
+		} else if (token == TokenKind::RParen && --parentheses < 0) {
+			break;
+		} else if (token == TokenKind::EndOfFile) {
+			break;
+		} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
+			// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
+			break;
+		} else if (parentheses == 0) {
+			angles += token == TokenKind::Less ? 1 : 0;
+			angles -= token == TokenKind::Greater ? 1 : 0;
+			angles -= token == TokenKind::ShiftRight ? 2 : 0;
+		}
+	}
+	// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
+	return angles == 0 ? close - 1 : 0;
+}
+
 // "= value" after a helper's parameter. It is read here, where the declaration's names are in scope, and a call
 // that leaves the parameter out copies it. A function template's signature read to deduce its parameters has T
 // unbound, so the value is skipped and only the flag is kept.
@@ -994,29 +1020,8 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
 			--depth;
 		} else if (at(TokenKind::Less) && previous == TokenKind::Identifier) {
-			int angles = 1;
-			int parentheses = 0;
-			size_t close = _position + 1;
-			for (; close < _tokens.size() && angles > 0; ++close) {
-				const TokenKind token = _tokens[close].kind;
-				if (token == TokenKind::LParen) {
-					++parentheses;
-				} else if (token == TokenKind::RParen && --parentheses < 0) {
-					break;
-				} else if (token == TokenKind::EndOfFile) {
-					break;
-				} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
-					// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
-					break;
-				} else if (parentheses == 0) {
-					angles += token == TokenKind::Less ? 1 : 0;
-					angles -= token == TokenKind::Greater ? 1 : 0;
-					angles -= token == TokenKind::ShiftRight ? 2 : 0;
-				}
-			}
-			// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
-			if (angles == 0) {
-				_position = close - 1;
+			if (const size_t close = closingAngle(_tokens, _position)) {
+				_position = close;
 			}
 		}
 		previous = kind();
@@ -1118,6 +1123,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->constructors = _constructors;
 	names->classTemplates = _classTemplates;
 	names->aliasTemplates = _aliasTemplates;
+	names->variableTemplates = _variableTemplates;
 	names->memberTypeNames = _memberTypeNames;
 	names->constantInts = _constantInts;
 	names->globalAlignments = _globalAlignments;
@@ -1171,6 +1177,7 @@ void Parser::restoreNames(const Names& names) {
 	_constructors = names.constructors;
 	_classTemplates = names.classTemplates;
 	_aliasTemplates = names.aliasTemplates;
+	_variableTemplates = names.variableTemplates;
 	_memberTypeNames = names.memberTypeNames;
 	_constantInts = names.constantInts;
 	_globalAlignments = names.globalAlignments;

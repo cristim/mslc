@@ -620,6 +620,34 @@ fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
 
+## Class template argument deduction: what is not lowered (#553)
+
+`P p(1u, 2u)`, `P p{...}`, `P p = P(...)` and `P(...)` as an expression deduce from the constructor of the primary
+template, or copy an instance. The parser types the arguments itself, and only literals, declared locals, parameters
+and file-scope variables, their struct members and array elements, conversions, constructor calls, and an operator
+between two operands of one type out of `int`, `uint`, `long`, `ulong`, `float`, `half` and plain vectors of those.
+Everything else (a function or method call, an `auto` local, a member of `this`, a swizzle, an enum or enumerator,
+`bool`, `char` or `short` arithmetic, mixed types, shifts, packed vectors, matrices) is refused with a request to
+write the arguments, as in `P<float>`. A constructor parameter deduces as `T`, `const T` or `thread const T &`;
+pointer, array, `vec<T, N>` and nested forms are refused, as are deduction guides, constructor templates, two
+constructors that both take the arguments, several declarators, a for-loop initialiser, a file-scope object, and
+`P(object)` inside an expression. Empty parentheses after the name declare a function and are refused. An aggregate has no deduction in C++17. A constructor whose parameters all have
+defaults is not called with none (as for an explicit instance). `explicit` and the narrowing rule of braces are
+not checked.
+
+## Variable templates: what is not lowered (#553)
+
+A program-scope `template <...> constant T name = ...;` of a scalar or vector type, with type, integer and bool
+parameters and defaults, is lowered: each use is the initialiser read with the arguments bound and converted to the
+declared type, and an integer one folds to a constant. Refused: explicit and partial specializations, arrays,
+matrices, structs and enums, a function call in the initialiser (sema would see overloads declared after the
+template), and a use in a function template's signature that depends on its parameters. So a template that recurses
+on its argument does not end and stops at a depth of 64. The initialiser is checked only where the template is used.
+An instance is read once and each use writes its value out: a `float` made of literals by conversions and `+ - * /`
+is kept as the number, and any other value that grows past 4096 operations, as a chain of `half` or vector templates
+that each use the last twice does, is refused. An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
+rejects the implicit conversion.
+
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
 `float3 v(float(a));` declares a function in C++ and in Apple's compiler, so a later `v.x` or
@@ -2739,8 +2767,6 @@ function that is not constexpr is now an error.
 
 A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
 constant expression is accepted when it is only called at run time.
-
-A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
 
 ## Parameter packs: what is not lowered (#552)
 

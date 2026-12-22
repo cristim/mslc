@@ -2,9 +2,9 @@
 
 namespace mslc {
 
-std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
+std::optional<Type> Parser::declaredPartType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index && !operand.isDereference) {
-		std::optional<Type> base = declaredPartType(*operand.left);
+		std::optional<Type> base = declaredPartType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -19,11 +19,11 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 		return base;
 	}
 	if (operand.kind != ExpressionKind::Member) {
-		return declaredObjectType(operand);
+		return declaredObjectType(operand, instanced);
 	}
 	// A field of "this" has no recorded object type to start from.
 	const bool ofThis = _memberFields && operand.left->kind == ExpressionKind::Identifier && operand.left->name == "this";
-	const std::optional<Type> owner = ofThis ? std::nullopt : declaredPartType(*operand.left);
+	const std::optional<Type> owner = ofThis ? std::nullopt : declaredPartType(*operand.left, instanced);
 	if (!ofThis && (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow)) {
 		return std::nullopt;
 	}
@@ -604,6 +604,40 @@ ExpressionPtr Parser::parsePrimary() {
 			}
 		};
 		const std::string_view text = resolved;
+
+		if (const auto variable = _variableTemplates.find(resolved); variable != _variableTemplates.end()
+			&& (fileScoped || !isLocal(resolved))) {
+			// Kept alive while the arguments are read, which can declare instances.
+			const std::shared_ptr<const ClassTemplate> declaration = variable->second;
+			consumeName();
+			if (!at(TokenKind::Less)) {
+				throw CompileError("the variable template \"" + resolved + "\" needs template arguments, as in \""
+					+ declaration->spelled + "<...>\"");
+			}
+			return instantiateVariable(*declaration, parseTemplateArguments(declaration->name));
+		}
+
+		// "P(1u, 2u)" and "P{1u, 2u}" of a class template: its arguments are deduced.
+		if (const auto primary = _classTemplates.find(resolved); primary != _classTemplates.end()
+			&& (fileScoped || !isLocal(resolved))
+			&& (lookahead(spelledTokens).kind == TokenKind::LParen || lookahead(spelledTokens).kind == TokenKind::LBrace)) {
+			const std::shared_ptr<const ClassTemplate> declaration = primary->second;
+			const size_t atLine = line();
+			consumeName();
+			const bool braced = at(TokenKind::LBrace);
+			if (!braced) {
+				advance();
+			}
+			std::vector<ExpressionPtr> arguments = braced ? parseBracedArguments()
+				: parseArgumentList("to close a constructor's argument list");
+			Type type;
+			ExpressionPtr made = constructDeduced(*declaration, std::move(arguments), type, atLine);
+			if (made->kind != ExpressionKind::Call && made->kind != ExpressionKind::InitList) {
+				throw CompileError("a copy written as \"" + declaration->spelled + "(object)\" inside an expression is not "
+					"lowered; write the object");
+			}
+			return made;
+		}
 
 		Type type;
 		const bool tagHidden = objectHidesTag(resolved);
