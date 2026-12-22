@@ -11,9 +11,9 @@
 // REFLECT: { "name": "materials[2].tex", "kind": "Texture", "id": 8, "array_length": 1, "offset": 112, "size": 8,
 // REFLECT: { "name": "materials[2].uv", "kind": "Data", "id": 9, "array_length": 1, "offset": 128, "size": 16, "type": "float4" }
 // REFLECT: { "name": "constants", "kind": "Data", "id": 20, "array_length": 4, "offset": 144, "size": 16, "type": "int", "array_stride": 4 }
-// DISASM-MATCH: OpDecorate %_arr__struct_[0-9A-Za-z_]+ ArrayStride 32$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 48$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 3 Offset 144$
+// DISASM-MATCH: OpDecorate %_arr__struct_[0-9A-Za-z_]+ ArrayStride 32[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 48[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 3 Offset 144[^0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct MaterialTexture { texture2d<float> tex; float4 uv; };

@@ -1,11 +1,17 @@
+#include <algorithm>
+#include <set>
+
 #include "sema/emitter.h"
 
 #include "layout.h"
 
 namespace mslc {
 
-bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what, unsigned depth) {
-	return depth <= 16 && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+namespace {
+
+// "seen" walks each struct once, so one that contains itself ends here and is refused where it is laid out.
+bool holdsUnseen(const TranslationUnit& unit, const StructDecl& decl, unsigned what, std::set<const StructDecl*>& seen) {
+	return seen.insert(&decl).second && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
 		const Type& type = field.type;
 		if (((what & kHoldsDescriptors) && type.resource != ResourceKind::None && !type.isPointer)
 			|| ((what & kHoldsPointers) && type.resource == ResourceKind::None && type.isPointer)
@@ -13,8 +19,15 @@ bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned w
 			return true;
 		}
 		const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : unit.findStruct(type.namedType);
-		return nested && structHolds(unit, *nested, what, depth + 1);
+		return nested && holdsUnseen(unit, *nested, what, seen);
 	});
+}
+
+}
+
+bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what) {
+	std::set<const StructDecl*> seen;
+	return holdsUnseen(unit, decl, what, seen);
 }
 
 // An argument buffer is a struct with a texture or sampler member, at any depth, or one carrying [[id]] (the MSL

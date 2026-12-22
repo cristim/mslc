@@ -11,12 +11,12 @@
 // REFLECT: { "name": "m[1].in", "kind": "Data", "id": 8, "array_length": 1, "offset": 144, "size": 48, "type": "Inner" }
 // REFLECT: { "name": "m[1].a", "kind": "Data", "id": 12, "array_length": 1, "offset": 192, "size": 4, "type": "float" }
 // REFLECT: { "name": "ptr", "kind": "Pointer", "id": 13, "array_length": 1, "offset": 224, "size": 8,
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 1 Offset 16$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 32$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 3 Offset 44$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 64$
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 224$
-// DISASM-MATCH: OpDecorate %_arr__struct_[0-9A-Za-z_]+ ArrayStride 96$
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 1 Offset 16[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 32[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 3 Offset 44[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 64[^0-9]
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 2 Offset 224[^0-9]
+// DISASM-MATCH: OpDecorate %_arr__struct_[0-9A-Za-z_]+ ArrayStride 96[^0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct Inner { char c; float3 v; packed_float3 p; float f; };

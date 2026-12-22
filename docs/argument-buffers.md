@@ -112,7 +112,12 @@ textures and samplers in `bindings`:
   largest member's, with a member's `alignas`) and `encoded_length` (the end of the last member rounded up
   to it). These are the offsets the shader reads at, and `sizeof` and `alignof` in the shader give the same
   two numbers, except for an `alignas` on the struct itself: the reflection leaves it out, as
-  `MTLArgumentEncoder` does. The
+  `MTLArgumentEncoder` does. A member's `alignas` is reported, also from a nested struct, where Apple differs:
+  for `struct Mid { texture2d<float> t; Inner in; alignas(32) float a; }` with a `float3` in `Inner`, in
+  `struct S { int h; Mid m[2]; }`, `MTLArgumentEncoder` has mslc's offsets and ids but reports
+  `encodedLength` 208 and `alignment` 16. mslc reports the shader's 224 and 32: the shader steps from one `S`
+  to the next by `sizeof`, so a host that spaces or sizes by `encoded_length` must get 224, and the larger
+  length and alignment are safe where 208 and 16 would also do. The
   specification does not define the layout; it has been compared with `MTLArgumentEncoder` for handles and
   pointers only, so a layout with data members is mslc's choice.
 - **`requires`** lists what a host must do beyond binding each member's descriptor. It is absent when

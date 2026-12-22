@@ -4,7 +4,7 @@
 // REFLECT: { "name": "b.t", "kind": "Texture", "id": 2, "array_length": 1, "offset": 16, "size": 8,
 // REFLECT: { "name": "b.k", "kind": "Data", "id": 3, "array_length": 1, "offset": 24, "size": 4, "type": "float" }
 // DISASM-MATCH: OpFunctionParameter %_ptr_PhysicalStorageBuffer__struct_[0-9]+
-// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 1 Offset 16$
+// DISASM-MATCH: OpMemberDecorate %_struct_[0-9]+ 1 Offset 16[^0-9]
 #include <metal_stdlib>
 using namespace metal;
 struct Foo { texture2d<float> t; float k; };
