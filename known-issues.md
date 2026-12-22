@@ -2183,7 +2183,8 @@ constant of a pixel data type.
 
 Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8unorm<half2>`,
 `rgba8unorm<float>`, `r16unorm<half>`, `rgba16unorm<half4>`, `rgb10a2<float3>`, `rg11b10f<float4>` and so on)
-and deducing T from a `device rgba8unorm<T> *` parameter.
+and deducing T from a `device rgba8unorm<T> *` parameter. An overloaded function does not count a value of T as
+fitting a parameter of a pixel data type: `f(P)` beside `f(int)` is refused for a `half4`, where `f(P(v))` works.
 
 The values of loads and stores match Apple's for the inputs measured. `srgba8unorm` decodes through a table of
 multiples of 1/4095, as measured for all 256 bytes. `==` between two pixel data types compares the stored bits, so

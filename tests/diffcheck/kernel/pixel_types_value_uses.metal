@@ -18,9 +18,11 @@ kernel void pixel_types_value_uses(
     v.y = q[i];
     half2 pair = {q[i + 1], q[i + 2]};
     half4x4 m = half4x4(p[i], p[i + 1], p[i + 2], p[i + 3]);
-    r[i * 4] = float4(v);
-    r[i * 4 + 1] = float4(m * half4(f[i]));
-    r[i * 4 + 2] = float4(float2(pair), 0.0, 1.0);
+    r[i * 8] = float4(v);
+    r[i * 8 + 1] = float4(float2(pair), 0.0, 1.0);
+    for (uint c = 0; c < 4; ++c) {
+        r[i * 8 + 2 + c] = float4(m[c]);
+    }
     o[i * 4] = Colour(half4(f[i]));
     o[i * 4 + 1] = made<Colour>(half4(f[i]));
     o[i * 4 + 2] = Colour();
