@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL specification 2.12.2: a texture_buffer member, and a texture written through the struct inside a helper.
 // REFLECT: "kind": "TextureBuffer", "metal_index": 0
-// REFLECT: "name": "f.out"
+// REFLECT: "name": "out"
 // DISASM: OpImageWrite
 #include <metal_stdlib>
 using namespace metal;

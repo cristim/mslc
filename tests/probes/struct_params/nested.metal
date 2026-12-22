@@ -1,6 +1,6 @@
 // EXPECT: valid
 // MSL specification 2.12.2: structs of resources nest; the nested members keep their attributes.
-// REFLECT: "name": "b.f.a"
+// REFLECT: "name": "a"
 // REFLECT: "kind": "Sampler", "metal_index": 1
 // DISASM: OpImageSampleExplicitLod
 #include <metal_stdlib>

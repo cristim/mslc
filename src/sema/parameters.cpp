@@ -238,7 +238,7 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 		+ ", \"binding\": 0 }"
 		+ ", \"member\": " + std::to_string(memberIndex)
 		+ ", \"param_index\": " + std::to_string(index)
-		+ ", \"name\": \"" + parameter.name + "\" }");
+		+ ", \"name\": \"" + parameter.reflectedName() + "\" }");
 }
 
 // Binds every entry point parameter: a builtin or resource attribute gets

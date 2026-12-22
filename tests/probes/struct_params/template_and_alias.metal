@@ -1,6 +1,6 @@
 // EXPECT: valid
 // MSL specification 2.12.2: a struct template instance, named by an alias, is a struct of resources too.
-// REFLECT: "name": "m.color"
+// REFLECT: "name": "color"
 // REFLECT: "kind": "Sampler", "metal_index": 0
 // DISASM: OpImageSampleImplicitLod
 #include <metal_stdlib>

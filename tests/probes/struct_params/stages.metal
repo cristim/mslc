@@ -1,7 +1,7 @@
 // EXPECT: valid
 // MSL specification 2.12.2: vertex and fragment functions take structs of resources as well as kernels do.
-// REFLECT: "name": "v.positions"
-// REFLECT: "name": "m.color"
+// REFLECT: "name": "positions"
+// REFLECT: "name": "color"
 // DISASM: OpEntryPoint Vertex
 // DISASM: OpEntryPoint Fragment
 #include <metal_stdlib>
