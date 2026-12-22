@@ -34,9 +34,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
-		if (parameter.type.isPointer
+		if (parameter.isDeviceReference() || (parameter.type.isPointer
 			&& (parameter.type.addressSpace == AddressSpace::Device
-				|| parameter.type.addressSpace == AddressSpace::Constant)) {
+				|| parameter.type.addressSpace == AddressSpace::Constant))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}
@@ -107,6 +107,23 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bindLocal(parameter.name, values[i], arrayTypeOf(array), array,
 				parameter.type.addressSpace == AddressSpace::Threadgroup
 					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			continue;
+		}
+
+		if (parameter.isDeviceReference()) {
+			// The address of the caller's place, read and written where it is, as a local reference is.
+			Binding bound;
+			bound.id = values[i];
+			bound.isPointer = true;
+			bound.pointeeType = deviceReferentType(parameter.type);
+			bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+			bound.pointeeMsl = parameter.type;
+			bound.pointeeMsl.isConst = false;
+			bound.structType = parameter.type.namedType.empty()
+				? nullptr : _unit.findStruct(parameter.type.namedType);
+			bound.readOnly = parameter.type.isConst;
+			bound.isAddress = true;
+			_bindings[parameter.name] = bound;
 			continue;
 		}
 

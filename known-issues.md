@@ -925,6 +925,14 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## Device reference parameters of helpers: what is not lowered
+
+A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
+variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
+a reference to `bool`, to a packed or atomic type, to an array (`device float (&a)[4]`), `threadgroup T &`, a
+conditional of two device lvalues as the argument, a function template deducing T from a device argument, and
+`device` qualified member functions.
+
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
 A `constant T &c` or `const constant T &c` helper parameter is read-only memory, so it is passed as the
@@ -932,8 +940,7 @@ value. Its argument has to be a place in constant memory (a constant buffer para
 of one, a file-scope constant, a constant reference parameter of the caller) of exactly T, with no
 conversion; anything else is a diagnostic (Apple refuses a thread or device argument, a literal and a
 converted value too). Not lowered, each a loud refusal: a conditional of two constant lvalues as the argument
-(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `device T &`
-parameter (still "does not take yet"), a `constant T &&`, and taking `&c` of the parameter. Overload ranking
+(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `constant T &&`, and taking `&c` of the parameter. Overload ranking
 treats it as an exact match that binds only a constant-space place; the same call with a by-value overload is
 ambiguous, as in Apple. The argument is read once at the call, not bound, so a value read through two
 aliasing constant references is the same value (nothing can write constant memory).
@@ -2022,9 +2029,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
-  parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
-  is known and in range, and `constant vec<T, N + 1>&` works).
+  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, and `matrix<T, C, R>`.
 - A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
   pointer `T a[2]` is, so a function beside the template is chosen where Apple chooses it (the template takes no
   `int`; it ties with a function taking the array as a pointer, and the function wins the tie). Where the template is

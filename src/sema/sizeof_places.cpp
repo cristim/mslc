@@ -132,6 +132,23 @@ bool Emitter::inConstantSpace(const Expression& place) {
 	return _constants.count(root.name) > 0;
 }
 
+// The same for device memory: a device buffer, or what a device pointer or reference reaches.
+bool Emitter::inDeviceSpace(const Expression& place) {
+	if (isComputedValue(place)) { return false; }
+	const Expression& root = storeRoot(place);
+	if (const Type* pointer = pointerMemberType(root)) {
+		return pointer->addressSpace == AddressSpace::Device;
+	}
+	// *(p + 1): the pointer the expression starts from.
+	if (root.kind != ExpressionKind::Identifier && pointerForm(root)) {
+		const Binding* pointed = pointerRoot(root);
+		return pointed && pointed->pointeeMsl.addressSpace == AddressSpace::Device;
+	}
+	if (root.kind != ExpressionKind::Identifier || root.fileScope) { return false; }
+	const auto binding = _bindings.find(root.name);
+	return binding != _bindings.end() && binding->second.pointeeMsl.addressSpace == AddressSpace::Device;
+}
+
 // The type a name, an element or a member has, as the source spelled it; a buffer pointer counts as an
 // array. Nothing for an expression that is not one of these.
 std::optional<Type> Emitter::placeType(const Expression& place) {
@@ -580,6 +597,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 									"one of which takes a constant reference; Apple binds it and errors, which is not modelled");
 							}
 							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inConstant && sameShape ? exact(1) : none;
+						}
+						if (parameter.isDeviceReference()) {
+							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inDevice && sameShape
+								? exact(type.isConst ? 1 : 0) : none;
 						}
 						if (enumArgument && argType.scalar != ScalarKind::Int) {
 							throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
