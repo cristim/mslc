@@ -443,8 +443,9 @@ uint32_t descriptorSet() const {
 	Id functionConstantValue(const std::string& name, bool defined);
 	void declareDerivedFunctionConstant(const VariableDeclaration& declaration);
 	Id derivedFunctionConstantValue(const std::string& name);
-	// Lists the function constants behind a gate that no code reads.
-	void recordGate(const std::string& name);
+	// A gated argument's "function_constant" reflection field, empty for an ungated one. It lists the function
+	// constants behind the gate, which no code may read.
+	std::string gateJson(const std::string& gate);
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);

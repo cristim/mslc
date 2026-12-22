@@ -206,6 +206,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 				: entry.parameter->type.textureAccess == TextureAccess::Read ? "Read"
 				: entry.parameter->type.textureAccess == TextureAccess::ReadWrite ? "ReadWrite" : "Sample") + "\""
 			+ ", \"param_index\": " + std::to_string(entry.index)
+			+ gateJson(entry.parameter->attributes.functionConstant)
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");
 	}
 
@@ -217,6 +218,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ metalIndexJson(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ ", \"param_index\": " + std::to_string(entry.index)
+			+ gateJson(entry.parameter->attributes.functionConstant)
 			+ ", \"name\": \"" + entry.parameter->name + "\" }");
 	}
 

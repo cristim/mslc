@@ -257,17 +257,21 @@ std::string Emitter::metalIndexJson(const ResourceIndex& index) {
 		+ ", \"offset\": " + std::to_string(from.offset) + " }";
 }
 
-void Emitter::recordGate(const std::string& name) {
-	std::set<std::string>& reads = _functionConstantReads[_entryPoint];
-	if (const std::string* constant = functionConstantNamed(name)) {
-		reads.insert(*constant);
-	} else if (const auto derived = _derivedFunctionConstants.find(name); derived != _derivedFunctionConstants.end()) {
-		reads.insert(derived->second.reads.begin(), derived->second.reads.end());
-	} else if (const auto constant = _constants.find(name); constant == _constants.end()) {
-		throw CompileError("the [[function_constant]] gate \"" + name + "\" is not a program-scope constant");
-	} else if (_types.vectorWidth(_builder.typeOf(constant->second.id)) > 1) {
-		throw CompileError("the [[function_constant]] gate \"" + name + "\" is a vector; a gate is a scalar");
+std::string Emitter::gateJson(const std::string& gate) {
+	if (gate.empty()) {
+		return std::string();
 	}
+	std::set<std::string>& reads = _functionConstantReads[_entryPoint];
+	if (const std::string* constant = functionConstantNamed(gate)) {
+		reads.insert(*constant);
+	} else if (const auto derived = _derivedFunctionConstants.find(gate); derived != _derivedFunctionConstants.end()) {
+		reads.insert(derived->second.reads.begin(), derived->second.reads.end());
+	} else if (const auto constant = _constants.find(gate); constant == _constants.end()) {
+		throw CompileError("the [[function_constant]] gate \"" + gate + "\" is not a program-scope constant");
+	} else if (_types.vectorWidth(_builder.typeOf(constant->second.id)) > 1) {
+		throw CompileError("the [[function_constant]] gate \"" + gate + "\" is a vector; a gate is a scalar");
+	}
+	return ", \"function_constant\": \"" + gate + "\"";
 }
 
 // The bool a [[function_constant(name)]] gate reads: name is a program-scope constant, which the parser

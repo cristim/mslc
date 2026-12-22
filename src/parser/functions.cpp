@@ -536,7 +536,7 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				parseFunctionConstantArgument(argument, identifier);
 			} else {
 				const bool resource = name == "buffer" || name == "texture" || name == "sampler";
-				const bool location = name == "color" || name == "raster_order_group";
+				const bool location = name == "color";
 				std::optional<FunctionConstantIndex> fromConstant;
 				if ((resource && constantIndex) || location) {
 					fromConstant = parseFunctionConstantIndex(name);
@@ -560,7 +560,7 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 // The argument of [[buffer]], [[texture]] or [[sampler]] that reads a function constant: an integer one, or
 // a constant initialised as such a constant plus or minus an integer literal, over any number of steps. Nothing,
-// with the position unmoved, when the argument reads none. [[color]] and [[raster_order_group]] refuse one.
+// with the position unmoved, when the argument folds or reads none. [[color]] refuses one.
 std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const std::string& attribute) {
 	const size_t start = _position;
 	ExpressionPtr expression;
@@ -571,11 +571,14 @@ std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const st
 	}
 
 	// The position among the first `limit` globals of the file-scope constant a name stands for, else limit.
-	// A parameter or local of that name hides it. The limit only falls, so a chain of initialisers ends.
+	// A parameter or local hides it from a name written in the attribute, not from one in an initialiser,
+	// which is read with the limit already lowered. The limit only falls, so a chain of initialisers ends.
 	const auto globalBefore = [&](const Expression& identifier, size_t limit) {
-		for (const auto& block: _blocks) {
-			if (!identifier.fileScope && block.names.count(identifier.name)) {
-				return limit;
+		if (limit == _unit.globals.size() && !identifier.fileScope) {
+			for (const auto& block: _blocks) {
+				if (block.names.count(identifier.name)) {
+					return limit;
+				}
 			}
 		}
 		for (size_t i = 0; i < limit; ++i) {
@@ -606,12 +609,21 @@ std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const st
 		}
 		return (node.left && reads(*node.left, limit)) || (node.right && reads(*node.right, limit));
 	};
-	if (!expression || !reads(*expression, _unit.globals.size())) {
+	// What folds is an ordinary constant, even one with a function constant in an arm it does not take.
+	const auto folds = [&] {
+		try {
+			evaluateConstant(*expression, false, true);
+			return true;
+		} catch (const CompileError&) {
+			return false;
+		}
+	};
+	if (!expression || folds() || !reads(*expression, _unit.globals.size())) {
 		_position = start;
 		return std::nullopt;
 	}
-	if (attribute == "color" || attribute == "raster_order_group") {
-		throw CompileError("[[" + attribute + "]] with an index from a function constant is not lowered: a Location "
+	if (attribute == "color") {
+		throw CompileError("[[color]] with an index from a function constant is not lowered: a Location "
 			"is a literal in SPIR-V, so the index has to be fixed in the module");
 	}
 

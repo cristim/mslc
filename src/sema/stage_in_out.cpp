@@ -513,10 +513,10 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			"vertex attribute " + what));
 		_builder.emit(spirv::OpDecorate, { variables.back().variable,
 			static_cast<uint32_t>(spirv::Decoration::Location), index });
-		std::string gate;
-		if (!field.attributes.functionConstant.empty()) {
-			recordGate(field.attributes.functionConstant);
-			gate = ", \"function_constant\": \"" + field.attributes.functionConstant + "\"";
+		std::string gate = gateJson(field.attributes.functionConstant);
+		// The host may have to make up this input, so it needs its component type.
+		if (!gate.empty()) {
+			gate += ", \"type\": \"" + stageFieldTypeName(field.type) + "\"";
 		}
 		addReflectionEntry("{ \"kind\": \"VertexInput\", \"metal_index\": "
 			+ std::to_string(index) + ", \"location\": " + std::to_string(index) + gate

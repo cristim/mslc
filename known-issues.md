@@ -688,6 +688,9 @@ function constant, or an `int` or `uint` constant initialised as one plus or min
   not sRGB-encoded, whatever the index, as before.
 - A clash between indices is refused only when both are the same constant plus the same offset. The
   host has to detect the others, and an index out of range.
+- Two `[[stage_in]]` fields with one `[[attribute(n)]]` and exclusive gates are refused as a reused
+  attribute. So are gated plain members of a struct passed by value to a user function (MSL 5.8.1.6),
+  and gated `[[stage_in]]` fields of a kernel, where `[[stage_in]]` itself is not lowered.
 - No host resolves `metal_index_constant` yet, and nothing was run on a GPU. `tools/diffcheck` does not
   read the field.
 

@@ -170,6 +170,7 @@ void Emitter::declareArgumentBufferResources() {
 		}
 		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", " + metalIndexJson(buffer.metalIndex)
 			+ ", \"param_index\": " + std::to_string(buffer.index)
+			+ gateJson(buffer.parameter->attributes.functionConstant)
 			+ ", \"name\": \"" + buffer.parameter->name + "\", \"address_space\": \""
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(offset) + ", \"alignment\": 8, \"members\": [ " + members + " ] }");
