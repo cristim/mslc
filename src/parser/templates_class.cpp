@@ -721,32 +721,9 @@ std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplat
 	return own->defined ? own : nullptr;
 }
 
-// The struct "Name<arguments>", declared as the template's tokens read with the arguments bound. It is
-// an ordinary struct once declared: its fields and its member functions and constructors, which become
-// helpers named after it, are read where the template is used, and each distinct argument list is one
-// struct. A member function sees what the template's declaration sees: it counts as declared where the
-// template is, so a function written after the template is not one it can call.
-std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments) {
-	const std::string quoted = "the class template \"" + declaration.name + "\"";
+void Parser::completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
+	std::vector<TemplateArgument>& arguments) {
 	const std::vector<TemplateParameter>& parameters = declaration.parameters;
-	if (arguments.size() > parameters.size()) {
-		throw ClassTemplateError(quoted + " takes " + std::to_string(parameters.size()) + " arguments, and "
-			+ std::to_string(arguments.size()) + " are given");
-	}
-	bool dependent = false;
-	for (const TemplateArgument& argument: arguments) {
-		if (argument.unbound) {
-			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
-				"function template is not lowered yet");
-		}
-		dependent = dependent || (argument.isType
-			&& (isDeductionMarker(argument.type) || !argument.type.vectorWidthParam.empty()));
-	}
-	if (dependent && arguments.size() < parameters.size()) {
-		throw ClassTemplateError("an instance of " + quoted + " that depends on the parameters of a function "
-			"template and leaves an argument to its default is not lowered yet");
-	}
-
 	try {
 		for (size_t index = arguments.size(); index < parameters.size(); ++index) {
 			const TemplateParameter& parameter = parameters[index];
@@ -784,6 +761,35 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(declaration.line) + "): "
 			+ error.what());
 	}
+}
+
+// The struct "Name<arguments>", declared as the template's tokens read with the arguments bound. It is
+// an ordinary struct once declared: its fields and its member functions and constructors, which become
+// helpers named after it, are read where the template is used, and each distinct argument list is one
+// struct. A member function sees what the template's declaration sees: it counts as declared where the
+// template is, so a function written after the template is not one it can call.
+std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments) {
+	const std::string quoted = "the class template \"" + declaration.name + "\"";
+	const std::vector<TemplateParameter>& parameters = declaration.parameters;
+	if (arguments.size() > parameters.size()) {
+		throw ClassTemplateError(quoted + " takes " + std::to_string(parameters.size()) + " arguments, and "
+			+ std::to_string(arguments.size()) + " are given");
+	}
+	bool dependent = false;
+	for (const TemplateArgument& argument: arguments) {
+		if (argument.unbound) {
+			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
+				"function template is not lowered yet");
+		}
+		dependent = dependent || (argument.isType
+			&& (isDeductionMarker(argument.type) || !argument.type.vectorWidthParam.empty()));
+	}
+	if (dependent && arguments.size() < parameters.size()) {
+		throw ClassTemplateError("an instance of " + quoted + " that depends on the parameters of a function "
+			"template and leaves an argument to its default is not lowered yet");
+	}
+
+	completeTemplateArguments(declaration, quoted, arguments);
 
 	const auto [spelled, instance] = instanceName(declaration, arguments);
 	if (dependent) {

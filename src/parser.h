@@ -304,6 +304,7 @@ private:
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
 		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
+		std::map<std::string, std::shared_ptr<const ClassTemplate>> variableTemplates;
 		std::map<std::string, std::vector<std::pair<std::string, std::string>>> memberTypeNames;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, uint32_t> globalAlignments;
@@ -478,6 +479,19 @@ private:
 	void parseAliasTemplate(std::vector<TemplateParameter> parameters);
 	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
 	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
+	// Variable templates, by qualified name, kept as a class template is: the tokens after "template <...>" to the
+	// ";". A use is replaced by the initialiser read with the arguments bound, converted to the declared type.
+	std::map<std::string, std::shared_ptr<const ClassTemplate>> _variableTemplates;
+	// Where the "=", "{" or ";" that follows the name of a variable template is, from the current token; zero for
+	// a declaration that is not one.
+	size_t variableTemplateDeclarator() const;
+	void parseVariableTemplate(ClassTemplate& declaration);
+	ExpressionPtr instantiateVariable(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
+	// Marks the names that a local where the caller is would hide, as "::name" would be, and refuses a call.
+	void keepFileScopeNames(Expression& expression) const;
+	// Appends the defaults of the parameters that the arguments leave out.
+	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
+		std::vector<TemplateArgument>& arguments);
 	// The qualified name of the instance, declared if it is new.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.

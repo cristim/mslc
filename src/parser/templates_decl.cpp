@@ -560,6 +560,15 @@ void Parser::parseTemplateDeclaration() {
 	if (atKeyword("template")) {
 		throw CompileError("a template template declaration is not lowered");
 	}
+	if (variableTemplateDeclarator()) {
+		const std::set<std::string> typeParameters = typeParameterNames(declaration.parameters);
+		ClassTemplate variable;
+		variable.line = declaration.line;
+		variable.parameters = std::move(declaration.parameters);
+		parseVariableTemplate(variable);
+		refuseBarePointers(headerStart, typeParameters);
+		return;
+	}
 
 	declaration.stage = kind() == TokenKind::Identifier ? stageForKeyword(current().text) : Stage::None;
 	if (declaration.stage != Stage::None
@@ -616,6 +625,9 @@ void Parser::parseExplicitSpecialization(size_t headerStart) {
 	}
 	if (atKeyword("template")) {
 		throw CompileError("an explicit specialization of a member template is not lowered");
+	}
+	if (variableTemplateDeclarator()) {
+		throw CompileError("a specialization of a variable template is not lowered");
 	}
 	ExplicitSpecialization specialization;
 	FunctionTemplate& declaration = specialization.declaration;

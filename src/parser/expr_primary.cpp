@@ -509,6 +509,18 @@ ExpressionPtr Parser::parsePrimary() {
 		};
 		const std::string_view text = resolved;
 
+		if (const auto variable = _variableTemplates.find(resolved); variable != _variableTemplates.end()
+			&& (fileScoped || !isLocal(resolved))) {
+			// Kept alive while the arguments are read, which can declare instances.
+			const std::shared_ptr<const ClassTemplate> declaration = variable->second;
+			consumeName();
+			if (!at(TokenKind::Less)) {
+				throw CompileError("the variable template \"" + resolved + "\" needs template arguments, as in \""
+					+ declaration->spelled + "<...>\"");
+			}
+			return instantiateVariable(*declaration, parseTemplateArguments(declaration->name));
+		}
+
 		Type type;
 		const bool tagHidden = objectHidesTag(resolved);
 		if (!tagHidden && resolveTypeName(text, type) && type.namedType.empty()) {
