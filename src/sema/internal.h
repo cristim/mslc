@@ -233,6 +233,8 @@ constexpr unsigned kHoldsDescriptors = 1;
 constexpr unsigned kHoldsPointers = 2;
 constexpr unsigned kHoldsIds = 4;
 bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what);
+// Whether "decl" is a member, at any depth by value, of an argument buffer struct.
+bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl);
 const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter);
 std::string placePath(const Expression& expression);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);

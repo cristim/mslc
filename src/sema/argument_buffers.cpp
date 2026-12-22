@@ -23,6 +23,15 @@ bool holdsUnseen(const TranslationUnit& unit, const StructDecl& decl, unsigned w
 	});
 }
 
+bool containsUnseen(const TranslationUnit& unit, const StructDecl& decl, const StructDecl& member,
+	std::set<const StructDecl*>& seen) {
+	return seen.insert(&decl).second && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const StructDecl* nested = field.type.isPointer || field.type.namedType.empty()
+			? nullptr : unit.findStruct(field.type.namedType);
+		return nested && (nested == &member || containsUnseen(unit, *nested, member, seen));
+	});
+}
+
 }
 
 bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what) {
@@ -39,7 +48,15 @@ bool isArgumentBufferStruct(const TranslationUnit& unit, const StructDecl& decl)
 			[](const StructField& field) { return field.attributes.id.has_value(); });
 }
 
-// The struct of a helper's "constant S&" parameter that holds textures or samplers, or null. Such a parameter is
+bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl) {
+	return std::any_of(unit.structs.begin(), unit.structs.end(), [&](const StructDecl& outer) {
+		std::set<const StructDecl*> seen;
+		return isArgumentBufferStruct(unit, outer) && containsUnseen(unit, outer, decl, seen);
+	});
+}
+
+// The struct of a helper's "constant S&" parameter that holds textures or samplers, or that is nested in an
+// argument buffer and holds pointers or [[id]] members, or null. Such a parameter is
 // not a value: each call names a part of an argument buffer, and the helper is emitted once per set of descriptors
 // it is given.
 const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
@@ -49,7 +66,9 @@ const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Par
 		return nullptr;
 	}
 	const StructDecl* decl = unit.findStruct(type.namedType);
-	return decl && structHolds(unit, *decl, kHoldsDescriptors) ? decl : nullptr;
+	return decl && (structHolds(unit, *decl, kHoldsDescriptors)
+		|| (structHolds(unit, *decl, kHoldsPointers | kHoldsIds) && nestedInArgumentBuffer(unit, *decl)))
+		? decl : nullptr;
 }
 
 // "b.a.c[1]" for a chain of members and literal elements on a name, as an argument buffer's members are named,
@@ -70,6 +89,10 @@ std::string placePath(const Expression& expression) {
 	}
 	const std::optional<int64_t> index = expression.kind == ExpressionKind::Index && expression.arguments.size() == 1
 		? literalIndex(*expression.arguments[0]) : std::nullopt;
+	// *p and p[0] are the argument buffer the pointer p names.
+	if (index == 0 && expression.left->kind == ExpressionKind::Identifier) {
+		return base;
+	}
 	return index ? base + "[" + std::to_string(*index) + "]" : std::string();
 }
 
@@ -630,6 +653,14 @@ struct Rewriter {
 			return Place{ found->second.root, nullptr, found->second.decl, {}, false };
 		}
 		if (node.kind == ExpressionKind::Index && node.left && node.arguments.size() == 1) {
+			// *p and p[0] of a pointer to an argument buffer.
+			if (node.left->kind == ExpressionKind::Identifier && !node.left->fileScope
+					&& literalIndex(*node.arguments[0]) == 0) {
+				const auto found = buffers.find(node.left->name);
+				if (found != buffers.end() && found->second.isPointer) {
+					return Place{ found->second.root, nullptr, found->second.decl, {}, false };
+				}
+			}
 			std::optional<Place> base = place(*node.left);
 			if (!base || base->lengths.empty()) {
 				return std::nullopt;
@@ -660,6 +691,14 @@ struct Rewriter {
 		const auto field = std::find_if(fields.begin(), fields.end(),
 			[&](const StructField& candidate) { return candidate.name == node.memberName; });
 		if (field == fields.end()) {
+			if (std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& helper) {
+					return !helper.parameters.empty() && helper.parameters[0].name == "this"
+						&& unqualifiedName(helper.name) == node.memberName;
+				})) {
+				throw CompileError("\"" + node.memberName + "\" is called on \"" + base->path + "\" (" + base->decl->name
+					+ "), and member functions of a struct in an argument buffer that holds textures, samplers, "
+					"pointers or [[id]] members are not lowered");
+			}
 			throw CompileError("the argument buffer member \"" + base->path + "\" (" + base->decl->name
 				+ ") has no member \"" + node.memberName + "\"");
 		}
@@ -717,6 +756,9 @@ struct Rewriter {
 				}
 				rename(node, named->path);
 			} else if (named->decl) {
+				if (buffers.count(named->path)) {
+					asValue(named->path);
+				}
 				throw CompileError("the member \"" + named->path + "\" of an argument buffer is a struct (or an array "
 					"of structs) that holds textures, samplers, pointers or [[id]] members; it is not copied or used "
 					"as a value, only its members are named");

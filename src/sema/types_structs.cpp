@@ -260,7 +260,8 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
 		// A texture or sampler in an argument buffer's memory is 8 bytes that are never read: its descriptor is
 		// bound apart. A nested struct of them or of pointers has no value form, so it takes its laid-out one.
-		const StructDecl* held = nested && argumentBuffer ? _unit.findStruct(field.type.namedType) : nullptr;
+		const StructDecl* held = nested && (argumentBuffer || nestedInArgumentBuffer(_unit, *decl))
+			? _unit.findStruct(field.type.namedType) : nullptr;
 		Id valueType = structPointer || (field.type.resource != ResourceKind::None && !field.type.isPointer)
 			? scalar(ScalarKind::ULong)
 			: held && structHolds(_unit, *held, kHoldsDescriptors | kHoldsPointers)

@@ -61,18 +61,21 @@ assigned per entry point:
   pointer or `[[id]]` is flattened into its members: reflection lists one member per leaf, named by its path
   (`foo2.t1`, `materials[1].tex`, each element of an array of structs apart), with its own id and offset in
   the whole buffer. A nested struct of plain data is one `Data` member at its first id, and the ids inside it
-  are not listed. An argument buffer is limited to 4096 listed members. An array of structs is indexed by a
-  literal (a `constexpr` value is one) to reach a texture or sampler; any other index there is refused, since
-  it would need a descriptor stride a host does not know. Data and pointers in it take any index.
+  are not listed. An argument buffer is limited to 4096 listed members. An array of structs is indexed by an
+  integer literal to reach a texture or sampler (a `constexpr` name or `2 - 1` is not folded there); any other index
+  is refused, since it would need a descriptor stride a host does not know. Data and pointers in it take any index.
 
 The descriptor types follow the top-level parameter of the same type: `texture2d<T>` (access sample or
 read) is a `SampledImage`, `access::write` and `read_write` are a `StorageImage`, `texture_buffer` is
 a `UniformTexelBuffer` or `StorageTexelBuffer`, `sampler` is a `Sampler`.
 
 - **Helpers and local names.** A helper's `constant S&` parameter takes the buffer or a struct nested in it
-  (an element of an array of structs by a literal index). The helper is emitted once per set of descriptors it
+  (an element of an array of structs by a literal index; `*s` and `s[0]` of a pointer to the buffer are the
+  buffer). The struct holds a texture or sampler, or is nested in such a buffer and holds pointers or `[[id]]`
+  members. The helper is emitted once per set of descriptors it
   is given, and takes the struct's address when the struct has pointers or data. A `constant` or `device`
-  reference or pointer local bound to such a place is another name for it. `device S&` helper parameters are not
+  reference or pointer local bound to such a place is another name for it, read only if it is to `const`; one
+  that is not to `const` is refused on a `const` buffer. `device S&` helper parameters are not
   lowered.
 
 ## (b) Reflection
@@ -118,8 +121,8 @@ textures and samplers in `bindings`:
   `encodedLength` 208 and `alignment` 16. mslc reports the shader's 224 and 32: the shader steps from one `S`
   to the next by `sizeof`, so a host that spaces or sizes by `encoded_length` must get 224, and the larger
   length and alignment are safe where 208 and 16 would also do. The
-  specification does not define the layout; it has been compared with `MTLArgumentEncoder` for handles and
-  pointers only, so a layout with data members is mslc's choice.
+  specification does not define the layout; `MTLArgumentEncoder` has been compared with it for handles, pointers
+  and the data members of a few structs, so other layouts with data members are mslc's choice.
 - **`requires`** lists what a host must do beyond binding each member's descriptor. It is absent when
   there is nothing. The one value is `buffer_memory`: allocate `encoded_length` bytes at `alignment`, bind
   them as the `Buffer` entry of the same `metal_index`, and have every non-handle member written at its
