@@ -586,8 +586,6 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		&& rootBinding->storageClass == spirv::StorageClass::Function) {
 		Binding alias = *rootBinding;
 		alias.readOnly = alias.readOnly || constReference;
-		// A reference to "this" of an element is another name for that address, so two of them may overlap.
-		alias.isAddress = alias.isAddress || alias.isElement;
 		const Type referenced = declaration.type.isAuto
 			? deduceAutoType(declaration.type, alias.pointeeType, declaration.name) : declaration.type;
 		requireSameReferent(declaration, referenced, alias.pointeeType);
