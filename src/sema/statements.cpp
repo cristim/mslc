@@ -451,7 +451,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			target = place->enumName;
 		}
 	}
-	if (target && *target != "<anonymous>") {
+	if (target && !isUnnamedEnum(*target)) {
 		if (*target == kMemFlagsType && compound) {
 			throw CompileError(std::string("a compound assignment to a mem_flags is not lowered")
 				+ (*compound == BinaryOperator::BitOr ? "; write f = f | g" : ""));

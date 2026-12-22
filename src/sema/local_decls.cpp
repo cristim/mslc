@@ -210,17 +210,14 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 				: std::nullopt;
 		case ExpressionKind::Conditional: {
 			// The arms are the value: the same enum in both is that enum, an arm that is
-			// known not to be one makes the whole an integer, and two different named
+			// known not to be one makes the whole an integer, and two different
 			// enums undergo the usual arithmetic conversions to int.
 			const auto first = enumOf(*expression.arguments.at(0));
 			const auto second = enumOf(*expression.arguments.at(1));
 			if (first && second && *first == *second) {
 				return first;
 			}
-			if ((first && first->empty()) || (second && second->empty())) {
-				return std::string();
-			}
-			if (first && second && *first != "<anonymous>" && *second != "<anonymous>") {
+			if ((first && first->empty()) || (second && second->empty()) || (first && second)) {
 				return std::string();
 			}
 			return std::nullopt;
@@ -428,7 +425,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 		}
 		return;
 	}
-	if (!given || *given == target || *given == "<anonymous>") {
+	if (!given || *given == target || isUnnamedEnum(*given)) {
 		return;
 	}
 	throw CompileError(what + " has the enum type " + target + ", and "
@@ -753,7 +750,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	const bool vote = given && (*given == "metal::simd_vote" || *given == "metal::quad_vote");
 	if (given && !given->empty() && !vote) {
 		throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
-			+ *given + ", which is not lowered yet; write the enum type");
+			+ (isUnnamedEnum(*given) ? std::string("of an unnamed enum") : *given) + ", which is not lowered yet; write the enum type");
 	}
 
 	std::set<std::string> names;

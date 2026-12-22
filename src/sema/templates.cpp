@@ -398,7 +398,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 					throw refuse(i, "which is an array, a pointer or a texture");
 				}
 				const std::string tag = argument.tag.value_or(std::string());
-				if (tag == "<anonymous>") {
+				if (isUnnamedEnum(tag)) {
 					throw refuse(i, "which is of an anonymous enum");
 				}
 				// Apple deduces T = "device float" for such an lvalue and binds it, as a plain float& cannot.

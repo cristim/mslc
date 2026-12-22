@@ -208,6 +208,14 @@ struct Type {
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
 
+// An unnamed enumeration's tag: the scope it is declared in, which argument-dependent lookup searches, and a
+// number that tells it from another one there. Not a name the source can spell.
+inline constexpr const char* kUnnamedEnum = "<anonymous@";
+inline bool isUnnamedEnum(const std::string& tag) {
+	const size_t at = tag.rfind(kUnnamedEnum);
+	return at != std::string::npos && tag.find("::", at) == std::string::npos;
+}
+
 struct TemplateArgument {
 	bool isType = true;
 	Type type;
