@@ -110,6 +110,8 @@ class Emitter {
 	std::map<uint32_t, Id> _bufferBoolTypes;
 	// The matrix type of a member that holds one by reference, wrapped in a struct.
 	std::map<uint32_t, Id> _bufferMatrixTypes;
+	// The members that hold a packed vector by reference.
+	std::set<uint32_t> _bufferPackedMembers;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
 	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
