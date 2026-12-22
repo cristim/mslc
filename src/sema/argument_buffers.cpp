@@ -67,6 +67,10 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, ui
 	for (const StructField& field: decl.fields) {
 		const Type& type = field.type;
 		const std::string member = "the member \"" + field.name + "\" of " + what;
+		if (field.attributes.bufferIndex || field.attributes.textureIndex || field.attributes.samplerIndex) {
+			throw CompileError(member + " has [[buffer]], [[texture]] or [[sampler]]; an argument buffer numbers its "
+				"members with [[id(n)]]");
+		}
 		if (type.resource != ResourceKind::None) {
 			if (type.isPointer) {
 				throw CompileError(member + " is a pointer to a " + typeName(type) + ", which an argument buffer "
@@ -188,8 +192,33 @@ bool Emitter::hasResourceArrays() const {
 
 namespace {
 
+// "a.b.c" for a chain of "." members on a name, else empty.
+std::string dottedName(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		return expression.fileScope ? std::string() : expression.name;
+	}
+	if (expression.kind != ExpressionKind::Member || expression.isArrow || !expression.left) {
+		return {};
+	}
+	const std::string base = dottedName(*expression.left);
+	return base.empty() ? base : base + "." + expression.memberName;
+}
+
+// Turns uses of the members of a flattened parameter into the names of the bindings they were flattened to.
 struct Rewriter {
+	// The argument buffers, by parameter name.
 	const std::map<std::string, const StructDecl*>& buffers;
+	// The struct-of-resources parameters, and the dotted names of their members that have a binding of their own.
+	const std::set<std::string>& roots;
+	const std::set<std::string>& paths;
+
+	static void rename(ExpressionPtr& node, const std::string& name) {
+		auto named = std::make_unique<Expression>();
+		named->kind = ExpressionKind::Identifier;
+		named->name = name;
+		named->line = node->line;
+		node = std::move(named);
+	}
 
 	[[noreturn]] void asValue(const std::string& name) const {
 		throw CompileError("the argument buffer \"" + name + "\" is used as a value; mslc flattens it to "
@@ -200,9 +229,9 @@ struct Rewriter {
 		if (!declared) {
 			return;
 		}
-		if (buffers.count(declared->name)) {
-			throw CompileError("\"" + declared->name + "\" is declared here and is also an argument buffer "
-				"parameter; mslc resolves its members by name, so it cannot be shadowed");
+		if (buffers.count(declared->name) || roots.count(declared->name)) {
+			throw CompileError("\"" + declared->name + "\" is declared here and is also an argument buffer or "
+				"struct-of-resources parameter; mslc resolves its members by name, so it cannot be shadowed");
 		}
 		auto& mutableDeclared = const_cast<VariableDeclaration&>(*declared);
 		expression(mutableDeclared.*slot);
@@ -227,13 +256,21 @@ struct Rewriter {
 					throw CompileError("the argument buffer \"" + base + "\" (" + found->second->name
 						+ ") has no member \"" + node->memberName + "\"");
 				}
-				auto named = std::make_unique<Expression>();
-				named->kind = ExpressionKind::Identifier;
-				named->name = base + "." + node->memberName;
-				named->line = node->line;
-				node = std::move(named);
+				rename(node, base + "." + node->memberName);
 				return;
 			}
+		}
+		if (node->kind == ExpressionKind::Member) {
+			const std::string path = dottedName(*node);
+			if (paths.count(path)) {
+				rename(node, path);
+				return;
+			}
+		}
+		if (node->kind == ExpressionKind::Identifier && !node->fileScope && roots.count(node->name)
+			&& !paths.count(node->name)) {
+			throw CompileError("the struct of resources \"" + node->name + "\" has buffer members, so mslc lowers its "
+				"members only (" + node->name + ".member), not the struct as a value or an argument");
 		}
 		if (node->kind == ExpressionKind::Identifier && !node->fileScope && buffers.count(node->name)) {
 			asValue(node->name);
@@ -290,7 +327,133 @@ void Emitter::rewriteArgumentBufferUses() {
 		buffers[buffer.parameter->name] = argumentBufferStructOf(buffer.parameter->type);
 	}
 	Statement& body = const_cast<Statement&>(*_entryPoint->body);
-	Rewriter{ buffers }.statement(body);
+	const std::set<std::string> none;
+	Rewriter{ buffers, none, none }.statement(body);
+}
+
+namespace {
+
+bool isResourceValue(const Type& type) {
+	return (type.isTexture() || type.resource == ResourceKind::Sampler) && !type.isPointer && !type.arrayLength;
+}
+
+bool isBufferPointer(const Type& type) {
+	return type.resource == ResourceKind::None && type.isPointer && !type.arrayLength
+		&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Constant);
+}
+
+const StructDecl* nestedStruct(const TranslationUnit& unit, const Type& type) {
+	return type.namedType.empty() || type.isPointer || type.arrayLength ? nullptr : unit.findStruct(type.namedType);
+}
+
+bool holdsResources(const TranslationUnit& unit, const StructDecl& decl, unsigned depth = 0) {
+	return depth <= 16 && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const StructDecl* nested = nestedStruct(unit, field.type);
+		return field.type.resource != ResourceKind::None || isBufferPointer(field.type)
+			|| (nested && holdsResources(unit, *nested, depth + 1));
+	});
+}
+
+// One parameter per leaf member of "decl", in declaration order, named by its dotted path (MSL 2.12.2).
+void flattenResources(const TranslationUnit& unit, FunctionDecl& function, const std::string& path,
+	const StructDecl& decl, std::vector<Parameter>& out, std::set<std::string>& paths, unsigned depth) {
+	if (depth > 16) {
+		throw CompileError("\"" + path + "\" nests structs of resources more than 16 deep");
+	}
+	if (isValueResourceStruct(unit, decl)) {
+		function.resourceAggregates.emplace_back(path, &decl);
+		paths.insert(path);
+	}
+	for (const StructField& field: decl.fields) {
+		const std::string name = path + "." + field.name;
+		if (field.unionId == 0 && (isResourceValue(field.type) || isBufferPointer(field.type))) {
+			Parameter leaf;
+			leaf.type = field.type;
+			leaf.name = name;
+			leaf.attributes.bufferIndex = field.attributes.bufferIndex;
+			leaf.attributes.textureIndex = field.attributes.textureIndex;
+			leaf.attributes.samplerIndex = field.attributes.samplerIndex;
+			out.push_back(std::move(leaf));
+			paths.insert(name);
+		} else if (const StructDecl* nested = nestedStruct(unit, field.type); nested && field.unionId == 0) {
+			flattenResources(unit, function, name, *nested, out, paths, depth + 1);
+		} else {
+			throw CompileError("the member \"" + name + "\" of a struct passed to \"" + function.name + "\" is not a "
+				"buffer, a texture or a sampler; a struct of resources holds only those and structs of them, and "
+				"mslc does not lower an array of them there");
+		}
+	}
+}
+
+}
+
+bool isValueResourceStruct(const TranslationUnit& unit, const StructDecl& decl, unsigned depth) {
+	return depth <= 16 && !decl.fields.empty()
+		&& std::all_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+			const StructDecl* nested = nestedStruct(unit, field.type);
+			return !field.attributes.id && (isResourceValue(field.type)
+				|| (nested && isValueResourceStruct(unit, *nested, depth + 1)));
+		});
+}
+
+// Replaces each entry point parameter that is a struct of resources taken by value by its members, so that
+// numbering, reflection and SPIR-V are those of separate parameters. A struct with [[id]] is an argument buffer.
+void expandResourceParameters(TranslationUnit& unit) {
+	for (FunctionDecl& function: unit.functions) {
+		std::vector<Parameter> expanded;
+		std::set<std::string> roots;
+		std::set<std::string> paths;
+		for (const Parameter& parameter: function.parameters) {
+			const Type& type = parameter.type;
+			const StructDecl* decl = nestedStruct(unit, type);
+			if (!decl || parameter.isReference || parameter.arraySuffix || parameter.attributes.stageIn
+				|| (type.addressSpace != AddressSpace::None && type.addressSpace != AddressSpace::Thread)
+				|| std::any_of(decl->fields.begin(), decl->fields.end(),
+					[](const StructField& field) { return field.attributes.id.has_value(); })
+				|| !holdsResources(unit, *decl)) {
+				expanded.push_back(parameter);
+				continue;
+			}
+			const ParameterAttributes& attributes = parameter.attributes;
+			if (attributes.bufferIndex || attributes.textureIndex || attributes.samplerIndex
+				|| attributes.threadgroupIndex || attributes.builtin || attributes.colorIndex
+				|| !attributes.functionConstant.empty()) {
+				throw CompileError("parameter \"" + parameter.name + "\" is a struct of resources taken by value, "
+					"which takes no attribute of its own; its members carry them");
+			}
+			roots.insert(parameter.name);
+			flattenResources(unit, function, parameter.name, *decl, expanded, paths, 0);
+		}
+		if (roots.empty()) {
+			continue;
+		}
+		function.parameters = std::move(expanded);
+		checkUniqueResourceSlots(function);
+		if (function.body) {
+			const std::map<std::string, const StructDecl*> none;
+			Rewriter{ none, roots, paths }.statement(*function.body);
+		}
+	}
+}
+
+// The names of the entry point's structs of textures and samplers, so that one is passed to a helper as a whole.
+void Emitter::bindResourceAggregates() {
+	for (const auto& [path, decl]: _entryPoint->resourceAggregates) {
+		_bindings[path] = resourceAggregateOf(path, *decl);
+	}
+}
+
+Binding Emitter::resourceAggregateOf(const std::string& path, const StructDecl& decl) {
+	Binding binding;
+	binding.resourceStruct = &decl;
+	binding.resourceFields = std::make_shared<std::map<std::string, Binding>>();
+	binding.resourceParameter = true;
+	for (const StructField& field: decl.fields) {
+		const std::string name = path + "." + field.name;
+		const StructDecl* nested = nestedStruct(_unit, field.type);
+		(*binding.resourceFields)[field.name] = nested ? resourceAggregateOf(name, *nested) : _bindings.at(name);
+	}
+	return binding;
 }
 
 }

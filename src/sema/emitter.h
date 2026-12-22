@@ -464,6 +464,8 @@ uint32_t descriptorSet() const {
 	std::optional<ResolvedResource> resourceOf(const Expression& expression, unsigned depth = 0);
 	std::optional<ResolvedResource> resourceCall(const Expression& call, unsigned depth);
 	const StructDecl* resourceStructOf(const Type& type, unsigned depth = 0);
+	void bindResourceAggregates();
+	Binding resourceAggregateOf(const std::string& path, const StructDecl& decl);
 	Binding* resourceAggregate(const Expression& expression);
 	bool assignResourceField(const Expression& left, const Expression& right, bool compound);
 	void declareResourceStruct(const VariableDeclaration& declaration, const StructDecl& decl);

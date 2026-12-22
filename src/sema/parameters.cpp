@@ -810,6 +810,7 @@ void Emitter::declareParameters() {
 	}
 
 	declareResources(resources);
+	bindResourceAggregates();
 	rewriteArgumentBufferUses();
 	std::set<std::string> used;
 	collectIdentifiers(*_entryPoint->body, used, false);

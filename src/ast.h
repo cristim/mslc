@@ -618,6 +618,12 @@ struct FieldAttributes {
 	// location n.
 	std::optional<uint32_t> attributeIndex;
 
+	// [[buffer(n)]], [[texture(n)]] and [[sampler(n)]]: where a member of a struct of resources that an entry point
+	// takes by value is bound (MSL 2.12.2, 5.2.1).
+	std::optional<uint32_t> bufferIndex;
+	std::optional<uint32_t> textureIndex;
+	std::optional<uint32_t> samplerIndex;
+
 	// [[flat]], [[center_no_perspective]] and the rest: how a stage-crossing
 	// field is interpolated. None when the field names no qualifier.
 	Interpolation interpolation = Interpolation::None;
@@ -830,6 +836,9 @@ struct FunctionDecl {
 	Type returnType;
 	std::string name;
 	std::vector<Parameter> parameters;
+	// An entry point's struct-of-resources parameters, replaced in "parameters" by one per member (expandResourceParameters):
+	// the structs and nested structs of textures and samplers only, by the dotted name a use of one now has.
+	std::vector<std::pair<std::string, const StructDecl*>> resourceAggregates;
 	// Null for a prototype, which declares a helper function and defines nothing.
 	StatementPtr body;
 	size_t line = 0;
@@ -862,6 +871,9 @@ struct FunctionDecl {
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };
+
+// Refuses two parameters of one kind at one slot.
+void checkUniqueResourceSlots(const FunctionDecl& decl);
 
 // Two declarations of one function name take the same parameters: a redeclaration,
 // not an overload.

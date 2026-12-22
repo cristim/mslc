@@ -386,4 +386,8 @@ struct ModuleOptions {
 std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options);
 
+// Rewrites each entry point's by-value struct-of-resources parameters into one parameter per member. Run
+// once on the parsed unit, before emitModule.
+void expandResourceParameters(TranslationUnit& unit);
+
 }
