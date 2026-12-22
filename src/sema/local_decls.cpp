@@ -856,7 +856,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
 			: emitExpression(*declaration.initializer);
-		initial = convertImplicit(initializer, typeId);
+		initial = convertAssigned(initializer, typeId);
 	} else if (!storageOnly) {
 		initial = _types.zero(typeId);
 	}

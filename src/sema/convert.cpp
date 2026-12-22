@@ -294,10 +294,8 @@ Id Emitter::composeStruct(Id type, const std::vector<uint32_t>& parts) {
 
 // A pixel data type converts to and from its ALU type only where an initializer or "=" assigns it.
 void Emitter::refusePixel(Id type) {
-	TypeTable::StructForm form;
-	const StructDecl* decl = _types.structForm(type, form) ? _unit.findStruct(form.name) : nullptr;
-	if (decl && decl->pixel) {
-		throw CompileError("this use of " + form.name + " is not lowered: a pixel data type is copied, "
+	if (const StructDecl* decl = pixelOf(type)) {
+		throw CompileError("this use of " + decl->name + " is not lowered: a pixel data type is copied, "
 			"initialized or assigned from itself or its ALU type, and compared with it by == and !=");
 	}
 }

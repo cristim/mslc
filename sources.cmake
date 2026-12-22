@@ -67,6 +67,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resources_samplers.cpp

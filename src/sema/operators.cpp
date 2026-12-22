@@ -397,6 +397,16 @@ Id Emitter::emitBinary(const Expression& expression) {
 }
 
 Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
+	// == and != read a pixel data type as the ALU value on their other side (MSL 2.7).
+	if (op == BinaryOperator::Equal || op == BinaryOperator::NotEqual) {
+		const StructDecl* leftPixel = pixelOf(_builder.typeOf(left));
+		const StructDecl* rightPixel = pixelOf(_builder.typeOf(right));
+		if (leftPixel && !rightPixel && _builder.typeOf(right) == pixelAluType(*leftPixel)) {
+			left = pixelLoad(left, *leftPixel);
+		} else if (rightPixel && !leftPixel && _builder.typeOf(left) == pixelAluType(*rightPixel)) {
+			right = pixelLoad(right, *rightPixel);
+		}
+	}
 	refusePixel(_builder.typeOf(left));
 	refusePixel(_builder.typeOf(right));
 	const Id leftType = _builder.typeOf(left);

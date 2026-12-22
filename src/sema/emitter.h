@@ -965,6 +965,13 @@ uint32_t descriptorSet() const {
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
 	void refusePixel(Id type);
+	// Pixel data types (sema/pixel_types.cpp): the declaration of the one a type is, or null; the ALU value of
+	// stored bits and back; and the conversion an initializer or "=" makes, which alone may make either.
+	const StructDecl* pixelOf(Id type);
+	Id pixelAluType(const StructDecl& decl);
+	Id pixelLoad(Id pixel, const StructDecl& decl);
+	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
+	Id convertAssigned(Id value, Id toType);
 	Id convertArray(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);
 	Id composeStruct(Id type, const std::vector<uint32_t>& parts);
