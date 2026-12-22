@@ -1,0 +1,3 @@
+// MS-46: float_unorm6, inputs where rounding rules differ //! grid 32; buffer 0 uint 32 0
+constant uint t[32] = { 0x3c020821u, 0x3d228a29u, 0x3d924925u, 0x3dd34d35u, 0x3e0a28a3u, 0x3e2aaaabu, 0x3e4b2cb3u, 0x3e6baebbu, 0x3e861862u, 0x3e965966u, 0x3ea69a6au, 0x3eb6db6eu, 0x3ec71c72u, 0x3ed75d76u, 0x3ee79e7au, 0x3ef7df7eu, 0x3f082082u, 0x3f104104u, 0x3f186186u, 0x3f208208u, 0x3f28a28au, 0x3f30c30cu, 0x3f38e38eu, 0x3f410410u, 0x3f492492u, 0x3f514514u, 0x3f596596u, 0x3f618618u, 0x3f69a69au, 0x3f71c71cu, 0x3f79e79eu, 0x3f7df7e0u };
+kernel void k(device uint *o [[buffer(0)]], uint g [[thread_position_in_grid]]) { float x = as_type<float>(t[g]); o[g] = pack_float_to_unorm565(float3(0, x, 0)); }

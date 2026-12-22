@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   linux:
+    if: "!startsWith(github.event.head_commit.message, 'probe:')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     strategy:
@@ -51,7 +52,7 @@ jobs:
           path: out
 
   macprobe:
-    if: false
+    if: "startsWith(github.event.head_commit.message, 'probe:')"
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -63,7 +64,7 @@ jobs:
       - name: Probe
         run: |
           set -o pipefail
-          { sw_vers; xcodebuild -version || true; xcrun metal --version || true; mkdir "$RUNNER_TEMP/cases"; cp -R tools/macprobe/cases/MS-44 "$RUNNER_TEMP/cases/"; "$RUNNER_TEMP/macprobe" "$RUNNER_TEMP/cases"; } 2>&1 | tee macprobe-report.txt
+          { sw_vers; xcodebuild -version || true; xcrun metal --version || true; mkdir "$RUNNER_TEMP/cases"; for c in $(cat tools/macprobe/run.txt); do cp -R tools/macprobe/cases/$c "$RUNNER_TEMP/cases/"; done; "$RUNNER_TEMP/macprobe" "$RUNNER_TEMP/cases"; } 2>&1 | tee macprobe-report.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
