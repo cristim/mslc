@@ -381,8 +381,9 @@ class PackExpander {
 				Node zero { made(TokenKind::IntegerLiteral, "0", open), {}, {}, false, false };
 				nodes = { parentheses({ name("void") }, open), std::move(zero) };
 			} else {
-				throw CompileError("a unary fold over \"" + std::string(op.token.text)
-					+ "\" of an empty pack has no value");
+				// An error only if the body is read: an overload the call does not choose may have this fold.
+				nodes = { Node { made(TokenKind::Invalid, spell("a unary fold over \"" + std::string(op.token.text)
+					+ "\" of an empty pack has no value"), open), {}, {}, false, false } };
 			}
 			return true;
 		}
