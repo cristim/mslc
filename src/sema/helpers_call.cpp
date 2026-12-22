@@ -567,10 +567,12 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id functionId;
 		spirv::Section section;
 		Id builderFunction;
+		// Its body's statements clear this, and the caller's expression still holds pointers bound in it.
+		std::map<const Expression*, const Expression*> pointerTempOf;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
 		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _callerOrderOverride,
-		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
+		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction(), _pointerTempOf };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
@@ -591,6 +593,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_pendingObject = saved.pending;
 		_pendingAddress = saved.pendingAddress;
 		_functionId = saved.functionId;
+		_pointerTempOf = std::move(saved.pointerTempOf);
 		_builder.setSection(saved.section);
 		_builder.setCurrentFunction(saved.builderFunction);
 		--_nestedHelpers;
@@ -2206,6 +2209,7 @@ void Emitter::assignPointerMember(const Expression& left, const Expression& righ
 	if (type.isPointerConst) {
 		throw CompileError("cannot assign to " + quoted + ", which is const");
 	}
+	requireStorable(left);
 	// The pointer is part of its struct, so the struct says whether it can be written, not the pointee.
 	if (readOnlyRoot(storeRoot(*left.left))) {
 		throw CompileError("cannot assign to " + quoted + " of a struct in the constant address space or "

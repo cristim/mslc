@@ -607,6 +607,10 @@ Id Emitter::emitIndex(const Expression& expression, bool asAddress, bool allowVo
 			pointed = findBinding(*tail);
 		}
 		if (pointed && pointed->elementPointer) {
+			if (pointed->pointeeMsl.isAtomic) {
+				throw CompileError("a pointer to atomics is read and written only by the atomic_*_explicit "
+					"functions");
+			}
 			if (expression.arguments.size() != 1) {
 				throw CompileError("expected exactly one index, found "
 					+ std::to_string(expression.arguments.size()));
