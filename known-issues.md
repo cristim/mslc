@@ -1836,7 +1836,8 @@ enumerations. No warning is given for a discarded result or a deprecated name. `
 `[[unroll]]`, `[[unroll(N)]]` and `[[clang::loop_unroll(...)]]` are read and dropped ahead of a statement.
 
 Apple's compiler (Metal 4.0, macOS 26.7.3) compiles an unknown attribute (`[[foo]] uint x = 1;`); mslc refuses it,
-so that a misspelled `[[bufer(1)]]` is not dropped silently.
+so that a misspelled `[[bufer(1)]]` is not dropped silently. The attributes of a function template that nothing
+instantiates are not read, so a misspelled one there goes unnoticed.
 
 Valid and refused here:
 
@@ -1854,7 +1855,7 @@ Valid and refused here:
 A scoped enum in a struct body (`struct A { enum class [[maybe_unused]] E { e0 }; };`) is refused with or without the
 attribute. Accepted although C++17 refuses it: two Metal attributes without a comma (`[[buffer(0) function_constant(c)]]`),
 and a list between the specifiers of a function (`static [[maybe_unused]] inline`). Also accepted: a standard attribute after a parenthesised local
-(`uint (x) [[maybe_unused]] = 1;`). Where C++17 forbids a standard
+(`uint (x) [[maybe_unused]] = 1;`), and a hint ahead of `typedef`, `using` or `static_assert`. Where C++17 forbids a standard
 attribute in type position (`uint [[maybe_unused]] x;`) mslc refuses without naming it.
 
 ## C++-spelled function attributes: what stays refused
