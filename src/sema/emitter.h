@@ -210,7 +210,7 @@ class Emitter {
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
 	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
-	std::map<const FunctionDecl*, std::set<uint32_t>> _builtinReads;
+	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
 	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
 	Id _helperInvocation = InvalidId;

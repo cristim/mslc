@@ -472,7 +472,7 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 	if (builtin != spirv::BuiltIn::LocalInvocationIndex) {
 		_types.requireCapability(spirv::Capability::GroupNonUniform);
 	}
-	_builtinReads[_helper ? _helper : _entryPoint].insert(static_cast<uint32_t>(builtin));
+	_builtinReads[{ _entryPoint->stage, _helper ? _helper : _entryPoint }].insert(static_cast<uint32_t>(builtin));
 	Id& variable = _subgroupBuiltins[{ _entryPoint->stage, static_cast<uint32_t>(builtin) }];
 	if (variable == InvalidId) {
 		const spirv::Section section = _builder.section();
@@ -493,14 +493,16 @@ Id Emitter::subgroupBuiltin(spirv::BuiltInValue builtin) {
 
 // The builtins that the entry point or a function it reaches reads, added to its interface.
 void Emitter::appendSubgroupBuiltins() {
-	std::set<Id> listed(_interface.begin(), _interface.end());
+	// In id order: the functions are a set of pointers, whose order changes from run to run.
+	std::set<Id> read;
 	for (const FunctionDecl* function: reachedFunctions()) {
-		for (uint32_t builtin: _builtinReads[function]) {
-			// The reads are noted per function, so one that reads it in another stage only has no variable here.
-			const auto variable = _subgroupBuiltins.find({ _entryPoint->stage, builtin });
-			if (variable != _subgroupBuiltins.end() && listed.insert(variable->second).second) {
-				_builder.appendEntryPointInterface(_entryPointId, variable->second);
-			}
+		for (uint32_t builtin: _builtinReads[{ _entryPoint->stage, function }]) {
+			read.insert(_subgroupBuiltins.at({ _entryPoint->stage, builtin }));
+		}
+	}
+	for (Id variable: read) {
+		if (std::find(_interface.begin(), _interface.end(), variable) == _interface.end()) {
+			_builder.appendEntryPointInterface(_entryPointId, variable);
 		}
 	}
 }
