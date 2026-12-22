@@ -7,6 +7,7 @@
 // DISASM: OpCapability StorageImageArrayNonUniformIndexing
 // DISASM: OpVectorExtractDynamic
 // DISASM: OpShiftLeftLogical
+// DISASM-MATCH: OpAccessChain %_ptr_PushConstant_uint %[0-9A-Za-z_]+ %uint_4
 // DISASM-MATCH: OpIAdd %uint %[0-9A-Za-z_]+ %uint_30
 #include <metal_stdlib>
 using namespace metal;
