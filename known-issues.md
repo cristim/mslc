@@ -1590,6 +1590,8 @@ overload taking `bool`. A local or a parameter of the calling function works; co
 `array<T, N>` is a class, so no pointer parameter takes it, as in C++ (`T[N]` converts to `T *`, `array<T, N>` does
 not): take it as `thread array<T, N> &`, or pass a built-in array. `&a[0]` of an `array<T, N>` as a pointer argument is
 not lowered. An array of a packed vector and a pointer to the unpacked one, and the reverse, are refused too (#578).
+Still accepted where C++ converts nothing: an array of an enum reaches a `thread int *`, a `threadgroup atomic_uint`
+array reaches a `threadgroup uint *`, and a `thread uint3 &` binds a `packed_uint3` variable or element.
 
 Accepted though Apple rejects or reports them differently: an unqualified `array<float,3>` without
 `using namespace metal`, `metal::array` without the include, `volatile array<...>`, and a file's own

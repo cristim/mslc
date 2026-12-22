@@ -775,20 +775,33 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 	}
 	if (viable.empty()) {
-		// The two arrays C++ does not pass to a pointer that looks like theirs.
+		// Advice for the two arrays C++ does not pass to a pointer that looks like theirs, only where that is
+		// the reason: the candidate would take the argument if it were T[N], or packed as the parameter is.
 		std::string advice;
-		for (size_t i = 0; i < arguments.size(); ++i) {
-			const OverloadArgument& argument = arguments[i];
-			if (argument.kind != OverloadArgument::Kind::Array || !std::any_of(lists.begin(), lists.end(),
-					[&](const std::vector<Parameter>* list) { return i < list->size() && (*list)[i].type.isPointer; })) {
-				continue;
-			}
-			if (argument.binding->pointeeMsl.isStdArray) {
-				advice = "; a metal::array is a class and converts to no pointer, so take it as "
-					"\"thread array<T, N> &\" or pass a built-in array";
-			} else if (argument.binding->pointeeMsl.isPacked) {
-				advice = "; a packed vector and an unpacked one are different types, so a pointer parameter has "
-					"to name the array's";
+		for (const HelperFunction* candidate: candidates) {
+			const std::vector<Parameter>& list = candidate->definition->parameters;
+			for (size_t i = objects; i < arguments.size() && i < list.size(); ++i) {
+				const OverloadArgument& argument = arguments[i];
+				if (argument.kind != OverloadArgument::Kind::Array || !list[i].type.isPointer) {
+					continue;
+				}
+				const Type& given = argument.binding->pointeeMsl;
+				Binding ignored = *argument.binding;
+				ignored.pointeeMsl.isStdArray = false;
+				OverloadArgument retry = argument;
+				retry.binding = &ignored;
+				Parameter parameter = list[i];
+				parameter.type.isPacked = given.isPacked;
+				if ((!given.isStdArray && list[i].type.isPacked == given.isPacked)
+					|| conversionCost(retry, parameter).rank == kNoConversion) {
+					continue;
+				}
+				advice = !given.isStdArray
+					? "; a packed vector and an unpacked one are different types, so a pointer parameter has to name "
+						"the array's"
+					: std::string("; a metal::array is a class and converts to no pointer, so ")
+						+ (argument.binding->storageClass == spirv::StorageClass::Workgroup
+							? "pass a built-in threadgroup array" : "pass a built-in array");
 			}
 		}
 		throw CompileError("no matching function for call to \"" + name + "\"; candidates: "

@@ -379,7 +379,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			}
 			const Type& given = argument.binding->pointeeMsl;
 			const bool canWrite = type.addressSpace == AddressSpace::Device && !type.isConst;
-			return given.isAtomic != type.isAtomic || given.enumName != type.enumName
+			return given.isAtomic != type.isAtomic || given.enumName != type.enumName || given.isPacked != type.isPacked
 				|| (argument.binding->elementPointer
 					? argument.binding->pointeeType != bufferParamTypes(type).first
 					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
@@ -1379,6 +1379,13 @@ Id Emitter::pointerValueOf(const Binding& binding) {
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, binding.pointeeType), { binding.id });
 }
 
+// What a refusal adds when the two types differ in packing alone.
+static std::string packingNote(const Type& given, const Type& wanted) {
+	const bool alone = given.isPacked != wanted.isPacked && given.scalar == wanted.scalar
+		&& given.vectorWidth == wanted.vectorWidth;
+	return alone ? "; a packed vector and an unpacked one are different types, so declare both with the same one" : "";
+}
+
 // A device or constant pointer argument is a pointer to one element the
 // helper can index: a whole buffer named by an entry point's parameter or by
 // the calling helper's own pointer parameter, &b[i], or pointer arithmetic
@@ -1557,12 +1564,13 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// wrong thing, so only a difference in const qualification is allowed.
 	const Type& given = root->pointeeMsl;
 	if (given.isAtomic != parameter.type.isAtomic || given.enumName != parameter.type.enumName
+		|| given.isPacked != parameter.type.isPacked
 		|| (root->elementPointer
 			? root->pointeeType != bufferParamTypes(parameter.type).first
 			: root->bufferPointeeType != bufferParamTypes(parameter.type).second)) {
 		throw CompileError(what + " is a buffer of " + typeName(given) + ", and parameter \""
 			+ parameter.name + "\" points at " + typeName(parameter.type)
-			+ ", which is not the same element type");
+			+ ", which is not the same element type" + packingNote(given, parameter.type));
 	}
 	// A constant-space pointer can never write, so a read-only buffer binds it;
 	// only a device pointer that is not const could change a const buffer.
@@ -1705,8 +1713,11 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			instead.isReference = true;
 			throw CompileError(what + " is a metal::array, a class, which converts to no pointer: "
 				+ (threadgroup ? std::string("pass a built-in threadgroup array")
-					: "give parameter \"" + parameter.name + "\" the type \"" + parameterSignature(instead)
-						+ "\", or pass a built-in array"));
+					// A member or an element may be const, or in another address space, than any one reference says.
+					: binding && binding->storageClass == spirv::StorageClass::Function
+						? "give parameter \"" + parameter.name + "\" the type \"" + parameterSignature(instead)
+							+ "\", or pass a built-in array"
+						: "pass a built-in array"));
 		}
 		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength
 			|| binding->storageClass != storage || binding->isAddress) {
@@ -1735,8 +1746,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			};
 			throw CompileError(what + " is an array of " + spelled(element, shape) + ", and parameter \""
 				+ parameter.name + "\" points at " + spelled(wanted, wantedShape)
-				+ (element.isPacked == wanted.isPacked ? "" : "; a packed vector and an unpacked one are different "
-					"types, so declare the array and the parameter with the same one"));
+				+ packingNote(element, wanted));
 		}
 		if (binding->readOnly && !parameter.type.isConst) {
 			throw CompileError(what + " is const, and parameter \"" + parameter.name
