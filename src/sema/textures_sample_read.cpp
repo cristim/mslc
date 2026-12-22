@@ -164,7 +164,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	}
 
 	const bool noOption = lod == InvalidId && bias == InvalidId && gradientX == InvalidId;
-	const bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
+	bool implicit = (noOption && _entryPoint->stage == Stage::Fragment && !sampler.unnormalizedSampler)
 		|| bias != InvalidId || (minLod != InvalidId && gradientX == InvalidId);
 
 	const Id image = loadFrom(texture.id, texture.pointeeType);
@@ -186,6 +186,24 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
 		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
 		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
+		if (implicit) {
+			// The shift can differ between the pixels of a quad, so the sample takes the derivatives of the unmoved
+			// coordinate. A bias scales them by 2^bias, which adds it to the lod; min_lod_clamp stays MinLod.
+			gradientX = _builder.emitTyped(spirv::OpDPdx, float2, { coordinate });
+			gradientY = _builder.emitTyped(spirv::OpDPdy, float2, { coordinate });
+			if (bias != InvalidId) {
+				// Exp2 of a huge bias is infinite, and infinity times a zero derivative is NaN.
+				constexpr uint32_t kExp2 = 29;
+				constexpr uint32_t kFClamp = 43;
+				const Id bounded = glslInstruction(kFClamp, floatType,
+					{ bias, packFloatConstant(floatType, -32.0f), packFloatConstant(floatType, 32.0f) });
+				const Id scale = glslInstruction(kExp2, floatType, { bounded });
+				gradientX = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientX, scale });
+				gradientY = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientY, scale });
+				bias = InvalidId;
+			}
+			implicit = false;
+		}
 	}
 
 	const Id float4 = _types.vector(textureSampledKind(texture.pointeeMsl.scalar), 4);
@@ -194,7 +212,7 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 			"depends on the stage of the entry point that calls it, which a library does not know; "
 			"pass level(...)");
 	}
-	if (noOption && !implicit) {
+	if (noOption && !implicit && gradientX == InvalidId) {
 		lod = _builder.emitDeclTyped(spirv::OpConstant, floatType, { 0u });
 	}
 	uint32_t mask = 0;

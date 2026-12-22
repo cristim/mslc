@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpImageQuerySizeLod
-// DISASM-MATCH: OpImageSampleDrefImplicitLod
+// DISASM-MATCH: OpImageSampleDrefExplicitLod .* Grad
 //
 // A texel offset that is computed, as the loop variables of a filter that averages the neighbours of a texel are, is
 // not a constant, which Vulkan's ConstOffset needs. The sample moves the coordinate by the offset in texels instead.
