@@ -1,6 +1,7 @@
 // EXPECT: valid
-// DISASM-CAPTURE: OpFunctionCall %uint %[0-9]+ %([0-9]+) %[0-9]+
-// DISASM-MATCH-CAPTURED: %$1 = OpLoad %_struct_[0-9]+ %[0-9]+[^%]+%[0-9]+ = OpFunctionCall %uint %[0-9]+ %$1 %[0-9]+
+// DISASM-CAPTURE: %([0-9]+) = OpLoad %_struct_[0-9]+ 
+// DISASM-MATCH-CAPTURED: = OpFunctionCall %uint %[0-9]+ %$1 %[0-9]+
+// DISASM-MATCH: = OpFunctionCall %uint %[0-9]+ %[0-9]+ %[0-9]+[^%]+%[0-9]+ = OpLoad %_struct_[0-9]+ 
 // Refs cristim/mslc#550: a const reference parameter names the object, so it reads what a later argument wrote: 22.
 #include <metal_stdlib>
 using namespace metal;
