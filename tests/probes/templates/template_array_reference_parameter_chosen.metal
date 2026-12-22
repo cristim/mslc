@@ -1,6 +1,6 @@
-// EXPECT: error a parameter that is a reference to an array
-// Refs #499: where the template taking a reference to an array is the one chosen, the call is refused
-// (Apple: accepted).
+// EXPECT: valid
+// DISASM: OpFunctionCall
+// MSL 2.8: where the template taking a reference to an array ("T (&a)[2]") is the one chosen, it is lowered.
 #include <metal_stdlib>
 using namespace metal;
 template <typename T, int N>

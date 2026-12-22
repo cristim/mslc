@@ -1963,15 +1963,10 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
+  `array<vec<T, N>, K>` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
   parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
   is known and in range, and `constant vec<T, N + 1>&` works).
-- A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
-  pointer `T a[2]` is, so a function beside the template is chosen where Apple chooses it (the template takes no
-  `int`; it ties with a function taking the array as a pointer, and the function wins the tie). Where the template is
-  chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
-  Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
-  Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
+- A parameter that is a reference to an array has limits of its own: see "References to arrays as parameters".
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
   mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
@@ -2166,3 +2161,21 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## References to arrays as parameters (#570)
+
+`T (&a)[N]` is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, and a
+call checks that the argument is an array of N elements. An entry point takes it in `device` and `constant` memory, a
+helper also in `thread` and `threadgroup` memory and with more than one dimension there, and a function template deduces
+a `[N]` written as a constant's name alone. Refused:
+
+- arrays of more than one dimension in `device` or `constant` memory, and a `threadgroup` reference on an entry point;
+- references to arrays of pointers, references, textures, samplers or `array<T, N>`, `(&a)[]`, and `T (*a)[N]`;
+- what the pointer form refuses as an argument: a `constant` array of the file to a `constant` parameter, an array
+  member of a struct, `&a[0]`, and a kernel's `[[threadgroup(n)]]` argument;
+- two functions that differ only in N, or in pointer against reference to an array ("redefinition"); Apple overloads
+  them. A template chosen by overload ranking for an array of another length is refused at the call, where Apple finds
+  it not viable.
+
+`enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500),
+although #570 asks for it. `__attribute__((aligned(N)))` on an enumeration works.

@@ -101,16 +101,13 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
 
-	// "T (&a)[N]" in a function template is a reference to an array, which is not lowered. A call ranks the
-	// instance as it would one taking "T a[N]" (the argument is an array either way), so a function beside the
-	// template can still be chosen; the instance is refused when its body is read, if it is chosen.
-	const bool arrayReference = helper && _inInstance && at(TokenKind::LParen)
-		&& lookahead().kind == TokenKind::Ampersand;
+	// "T (&a)[N]", a reference to an array, lowers to the pointer "T *a"; the length is checked at each call and
+	// sizeof reads the array's.
+	if (at(TokenKind::LParen) && lookahead().kind == TokenKind::Star) {
+		throw CompileError("a parameter that is a pointer to an array or to a function (\"T (*a)...\") is not lowered");
+	}
+	const bool arrayReference = at(TokenKind::LParen) && lookahead().kind == TokenKind::Ampersand;
 	if (arrayReference) {
-		if (!_signatureOnly) {
-			throw CompileError("a parameter that is a reference to an array (\"T (&a)[N]\") is not lowered yet; "
-				"take the array as \"T a[N]\"");
-		}
 		advance();
 		advance();
 	}
@@ -126,8 +123,10 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.name = std::string(advance().text);
 		declareLocal(param.name);
 	}
+	Type referenced;
 	if (arrayReference) {
 		expect(TokenKind::RParen, "to close the name of a reference to an array");
+		referenced = parseReferencedArray(param, helper);
 	}
 
 	if (helper) {
@@ -189,7 +188,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (at(TokenKind::LBracket)) {
 			checkHelperParameterAttributes(param, what);
 		}
-		recordObjectType(param.name, param.type);
+		recordObjectType(param.name, arrayReference ? referenced : param.type);
 		return param;
 	}
 
@@ -221,7 +220,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 
 	if (!arraySuffix) {
-		recordObjectType(param.name, param.type);
+		recordObjectType(param.name, arrayReference ? referenced : param.type);
 	}
 	return param;
 }
@@ -283,6 +282,60 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 		}
 		throw CompileError(message);
 	}
+}
+
+// The "[N]..." after "(&a)": turns the parameter into the pointer it lowers to and returns the array type it names.
+Type Parser::parseReferencedArray(Parameter& param, bool helper) {
+	const std::string what = "parameter \"" + param.name + "\" is a reference to an array";
+	Type& type = param.type;
+	if (type.isPointer || param.isReference || type.resource != ResourceKind::None || type.isStdArray || type.arrayLength) {
+		throw CompileError(what + " of pointers, references, textures, samplers or array<T, N>, which is not lowered");
+	}
+	if (type.addressSpace == AddressSpace::None) {
+		throw CompileError(what + " and names no address space");
+	}
+	if (!helper && type.addressSpace != AddressSpace::Device && type.addressSpace != AddressSpace::Constant) {
+		throw CompileError(what + " in the " + addressSpaceName(type.addressSpace) + " address space, which is "
+			"lowered for an entry point's device and constant buffers only");
+	}
+	if (!at(TokenKind::LBracket)) {
+		throw CompileError("expected '[' after a parameter \"(&" + param.name + ")\"; a reference to a function is not lowered");
+	}
+	// "[K]" with K still to deduce from the argument's length: only the constant's name alone deduces ([temp.deduct.type]).
+	std::string deduced;
+	if (_signatureOnly && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RBracket) {
+		for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
+			const auto found = block->names.find(std::string(lookahead().text));
+			if (found != block->names.end()) {
+				if (found->second.rfind("<template ", 0) == 0 && !_enumConstants.count(found->second)) {
+					deduced = found->second;
+				}
+				break;
+			}
+		}
+	}
+	Type array = type;
+	if (!deduced.empty()) {
+		advance();
+		advance();
+		advance();
+		param.referencedLengthParam = deduced;
+		array.arrayLength = 1;
+	} else if (parseArrayDimensions(array) || !array.arrayLength) {
+		throw CompileError(what + " of unknown length, which is not lowered");
+	} else {
+		param.referencedLength = *array.arrayLength;
+	}
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		throw CompileError(what + " with a length deduced in more than one dimension, which is not lowered");
+	}
+	if (!array.innerArrayLengths.empty()
+		&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Constant)) {
+		throw CompileError(what + " of arrays in device or constant memory, which is not lowered; put the rows in a struct");
+	}
+	type.isPointer = true;
+	type.innerArrayLengths = array.innerArrayLengths;
+	return array;
 }
 
 ParameterAttributes Parser::parseParameterAttributes() {

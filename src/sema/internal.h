@@ -296,6 +296,8 @@ struct Binding {
 	std::string pointerOffset;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
+	// The N of a buffer parameter written "T (&a)[N]".
+	uint32_t referencedLength = 0;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
 	// descriptor's address, so *p and p-> reach it.
 	bool resourcePointer = false;

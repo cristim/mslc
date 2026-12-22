@@ -92,6 +92,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				bound.structType = parameter.type.namedType.empty()
 					? nullptr : _unit.findStruct(parameter.type.namedType);
 				bound.elementPointer = true;
+				bound.referencedLength = parameter.referencedLength;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
 				bound.pointeeMsl = parameter.type;

@@ -286,6 +286,10 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// "T (&a)[N]": lowered as the pointer "T *a" (type says so), with N kept here for a call to check. A template's
+	// signature read to deduce N has the constant's marker instead.
+	uint32_t referencedLength = 0;
+	std::string referencedLengthParam;
 	// "= value" on a helper's parameter, read where it is declared; a call that leaves the parameter out
 	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
 	bool hasDefault = false;

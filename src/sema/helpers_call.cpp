@@ -1634,6 +1634,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			+ definition.name + "\"";
 		const Expression& argument = *call.arguments[i];
 
+		// "T (&a)[N]" binds an array of N elements and nothing else: a buffer declared so, or an array.
+		if (parameter.referencedLength) {
+			const Binding* named = findBinding(argument);
+			const uint32_t given = !named ? 0 : named->referencedLength ? named->referencedLength
+				: named->pointeeMsl.arrayLength.value_or(0);
+			if (given != parameter.referencedLength) {
+				throw CompileError(what + " is not an array of " + std::to_string(parameter.referencedLength)
+					+ " elements, and parameter \"" + parameter.name + "\" is a reference to one");
+			}
+		}
+
 		// A device or constant pointer takes a whole buffer: an entry point's
 		// own buffer parameter, or the pointer parameter of the calling helper.
 		if (parameter.type.addressSpace == AddressSpace::Device

@@ -786,6 +786,7 @@ private:
 	// helperName is set for a helper function's parameter, which has fewer forms
 	// than an entry point's: no attribute, no resource, no pointer or reference.
 	Parameter parseParameter(const std::string& helperName = std::string(), bool allowUnnamed = false);
+	Type parseReferencedArray(Parameter& param, bool helper);
 	ParameterAttributes parseParameterAttributes();
 	// The attributes on a parameter of a function that is not an entry point: read, checked against the
 	// parameter's type, and dropped.
