@@ -1926,8 +1926,8 @@ references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to
 since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
 could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
 `[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
-`sizeof`/`alignof`. A Mac probe of `sizeof(atomic_bool)`, `alignof(atomic_bool)` and the reflected threadgroup and
-buffer strides is needed to lower them.
+`sizeof`/`alignof`. Apple's compiler gives 4 for both, and `struct { char; atomic_bool; char; }` has size 12;
+lowering them is cristim/mslc#544.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
