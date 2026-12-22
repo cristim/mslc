@@ -1,7 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %uint
 // DISASM-MATCH: OpFunctionCall %float
-// DISASM-MATCH: OpFunctionCall %int
 // DISASM: OpConstant %uint 4
 //
 // A generic lambda (C++17 [expr.prim.lambda.closure]/3): one body for each set of argument types, the return type

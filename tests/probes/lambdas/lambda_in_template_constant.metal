@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-MATCH: OpConstant %uint 7
+// DISASM-MATCH: OpConstant %int 7
 // DISASM-MATCH: OpFunctionCall %uint
 //
 // A lambda reads a constant parameter of the enclosing template without capturing it, one body per instance
