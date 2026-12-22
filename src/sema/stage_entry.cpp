@@ -190,7 +190,8 @@ void Emitter::loadStageInputs() {
 }
 
 // [[threads_per_threadgroup]] is the workgroup size, which the module holds as
-// three spec constants for indium to fill in. indium refuses a partial
+// three spec constants for indium to fill in, or as literals in a kernel with
+// [[required_threads_per_threadgroup]]. indium refuses a partial
 // threadgroup, so the size is the same for every group. The parameter lives
 // in the function's own storage, as a by-value parameter does.
 void Emitter::loadThreadsPerThreadgroup() {

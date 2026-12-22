@@ -561,6 +561,35 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 	expect(TokenKind::RBracket, "to close an attribute list");
 }
 
+namespace {
+
+// What an OpEntryPoint literal and the reflection JSON can both hold (RFC 3629: no overlong form, surrogate or
+// code point past U+10FFFF).
+bool isUtf8WithoutNul(std::string_view text) {
+	for (size_t i = 0; i < text.size();) {
+		const auto lead = static_cast<unsigned char>(text[i]);
+		const size_t length = lead == 0 ? 0 : lead < 0x80 ? 1 : lead >= 0xC2 && lead <= 0xDF ? 2
+			: lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+		if (length == 0 || length > text.size() - i) {
+			return false;
+		}
+		for (size_t k = 1; k < length; ++k) {
+			if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) {
+				return false;
+			}
+		}
+		const auto second = length > 1 ? static_cast<unsigned char>(text[i + 1]) : 0;
+		if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) || (lead == 0xF0 && second < 0x90)
+			|| (lead == 0xF4 && second > 0x8F)) {
+			return false;
+		}
+		i += length;
+	}
+	return true;
+}
+
+}
+
 // Adjacent literals are one string ([lex.string]). The simple escapes are read as the characters they stand for;
 // a numeric one is refused, since a NUL or a stray byte would cut or corrupt the name a host looks up.
 std::string Parser::parseAttributeString(const std::string& attribute) {
@@ -590,6 +619,9 @@ std::string Parser::parseAttributeString(const std::string& attribute) {
 	}
 	if (value.empty()) {
 		throw CompileError("[[" + attribute + "]] cannot be empty");
+	}
+	if (!isUtf8WithoutNul(value)) {
+		throw CompileError("[[" + attribute + "]] needs a string of UTF-8 with no NUL character");
 	}
 	return value;
 }
