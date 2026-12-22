@@ -2512,3 +2512,10 @@ A `device` or `constant` bfloat pointer parameter of a helper function is refuse
 and `min_lod_clamp` variables and helper parameters: `sample` matches its options as written calls (MSL 6.13), and
 none of these names is a declarable type. Declaring them needs built-in types that do not take the names from
 user code (`level` is a common variable name). Write the option in the call.
+
+## A literal NAN lane in a vector conversion to int is undefined on Apple (#506)
+
+mslc converts every NaN to the integer 0 (MSL 8.6). Measured on an Apple GPU, the same in safe and fast math mode: a
+NaN read from a buffer and a scalar literal `NAN` also give 0, but in `int4(float4(a, b, NAN, -3.5f))` the third lane
+of thread n held n. Apple's value for that form is undefined, so `tests/diffcheck/kernel/float_to_int_nan.metal`
+leaves it out.

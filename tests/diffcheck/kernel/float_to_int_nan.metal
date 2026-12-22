@@ -1,6 +1,9 @@
 // RUN: elems=1024
 // MSL 8.6: a NaN converts to 0. The edge profile feeds NaN. An infinity or a value outside the integer's
 // range is not defined, so it is replaced by 1 before the conversion; a NaN goes through.
+// Measured on Apple's GPU, the same in safe and fast math: a NaN read from a buffer and a scalar literal NAN
+// convert to 0, but a literal NAN as a lane of int4(float4(a, b, NAN, c)) gave the thread's index, an undefined
+// value. So the kernel has no NAN lane (known-issues.md).
 #include <metal_stdlib>
 using namespace metal;
 // in range: above lo and below hi, exclusive, as the conversion truncates toward zero
@@ -24,5 +27,5 @@ kernel void k(device const float* in [[buffer(0)]], device long* out [[buffer(1)
     o[9] = short(isnan(h) || (h > -32000.0h && h < 32000.0h) ? h : 1.0h);
     o[10] = uint(isnan(h) || (h > -1.0h && h < 65000.0h) ? h : 1.0h);
     o[11] = int(isinf(h) ? 1.0h : h);
-    wide[i] = int4(float4(o[4] == 0 ? x : 2.5f, KEEP(x, -100.0f, 100.0f), NAN, -3.5f));
+    wide[i] = int4(float4(o[4] == 0 ? x : 2.5f, KEEP(x, -100.0f, 100.0f), 6.5f, -3.5f));
 }
