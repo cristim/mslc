@@ -2170,12 +2170,19 @@ A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset t
 ## Pixel data types (MSL 2.7, #568)
 
 `r8unorm<T>` to `rgb9e5<T>` are lowered as structs of their stored bits, so they have table 2.6's size and
-alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. An initializer or `=`
-converts a value of the ALU type into one and back by chapter 8, and `==` and `!=` with a value of the ALU type
-compare component by component. Everything else stops with a message naming the type, among it what Apple may
-accept and the specification does not say: a scalar or a value of another type assigned to one, a braced list,
-`T(v)`, a pixel type passed or returned as its ALU type, and comparing two pixel types.
+alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. As Apple has it
+(measured on its GPU), wherever a value of the ALU type T is expected a pixel data type converts to T, a value
+that converts to T converts to the pixel data type (also in `P(v)`, `{v}` and between two formats of one T),
+`P()` and `{}` are zero bits, and two of one kind compare to one `bool`.
 
-Where chapter 8 leaves a store open, mslc's choice is not yet checked against Apple: an `rg11b10f` store rounds a
-tie to even, turns what rounds past the largest finite value into infinity and writes one NaN pattern. The
-component order of `rgb10a2`, `rg11b10f` and `rgb9e5` (the first in the lowest bits) is not checked either.
+Refused, as by Apple: compound assignment, components (`.x`, `.r`, swizzles, `[]`), `p == v` with the value of
+T on the right, another vector type, a list of components, an entry point's vertex output and a file-scope
+constant of a pixel data type.
+
+Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8unorm<half2>`,
+`rgba8unorm<float>`, `r16unorm<half>`, `rgba16unorm<half4>`, `rgb10a2<float3>`, `rg11b10f<float4>` and so on)
+and deducing T from a `device rgba8unorm<T> *` parameter.
+
+The values of loads and stores match Apple's for the inputs measured. `srgba8unorm` decodes through a table of
+multiples of 1/4095, fitted to 12 of its 256 bytes. `==` between two pixel data types compares the converted
+values; Apple's answer for two bit patterns of one value (snorm -128 and -127) is not measured.

@@ -967,12 +967,12 @@ uint32_t descriptorSet() const {
 	Id convert(Id value, Id fromType, Id toType);
 	void refusePixel(Id type);
 	// Pixel data types (sema/pixel_types.cpp): the declaration of the one a type is, or null; the ALU value of
-	// stored bits and back; and the conversion an initializer or "=" makes, which alone may make either.
+	// stored bits and back. pixelValue is the ALU value of a pixel data type and any other value as it is.
 	const StructDecl* pixelOf(Id type);
 	Id pixelAluType(const StructDecl& decl);
 	Id pixelLoad(Id pixel, const StructDecl& decl);
 	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
-	Id convertAssigned(Id value, Id toType);
+	Id pixelValue(Id value);
 	Id srgbToLinear(Id bytes);
 	// The packed float formats of 8.7.4 and 8.7.5, between a uint and a float3.
 	Id unpackRg11b10(Id word);

@@ -16,7 +16,7 @@ Id Emitter::emitUnary(const Expression& expression) {
 	if (isStep(expression.unaryOperator)) {
 		return emitStep(expression, true);
 	}
-	const Id operand = emitExpression(*expression.left);
+	const Id operand = pixelValue(emitExpression(*expression.left));
 	const Id type = _builder.typeOf(operand);
 
 	// Apple rejects every unary operator on a matrix, unary plus included, and
@@ -258,6 +258,12 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 	if (trueType == falseType) {
 		return trueType;
 	}
+	if (const StructDecl* pixel = pixelOf(trueType)) {
+		return conditionalType(pixelAluType(*pixel), falseType);
+	}
+	if (const StructDecl* pixel = pixelOf(falseType)) {
+		return conditionalType(trueType, pixelAluType(*pixel));
+	}
 
 	TypeTable::StructForm form;
 	if (_types.structForm(trueType, form) || _types.structForm(falseType, form)) {
@@ -291,6 +297,7 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 }
 
 Id Emitter::toConditionalType(Id value, Id type) {
+	value = _builder.typeOf(value) == type ? value : pixelValue(value);
 	const Id from = _builder.typeOf(value);
 	if (_types.vectorWidth(type) > 1 && _types.vectorWidth(from) == 1) {
 		return broadcast(value, type);
@@ -397,18 +404,20 @@ Id Emitter::emitBinary(const Expression& expression) {
 }
 
 Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
-	// == and != read a pixel data type as the ALU value on their other side (MSL 2.7).
-	if (op == BinaryOperator::Equal || op == BinaryOperator::NotEqual) {
-		const StructDecl* leftPixel = pixelOf(_builder.typeOf(left));
-		const StructDecl* rightPixel = pixelOf(_builder.typeOf(right));
-		if (leftPixel && !rightPixel && _builder.typeOf(right) == pixelAluType(*leftPixel)) {
-			left = pixelLoad(left, *leftPixel);
-		} else if (rightPixel && !leftPixel && _builder.typeOf(left) == pixelAluType(*rightPixel)) {
-			right = pixelLoad(right, *rightPixel);
+	// A pixel data type is its ALU value here. == and != with one on the left take the same pixel data type and
+	// give one bool; Apple finds its ALU type on that side ambiguous.
+	const StructDecl* pixel = pixelOf(_builder.typeOf(left));
+	if (pixel && (op == BinaryOperator::Equal || op == BinaryOperator::NotEqual)) {
+		if (pixel != pixelOf(_builder.typeOf(right))) {
+			throw CompileError("== and != after " + pixel->name + " take another " + pixel->name
+				+ "; write a value of its ALU type before it");
 		}
+		const Id lanes = emitBinaryOperation(op, pixelValue(left), pixelValue(right));
+		return pixel->pixel->channels == 1 ? lanes : _builder.emitTyped(
+			op == BinaryOperator::Equal ? spirv::OpAll : spirv::OpAny, _boolType, { lanes });
 	}
-	refusePixel(_builder.typeOf(left));
-	refusePixel(_builder.typeOf(right));
+	left = pixelValue(left);
+	right = pixelValue(right);
 	const Id leftType = _builder.typeOf(left);
 
 	if (_types.matrixInfo(leftType) || _types.matrixInfo(_builder.typeOf(right))) {
@@ -746,7 +755,7 @@ Id Emitter::emitMatrixProduct(BinaryOperator op, Id left, Id right) {
 Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	const Id targetType = _builder.typeOf(current);
 	refusePixel(targetType);
-	refusePixel(_builder.typeOf(value));
+	value = pixelValue(value);
 	// A scalar bool value promotes to int; a bool target is still refused below.
 	if (_builder.typeOf(value) == _boolType && targetType != _boolType) {
 		value = convert(value, _boolType, promotedTo(1));

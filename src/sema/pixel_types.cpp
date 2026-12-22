@@ -14,6 +14,11 @@ Id Emitter::pixelAluType(const StructDecl& decl) {
 	return _types.vector(decl.pixelScalar, decl.pixel->channels);
 }
 
+Id Emitter::pixelValue(Id value) {
+	const StructDecl* decl = pixelOf(_builder.typeOf(value));
+	return decl ? pixelLoad(value, *decl) : value;
+}
+
 // The linear value of srgba8unorm's four bytes. Apple's GPU decodes a colour byte to a multiple of 1/4095,
 // the nearest to 8.7.7's formula (measured on 12 bytes), so it is a table; alpha is c / 255.
 Id Emitter::srgbToLinear(Id bytes) {
@@ -274,26 +279,6 @@ Id Emitter::packRgb9e5(Id value) {
 			_builder.emitTyped(spirv::OpCompositeExtract, uintType, { placed, i }));
 	}
 	return word;
-}
-
-Id Emitter::convertAssigned(Id value, Id toType) {
-	const Id fromType = _builder.typeOf(value);
-	const StructDecl* from = pixelOf(fromType);
-	const StructDecl* to = pixelOf(toType);
-	if (to && !from) {
-		if (fromType != pixelAluType(*to)) {
-			throw CompileError(to->name + " is assigned from a value of its ALU type or from another " + to->name);
-		}
-		return pixelStore(value, *to, toType);
-	}
-	TypeTable::StructForm form;
-	if (from && !_types.structForm(toType, form)) {
-		if (toType != pixelAluType(*from)) {
-			throw CompileError(from->name + " is assigned to its ALU type or to another " + from->name);
-		}
-		return pixelLoad(value, *from);
-	}
-	return convertImplicit(value, toType);
 }
 
 } // namespace mslc

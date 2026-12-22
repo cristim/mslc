@@ -351,7 +351,7 @@ void Emitter::checkConditionalOperands(const Expression& condition, const Expres
 
 Id Emitter::emitNonComponent(const Expression& expression, const std::string& what) {
 	requireEnumValue("", expression, what);
-	return emitExpression(expression);
+	return pixelValue(emitExpression(expression));
 }
 
 // The error for a store of something that is not the target's enum. An
@@ -856,7 +856,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
 			: emitExpression(*declaration.initializer);
-		initial = convertAssigned(initializer, typeId);
+		initial = convertImplicit(initializer, typeId);
 	} else if (!storageOnly) {
 		initial = _types.zero(typeId);
 	}

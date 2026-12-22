@@ -31,5 +31,5 @@ kernel void pixel_types_conversions(device rgba8unorm<half4> *p [[buffer(0)]], d
     half e = u[i];
     u[i] = e;
     threadgroup_barrier(mem_flags::mem_none);
-    out[i] = all(p[i] == v) && any(c != s[i]) ? d : c;
+    out[i] = all(v == p[i]) && any(c != s[i]) ? d : c;
 }

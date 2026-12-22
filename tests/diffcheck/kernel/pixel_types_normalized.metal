@@ -53,7 +53,7 @@ kernel void pixel_types_normalized(
     // A copy keeps the bits, here -128 and -127 of a snorm and a non-canonical rg11b10f alike.
     ((device rgba8snorm<half4>*)(o + 1792))[i] = ((device const rgba8snorm<half4>*)w)[i];
     ((device rg11b10f<float3>*)(o + 1856))[i] = ((device const rg11b10f<float3>*)w)[i];
-    e[i] = all(((device const rgba8unorm<half4>*)w)[i] == half4(f[i])) ? 1u : 0u;
+    e[i] = all(half4(f[i]) == ((device const rgba8unorm<half4>*)w)[i]) ? 1u : 0u;
     e[i + 64] = any(float4(f[i]) != ((device const rgba16unorm<float4>*)w)[i]) ? 1u : 0u;
-    e[i + 128] = ((device const r8unorm<half>*)w)[i] == 1.0h ? 1u : 0u;
+    e[i + 128] = 1.0h == ((device const r8unorm<half>*)w)[i] ? 1u : 0u;
 }

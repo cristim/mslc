@@ -295,8 +295,7 @@ Id Emitter::composeStruct(Id type, const std::vector<uint32_t>& parts) {
 // A pixel data type converts to and from its ALU type only where an initializer or "=" assigns it.
 void Emitter::refusePixel(Id type) {
 	if (const StructDecl* decl = pixelOf(type)) {
-		throw CompileError("this use of " + decl->name + " is not lowered: a pixel data type is copied, "
-			"initialized or assigned from itself or its ALU type, and compared with it by == and !=");
+		throw CompileError("this use of " + decl->name + " is not lowered");
 	}
 }
 
@@ -322,7 +321,10 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 	if (fromStruct && toStruct) {
 		return convertStruct(value, fromForm, toForm, toType);
 	}
-	refusePixel(fromType);
+	// A pixel data type is used as its ALU value; only convertImplicit stores one.
+	if (const StructDecl* from = pixelOf(fromType)) {
+		return convert(pixelLoad(value, *from), pixelAluType(*from), toType);
+	}
 	refusePixel(toType);
 
 	// A struct converts to another form of itself and to nothing else. A bool
@@ -447,6 +449,25 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 // until it is written as one.
 Id Emitter::convertImplicit(Id value, Id toType) {
 	const Id fromType = _builder.typeOf(value);
+	// Where a value of another type is expected, a pixel data type is its ALU type T, and where a pixel
+	// data type is expected the value converts to T and is stored (MSL 2.7, chapter 8).
+	const StructDecl* from = pixelOf(fromType);
+	const StructDecl* to = pixelOf(toType);
+	if (to && from != to && (!from || pixelAluType(*from) == pixelAluType(*to))) {
+		const Id given = pixelValue(value);
+		const Id alu = pixelAluType(*to);
+		if (_types.vectorWidth(_builder.typeOf(given)) > 1 && _builder.typeOf(given) != alu) {
+			throw CompileError(to->name + " converts from its ALU type, not from another vector type");
+		}
+		return pixelStore(convertImplicit(given, alu), *to, toType);
+	}
+	TypeTable::StructForm form;
+	if (from && !to && !_types.structForm(toType, form)) {
+		if (_types.vectorWidth(toType) > 1 && toType != pixelAluType(*from)) {
+			throw CompileError(from->name + " converts to its ALU type, not to another vector type");
+		}
+		return convertImplicit(pixelLoad(value, *from), toType);
+	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
 		&& _types.bitWidth(fromType) != 0) {
 		return broadcast(value, toType);

@@ -73,6 +73,17 @@ Id Emitter::emitConstruct(const Expression& expression) {
 			"as in (void)x;");
 	}
 
+	// A pixel data type from one value converts it, and from none holds zero bits.
+	if (const StructDecl* decl = target.isPointer || target.arrayLength ? nullptr : _unit.findStruct(target.namedType);
+		decl && decl->pixel) {
+		if (expression.arguments.size() > 1) {
+			throw CompileError(spelled + " is built from one value");
+		}
+		const Id type = declaredTypeOf(target);
+		return expression.arguments.empty() ? _types.zero(type)
+			: convertImplicit(emitExpression(*expression.arguments.front()), type);
+	}
+
 	// Only a scalar or a vector is a value a constructor produces. A pointer,
 	// an array or a struct is not: "float* p(0)" is a null pointer in C++ and
 	// not a pointer built from a value, and a local of a pointer type whose
@@ -608,8 +619,15 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	if (!target.namedType.empty()) {
 		const StructDecl& decl = *_unit.findStruct(target.namedType);
 		if (decl.pixel) {
-			// A braced list would fill the stored bits, not the ALU value.
-			throw CompileError("brace initialization of " + spelled + " is not lowered; write \"x = value\"");
+			// As Apple has it: nothing is zero bits and one value converts; a list of components is refused.
+			if (list.elements.empty()) {
+				return _types.zero(toType);
+			}
+			const InitializerElement& only = list.elements.front();
+			if (list.elements.size() > 1 || !only.fieldName.empty() || only.value->kind == ExpressionKind::InitList) {
+				throw CompileError("brace initialization of " + spelled + " takes one value");
+			}
+			return convertImplicit(emitExpression(*only.value), toType);
 		}
 		if (decl.hasConstructors) {
 			if (list.elements.empty() && _unit.defaultConstructsTrivially(decl)) {

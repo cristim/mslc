@@ -515,11 +515,11 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 void Emitter::storeToAddress(Id address, Id pointeeType, Id value) {
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (storageClass && *storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
-		storeIntoBuffer(address, convertAssigned(value, pointeeType));
+		storeIntoBuffer(address, convertImplicit(value, pointeeType));
 		return;
 	}
 
-	_builder.emit(spirv::OpStore, { address, convertAssigned(value, pointeeType) });
+	_builder.emit(spirv::OpStore, { address, convertImplicit(value, pointeeType) });
 }
 
 // What stands for the value of a constexpr that is never reached: only that it

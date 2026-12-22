@@ -1,4 +1,4 @@
-// EXPECT: error rgba8unorm<half4> is assigned from a value of its ALU type
+// EXPECT: error rgba8unorm<half4> converts from its ALU type
 //
 // half4 is the ALU type, not float4.
 #include <metal_stdlib>
