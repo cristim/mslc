@@ -207,7 +207,8 @@ Id Emitter::emitConstruct(const Expression& expression) {
 // float4(v3, 1), float4(v2, v2), float3(f, v2): the pieces fill the components
 // in the order written. Apple's compiler converts a scalar piece but takes a
 // vector piece only of the target's own component type, and the widths have to
-// add up to the target's; mslc accepts the same and rejects the rest.
+// add up to the target's; mslc accepts the same and rejects the rest. A float or
+// half is no piece of a bfloatN: neither converts to bfloat implicitly (MSL 2.24).
 Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 	const std::string spelled = typeName(*expression.constructType);
 	const Id component = _types.componentOf(toType);
@@ -243,6 +244,11 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 		if (_types.isAggregate(type)) {
 			throw CompileError(spelled + " is built from scalars and vectors, not from "
 				"a matrix or a struct");
+		}
+
+		if (_types.isBFloat(component) && _types.isFloat(type)) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
 		}
 
 		pieces.push_back(_types.isBFloat(type) || _types.isBFloat(component)
