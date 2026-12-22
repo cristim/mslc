@@ -5,8 +5,9 @@
 namespace mslc {
 
 const StructDecl* Emitter::pixelOf(Id type) {
-	TypeTable::StructForm form;
-	const StructDecl* decl = _types.structForm(type, form) ? _unit.findStruct(form.name) : nullptr;
+	// By name: structForm lays the struct out, which a value struct need not allow.
+	const std::string* name = _types.structNameOf(type, nullptr);
+	const StructDecl* decl = name ? _unit.findStruct(*name) : nullptr;
 	return decl && decl->pixel ? decl : nullptr;
 }
 
