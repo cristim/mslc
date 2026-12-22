@@ -8,7 +8,19 @@
 // DISASM-MATCH: OpExtInst %v4float %[0-9A-Za-z_]+ Pow
 // DISASM-MATCH: OpULessThan %bool %[0-9A-Za-z_]+ %uint_128
 // DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpFunctionParameter %uint[^_0-9A-Za-z]
+// The passed index picks the word (held inside the block's four) and the bit, which is kept only for an index
+// a texture can have.
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpIAdd %uint %[0-9A-Za-z_]+ %uint_0[^0-9]
 // DISASM-MATCH-CAPTURED: OpIAdd %uint $1 %uint_0
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpShiftRightLogical %uint %[0-9A-Za-z_]+ %uint_5[^0-9]
+// DISASM-MATCH-CAPTURED: OpShiftRightLogical %uint $2 %uint_5
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpBitwiseAnd %uint %[0-9A-Za-z_]+ %uint_3[^0-9]
+// DISASM-MATCH-CAPTURED: OpBitwiseAnd %uint $3 %uint_3
+// DISASM-MATCH-CAPTURED: OpVectorExtractDynamic %uint %[0-9A-Za-z_]+ $4[^0-9]
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpShiftLeftLogical %uint %uint_1[_0-9]* %[0-9A-Za-z_]+
+// DISASM-CAPTURE: (%[0-9A-Za-z_]+) = OpULessThan %bool %[0-9A-Za-z_]+ %uint_128
+// DISASM-MATCH-CAPTURED: OpULessThan %bool $2 %uint_128
+// DISASM-MATCH-CAPTURED: OpSelect %uint $6 $5 %uint_0[^0-9]
 #include <metal_stdlib>
 using namespace metal;
 void put(texture2d<float, access::write> t, uint2 p) { t.write(float4(0.5), p); }
