@@ -1,15 +1,15 @@
 // EXPECT: valid
 // MSL 2.2, 2.2.3, 2.5: a bfloatN in a buffer is n ushorts, 2 bytes apart. bfloat2, 3 and 4 take 4, 8 and 8 bytes,
 // aligned as much; packed_bfloat2, 3 and 4 take 4, 6 and 8, aligned to 2.
-// DISASM-MATCH: OpDecorate %_arr_ushort_uint_3 ArrayStride 2
+// DISASM-MATCH: OpDecorate %_arr_ushort_uint_3[_0-9]* ArrayStride 2
 // DISASM-MATCH: OpDecorate %_runtimearr__arr_ushort_uint_3[_0-9]* ArrayStride 8
 // DISASM-MATCH: OpDecorate %_runtimearr__arr_ushort_uint_3[_0-9]* ArrayStride 6
 // DISASM-MATCH: OpDecorate %_runtimearr__arr_ushort_uint_2[_0-9]* ArrayStride 4
 // DISASM-MATCH: OpDecorate %_runtimearr__arr_ushort_uint_4[_0-9]* ArrayStride 8
-// DISASM-MATCH: OpLoad %_arr_ushort_uint_3 %[0-9]+ Aligned 8
-// DISASM-MATCH: OpLoad %_arr_ushort_uint_3 %[0-9]+ Aligned 2
+// DISASM-MATCH: OpLoad %_arr_ushort_uint_3[_0-9]* %[0-9]+ Aligned 8
+// DISASM-MATCH: OpLoad %_arr_ushort_uint_3[_0-9]* %[0-9]+ Aligned 2
 // DISASM-MATCH: OpStore %[0-9]+ %[0-9]+ Aligned 8
-// DISASM-MATCH: OpLoad %_arr_ushort_uint_2 %[0-9]+ Aligned 4
+// DISASM-MATCH: OpLoad %_arr_ushort_uint_2[_0-9]* %[0-9]+ Aligned 4
 // DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_ushort
 // DISASM-NOT: SPV_KHR_bfloat16
 kernel void k(device bfloat2* a2 [[buffer(0)]], device bfloat3* a3 [[buffer(1)]], device bfloat4* a4 [[buffer(2)]],

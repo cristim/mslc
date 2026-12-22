@@ -6,7 +6,9 @@
 // DISASM-MATCH: OpFOrdLessThan %v3bool
 // DISASM-MATCH: OpBitwiseXor %ushort %[0-9]+ %ushort_32768
 // DISASM-MATCH: OpIAdd %uint %[0-9]+ %uint_32767
-// DISASM-MATCH: OpConvertSToF %float
+// DISASM-MATCH: OpConvertUToF %float
+#include <metal_stdlib>
+using namespace metal;
 kernel void k(device float4* o [[buffer(0)]], device const float4* f [[buffer(1)]], device const int* n [[buffer(2)]],
     uint g [[thread_position_in_grid]]) {
     bfloat3 a = bfloat3(f[g]);

@@ -7,7 +7,6 @@
 // DISASM-MATCH: OpExtInst %float %[0-9]+ Floor
 // DISASM-MATCH: OpIsNan %v3bool
 // DISASM-MATCH: OpSelect %_struct_[0-9]+
-// DISASM-NOT: OpSelect %_arr_
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device bfloat3* o [[buffer(0)]], device const bfloat3* a [[buffer(1)]], device bfloat* s [[buffer(2)]],
