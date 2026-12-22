@@ -1186,7 +1186,8 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   bind that lvalue. mslc has no qualified `T`. A by-value `T x` is unaffected (T is `float`).
 - Partial ordering covers values, pointers, vectors, class template instances and the `const` of a reference.
   Reported ambiguous even where C++ prefers one: a value beside a reference (`B<T>` or `vec<T, 3>` by value beside
-  `const thread T &`, `T` beside `const thread B<T> &`, `vec<T, 3>` beside `const thread vec<T, N> &`), arrays.
+  `const thread T &`, `T` beside `const thread B<T> &`, `vec<T, 3>` beside `const thread vec<T, N> &`), arrays. A
+  template whose signature cannot be read without the call's explicit arguments is ordered with them put in.
 - The result type of `f(x)` is known only once T is deduced, so `f(s).field` on a struct result is refused
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
