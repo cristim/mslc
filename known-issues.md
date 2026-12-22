@@ -257,6 +257,21 @@ an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
 
+## Pointer members of buffer structs (#519)
+
+A `device` or `constant` pointer member to a scalar, vector, matrix, struct or atomic is followed through the address
+held in memory: `s.p[i]`, `*s.p`, `n->next->value`, `s.p[i].m`, `(*s.p).m`, self-referential and mutually recursive
+structs. It is also a pointer value wherever a pointer local is: a pointer local's initialiser or new value, a helper's
+pointer argument, `d.p = s.p`, `&s.p[i]`, `s.p + n` and comparisons. A pointer to a struct is held as a `ulong` in the
+SPIR-V struct and converted where it is used; its layout and reflection are those of any pointer member.
+
+Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
+members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
+a pointer to a pointer, an array of pointers, and a `thread` or `threadgroup` pointer member. A struct with a pointer
+member still has no value form: a copy of it, a local, a by-value argument or a return is refused. Passing an atomic
+pointer member to a helper needs the atomic pointer parameters of #517. Values are checked by disassembly only, since
+diffcheck cannot put a buffer's address in memory.
+
 ## Casts to device and constant pointers (#483)
 
 A C-style cast to a `device` or `constant` pointer is a pointer expression, lowered wherever a pointer local or a
@@ -1524,7 +1539,8 @@ A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses ar
 specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
 
 Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
+buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+buffer struct), a pointer parameter (`constant S*`,
 Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
 C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
