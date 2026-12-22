@@ -119,6 +119,9 @@ std::string typeName(const Type& type) {
 	if (type.isConst) {
 		name = "const " + name;
 	}
+	if (type.coherent) {
+		name = "coherent " + name;
+	}
 
 	return name;
 }
@@ -330,7 +333,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		if (x.scalar != y.scalar || x.vectorWidth != y.vectorWidth || x.vectorWidthParam != y.vectorWidthParam
 			|| x.matrixColumns != y.matrixColumns || x.isPacked != y.isPacked
 			|| x.namedType != y.namedType || x.enumName != y.enumName || x.isAtomic != y.isAtomic
-			|| x.resource != y.resource || x.textureAccess != y.textureAccess
+			|| x.resource != y.resource || x.textureAccess != y.textureAccess || x.coherent != y.coherent
 			|| x.isDepth != y.isDepth || x.isMultisampled != y.isMultisampled) {
 			return false;
 		}

@@ -9,7 +9,7 @@ bool sameType(const Type& a, const Type& b) {
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray;
+		&& a.isStdArray == b.isStdArray && a.coherent == b.coherent;
 }
 
 
