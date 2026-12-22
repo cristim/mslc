@@ -201,6 +201,9 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 	if (matrixReference) {
 		_bufferMatrixTypes[memberIndex] = pointeeType;
 	}
+	if (!parameter.type.isPointer && parameter.type.isPacked) {
+		_bufferPackedMembers.insert(memberIndex);
+	}
 
 	// The block is emitted after the loop, once every member is known.
 	Binding binding;

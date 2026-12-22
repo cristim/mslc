@@ -21,6 +21,10 @@ void Emitter::preloadBufferBases() {
 				{ base, constantU32(0) });
 		}
 		_bufferBases.emplace(static_cast<uint32_t>(k), base);
+		// A packed vector reference is only as aligned as its components.
+		if (_bufferPackedMembers.count(static_cast<uint32_t>(k)) > 0) {
+			_packedAddresses.insert(base);
+		}
 		const auto boolType = _bufferBoolTypes.find(static_cast<uint32_t>(k));
 		if (boolType != _bufferBoolTypes.end()) {
 			boolAddress(base, boolType->second);
