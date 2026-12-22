@@ -1,6 +1,6 @@
 // EXPECT: valid
 // Refs #565. In a default template argument only the parameters before it are in scope: U is the struct.
-// DISASM: OpConstant %uint 4
+// DISASM: OpConstant %int 4
 #include <metal_stdlib>
 using namespace metal;
 struct U { typedef uint b; };

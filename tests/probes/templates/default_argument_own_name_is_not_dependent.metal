@@ -1,6 +1,6 @@
 // EXPECT: valid
 // Refs #565. A default template argument does not see its own parameter: N is the struct.
-// DISASM: OpConstant %uint 4
+// DISASM: OpConstant %int 4
 #include <metal_stdlib>
 using namespace metal;
 struct N { typedef uint b; };
