@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpReturnValue %int_2[_0-9]*
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 // DISASM-ORDER: %22 = OpFunction %void
 // DISASM-ORDER: OpFunctionCall %int %38
 // DISASM-ORDER: %38 = OpFunction %int

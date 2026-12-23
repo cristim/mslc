@@ -55,7 +55,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 				throw CompileError("an unqualified call has a conditional expression as an argument, whose "
 					"namespace argument-dependent lookup would search; that is not lowered yet");
 			}
-			type = tag && *tag != "<anonymous>" ? *tag : std::string();
+			type = tag ? *tag : std::string();
 		}
 		if (type.empty()) {
 			continue;
@@ -63,12 +63,28 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 		// A type of the file scope associates the file scope: its f is found from inside a namespace too.
 		// A namespace that is inline associates its enclosing one, and a namespace its inline members.
 		// A member of a struct associates the namespace around the struct, not the struct's own functions.
-		std::string around = type;
-		do {
-			const size_t scope = around.substr(0, around.find('<')).rfind("::");
-			around = scope == std::string::npos ? std::string() : around.substr(0, scope);
-		} while (_unit.findStruct(around));
-		std::vector<std::string> spaces { around };
+		// A class template specialization adds what the types of its type arguments associate, and theirs in turn
+		// ([basic.lookup.argdep]/2). Value arguments add nothing, and neither does a fundamental type.
+		std::vector<std::string> entities { type };
+		std::vector<std::string> spaces;
+		for (size_t k = 0; k < entities.size(); ++k) {
+			if (const StructDecl* made = _unit.findStruct(entities[k])) {
+				for (const TemplateArgument& templateArgument: made->classArguments) {
+					// Only a struct carries a name here: an enum as a template argument is refused.
+					const std::string& named = templateArgument.type.namedType;
+					if (templateArgument.isType && !named.empty()
+						&& std::find(entities.begin(), entities.end(), named) == entities.end()) {
+						entities.push_back(named);
+					}
+				}
+			}
+			std::string around = entities[k];
+			do {
+				const size_t scope = around.substr(0, around.find('<')).rfind("::");
+				around = scope == std::string::npos ? std::string() : around.substr(0, scope);
+			} while (_unit.findStruct(around));
+			if (std::find(spaces.begin(), spaces.end(), around) == spaces.end()) spaces.push_back(around);
+		}
 		for (size_t k = 0; k < spaces.size(); ++k) {
 			const std::string current = spaces[k];
 			const auto add = [&](const std::string& space) {
@@ -133,6 +149,30 @@ std::vector<Emitter::HelperFunction*> Emitter::helpersNamed(const std::string& n
 	return found == _helpers.end() ? std::vector<HelperFunction*>() : std::vector<HelperFunction*> { &found->second };
 }
 
+// A member function and a member function template of one name are ranked as one set. What a call returns is
+// also read by name before the call is ranked, so they have to agree on the struct and the enum they return.
+void Emitter::requireInferableMix(const std::string& name, const std::vector<HelperFunction*>& plain,
+	const std::vector<const FunctionTemplate*>& templates, const std::vector<TemplateArgument>& given) {
+	for (const HelperFunction* entry: plain) {
+		const FunctionDecl& definition = *entry->definition;
+		if (definition.parameters.empty() || definition.parameters[0].name != "this") {
+			throw CompileError("\"" + name + "\" is both a static member function and a member function template, "
+				"which is not lowered");
+		}
+		const Type& returned = returnTypeOf(definition);
+		for (const FunctionTemplate* declaration: templates) {
+			std::vector<TemplateArgument> arguments;
+			const FunctionDecl* pattern = templatePattern(*declaration, given, arguments);
+			if (pattern && (returned.isAuto || pattern->returnType.isAuto
+				|| returned.namedType != pattern->returnType.namedType
+				|| returned.enumName != pattern->returnType.enumName)) {
+				throw CompileError("the member function and the member function template \"" + name + "\" differ "
+					"in the struct or enum they return, or deduce it, which is not lowered");
+			}
+		}
+	}
+}
+
 std::vector<const FunctionTemplate*> Emitter::memberTemplatesOf(const std::string& owner, const std::string& member) const {
 	return owner.empty() ? std::vector<const FunctionTemplate*>() : templatesNamed(owner + "::" + member);
 }
@@ -144,12 +184,11 @@ std::vector<const FunctionTemplate*> Emitter::templatesNamed(const std::string& 
 
 // The templates a call's names denote that are declared above the call.
 std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector<std::string>& names,
-	const std::set<std::string>& adl) const {
+	const std::set<std::string>& adl, const Expression& call) const {
 	std::vector<const FunctionTemplate*> visible;
 	for (const std::string& name: names) {
 		for (const FunctionTemplate* declaration: templatesNamed(name)) {
-			if (declaration->order > callerOrder() && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))
-				&& !(_helper && !declaration->memberOf.empty() && _unit.sameClassTemplate(_helper->name, declaration->memberOf + "::"))) {
+			if (declaredBelow(*declaration) && !(!_callerOrderOverride && isInstance(_helper) && adl.count(name))) {
 				continue;
 			}
 			if (_unit.findFunction(declaration->name)) {
@@ -158,7 +197,28 @@ std::vector<const FunctionTemplate*> Emitter::visibleTemplates(const std::vector
 			visible.push_back(declaration);
 		}
 	}
-	return visible;
+	return withPacksExpanded(std::move(visible), call);
+}
+
+std::vector<const FunctionTemplate*> Emitter::withPacksExpanded(std::vector<const FunctionTemplate*> templates,
+	const Expression& call) const {
+	for (const FunctionTemplate*& declaration: templates) {
+		if (declaration->parameters.empty() || !declaration->parameters.back().isPack) {
+			continue;
+		}
+		const size_t count = packSizeFor(*declaration, call.left->templateArguments.size(), call.arguments.size());
+		std::unique_ptr<FunctionTemplate>& slot = _packExpansions[{ declaration, count }];
+		if (!slot) {
+			try {
+				slot = expandParameterPack(*declaration, count, _unit.templates);
+			} catch (const CompileError& error) {
+				throw CompileError("in the function template \"" + declaration->name + "\" (declared at line "
+					+ std::to_string(declaration->line) + "), which a call instantiates: " + error.what());
+			}
+		}
+		declaration = slot.get();
+	}
+	return templates;
 }
 
 // What a call can denote before its arguments are known: the templates of the names the parser found.
@@ -170,13 +230,16 @@ std::vector<const FunctionTemplate*> Emitter::templatesCalled(const Expression& 
 			all.insert(all.end(), named.begin(), named.end());
 		}
 	}
-	return all;
+	return withPacksExpanded(std::move(all), call);
 }
 
 // The type a call's result has before it is emitted, for one aspect (its struct, its enum): the
 // overloads of its arity have to agree. A template returning its own parameter has no struct or enum
 // here until it is deduced.
 const Type* Emitter::returningType(const Expression& call, std::string (*aspect)(const Type&)) {
+	if (call.constructorCall) {
+		return &*call.constructType;
+	}
 	const Type* chosen = nullptr;
 	const std::vector<HelperFunction*> named = helpersCalled(call);
 	const std::vector<const FunctionTemplate*> templates = templatesCalled(call);
@@ -196,7 +259,8 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		const FunctionDecl& definition = *candidate->definition;
 		if (total > 1
 			&& (candidate->firstOrder > callerOrder()
-				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(), callerOrder()))) {
+				|| !acceptsArgumentCount(definition.parameters, call.arguments.size(),
+					isMemberName(definition.name) ? SIZE_MAX : callerOrder()))) {
 			continue;
 		}
 		// Not deduced yet. The one function a call can name is emitted here to learn it; with overloads,
@@ -217,7 +281,7 @@ const Type* Emitter::returningType(const Expression& call, std::string (*aspect)
 		consider(returnTypeOf(definition));
 	}
 	for (const FunctionTemplate* declaration: templates) {
-		if (total > 1 && declaration->order > callerOrder()) {
+		if (total > 1 && declaredBelow(*declaration)) {
 			continue;
 		}
 		std::vector<TemplateArgument> arguments;
@@ -310,13 +374,15 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> candidates;
 	const bool dependent = !_callerOrderOverride && isInstance(_helper) && dependsOnTemplate(call);
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		const bool viaAdl = dependent && adl.count(entry->definition->name);
+		// A constructor is visible wherever its class is complete, which the parser has checked; an instance of a
+		// class template may name a struct declared below the template.
+		const bool viaAdl = call.constructorCall || (dependent && adl.count(entry->definition->name));
 		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}
 		visible.push_back(entry);
 		if (acceptsArgumentCount(entry->definition->parameters, call.arguments.size() + objects,
-				viaAdl ? SIZE_MAX : callerOrder())) {
+				viaAdl || isMemberName(entry->definition->name) ? SIZE_MAX : callerOrder())) {
 			candidates.push_back(entry);
 		}
 	}
@@ -417,7 +483,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const std::vector<Parameter>* list: lists) {
 		for (const Parameter& parameter: *list) {
 			enumParameter = enumParameter || !parameter.type.enumName.empty();
-			if (parameter.type.enumName == "<anonymous>") {
+			if (isUnnamedEnum(parameter.type.enumName)) {
 				throw CompileError("an overload of \"" + name + "\" takes a parameter of an anonymous enum, "
 					"which cannot be told from another anonymous enum here; that is not lowered yet");
 			}
@@ -453,7 +519,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		// Whether an argument is an enum decides its rank, and enumOf only knows what it can see.
 		argument.tag = enumOf(*argument.expression);
-		if (enumParameter && (!argument.tag || *argument.tag == "<anonymous>")) {
+		if (enumParameter && (!argument.tag || isUnnamedEnum(*argument.tag))) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
 				+ "\" is not known to be a particular enum, and an overload takes an enum; that is not "
 				"lowered yet");
@@ -467,6 +533,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		argument.value = emitNamed(*argument.expression);
 		anyEvaluated = true;
+		if (const Id type = _builder.typeOf(argument.value); !_types.matrixInfo(type) && _types.componentOf(type) != InvalidId) {
+			argument.width = _types.vectorWidth(type);
+			argument.packed = _unit.namesPackedType ? writtenPacking(*argument.expression) : std::optional<bool>(false);
+		}
 	}
 	_pendingObject = pendingObject;
 	_pendingAddress = pendingAddress;
@@ -478,6 +548,42 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 	}
 
+	// Where a vector's packing cannot be told and the choice depends on it, neither choice is safe.
+	for (size_t i = objects; i < arguments.size(); ++i) {
+		if (!arguments[i].width || arguments[i].packed) {
+			continue;
+		}
+		size_t takers = 0;
+		bool packedOnly = false, packed = false, plain = false;
+		const auto consider = [&](const Parameter& parameter, const FunctionDecl* pattern) {
+			const Type& type = parameter.type;
+			if (type.isPointer || type.arrayLength || type.isMatrix() || type.resource != ResourceKind::None) {
+				return;
+			}
+			const bool anyType = pattern && !type.isVector() && isTemplateMarker(type)
+				&& !pattern->dependentInstances.count(type.namedType);
+			if (!anyType && !(type.isVector() && (type.hasSizeParam() || type.vectorWidth == arguments[i].width))) {
+				return;
+			}
+			++takers;
+			packed = packed || type.isPacked;
+			packedOnly = packedOnly || (pattern && type.isPacked);
+			plain = plain || anyType;
+		};
+		for (const HelperFunction* entry: candidates) {
+			consider(entry->definition->parameters[i], nullptr);
+		}
+		for (const TemplateCandidate& candidate: patterns) {
+			consider(candidate.pattern->parameters[i], candidate.pattern);
+		}
+		// A plain T takes the argument's packing, on which the calls and layouts in its instance depend.
+		if (packedOnly || plain || (takers > 1 && packed)) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
+				+ "\" may be a packed vector, which mslc cannot tell from this expression, and that chooses the "
+				"function; assign it to a variable of its type first, or convert it, as float3(x) or packed_float3(x)");
+		}
+	}
+
 	// Whether the second template's parameters can all be read off the first's, by value types, pointers,
 	// class template instances and consistent markers; anything else (arrays) is left unordered.
 	const auto deducibleFrom = [&](const TemplateCandidate& from, const TemplateCandidate& to) {
@@ -485,22 +591,31 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		const bool written = from.ordering && to.ordering;
 		const FunctionDecl& source = *(written ? from.ordering : from.pattern);
 		const FunctionDecl& target = *(written ? to.ordering : to.pattern);
-		if (source.parameters.size() != target.parameters.size()) {
+		// A pack's expansion has as many parameters as there are arguments, and only those a call gives are
+		// ordered; a template with defaults may have more.
+		const bool expanded = from.declaration->packOrigin || to.declaration->packOrigin;
+		const size_t count = expanded ? arguments.size() : target.parameters.size();
+		if (expanded ? source.parameters.size() < count || target.parameters.size() < count
+				: source.parameters.size() != count) {
 			return false;
 		}
+		const auto packElement = [](const TemplateCandidate& candidate, size_t i) {
+			const FunctionTemplate* origin = candidate.declaration->packOrigin;
+			return origin && origin->packAt && i >= *origin->packAt;
+		};
 		const auto isParameter = [](const FunctionTemplate& declaration, const Type& type) {
 			return !type.isVector() && isTemplateMarker(type) && std::any_of(declaration.parameters.begin(), declaration.parameters.end(),
 				[&](const TemplateParameter& p) { return p.isType && templateMarker(p) == type.namedType; });
 		};
 		const auto isVectorPattern = [](const FunctionTemplate& declaration, const Type& type) {
-			if (!type.isVector() || type.isMatrix() || type.isPacked) {
+			if (!type.isVector()) {
 				return false;
 			}
 			const bool elemParam = isTemplateMarker(type) && std::any_of(declaration.parameters.begin(),
 				declaration.parameters.end(), [&](const TemplateParameter& p) {
 					return p.isType && templateMarker(p) == type.namedType;
 				});
-			return elemParam || !type.vectorWidthParam.empty();
+			return elemParam || type.hasSizeParam();
 		};
 		const auto isInstance = [](const FunctionDecl& decl, const Type& type) {
 			return decl.dependentInstances.count(type.namedType) > 0;
@@ -516,24 +631,30 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& slot->second.addressSpace == type.addressSpace);
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
-			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
+			if (!have.isVector() || have.isMatrix() != want.isMatrix() || have.isPacked != want.isPacked || have.arrayLength || !have.enumName.empty()
 				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
 				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;
 			}
-			if (!want.vectorWidthParam.empty()) {
-				const std::string key = !have.vectorWidthParam.empty()
-					? have.vectorWidthParam : std::to_string(have.vectorWidth);
-				const auto [slot, fresh] = boundWidths.emplace(want.vectorWidthParam, key);
-				if (!fresh && slot->second != key) {
-					return false;
+			const auto size = [&](const std::string& haveParam, uint32_t haveCount, const std::string& wantParam,
+				uint32_t wantCount) {
+				if (wantParam.empty()) {
+					return haveParam.empty() && haveCount == wantCount;
 				}
-			} else if (!have.vectorWidthParam.empty() || have.vectorWidth != want.vectorWidth) {
+				const std::string key = !haveParam.empty() ? haveParam : std::to_string(haveCount);
+				const auto [slot, fresh] = boundWidths.emplace(wantParam, key);
+				return fresh || slot->second == key;
+			};
+			if (!size(have.matrixColumnsParam, have.matrixColumns, want.matrixColumnsParam, want.matrixColumns)
+				|| !size(have.vectorWidthParam, have.vectorWidth, want.vectorWidthParam, want.vectorWidth)) {
 				return false;
 			}
 			Type elem = have;
 			elem.vectorWidth = 0;
 			elem.vectorWidthParam.clear();
+			elem.matrixColumns = 0;
+			elem.matrixColumnsParam.clear();
+			elem.isPacked = false;
 			elem.isConst = false;
 			if (isTemplateMarker(want)) {
 				return bind(want.namedType, elem);
@@ -586,7 +707,11 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			}
 			return true;
 		};
-		for (size_t i = 0; i < target.parameters.size(); ++i) {
+		for (size_t i = 0; i < count; ++i) {
+			// A parameter that is no pack does not deduce from one ([temp.deduct.type] p10).
+			if (packElement(from, i) && !packElement(to, i)) {
+				return false;
+			}
 			const Parameter& a = source.parameters[i];
 			const Parameter& b = target.parameters[i];
 			const auto plain = [](const Parameter& p) {
@@ -598,6 +723,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			};
 			if (pointer(a) && pointer(b)) {
 				if (a.type.addressSpace != b.type.addressSpace || (b.type.isConst && !a.type.isConst)
+					|| (b.type.coherent && !a.type.coherent)
 					|| isInstance(source, a.type) || isInstance(target, b.type)) {
 					return false;
 				}
@@ -605,6 +731,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				pointee.isPointer = false;
 				pointee.addressSpace = AddressSpace::None;
 				pointee.isConst = a.type.isConst && !b.type.isConst;
+				pointee.coherent = a.type.coherent && !b.type.coherent;
 				if (isVectorPattern(*to.declaration, b.type)) {
 					if (!matchVector(pointee, b.type)) {
 						return false;
@@ -614,7 +741,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						return false;
 					}
 				} else if (isParameter(*from.declaration, a.type) || isVectorPattern(*from.declaration, a.type)
-					|| a.type.isConst != b.type.isConst || !sameValueType(a.type, b.type)) {
+					|| a.type.isConst != b.type.isConst || a.type.coherent != b.type.coherent
+					|| !sameValueType(a.type, b.type)) {
 					return false;
 				}
 				continue;
@@ -700,8 +828,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& _types.structForm(_builder.typeOf(arguments[0].value), argForm)
 				&& argForm.name == candidate.declaration->memberOf) {
 				throw CompileError("copy construction of \"" + candidate.declaration->memberOf
-					+ "\" with parentheses when it declares a constructor template is not lowered yet; "
-					"copy it with \"=\" instead");
+					+ "\" with parentheses when it declares a constructor template is not lowered yet");
 			}
 		}
 		try {
@@ -853,11 +980,17 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList) + advice);
 	}
 
+	// Of two templates that each deduce from the other, the one without a function parameter pack is more
+	// specialized, which only an empty pack leaves to decide ([temp.deduct.partial] p11).
+	const auto beforePack = [](const TemplateCandidate& candidate) {
+		const FunctionTemplate* origin = candidate.declaration->packOrigin;
+		return origin && origin->packAt ? *origin->packAt : SIZE_MAX;
+	};
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {
 		const auto a = patternOf.find(first);
 		const auto b = patternOf.find(second);
 		return a != patternOf.end() && b != patternOf.end() && deducibleFrom(*a->second, *b->second)
-			&& !deducibleFrom(*b->second, *a->second);
+			&& (!deducibleFrom(*b->second, *a->second) || beforePack(*a->second) > beforePack(*b->second));
 	};
 	return chosen(selectBestOverload(name, viable, moreSpecialized));
 }
