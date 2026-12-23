@@ -8,7 +8,6 @@ namespace mslc {
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
 	declareParameters();
-	declareSubgroupLaneInputs();
 	declareStageOutputs();
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
@@ -154,7 +153,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	loadStageInputs();
 	loadThreadsPerThreadgroup();
 	loadDerivedBuiltins();
-	copyWrittenBuiltins();
+	localizeBuiltins();
 	emitGridMask();
 	emitFunctionBody(*_entryPoint->body);
 	if (!_terminated) {
@@ -168,6 +167,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		emitHelper(*_helperQueue[i]);
 	}
 	_helperQueue.clear();
+	appendSubgroupBuiltins();
 
 	if (_entryPoint->stage == Stage::Fragment && _helperInvocation != InvalidId) {
 		const std::set<const FunctionDecl*> reached = reachedFunctions();
@@ -250,7 +250,9 @@ bool Emitter::isExported(const FunctionDecl& helper) const {
 // or not anything in the unit calls it: another unit's call is what makes it live.
 void Emitter::emitLibraryHelpers() {
 	_entryPoint = &_libraryScope;
-	for (const FunctionDecl& helper: _unit.helpers) {
+	// By index: emitting one can commit a template instance, which appends its lambdas' operator().
+	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& helper = _unit.helpers[i];
 		if (!isExported(helper)) {
 			continue;
 		}
@@ -264,8 +266,8 @@ void Emitter::emitLibraryHelpers() {
 				linkageName(helper), kLinkageExport);
 			// An auto export was emitted to deduce its type with no body open to follow.
 			flushDeferredFunctions();
-			for (size_t i = 0; i < _helperQueue.size(); ++i) {
-				emitHelper(*_helperQueue[i]);
+			for (size_t k = 0; k < _helperQueue.size(); ++k) {
+				emitHelper(*_helperQueue[k]);
 			}
 			_helperQueue.clear();
 		} catch (const StageError& error) {
@@ -388,6 +390,7 @@ std::string Emitter::run() {
 		_bufferMembers.clear();
 		_bufferBoolTypes.clear();
 		_bufferMatrixTypes.clear();
+		_bufferPackedMembers.clear();
 		_bufferBases.clear();
 		_interface.clear();
 		for (const FileScopeArray& array: _fileScopeArrays) {
@@ -409,12 +412,13 @@ std::string Emitter::run() {
 		_threadsPerThreadgroup = nullptr;
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
-		_subgroupBuiltins.clear();
 		_masksGridSize = false;
 		_stageInputs.clear();
 		_attachmentParameters.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
+		_fragCoordParameter = nullptr;
+		_perSample = false;
 		_terminated = false;
 
 		emitEntryPoint(functionType);
@@ -471,6 +475,7 @@ std::string Emitter::run() {
 	if (_options.linkageObject) {
 		emitLibraryHelpers();
 	}
+	checkReferenceWrites();
 
 	// After the library helpers, which can be the only code that declares half.
 	if (_types.declaresHalf()) {
@@ -498,7 +503,9 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 		// one nothing could ever call it, so it is an error.
 		std::set<std::string> exportable;
 		const std::vector<const FunctionDecl*> none;
-		for (const FunctionDecl& helper: unit.helpers) {
+		// By index: an attempt can commit a template instance, which appends its lambdas' operator().
+		for (size_t i = 0; i < unit.helpers.size(); ++i) {
+			const FunctionDecl& helper = unit.helpers[i];
 			if (!helper.body || helper.isLocal) {
 				continue;
 			}

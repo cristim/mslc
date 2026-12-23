@@ -1,8 +1,8 @@
 // EXPECT: valid
 // DISASM: BuiltIn SubgroupLocalInvocationId
-// DISASM-NOT: OpCapability Int16
+// DISASM: OpCapability Int16
 //
-// All five take ushort, as long as they agree; ushort is lowered as a 32-bit value, so no Int16 capability.
+// All five take ushort, as long as they agree; each is a 16-bit value, so that it promotes to int (MSL 3.1).
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device uint* out [[buffer(0)]],
