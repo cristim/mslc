@@ -548,13 +548,14 @@ TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 		return argument;
 	}
 	argument.isType = false;
+	const size_t valueAt = _position;
 	const ExpressionPtr value = parseAdditive();
 	// A ">>" closes two lists ([temp.names]/3); the caller splits it.
 	if (!at(TokenKind::Comma) && !at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		throw CompileError("this template argument is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
-	if (_deducingSignature && value->kind == ExpressionKind::Identifier && !value->fileScope
+	if (_deducingSignature && _position == valueAt + 1 && value->kind == ExpressionKind::Identifier && !value->fileScope
 		&& value->name.rfind("<template ", 0) == 0 && !_enumConstants.count(value->name)) {
 		argument.unbound = true;
 		argument.valueParam = value->name;
