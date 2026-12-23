@@ -168,6 +168,21 @@ foreach(multiword IN LISTS multiwords)
 		-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_equivalence.cmake)
 endforeach()
 
+# A struct of resources parameter is its members written as parameters: one test per
+# tests/equivalence/<name>.struct.metal, against its <name>.params.metal.
+file(GLOB structs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence/*.struct.metal)
+foreach(struct IN LISTS structs)
+	get_filename_component(name ${struct} NAME)
+	string(REGEX REPLACE "\\.struct\\.metal$" "" name ${name})
+	add_test(NAME equivalence/${name} COMMAND ${CMAKE_COMMAND}
+		-DMSLC=$<TARGET_FILE:mslc-cli>
+		-DSPIRV_DIS=${SPIRV_DIS}
+		-DMACRO=${struct}
+		-DEXPANDED=${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence/${name}.params.metal
+		-DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/equivalence/${name}
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_equivalence.cmake)
+endforeach()
+
 # "*p" is "p[0]": one test per tests/equivalence/<name>.deref.metal, against its
 # <name>.index.metal, which is the same program with every dereference written as
 # an index. The two have to disassemble identically, not just both compile.

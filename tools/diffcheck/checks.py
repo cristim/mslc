@@ -77,8 +77,9 @@ def control_holds(groups, mine, apple):
     for g in groups:
         fired = perturb(g, mine, apple)
         if fired:
-            copy, name, _ = fired
-            index = next(i for i, l in g.items() if l["name"] == name)
+            copy = fired[0]
+            # By content, not name: members of two structs may share a name.
+            index = next(i for i in g if copy[i] != mine[i])
             held.append(bool(compare.compare(g[index], apple[index], copy[index], 0)))
     return bool(held) and all(held)
 

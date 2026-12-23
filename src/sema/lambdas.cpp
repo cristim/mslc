@@ -184,7 +184,9 @@ Id Emitter::emitLambda(const Expression& list) {
 			continue;
 		}
 		const Id value = emitExpression(*list.elements[i].value);
-		parts.push_back(convertImplicit(value, declaredTypeOf(closure.fields[parts.size()].type)));
+		const Type& field = closure.fields[parts.size()].type;
+		refuseUnrunCopy(*list.elements[i].value, field, value, "a lambda's capture by copy");
+		parts.push_back(convertImplicit(value, declaredTypeOf(field)));
 	}
 	return parts.empty() ? _types.zero(declaredTypeOf(type)) : composeStruct(declaredTypeOf(type), parts);
 }
