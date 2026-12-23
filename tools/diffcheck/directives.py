@@ -10,6 +10,7 @@
   // DIFFCHECK-ULP: <buffer> <n>                    ULP bound for that buffer's float leaves, replacing the one chosen
                                                      from the builtins the source calls (0 = bit-exact); an attachment
                                                      name in graphics. Tightens a buffer a loose neighbour would hide.
+  // NEEDS-METAL: 4.1                                the file uses that Metal version: skipped when Apple's compiler is older
   // DIFFCHECK-TEXEL: <texture_buffer> <1|2|4>       components per texel of that texture_buffer (R, RG or RGBA;
                                                      4 when absent), so the one- and two-component formats are run
   // DIFFCHECK-MIPS: <texture> <2|3>                 seed 2 or 3 mip levels for that read-only texture
@@ -70,6 +71,12 @@ def parse(source):
     result = {"run": {}, "writes_zero": False, "exclude": {}, "byte_layout": {}, "range": {}, "float_range": {}, "ulp": {}, "texel": {}, "mips": {}, "unused": {}, "geometry": None, "indexes": None, "position": None,
               "depth": False}
     for line in source.splitlines():
+        if re.match(r"\s*//\s*NEEDS-METAL\b", line):
+            m = re.match(r"\s*//\s*NEEDS-METAL:\s*([0-9])\.([0-9])\s*$", line)
+            if not m:
+                raise ValueError("bad NEEDS-METAL line %r (want <major>.<minor>)" % line.strip())
+            result["needs_metal"] = (int(m.group(1)), int(m.group(2)))
+            continue
         m = re.match(r"\s*//\s*RUN:\s*(.*)$", line)
         if m:
             result["run"].update(parse_run_pairs(m.group(1).split()))
