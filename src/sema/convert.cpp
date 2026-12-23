@@ -260,11 +260,32 @@ Id Emitter::convertArray(Id value, Id fromType, Id toType) {
 	for (uint32_t i = 0; i < _types.arrayLength(fromType); ++i) {
 		Id element = _builder.emitTyped(spirv::OpCompositeExtract, fromElement, { value, i });
 		if (fromElement != toElement) {
-			element = convert(element, fromElement, toElement);
+			element = convertElement(element, fromElement, toElement);
 		}
 		elements.push_back(element);
 	}
 	return _builder.emitTyped(spirv::OpCompositeConstruct, toType, elements);
+}
+
+// An element of an array, where a packed vector or a bool vector is stored as an array of its components and held
+// as a vector.
+Id Emitter::convertElement(Id value, Id fromType, Id toType) {
+	Id stored = InvalidId;
+	uint32_t width = 0;
+	const bool fromStored = _types.storedVector(fromType, stored, width) && _types.vectorWidth(toType) == width;
+	const bool toStored = !fromStored && _types.storedVector(toType, stored, width)
+		&& _types.vectorWidth(fromType) == width;
+	if (!fromStored && !toStored) {
+		return convert(value, fromType, toType);
+	}
+	const Id fromLane = fromStored ? stored : _types.componentOf(fromType);
+	const Id toLane = toStored ? stored : _types.componentOf(toType);
+	std::vector<uint32_t> lanes;
+	for (uint32_t lane = 0; lane < width; ++lane) {
+		const Id part = _builder.emitTyped(spirv::OpCompositeExtract, fromLane, { value, lane });
+		lanes.push_back(convert(part, fromLane, toLane));
+	}
+	return _builder.emitTyped(spirv::OpCompositeConstruct, toType, lanes);
 }
 
 Id Emitter::convertStruct(Id value, const TypeTable::StructForm& from,

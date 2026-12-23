@@ -1,5 +1,7 @@
 #include "sema/emitter.h"
 
+#include <functional>
+
 namespace mslc {
 
 bool isAtomicFunction(const std::string& name) {
@@ -50,7 +52,131 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
 
+// "(device atomic_uint *)&s.n": a cast of plain memory to an atomic pointer, as an atomic function's pointer
+// argument. The operand's own address is the atomic's; its memory has to hold a 32-bit scalar.
+Id Emitter::atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat) {
+	const Type& target = *cast.constructType;
+	const bool isFloatTarget = target.scalar == ScalarKind::Float;
+	if (target.scalar != ScalarKind::UInt && target.scalar != ScalarKind::Int && !(isFloatTarget && isFloat)) {
+		throw CompileError(function + " does not take a cast to " + typeName(target));
+	}
+	if (target.addressSpace == AddressSpace::Constant) {
+		throw CompileError(function + " takes a device or threadgroup atomic, not one in the constant address space");
+	}
+	if (target.isConst && function != "atomic_load_explicit") {
+		throw CompileError(function + " changes the atomic, and the cast makes it const; only "
+			"atomic_load_explicit reads it");
+	}
+	const bool threadgroup = target.addressSpace == AddressSpace::Threadgroup;
+	const Expression& operand = *cast.arguments[0];
+
+	Id address = InvalidId;
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& place = *operand.left;
+		if (inConstantSpace(place)) {
+			throw CompileError("a cast from a pointer in the constant address space to one in the "
+				+ std::string(addressSpaceName(target.addressSpace)) + " one converts between mismatching address "
+				"spaces, which Metal rejects");
+		}
+		address = emitPlaceAddress(place);
+	} else if (!threadgroup && pointerForm(operand)) {
+		const Binding& from = *pointerRoot(operand);
+		if (from.pointeeMsl.addressSpace != AddressSpace::Device) {
+			throw CompileError("a cast from a pointer in the " + std::string(addressSpaceName(from.pointeeMsl.addressSpace))
+				+ " address space to one in the device one converts between mismatching address spaces, which Metal "
+				"rejects");
+		}
+		Parameter source;
+		source.type = from.pointeeMsl;
+		source.type.isPointer = true;
+		source.type.isConst = true;
+		source.name = "cast operand";
+		address = bufferPointerArgument(operand, source, "the operand of a pointer cast");
+	} else {
+		throw CompileError(function + " takes a cast of &place or of a pointer into a buffer to an atomic pointer; "
+			"this operand is not one");
+	}
+
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	const auto wanted = threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::PhysicalStorageBuffer;
+	const std::optional<ScalarKind> held = _types.scalarKindOf(valueTypeAt(address));
+	if (!storage || *storage != wanted) {
+		throw CompileError("the operand of a cast to " + typeName(target) + " is not in the "
+			+ addressSpaceName(target.addressSpace) + " address space");
+	}
+	if (!held || (*held != ScalarKind::UInt && *held != ScalarKind::Int && *held != ScalarKind::Float)) {
+		throw CompileError(function + " takes a cast of a uint, int or float place to an atomic pointer");
+	}
+	isSigned = target.scalar == ScalarKind::Int;
+	if (isFloat) {
+		*isFloat = isFloatTarget;
+	}
+	if (*held == target.scalar) {
+		return address;
+	}
+	// A variable in Workgroup storage has no reinterpretation.
+	if (threadgroup) {
+		throw CompileError(function + " takes a cast of a threadgroup place of the atomic's own type only");
+	}
+	// Through the integer address: NVIDIA's compiler crashes on an OpBitcast between these two pointer types.
+	const Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { address });
+	return _builder.emitTyped(spirv::OpConvertUToPtr,
+		_types.pointer(wanted, _types.scalar(target.scalar)), { integer });
+}
+
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
+	const auto isAtomicCast = [](const Expression& e) {
+		return e.kind == ExpressionKind::Construct && e.isPointerCast && e.constructType->isAtomic;
+	};
+	if (isAtomicCast(argument)) {
+		return atomicCastAddress(argument, function, isSigned, isFloat);
+	}
+	// &((device atomic_int*)p)[i], (device atomic_int*)p + i + j and i + the cast: steps of atomics from the cast.
+	std::vector<std::pair<const Expression*, bool>> steps;
+	const Expression* cast = &argument;
+	if (argument.kind == ExpressionKind::Unary && argument.unaryOperator == UnaryOperator::AddressOf
+		&& argument.left->kind == ExpressionKind::Index && argument.left->arguments.size() == 1) {
+		steps.emplace_back(argument.left->arguments[0].get(), false);
+		cast = argument.left->left.get();
+	}
+	while (cast->kind == ExpressionKind::Binary && (cast->binaryOperator == BinaryOperator::Add
+			|| cast->binaryOperator == BinaryOperator::Subtract)) {
+		const bool subtract = cast->binaryOperator == BinaryOperator::Subtract;
+		const std::function<bool(const Expression&)> holds = [&](const Expression& e) {
+			return isAtomicCast(e) || (e.kind == ExpressionKind::Binary && (e.binaryOperator == BinaryOperator::Add
+					|| e.binaryOperator == BinaryOperator::Subtract) && (holds(*e.left) || holds(*e.right)));
+		};
+		if (holds(*cast->left)) {
+			steps.emplace_back(cast->right.get(), subtract);
+			cast = cast->left.get();
+		} else if (!subtract && holds(*cast->right)) {
+			steps.emplace_back(cast->left.get(), false);
+			cast = cast->right.get();
+		} else {
+			break;
+		}
+	}
+	if (cast != &argument && isAtomicCast(*cast)) {
+		if (cast->constructType->addressSpace == AddressSpace::Threadgroup) {
+			throw CompileError(function + " takes a step from a cast to a device atomic pointer only");
+		}
+		const Id address = atomicCastAddress(*cast, function, isSigned, isFloat);
+		const Id longType = _types.scalar(ScalarKind::Long);
+		const Id ulongType = _types.scalar(ScalarKind::ULong);
+		Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, ulongType, { address });
+		// The innermost step is written first.
+		for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
+			const Id value = emitExpression(*it->first);
+			const auto kind = _types.scalarKindOf(_builder.typeOf(value));
+			if (!kind || *kind == ScalarKind::Float || *kind == ScalarKind::Half || *kind == ScalarKind::Bool) {
+				throw CompileError(function + " takes an integer step from an atomic pointer");
+			}
+			const Id bytes = _builder.emitTyped(spirv::OpIMul, longType, { convertImplicit(value, longType),
+				convertImplicit(constantU32(4), longType) });
+			integer = _builder.emitTyped(it->second ? spirv::OpISub : spirv::OpIAdd, ulongType, { integer, bytes });
+		}
+		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(address), { integer });
+	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;
@@ -78,6 +204,19 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			"pointer, or the address of one of its elements");
 	}
 	const Binding* found = findBinding(*pointer);
+	// "&x" of a "device atomic_uint &x" parameter is the address it was passed.
+	if (found && addressOfLocal && found->pointeeMsl.isAtomic && found->isAddress
+		&& found->storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
+		if (found->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and \"" + pointer->name
+				+ "\" is a const reference; only atomic_load_explicit reads it");
+		}
+		isSigned = found->pointeeMsl.scalar == ScalarKind::Int;
+		if (isFloat) {
+			*isFloat = found->pointeeMsl.scalar == ScalarKind::Float;
+		}
+		return found->id;
+	}
 	if (!found || !found->pointeeMsl.isAtomic
 		|| (!found->isBuffer && found->storageClass != spirv::StorageClass::Workgroup)) {
 		throw CompileError(function + " takes a device atomic_uint or atomic_int pointer, or &local for a "
