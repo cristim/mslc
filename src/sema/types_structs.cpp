@@ -230,10 +230,6 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			throw CompileError("struct \"" + decl->name + "\" contains itself (\"" + field.name + "\")");
 		}
 
-		if (field.type.arrayLength && (field.type.isPacked || field.type.storageScalar() == ScalarKind::Bool)) {
-			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name + "\" is an array of "
-				+ (field.type.isPacked ? "a packed vector" : "bool") + ", which mslc does not lay out yet");
-		}
 		if (field.type.arrayLength && field.type.isPointer) {
 			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name
 				+ "\" is an array of pointers, which mslc does not lower");
