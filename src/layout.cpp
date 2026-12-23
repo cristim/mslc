@@ -39,17 +39,17 @@ uint64_t alignTo(uint64_t offset, uint32_t alignment) {
 }
 
 // The element a member is made of, before any array dimension: what Metal
-// lays out for one scalar, vector or matrix of its type, or for a pointer. A
-// struct element (given the unit that declares it) is the struct laid out whole.
+// lays out for one scalar, vector or matrix of its type, or for a pointer or a
+// texture or sampler handle. A struct element (given the unit that declares it) is the struct laid out whole.
 VectorLayout elementLayout(const Type& type, const TranslationUnit* unit) {
-	if (type.isPointer) {
+	if (type.isPointer || type.resource != ResourceKind::None) {
 		return { 8, 8 };
 	}
 	if (!type.namedType.empty() && unit) {
 		return structElementLayout(type.namedType, *unit);
 	}
 	const uint32_t components = type.vectorWidth > 1 ? type.vectorWidth : 1;
-	const uint32_t scalarBytes = storageBytesOf(type.scalar);
+	const uint32_t scalarBytes = storageBytesOf(type.storageScalar());
 	return type.isMatrix() ? matrixLayoutFor(scalarBytes, type.matrixColumns, components)
 		: type.isPacked ? packedVectorLayoutFor(scalarBytes, components)
 		: vectorLayoutFor(scalarBytes, components);
@@ -226,9 +226,6 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 		element = structLayoutOf(type.namedType, unit, depth);
 	} else if (type.scalar == ScalarKind::Void) {
 		throw CompileError("sizeof of void");
-	} else if (type.isAtomic && type.scalar == ScalarKind::Bool) {
-		throw CompileError("the size of atomic_bool is not lowered: the specification does not state it "
-			"(MSL 2.6)");
 	} else {
 		const VectorLayout vector = elementLayout(type);
 		element = { vector.size, vector.alignment };

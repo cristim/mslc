@@ -53,6 +53,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
 		if (parameter.isDeviceReference()
+			|| (i < helper.argumentReferences.size() && helper.argumentReferences[i])
 			|| (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
@@ -77,6 +78,13 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		}
 	}
 
+	std::vector<Id> textureIndices(values.size(), InvalidId);
+	if (!isExported(definition)) {
+		for (const size_t i: helper.flagParameters) {
+			textureIndices[i] = _builder.emitTyped(spirv::OpFunctionParameter, _uintType, { });
+		}
+	}
+
 	// A helper emitted to deduce its return type is emitted inside another's body, which keeps its own.
 	Prologue outer = std::exchange(_prologue, Prologue());
 	const Id entryBlock = _builder.nextId();
@@ -93,22 +101,41 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 
+		if (i < helper.argumentReferences.size() && helper.argumentReferences[i]) {
+			bindArgumentReference(parameter, *helper.argumentReferences[i], values[i]);
+			continue;
+		}
+
 		if (parameter.type.resource != ResourceKind::None) {
 			Binding bound;
 			bound.functionResource = true;
 			bound.id = values[i];
 			// A caller may pass an element picked by a non-uniform index, which a helper emitted once cannot
 			// tell from a uniform one, so with a descriptor array in the entry point what it loads is non-uniform.
-			if (hasResourceArrays()) {
+			if (hasResourceArrays() && !parameter.type.arrayLength) {
 				_nonUniformIds.insert(values[i]);
 			}
 			bound.isPointer = true;
-			bound.pointeeType = resourcePointee(parameter.type);
+			bound.atomicImage = i < helper.atomicImages.size() && helper.atomicImages[i];
+			bound.pointeeType = resourcePointee(parameter.type, bound.atomicImage);
 			bound.storageClass = spirv::StorageClass::UniformConstant;
 			bound.pointeeMsl = parameter.type;
 			bound.pointeeMsl.isPointer = false;
 			bound.pointeeMsl.addressSpace = AddressSpace::None;
+			bound.resourceArrayLength = parameter.type.arrayLength.value_or(0);
+			bound.pointeeMsl.arrayLength.reset();
+			bound.pointeeMsl.isStdArray = false;
 			bound.resourcePointer = parameter.type.isPointer;
+			// An exported helper's signature is fixed, so no call chooses its format.
+			if (parameter.type.isTexture() && !parameter.type.arrayLength && !isExported(definition)) {
+				bound.formatKey = imageFormatKey(definition, i);
+			}
+			if (parameter.type.isTexture()) {
+				bound.textureParameter = textureParameterKey(definition, i);
+				bound.metalIndexPassed = textureIndices[i] != InvalidId;
+				bound.hasMetalIndex = bound.metalIndexPassed;
+				bound.metalIndexOffset = textureIndices[i];
+			}
 			_bindings[parameter.name] = bound;
 			continue;
 		}
@@ -708,21 +735,38 @@ Id Emitter::emitExponentBuiltin(const MathBuiltin& builtin, const std::vector<Ex
 
 	if (builtin.shape == MathShape::Frexp) {
 		// Apple's frexp (measured on the GPU): an infinity or a NaN keeps itself as the mantissa with
-		// exponent 0, and a zero, or a float denormal, which the GPU flushes (a half denormal it keeps),
-		// gives a positive-zero mantissa with exponent 0. GLSL's FrexpStruct gives the exponent 129 for
-		// an infinity and -0 for -0.
+		// exponent 0, a zero gives a positive-zero mantissa with exponent 0, and a float denormal is
+		// decomposed like any other value. GLSL's FrexpStruct gives the exponent 129 for an infinity and -0
+		// for -0, and a device may flush a denormal, so that one is taken apart on its bits.
 		const Id pair = glslInstruction(kFrexpStruct, _builder.emitDecl(spirv::OpTypeStruct, { wide, intType }), { widened });
-		const Id smallest = floatConstant(isHalf ? 2.98023224e-08f : 1.17549435e-38f);
-		const Id flushed = _builder.emitTyped(spirv::OpFOrdLessThan, boolType,
-			{ glslInstruction(kFAbs, wide, { widened }), smallest });
+		const FloatBits bits = emitFloatBits(widened);
 		const Id noExponent = _builder.emitTyped(spirv::OpLogicalOr, boolType,
-			{ flushed, _builder.emitTyped(spirv::OpLogicalOr, boolType,
+			{ bits.isZero, _builder.emitTyped(spirv::OpLogicalOr, boolType,
 				{ isInfinity(widened), _builder.emitTyped(spirv::OpIsNan, boolType, { widened }) }) });
-		const Id zeroInt = _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::Int), { 0u });
-		storeOutParameter(*arguments[1], _builder.emitTyped(spirv::OpSelect, intType, { noExponent,
-			width > 1 ? _builder.emitDeclTyped(spirv::OpConstantComposite, intType, std::vector<uint32_t>(width, zeroInt))
-				: zeroInt, field(pair, intType, 1) }), name);
-		const Id mantissa = _builder.emitTyped(spirv::OpSelect, wide, { flushed, floatConstant(0.0f), field(pair, wide, 0) });
+		const Id uintType = vectorOf(ScalarKind::UInt);
+		const auto word = [&](uint32_t value) {
+			return packConstantVector(ScalarKind::UInt, std::vector<uint32_t>(width, value));
+		};
+		const auto number = [&](int32_t value) {
+			return packConstantVector(ScalarKind::Int, std::vector<uint32_t>(width, static_cast<uint32_t>(value)));
+		};
+		const Id whole = _builder.emitTyped(spirv::OpSelect, intType, { noExponent, number(0), field(pair, intType, 1) });
+		const Id denormalExponent = _builder.emitTyped(spirv::OpISub, intType, { bits.highestBit, number(148) });
+		storeOutParameter(*arguments[1],
+			_builder.emitTyped(spirv::OpSelect, intType, { bits.isDenormal, denormalExponent, whole }), name);
+		// The denormal's mantissa in [0.5, 1): its highest set bit becomes the implicit one.
+		const Id shift = _builder.emitTyped(spirv::OpBitcast, uintType,
+			{ _builder.emitTyped(spirv::OpISub, intType, { number(23), bits.highestBit }) });
+		const Id fraction = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+			{ _builder.emitTyped(spirv::OpShiftLeftLogical, uintType, { bits.fraction, shift }), word(0x007FFFFF) });
+		const Id denormalMantissa = _builder.emitTyped(spirv::OpBitcast, wide,
+			{ _builder.emitTyped(spirv::OpBitwiseOr, uintType,
+				{ _builder.emitTyped(spirv::OpBitwiseOr, uintType,
+					{ _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { bits.bits, word(0x80000000u) }), word(0x3F000000) }),
+					fraction }) });
+		const Id normalMantissa = _builder.emitTyped(spirv::OpSelect, wide,
+			{ bits.isZero, floatConstant(0.0f), field(pair, wide, 0) });
+		const Id mantissa = _builder.emitTyped(spirv::OpSelect, wide, { bits.isDenormal, denormalMantissa, normalMantissa });
 		return narrow(mantissa);
 	}
 
@@ -769,10 +813,24 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		throw StageError(name + " is only available in fragment functions");
 	}
 
+	size_t bfloats = 0;
 	std::vector<Id> values;
 	for (const ExpressionPtr& argument: arguments) {
-		const Id value = emitNonComponent(*argument, name);
-		const Id type = _builder.typeOf(value);
+		Id value = emitNonComponent(*argument, name);
+		Id type = _builder.typeOf(value);
+		// The specification names bfloat for the relational functions (MSL 6.5) and for no math or common one
+		// (6.3, 6.6). A bfloat widens exactly, with float's exponent range, so they are answered on the float.
+		// Of the math functions, Apple takes a scalar bfloat only where its float overload wins, giving a float.
+		if (_types.holdsBFloat(type)) {
+			const bool asFloat = _types.isBFloat(type) && isBFloatToFloatBuiltin(builtin.name);
+			if (floatVariant || (builtin.shape != MathShape::Classify && !asFloat)) {
+				throw CompileError(std::string(name) + " of a bfloat is not lowered; convert the argument, "
+					"as float(x) or float3(x)");
+			}
+			value = widenBFloat(value);
+			type = _builder.typeOf(value);
+			++bfloats;
+		}
 		if (_types.matrixInfo(type)) {
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
@@ -784,6 +842,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			throw CompileError(name + " takes numeric scalars or vectors");
 		}
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
+	}
+	if (bfloats != 0 && bfloats != values.size()) {
+		throw CompileError("the arguments of " + std::string(name) + " have to be all bfloat or none");
 	}
 
 	if (isDerivative) {
@@ -1522,33 +1583,54 @@ Id Emitter::emitSignExact(Id value, Id type, uint32_t bits) {
 	return _builder.emitTyped(spirv::OpSelect, type, { isNaN, zero, keptZero });
 }
 
+// The parts of a 32-bit float (scalar or vector), read as integers so that no device flushes a denormal.
+Emitter::FloatBits Emitter::emitFloatBits(Id value) {
+	const uint32_t width = _types.vectorWidth(_builder.typeOf(value));
+	const auto vectorOf = [&](ScalarKind kind) { return width > 1 ? _types.vector(kind, width) : _types.scalar(kind); };
+	const Id uintType = vectorOf(ScalarKind::UInt);
+	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	const auto constant = [&](uint32_t word) {
+		return packConstantVector(ScalarKind::UInt, std::vector<uint32_t>(width, word));
+	};
+	constexpr uint32_t kFindUMsb = 75;
+	FloatBits parts;
+	parts.bits = _builder.emitTyped(spirv::OpBitcast, uintType, { value });
+	parts.field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
+		{ _builder.emitTyped(spirv::OpShiftRightLogical, uintType, { parts.bits, constant(23) }), constant(0xFF) });
+	parts.fraction = _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { parts.bits, constant(0x007FFFFF) });
+	parts.isZero = _builder.emitTyped(spirv::OpIEqual, boolType,
+		{ _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { parts.bits, constant(0x7FFFFFFF) }), constant(0) });
+	parts.isDenormal = _builder.emitTyped(spirv::OpLogicalAnd, boolType,
+		{ _builder.emitTyped(spirv::OpIEqual, boolType, { parts.field, constant(0) }),
+			_builder.emitTyped(spirv::OpLogicalNot, boolType, { parts.isZero }) });
+	parts.highestBit = glslInstruction(kFindUMsb, vectorOf(ScalarKind::Int), { parts.fraction });
+	return parts;
+}
+
 // ilogb(x): the unbiased exponent of x as an int, read from the float's bits (a half widens exactly, its
-// denormals becoming normal floats). Apple's results at the edges are INT_MIN for a zero, a float denormal,
-// which the GPU flushes, and a NaN, and INT_MAX for an infinity (measured with tools/diffcheck).
+// denormals becoming normal floats). Apple's results at the edges are INT_MIN for a zero and a NaN and
+// INT_MAX for an infinity, and a float denormal has its true exponent (measured with tools/diffcheck).
 Id Emitter::emitIlogb(Id value, Id type) {
 	const uint32_t width = _types.vectorWidth(type);
 	const auto vectorOf = [&](ScalarKind kind) { return width > 1 ? _types.vector(kind, width) : _types.scalar(kind); };
 	const Id floatType = vectorOf(ScalarKind::Float);
-	const Id uintType = vectorOf(ScalarKind::UInt);
 	const Id intType = vectorOf(ScalarKind::Int);
 	const Id boolType = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
 	const Id wide = _types.bitWidth(type) == 16 ? convert(value, type, floatType) : value;
 	const auto constant = [&](ScalarKind kind, uint32_t word) {
 		return packConstantVector(kind, std::vector<uint32_t>(width, word));
 	};
-	const Id bits = _builder.emitTyped(spirv::OpBitcast, uintType, { wide });
-	const Id field = _builder.emitTyped(spirv::OpBitwiseAnd, uintType, { _builder.emitTyped(spirv::OpShiftRightLogical,
-		uintType, { bits, constant(ScalarKind::UInt, 23) }), constant(ScalarKind::UInt, 0xFF) });
+	const FloatBits bits = emitFloatBits(wide);
 	const Id exponent = _builder.emitTyped(spirv::OpISub, intType,
-		{ _builder.emitTyped(spirv::OpBitcast, intType, { field }), constant(ScalarKind::Int, 127) });
+		{ _builder.emitTyped(spirv::OpBitcast, intType, { bits.field }), constant(ScalarKind::Int, 127) });
+	const Id denormal = _builder.emitTyped(spirv::OpISub, intType, { bits.highestBit, constant(ScalarKind::Int, 149) });
+	const Id finite = _builder.emitTyped(spirv::OpSelect, intType, { bits.isDenormal, denormal, exponent });
 	const Id minimum = constant(ScalarKind::Int, 0x80000000u);
-	const Id isZero = _builder.emitTyped(spirv::OpIEqual, boolType, { field, constant(ScalarKind::UInt, 0) });
-	const Id isSpecial = _builder.emitTyped(spirv::OpIEqual, boolType, { field, constant(ScalarKind::UInt, 0xFF) });
-	const Id isInfinity = _builder.emitTyped(spirv::OpIEqual, boolType, { _builder.emitTyped(spirv::OpBitwiseAnd, uintType,
-		{ bits, constant(ScalarKind::UInt, 0x7FFFFF) }), constant(ScalarKind::UInt, 0) });
+	const Id isSpecial = _builder.emitTyped(spirv::OpIEqual, boolType, { bits.field, constant(ScalarKind::UInt, 0xFF) });
+	const Id isInfinity = _builder.emitTyped(spirv::OpIEqual, boolType, { bits.fraction, constant(ScalarKind::UInt, 0) });
 	const Id special = _builder.emitTyped(spirv::OpSelect, intType, { isInfinity, constant(ScalarKind::Int, 0x7FFFFFFF), minimum });
-	return _builder.emitTyped(spirv::OpSelect, intType, { isZero, minimum,
-		_builder.emitTyped(spirv::OpSelect, intType, { isSpecial, special, exponent }) });
+	return _builder.emitTyped(spirv::OpSelect, intType, { bits.isZero, minimum,
+		_builder.emitTyped(spirv::OpSelect, intType, { isSpecial, special, finite }) });
 }
 
 // isnan and kin: bool or boolN. isfinite, isnormal and signbit are taken in float, where a half widens

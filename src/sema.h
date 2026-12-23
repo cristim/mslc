@@ -162,6 +162,14 @@ public:
 	// Whether a half has been declared, which is when the module needs Float16 behaviour pinned.
 	bool declaresHalf() const { return _scalars.count(static_cast<uint32_t>(ScalarKind::Half)) != 0; }
 	bool isBool(spirv::Id type) const;
+	bool isBFloat(spirv::Id type) const {
+		const auto found = _scalars.find(static_cast<uint32_t>(ScalarKind::BFloat));
+		return found != _scalars.end() && found->second == type;
+	}
+	bool isBFloatVector(spirv::Id type) const;
+	bool holdsBFloat(spirv::Id type) const { return isBFloat(type) || isBFloatVector(type); }
+	// Whether a buffer holds this type as another one (boolStorage).
+	bool hasStorageForm(spirv::Id type) const { return isBool(type) || holdsBFloat(type); }
 	bool isSignedInt(spirv::Id type) const;
 	uint32_t vectorWidth(spirv::Id type) const;
 
@@ -326,6 +334,8 @@ struct ModuleOptions {
 	bool separateImageSet = false;
 	// Kernels without a barrier skip the threads outside a grid size given through specialization constants
 	bool maskGridSize = false;
+	// get_num_mip_levels() on a write or read_write texture reads a push constant instead of giving 1
+	bool storageMipCounts = false;
 	// A Linkage object rather than a Vulkan executable: it may have no entry point,
 	// exports the helpers it defines, and may call a helper it only declares.
 	bool linkageObject = false;
@@ -421,6 +431,13 @@ struct ModuleOptions {
 // vertex output with a fragment input by name and type when it builds the pipeline, whatever the fields'
 // positions, but each function is compiled on its own and gets its Locations from its own struct. A host
 // that builds the pipeline has to give a fragment input the Location its partner output has.
+// An entry point's argument buffer parameter adds { "kind": "ArgumentBuffer", "metal_index": n,
+// "param_index": i, "name": ..., "address_space": ..., "encoded_length": bytes, "alignment": a,
+// "requires": [ ... ], "members": [ ... ] } (docs/argument-buffers.md). Members are of kind Texture,
+// Sampler, Pointer or Data. "requires", absent when empty, names what the host has to support beyond their
+// descriptors: "buffer_memory" is that the shader reads the buffer's memory, bound as the Buffer entry
+// of the same metal_index. A host must refuse an ArgumentBuffer entry it does not support (the kind, a
+// member kind or a requirement): binding the Buffer entry alone would run with unbound textures.
 // An entry has "user_annotation": "..." when its function, instantiation or template has
 // [[user_annotation("...")]] (MSL 5.1.12), and no such field otherwise. An entry's "name" is the function's
 // [[host_name]] where it has one (MSL 5.1.10).
@@ -428,7 +445,7 @@ struct ModuleOptions {
 // "required_threads_per_threadgroup": [x, y, z]. It is a literal LocalSize, so specialization constants 0 to 2 do
 // not change it. Metal fails pipeline creation when the descriptor's required size differs, which is the host's to do.
 // reflection_version stays 2 because bindings and entry fields are additive: a consumer switches
-// on "kind" and ignores kinds it does not know.
+// on "kind" and ignores kinds it does not know, except ArgumentBuffer, as above.
 //
 // Emits the module for every given entry point: one OpEntryPoint and one
 // function each, with the descriptor set, the execution modes and the interface

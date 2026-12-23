@@ -29,13 +29,8 @@ Id Emitter::declaredTypeOf(const Type& type) {
 		return arrayTypeOf(type);
 	}
 
-	// SPIR-V has no atomic on OpTypeBool, so a threadgroup atomic_bool is a uint holding 0 or 1. MSL 2.6
-	// states no size for it, so it has no layout a host could see: device and constant ones are refused.
+	// A uint holding 0 or 1 (Type::storageScalar).
 	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
-		if (type.addressSpace != AddressSpace::Threadgroup) {
-			throw CompileError("atomic_bool is lowered in threadgroup memory only: the specification does not "
-				"state its size (MSL 2.6), so mslc gives it no device or constant layout");
-		}
 		return _uintType;
 	}
 	// A threadgroup atomic_float is its bits in a uint: its add is a compare-exchange loop, which needs no
@@ -89,7 +84,8 @@ Id Emitter::loadFrom(Id pointer, Id pointeeType) {
 std::vector<uint32_t> Emitter::alignedOperands(Id pointer, Id pointeeType) const {
 	// The bytes of an unaligned member are read and written as bytes, which is all the alignment they have.
 	const auto bytes = _byteAddresses.find(pointer);
-	if ((bytes != _byteAddresses.end() && !_types.isBool(bytes->second)) || _unalignedBools.count(pointer) > 0) {
+	if ((bytes != _byteAddresses.end() && isByteStorage(_types.pointeeOf(_builder.typeOf(pointer))))
+		|| _unalignedBools.count(pointer) > 0) {
 		return { static_cast<uint32_t>(spirv::MemoryAccess::Aligned), 1u };
 	}
 	return { static_cast<uint32_t>(spirv::MemoryAccess::Aligned),
@@ -155,6 +151,11 @@ Id Emitter::scalarToBytes(Id value, Id slotType) {
 }
 
 Id Emitter::packedVectorAddress(Id storageAddress, Id vectorType) {
+	// A packed bfloat vector keeps its array of ushort: there is no vector of bfloat to view it as.
+	if (_types.isBFloatVector(vectorType)) {
+		_packedAddresses.insert(storageAddress);
+		return boolAddress(storageAddress, vectorType);
+	}
 	const Id address = _builder.emitTyped(spirv::OpBitcast,
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, vectorType), { storageAddress });
 	_packedAddresses.insert(address);
@@ -176,6 +177,17 @@ Id Emitter::valueTypeAt(Id address) const {
 // true when its byte is not zero. Apple leaves a byte other than 0 or 1
 // undefined; a nonzero byte is true here.
 Id Emitter::boolFromStorage(Id bytes, Id boolType) {
+	if (_types.isBFloat(boolType)) {
+		return bfloatFromBits(bytes);
+	}
+	if (_types.isBFloatVector(boolType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < _types.vectorWidth(boolType); ++lane) {
+			lanes.push_back(bfloatFromBits(_builder.emitTyped(spirv::OpCompositeExtract,
+				_types.scalar(ScalarKind::UShort), { bytes, lane })));
+		}
+		return _builder.emitTyped(spirv::OpCompositeConstruct, boolType, lanes);
+	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	if (width == 1) {
 		return convert(bytes, _builder.typeOf(bytes), boolType);
@@ -196,6 +208,17 @@ Id Emitter::boolFromStorage(Id bytes, Id boolType) {
 // for false, never the bool's own bits.
 Id Emitter::boolToStorage(Id value) {
 	const Id boolType = _builder.typeOf(value);
+	if (_types.isBFloat(boolType)) {
+		return bfloatBits(value);
+	}
+	if (_types.isBFloatVector(boolType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < _types.vectorWidth(boolType); ++lane) {
+			lanes.push_back(bfloatBits(_builder.emitTyped(spirv::OpCompositeExtract,
+				_types.scalar(ScalarKind::BFloat), { value, lane })));
+		}
+		return _builder.emitTyped(spirv::OpCompositeConstruct, _types.boolStorage(boolType), lanes);
+	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	const Id byteType = _types.scalar(ScalarKind::UChar);
 	if (width == 1) {
@@ -221,14 +244,16 @@ Id Emitter::loadFromBuffer(Id pointer, Id pointeeType) {
 	operands.insert(operands.begin(), pointer);
 	const Id loaded = _builder.emitTyped(spirv::OpLoad, loadedType, operands);
 	return bytes == _byteAddresses.end() ? loaded
-		: _types.isBool(bytes->second) ? boolFromStorage(loaded, bytes->second) : convert(loaded, loadedType, bytes->second);
+		: isByteStorage(loadedType) ? convert(loaded, loadedType, bytes->second)
+		: boolFromStorage(loaded, bytes->second);
 }
 
 void Emitter::storeIntoBuffer(Id pointer, Id value) {
 	const Id pointeeType = valueTypeAt(pointer);
 	if (_byteAddresses.count(pointer) > 0) {
-		value = _types.isBool(pointeeType) ? boolToStorage(value)
-			: convert(value, _builder.typeOf(value), _types.pointeeOf(_builder.typeOf(pointer)));
+		const Id slotType = _types.pointeeOf(_builder.typeOf(pointer));
+		value = isByteStorage(slotType) ? convert(value, _builder.typeOf(value), slotType)
+			: boolToStorage(value);
 	}
 
 	// Inserted one at a time: insert(pos, a, b) with two integers is the
@@ -261,6 +286,11 @@ Id Emitter::bufferBase(const Binding& binding) {
 // laid-out array-element form, not the value struct, exactly as an entry
 // point's own buffer parameter is bound.
 std::pair<Id, Id> Emitter::bufferParamTypes(const Type& type) {
+	// A cast, local or helper parameter could copy an argument buffer's struct whole, which would move its data and
+	// not its textures and samplers.
+	if (const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType)) {
+		requireNoResourceMembers(*decl);
+	}
 	const Id pointee = type.namedType.empty()
 		? declaredTypeOf(type)
 		: _types.arrayElementStruct(type.namedType);
@@ -359,7 +389,7 @@ Id Emitter::convertStruct(Id value, const TypeTable::StructForm& from,
 			member = convert(member, from.declared[i], to.declared[i]);
 		} else if (from.declared[i] != to.declared[i] && _types.structForm(from.declared[i], memberForm)) {
 			member = convert(member, from.declared[i], to.declared[i]);
-		} else if (from.declared[i] != to.declared[i] && _types.isBool(from.value[i])) {
+		} else if (from.declared[i] != to.declared[i] && _types.hasStorageForm(from.value[i])) {
 			// A bool member is bytes in the laid-out form and a bool in the value
 			// form, whichever way the copy goes.
 			member = from.declared[i] == from.value[i]
@@ -429,6 +459,10 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 				{ value, lane }), slot));
 		}
 		return _builder.emitTyped(spirv::OpCompositeConstruct, toType, lanes);
+	}
+
+	if (_types.holdsBFloat(fromType) || _types.holdsBFloat(toType)) {
+		return convertBFloat(value, fromType, toType);
 	}
 
 	// An array of one layout as the same array of another (a stride differs between a buffer's
@@ -530,6 +564,9 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 	}
 
 	if (fromFloat) {
+		if (_types.bitWidth(fromType) == 32 && _types.bitWidth(toType) == 16) {
+			value = roundedForHalf(value, fromType);
+		}
 		return _builder.emitTyped(spirv::OpFConvert, toType, { value });
 	}
 
@@ -604,7 +641,7 @@ Id Emitter::convertImplicit(Id value, Id toType) {
 		return convertImplicit(pixelLoad(value, *from), toType);
 	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
-		&& _types.bitWidth(fromType) != 0) {
+		&& (_types.bitWidth(fromType) != 0 || _types.isBFloat(fromType))) {
 		return broadcast(value, toType);
 	}
 
@@ -620,6 +657,9 @@ Id Emitter::convertImplicit(Id value, Id toType) {
 // A condition, !, && and || take a numeric scalar and compare it with zero, as
 // C++ does. A vector is no condition: Apple rejects one.
 Id Emitter::asCondition(Id value) {
+	if (_types.isBFloat(_builder.typeOf(value))) {
+		value = bfloatToFloat(value);
+	}
 	const Id type = _builder.typeOf(value);
 	if (type == _boolType) {
 		return value;
@@ -633,6 +673,9 @@ Id Emitter::asCondition(Id value) {
 }
 
 Id Emitter::emitCondition(const Expression& expression) {
+	if (const std::optional<Id> truth = emitPointerTruth(expression)) {
+		return *truth;
+	}
 	if (const Expression* lowered = lowerArrayPointers(expression)) {
 		return emitCondition(*lowered);
 	}
@@ -670,6 +713,11 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 		if (isMSLBuiltinName(expression.name)) {
 			throw CompileError("builtin function \"" + expression.name
 				+ "\" is not supported yet");
+		}
+
+		if (isNullptr(expression)) {
+			throw CompileError("nullptr is used as a value in a form mslc does not lower; a device or constant "
+				"pointer takes it, and a condition or a comparison with a pointer");
 		}
 
 		throw CompileError("\"" + expression.name + "\" is not a parameter, local, constant "
@@ -753,6 +801,23 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	}
 
 	return loaded;
+}
+
+// A float about to be narrowed to half, already rounded where OpQuantizeToF16 is exact. NVIDIA's driver
+// folds a narrowing and a widening into nothing, NoContraction and RoundingModeRTE notwithstanding, so
+// float(half(x)) would be x. Outside the range of normal halves the value is kept: the quantize flushes
+// denormals, and may round past the largest half to infinity.
+Id Emitter::roundedForHalf(Id value, Id type) {
+	const uint32_t width = _types.vectorWidth(type);
+	const Id bools = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	constexpr uint32_t kFAbs = 4;
+	const Id magnitude = glslInstruction(kFAbs, type, { value });
+	const auto pick = [&](spirv::Opcode compare, float bound, Id inside) {
+		const Id holds = _builder.emitTyped(compare, bools, { magnitude, packFloatConstant(type, bound) });
+		return _builder.emitTyped(spirv::OpSelect, type, { holds, inside, value });
+	};
+	const Id quantized = _builder.emitTyped(spirv::OpQuantizeToF16, type, { value });
+	return pick(spirv::OpFOrdGreaterThanEqual, 0x1p-14f, pick(spirv::OpFOrdLessThanEqual, 65504.0f, quantized));
 }
 
 } // namespace mslc

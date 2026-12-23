@@ -1,7 +1,7 @@
-// The quad-group functions on a quad of four threads: shuffles, rotates, fills, reductions, scans, votes.
+// The quad-group functions on two quads of four threads: shuffles, rotates, fills, reductions, scans, votes.
 #include <metal_stdlib>
 using namespace metal;
-// RUN: grid=4 local=4 seed=1 cases=6 elems=256
+// RUN: grid=8 local=8 seed=1 cases=6 elems=256
 
 kernel void quad_ops(
     device const int* a [[buffer(0)]], device int* o [[buffer(1)]],
@@ -70,9 +70,11 @@ kernel void quad_ops(
     of[i * 16 + 7] = quad_prefix_exclusive_sum(z);
     of[i * 16 + 8] = quad_sum(z);
     of[i * 16 + 9] = quad_prefix_inclusive_product(z);
+    // Another value than above: Apple gives a float scan repeated in a branch the result of the whole quad.
+    float zb = (a[i + 56] & 1) ? -0.0f : 0.0f;
     if (a[i + 52] & 1) {
-        of[i * 16 + 10] = quad_prefix_inclusive_sum(z);
-        of[i * 16 + 11] = quad_prefix_exclusive_sum(z);
+        of[i * 16 + 10] = quad_prefix_inclusive_sum(zb);
+        of[i * 16 + 11] = quad_prefix_exclusive_sum(zb);
     }
 
     short t = s[i];

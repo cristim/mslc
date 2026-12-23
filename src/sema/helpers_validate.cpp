@@ -2,6 +2,29 @@
 
 namespace mslc {
 
+// A bfloat converts implicitly to float only, and no floating type converts to it (MSL 2.24).
+bool isRefusedBFloatConversion(ScalarKind from, ScalarKind to) {
+	return from != to && ((from == ScalarKind::BFloat && to != ScalarKind::Float)
+		|| (to == ScalarKind::BFloat && isFloatKind(from)));
+}
+
+// Measured with Apple's compiler: these four take the float overload; max, abs and clamp are ambiguous there.
+bool isBFloatToFloatBuiltin(const std::string& name) {
+	return name == "floor" || name == "sqrt" || name == "sign" || name == "exp";
+}
+
+// The type two constants meet in when one is floating point. An integer beside a bfloat converts to bfloat.
+ScalarKind commonFloatKind(ScalarKind left, ScalarKind right) {
+	const bool bfloat = left == ScalarKind::BFloat || right == ScalarKind::BFloat;
+	if (bfloat && (left == ScalarKind::Half || right == ScalarKind::Half)) {
+		throw CompileError("an operator does not take a bfloat beside a half");
+	}
+	if (left == ScalarKind::Float || right == ScalarKind::Float) {
+		return ScalarKind::Float;
+	}
+	return bfloat ? ScalarKind::BFloat : ScalarKind::Half;
+}
+
 FoldedConstant convertConstant(FoldedConstant constant, ScalarKind to) {
 	if (to == ScalarKind::Bool || constant.scalar == ScalarKind::Bool) {
 		return constant;
@@ -238,6 +261,15 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 		declared(helper.returnType);
 		for (const Parameter& parameter: helper.parameters) {
 			declared(parameter.type);
+		}
+		// An atomic reference parameter is a pointer by now (the parser), so this is a value.
+		const auto byValue = [](const Type& type) {
+			return type.isAtomic && type.scalar == ScalarKind::Bool && !type.isPointer;
+		};
+		if (byValue(helper.returnType) || std::any_of(helper.parameters.begin(), helper.parameters.end(),
+				[&](const Parameter& parameter) { return byValue(parameter.type); })) {
+			throw CompileError("helper function \"" + helper.name + "\" takes or returns an atomic_bool by value: "
+				"atomics are not copyable (MSL 2.6)");
 		}
 
 		if ((findMathBuiltin(helper.name) && !isSignatureCheckedBuiltin(helper.name)) || findPackBuiltin(helper.name)) {

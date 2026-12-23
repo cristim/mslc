@@ -66,7 +66,7 @@ void Parser::stripUniform(std::vector<Token>& tokens) {
 		}
 		const auto isScalarName = [&](size_t k) {
 			static const std::set<std::string_view> names = {"bool", "char", "uchar", "short", "ushort", "int", "uint",
-				"long", "ulong", "half", "float"};
+				"long", "ulong", "half", "float", "bfloat"};
 			if (!is(k, TokenKind::Identifier)) {
 				return false;
 			}

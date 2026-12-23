@@ -14,6 +14,8 @@ kernel void device_reference_bool_vector(
     uint i [[thread_position_in_grid]])
 {
     device S* s = (device S*)out;
+    // Start from bools of 0 or 1: any other byte in a bool is not defined to read back as true or false.
+    s[i].w = bool3((in[i] & 1) != 0, (in[i] & 2) != 0, (in[i] & 4) != 0);
     flip(s[i].w);
     s[i].r = int(s[i].w.x) + 2 * int(s[i].w.y) + 4 * int(s[i].w.z) + in[i];
 }

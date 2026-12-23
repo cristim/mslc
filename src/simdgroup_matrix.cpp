@@ -163,7 +163,7 @@ void rewriteTemplateId(PreprocessedSource& source, size_t at, bool& usesFloat, b
 		fail(unresolved);
 	}
 	if (element.text == "bfloat") {
-		fail("simdgroup_matrix of bfloat is not lowered: mslc has no bfloat");
+		fail("simdgroup_matrix of bfloat is not lowered");
 	}
 	if (element.text != "float" && element.text != "half") {
 		static constexpr std::string_view scalars[] = { "bool", "char", "uchar", "short", "ushort", "int", "uint",
@@ -227,7 +227,7 @@ void addSimdgroupMatrixLibrary(PreprocessedSource& source) {
 			continue;
 		}
 		if (token.text == "simdgroup_bfloat8x8") {
-			throw CompileError(describeOrigin(source, i) + ": simdgroup_bfloat8x8 is not lowered: mslc has no bfloat");
+			throw CompileError(describeOrigin(source, i) + ": simdgroup_bfloat8x8 is not lowered");
 		}
 		usesMemory = usesMemory || token.text == "simdgroup_load" || token.text == "simdgroup_store";
 		usesFloat = usesFloat || token.text == kFloat;

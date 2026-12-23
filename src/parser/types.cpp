@@ -312,11 +312,14 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	}
 	expect(TokenKind::Less, "to open the template arguments of array");
 	const Type qualifiers = type;
-	// A texture or sampler element is an argument buffer member (array<texture2d<float>, N>), so only a struct body takes one.
-	Type element = parseType(_structBody != nullptr, false);
+	// A texture or sampler element is an argument buffer member or a parameter (array<texture2d<float>, N>), so
+	// only a struct body and a parameter list take one.
+	const bool holdsResources = _structBody != nullptr || _resourceArrayParameter;
+	Type element = parseType(holdsResources, false);
 	if (element.isPointer || element.isConst || element.isConstexpr || element.isStatic
 		|| element.addressSpace != AddressSpace::None || element.isAtomic
-		|| (element.resource != ResourceKind::None && !_structBody) || !element.enumName.empty()
+		|| (element.resource != ResourceKind::None && !holdsResources) || !element.enumName.empty()
+		|| (element.resource != ResourceKind::None && element.arrayLength && !_structBody)
 		|| (element.arrayLength && !element.isStdArray)) {
 		throw CompileError("array<T, N> with an element that is a pointer, a reference, const, an atomic, a "
 			"resource, an enum or in an address space is not lowered");

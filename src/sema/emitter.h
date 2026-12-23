@@ -4,6 +4,13 @@
 
 namespace mslc {
 
+// The helper texture parameters whose body, or a helper it hands them to, reads the texture's flags, by
+// textureParameterKey; true when is_null_texture is among the reads. Each such parameter comes with the texture's
+// Metal index. It is known only once the bodies are emitted, so emitModule emits again until none is new; one
+// emission reads what the earlier ones found and records its own apart, so all it types and declares agrees.
+// The same map carries the textures whose image needs the format of an atomic, under "atomic " keys.
+using TextureFlagNeeds = std::map<std::string, bool>;
+
 class Emitter {
 	spirv::Builder& _builder;
 	const TranslationUnit& _unit;
@@ -20,6 +27,8 @@ class Emitter {
 	FunctionDecl _libraryScope;
 	const ModuleOptions& _options;
 	TypeTable& _types;
+	const TextureFlagNeeds& _textureFlagNeeds;
+	TextureFlagNeeds& _foundTextureFlagNeeds;
 
 	std::map<std::string, Binding> _bindings;
 	// The names of the pointer values a pointer-valued expression such as (p - 1) was bound to in the
@@ -61,6 +70,9 @@ class Emitter {
 		const std::string& what);
 	void requireStorableThroughPointer(const Expression& target);
 	ExpressionPtr rewriteArrayPointers(const Expression& expression, bool discarded);
+	// A thread or threadgroup pointer as a condition: true, after its side effects. Null for anything else.
+	ExpressionPtr arrayPointerTruth(const Expression& expression);
+	ExpressionPtr rewriteCondition(const Expression& expression);
 	ExpressionPtr integerStep(const Expression& operand);
 	const Expression* lowerArrayPointers(const Expression& expression, bool discarded = false);
 	void declareArrayPointerLocal(const VariableDeclaration& declaration, const Type& declared);
@@ -140,10 +152,12 @@ class Emitter {
 	std::set<uint32_t> _bufferPackedMembers;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
-	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
+	// The push constant block of per-draw texture flags and storage mip counts (texture_flags.cpp).
 	struct TextureFlags {
-		Id variable = InvalidId;
+		Id variable = InvalidId;  // set only when the block has flags
 		uint32_t offset = 0;
+		Id mipVariable = InvalidId;  // the block, set only when it has mip counts
+		std::map<uint32_t, Id> mipCounts;  // Metal texture index to the constant naming its member
 	};
 	TextureFlags _textureFlags;
 	std::map<uint32_t, Id> _bufferBases;
@@ -270,6 +284,12 @@ class Emitter {
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
+	struct ArgumentReference {
+		std::vector<std::pair<std::string, Binding>> descriptors;
+		// InvalidId when the struct is textures and samplers only, and no address is passed.
+		Id pointerType = InvalidId;
+		Id pointeeType = InvalidId;
+	};
 	struct HelperFunction {
 		const FunctionDecl* definition = nullptr;
 		std::map<std::pair<Stage, const FunctionDecl*>, Id> ids;
@@ -294,6 +314,16 @@ class Emitter {
 		// For a resource struct parameter, the caller's struct (null for any other): the helper is emitted once
 		// per list of the descriptors their fields name, and the parameter is not passed.
 		std::vector<std::shared_ptr<Binding>> resourceStructs;
+		// For a parameter that is a reference to an argument buffer struct, what the caller names (null for any
+		// other): the helper is emitted once per list of descriptors, and takes the address if it needs it.
+		std::vector<std::shared_ptr<ArgumentReference>> argumentReferences;
+		// Set for a texture parameter given an R32ui or R32i image, which is part of its type: the helper is
+		// emitted once per list of them. Empty when there is none.
+		std::vector<bool> atomicImages;
+		// The texture parameters that read the texture's flags (TextureFlagNeeds). The helper is then emitted per
+		// entry point, whose push constants it reads, and unless it is exported takes a uint Metal index for each,
+		// after its own parameters.
+		std::vector<size_t> flagParameters;
 		// Where the first declaration of this signature sits (FunctionDecl::order):
 		// an overload is a candidate only from there down.
 		size_t firstOrder = 0;
@@ -369,9 +399,11 @@ class Emitter {
 public:
 	Emitter(spirv::Builder& builder, const TranslationUnit& unit,
 		const std::vector<const FunctionDecl*>& entryPoints,
-		const ModuleOptions& options, TypeTable& types):
+		const ModuleOptions& options, TypeTable& types,
+		const TextureFlagNeeds& textureFlagNeeds, TextureFlagNeeds& foundTextureFlagNeeds):
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
-		_options(options), _types(types) {
+		_options(options), _types(types), _textureFlagNeeds(textureFlagNeeds),
+		_foundTextureFlagNeeds(foundTextureFlagNeeds) {
 		for (const FunctionTemplate& declaration: unit.templates) {
 			_templateIndex.emplace(&declaration, _templateIndex.size());
 			_templatesByName[declaration.name].push_back(&declaration);
@@ -473,7 +505,17 @@ uint32_t descriptorSet() const {
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
-	Id textureFlagBit(uint32_t metalIndex, bool srgbVector);
+	Id declarePushBlock(Id variable);
+	Id emitStorageMipCount(const Binding& texture);
+	void finishPushBlock();
+	std::string storageMipCountsJson() const;
+	Id textureFlagBit(const Binding& texture, bool srgbVector);
+	static std::string textureParameterKey(const FunctionDecl& function, size_t parameter);
+	// Records that the helper parameter a binding came from, if any, reads the texture's flags.
+	void noteTextureFlagNeed(const Binding& texture, bool testsNull);
+	// A parameter of the current helper that the next emission will give a Metal index.
+	bool awaitsTextureIndex(const Binding& texture) const;
+	Id textureIndexArgument(const Binding& texture, bool testsNull);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
@@ -486,26 +528,41 @@ uint32_t descriptorSet() const {
 	bool hasResourceArrays() const;
 	Binding resourceArrayElement(const Expression& index, const Binding& array);
 
-	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.
+	// Argument buffers (docs/argument-buffers.md): a descriptor per texture and sampler member, and the other
+	// members read from the buffer's memory.
 	struct ArgumentMember {
-		const StructField* field = nullptr;
+		// The member's name, or for one inside nested structs its path ("materials[1].tex").
+		std::string path;
+		Type type;
 		uint32_t id = 0;
 		uint32_t length = 1;
 		bool isArray = false;
+		uint64_t offset = 0;
+		uint64_t size = 0;
 		uint32_t binding = 0;
-		uint32_t blockMember = 0;
 	};
 	struct ArgumentBuffer {
 		const Parameter* parameter = nullptr;
 		size_t index = 0;
 		ResourceIndex metalIndex;
+		uint64_t encodedLength = 0;
+		uint32_t alignment = 1;
+		// The shader reads the buffer's memory, so it has a Buffer entry too.
+		bool readsMemory = false;
 		std::vector<ArgumentMember> members;
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
+	static constexpr size_t kMaxArgumentMembers = 4096;
+	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
+		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
+	void rewriteArgumentReferences(const FunctionDecl& helper);
+	ArgumentReference argumentReference(const Expression& argument, const StructDecl& decl, const std::string& what,
+		Id& address);
+	void bindArgumentReference(const Parameter& parameter, const ArgumentReference& reference, Id address);
 	void localizeBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
@@ -572,6 +629,12 @@ uint32_t descriptorSet() const {
 		bool pointer = false;
 	};
 	std::optional<ResolvedResource> resourceOf(const Expression& expression, unsigned depth = 0);
+	// resourceOf with nothing emitted: an array element stands for its array, whose index is not evaluated.
+	std::optional<ResolvedResource> peekResource(const Expression& expression);
+	bool _peekingResources = false;
+	std::string imageFormatKey(const FunctionDecl& function, size_t parameter);
+	bool needsAtomicImage(const std::string& key) const;
+	void noteAtomicImageNeed(const std::string& key);
 	std::optional<ResolvedResource> resourceCall(const Expression& call, unsigned depth);
 	const StructDecl* resourceStructOf(const Type& type, unsigned depth = 0);
 	Binding* resourceAggregate(const Expression& expression);
@@ -596,6 +659,9 @@ uint32_t descriptorSet() const {
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
 	Id constantOffset(const Expression& expression, uint32_t width);
+	Id texelOffset(const Expression& expression, uint32_t width, const std::string& callName);
+	Id emitClampedRead(const Expression& call, const Binding& texture, const Binding& sampler);
+	Id emitTexelFetch(const Binding& texture, Id coordinate, Id lod);
 	Id offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
 		Id gradientX, Id gradientY, bool implicit, bool levelZero, uint32_t dimensions, bool arrayed);
 	Id levelSize(Id image, Id level, uint32_t dimensions, bool arrayed);
@@ -1000,8 +1066,12 @@ uint32_t descriptorSet() const {
 		bool writable = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
+		// The argument is nullptr.
+		bool nullPointer = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// t[i] on an array of textures or samplers: binding is the array's, and the argument is one element.
+		bool arrayElement = false;
 		// An atomic lvalue that an overload takes by reference: not read, and it reaches no value parameter.
 		bool atomicPlace = false;
 		// The length "T (&a)[N]" would bind: none for a + n or &a[i], whose binding is the array stepped into.
@@ -1062,6 +1132,17 @@ uint32_t descriptorSet() const {
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);
 	bool isBufferElement(const Expression& element);
+	// A null pointer constant ([conv.ptr]): nullptr or an integer literal 0.
+	static bool isNullPointerConstant(const Expression& expression);
+	static bool isNullptr(const Expression& expression) {
+		return expression.kind == ExpressionKind::Identifier && expression.name == "nullptr";
+	}
+	// bool(e) and static_cast<bool>(e).
+	static bool isBoolConversion(const Expression& expression);
+	// The bool a pointer, an array or nullptr converts to ([conv.bool]), or none for anything else.
+	std::optional<Id> emitPointerTruth(const Expression& expression);
+	Id pointerAddress(const Expression& pointer, const Binding& root, const std::string& what);
+	Id nullPointer(const Type& pointee);
 	const Binding* pointerRoot(const Expression& expression);
 	// What "&place" points at when the place is a member, element or reference in device or constant memory;
 	// null for any other operand.
@@ -1089,7 +1170,7 @@ uint32_t descriptorSet() const {
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function);
+		const std::string& function, Binding& named);
 	Id resourcePointee(const Type& type, bool atomic = false);
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
@@ -1126,11 +1207,17 @@ uint32_t descriptorSet() const {
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
 	Id emitNextAfter(Id x, Id y, Id type);
+	struct FloatBits {
+		Id bits, field, fraction, isZero, isDenormal, highestBit;
+	};
+	FloatBits emitFloatBits(Id value);
 	Id emitIlogb(Id value, Id type);
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
-	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	std::string atomicBoolMember(const std::string& name, int depth = 0) const;
+	void rejectAtomicBoolValue(const Type& type) const;
+	Id atomicMemberAddress(const Expression& element, const std::string& function, ScalarKind& held);
 	Id atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held);
 	// held is the scalar the atomic holds: Int, UInt, Float or Bool.
 	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);
@@ -1142,10 +1229,15 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
+	std::optional<uint32_t> checkModulo(const Expression& argument, const std::string& function, bool quad);
 	void appendSubgroupBuiltins();
 	void requireDemoteToHelper();
 	Id helperInvocationInput();
-	Id atomicSemantics(uint32_t order, const Expression* flags, const std::string& function);
+	Id atomicSemantics(uint32_t order, uint32_t memory);
+	uint32_t atomicMemory(const Expression* flags, const std::string& function);
+	void memoryFlags(const Expression& flags, const std::string& function, uint32_t& semantics, bool& crossesWorkgroup);
+	void requireMemFlagsCast(const Expression& cast);
+	void requireNoMemFlags(const Type& type, const std::string& what);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
@@ -1169,6 +1261,8 @@ uint32_t descriptorSet() const {
 	Id packFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packSignedFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packFloatConstant(Id type, float value);
+	// A float rounded to half ahead of the narrowing, where that is exact.
+	Id roundedForHalf(Id value, Id type);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
 	Id normalizedQuotient(Id magnitudes, uint32_t period, uint32_t count);
@@ -1233,6 +1327,22 @@ uint32_t descriptorSet() const {
 	Id asCondition(Id value);
 	Id emitCondition(const Expression& expression);
 	Id broadcast(Id value, Id vectorType);
+
+	// bfloat.cpp
+	Id perLane(Id value, Id toType, const std::function<Id(Id)>& lane);
+	Id widenBFloat(Id value);
+	Id narrowBFloat(Id value);
+	Id shuffle(Id type, Id first, Id second, const std::vector<uint32_t>& lanes);
+	Id bfloatBits(Id value);
+	Id bfloatFromBits(Id bits);
+	Id bfloatToFloat(Id value);
+	Id floatToBFloat(Id value);
+	Id integerForBFloat(Id value, Id type);
+	Id convertBFloat(Id value, Id fromType, Id toType);
+	Id castBFloat(Id value, Id fromType, Id toType);
+	void rejectHalfBesideBFloat(Id left, Id right) const;
+	Id emitBFloatUnary(UnaryOperator op, Id operand);
+	Id emitBFloatOperation(BinaryOperator op, Id left, Id right);
 };
 
 } // namespace mslc

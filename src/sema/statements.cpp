@@ -163,11 +163,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 		const Id lanesType = _types.withWidth(vectorType, count);
 		const Id current = count == 1
 			? _builder.emitTyped(spirv::OpCompositeExtract, component, { old, lanes[0] })
-			: _builder.emitTyped(spirv::OpVectorShuffle, lanesType, [&] {
-				std::vector<uint32_t> operands = { old, old };
-				operands.insert(operands.end(), lanes.begin(), lanes.end());
-				return operands;
-			}());
+			: shuffle(lanesType, old, old, lanes);
 		value = emitCompoundOperation(*compound, current, value);
 	}
 	const Id valueType = _builder.typeOf(value);
@@ -190,7 +186,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 
 		// Lane j keeps the old vector's component unless the swizzle names it,
 		// in which case it takes the matching component of the value.
-		std::vector<uint32_t> operands = { old, value };
+		std::vector<uint32_t> sources;
 		for (uint32_t lane = 0; lane < _types.vectorWidth(vectorType); ++lane) {
 			uint32_t source = lane;
 			for (uint32_t k = 0; k < count; ++k) {
@@ -198,9 +194,9 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 					source = _types.vectorWidth(vectorType) + k;
 				}
 			}
-			operands.push_back(source);
+			sources.push_back(source);
 		}
-		updated = _builder.emitTyped(spirv::OpVectorShuffle, vectorType, operands);
+		updated = shuffle(vectorType, old, value, sources);
 	}
 
 	if (inBuffer) {
@@ -460,6 +456,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	}
 	if (!compound) {
 		rejectImplicitMemberCopyAssignment(left);
+		if (const std::optional<Type> place = placeType(left); place && !place->namedType.empty()) {
+			rejectAtomicBoolValue(*place);
+		}
 	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
@@ -508,6 +507,10 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		}
 	}
 	if (target && !isUnnamedEnum(*target)) {
+		if (*target == kMemFlagsType && compound) {
+			throw CompileError(std::string("a compound assignment to a mem_flags is not lowered")
+				+ (*compound == BinaryOperator::BitOr ? "; write f = f | g" : ""));
+		}
 		if (!target->empty() && compound) {
 			throw CompileError("a compound assignment does not apply to the enum " + *target
 				+ "; Apple does not convert the integer result back to it");

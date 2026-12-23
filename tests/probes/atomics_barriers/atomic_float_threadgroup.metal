@@ -6,7 +6,7 @@
 // DISASM-NOT: OpAtomicFAddEXT
 // DISASM-NOT: _ptr_Workgroup_float
 // DISASM: OpFNegate %float
-// DISASM: OpFUnordEqual
+// DISASM-NOT: OpFUnordEqual
 // DISASM: OpLoopMerge
 // DISASM-MATCH: OpAtomicExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)?
 // DISASM-MATCH: OpAtomicCompareExchange %uint %[A-Za-z0-9_]+ %uint_2(_[0-9]+)? %uint_0(_[0-9]+)? %uint_0(_[0-9]+)?
