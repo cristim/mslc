@@ -1975,7 +1975,7 @@ and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform
 and `is_uniform_v` are not lowered.
 
 `<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
-`<metal_simdgroup>` and `<metal_uniform>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_simdgroup>`, `<metal_uniform>`, `<metal_limits>` and `<metal_type_traits>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
 `<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
