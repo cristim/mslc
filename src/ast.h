@@ -280,12 +280,13 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
-	// An entry point's parameter written with an array suffix, "float values[]": the type is the element's. Apple
-	// decays it to a pointer, which sizeof and alignof of the name would have to read.
-	bool arraySuffix = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// "T (&a)[N]": lowered as the pointer "T *a" (type says so), with N kept here for a call to check. A template's
+	// signature read to deduce N has the constant's marker instead.
+	uint32_t referencedLength = 0;
+	std::string referencedLengthParam;
 	// "= value" on a helper's parameter, read where it is declared; a call that leaves the parameter out
 	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
 	bool hasDefault = false;
@@ -444,6 +445,8 @@ struct Expression {
 
 	// Construct: the type being constructed
 	std::optional<Type> constructType;
+	// Of a call: the return type of the function it was last lowered to, unset for a built-in. The sizeof walk reads it.
+	mutable std::optional<Type> calledType;
 
 	// Line the expression started on, for diagnostics.
 	size_t line = 0;
@@ -487,8 +490,7 @@ enum class SamplerBorder { TransparentBlack, OpaqueBlack, OpaqueWhite };
 enum class SamplerCompare { Never, Less, LessEqual, Greater, GreaterEqual, Equal, NotEqual, Always };
 
 // The state of a sampler declared in the shader, with the defaults of a
-// sampler declared with no options. Compare/anisotropy/LOD/border options are
-// rejected by the parser, so none of them is modelled.
+// sampler declared with no options.
 struct SamplerState {
 	SamplerAddress sAddress = SamplerAddress::ClampToEdge;
 	SamplerAddress tAddress = SamplerAddress::ClampToEdge;
@@ -503,6 +505,9 @@ struct SamplerState {
 	float lodMin = 0.0f;
 	float lodMax = 65504.0f;
 	bool normalizedCoordinates = true;
+	// bias(b) is added in the shader, so the host's sampler carries none and operator== leaves it out: samplers
+	// that differ only in it share one.
+	float bias = 0.0f;
 
 	bool operator==(const SamplerState& other) const {
 		return sAddress == other.sAddress && tAddress == other.tAddress && rAddress == other.rAddress
@@ -670,7 +675,30 @@ struct StructField {
 	uint32_t unionAlignment = 0;
 };
 
+// What a lambda captures, in the order of the elements of the initialiser that creates it.
+struct LambdaCapture {
+	std::string name;
+	bool byReference = false;
+	// The captured variable's type where the parser knows it.
+	std::optional<Type> declared;
+	bool isInit = false; // [name = value]
+	// Set by sema at the first construction. A hidden capture (a reference, a pointer, a texture or a sampler) is
+	// a parameter of operator(); any other is a field, which "local" names in the body.
+	bool hidden = false;
+	std::optional<VariableDeclaration> local;
+	// A hidden capture's parameter, for a generic lambda, whose instances' operator() each take it.
+	std::optional<Parameter> parameter;
+};
+
+struct LambdaInfo {
+	std::vector<LambdaCapture> captures;
+	bool isMutable = false;
+	bool resolved = false;
+};
+
 struct StructDecl {
+	// Set for the type of a lambda, whose fields and hidden parameters sema adds.
+	std::shared_ptr<LambdaInfo> lambda;
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;
@@ -757,6 +785,14 @@ struct FunctionTemplate {
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+	// Set for a generic lambda's operator(), a member template of its closure: its captures, and the block
+	// scopes it is written in, which an instance is read in.
+	std::shared_ptr<LambdaInfo> lambda;
+	std::shared_ptr<const void> lambdaBlocks;
+	// In a class template, the names its definition saw, which an instance of the generic lambda keeps to.
+	std::shared_ptr<const std::set<std::string>> lambdaDefinedNames;
+	// Ordered as a member of the class template instance it was read in.
+	bool instanceStamped = false;
 };
 
 // An explicit specialization of a function template, "template <> R f(...) { ... }" or "template <> R
@@ -861,8 +897,23 @@ struct FunctionDecl {
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
 
+	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
+	// from this expression, read where the parameters are in scope.
+	std::shared_ptr<const Expression> decltypeReturn;
+
+	// The closures of the lambdas a function template's instance writes; see LambdaDecls.
+	std::shared_ptr<struct LambdaDecls> lambdas;
+
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
+};
+
+// A template instance is read by a parser of its own, so the closure types of its lambdas and their operator()
+// reach the unit through the instance: the emitter adds them when it commits the instance.
+struct LambdaDecls {
+	std::deque<StructDecl> structs;
+	std::deque<FunctionDecl> helpers;
+	std::deque<FunctionTemplate> templates;
 };
 
 // Two declarations of one function name take the same parameters: a redeclaration,
@@ -887,7 +938,8 @@ struct TranslationUnit {
 	std::vector<FunctionDecl> functions;
 
 	// The file's helper functions, prototypes and definitions, in source order.
-	std::vector<FunctionDecl> helpers;
+	// A deque: the operator() of a lambda in a template instance is added while the emitter holds others.
+	std::deque<FunctionDecl> helpers;
 
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.
@@ -900,10 +952,10 @@ struct TranslationUnit {
 
 	// The function templates themselves, in declaration order. A template is lowered only where
 	// a call instantiates it: instantiateTemplate re-parses its tokens with the arguments bound.
-	std::vector<FunctionTemplate> templates;
+	std::deque<FunctionTemplate> templates;
 	// Entry-point templates (kernel, vertex, fragment), instantiated by explicit instantiation
 	// with [[host_name("...")]] rather than by call lookup.
-	std::vector<FunctionTemplate> entryTemplates;
+	std::deque<FunctionTemplate> entryTemplates;
 
 	// The explicit specializations of function templates, in declaration order.
 	std::vector<ExplicitSpecialization> specializations;
@@ -911,6 +963,10 @@ struct TranslationUnit {
 	// File-scope declarations, in the order the source declares them. A
 	// "constant" refers to the ones before it, so the order is the meaning.
 	std::vector<VariableDeclaration> globals;
+
+	// The number that names the lambdas of each template instance, by the instance's key: the same in every
+	// emitter run over this unit, so a closure the first one added is found again.
+	std::map<std::string, size_t> lambdaScopes;
 
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;

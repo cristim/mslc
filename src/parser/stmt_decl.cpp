@@ -426,13 +426,13 @@ StatementPtr Parser::parseStatement() {
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
-			|| atKeyword("threadgroup") || atKeyword("thread") || atElaboratedStructLocal();
+			|| atKeyword("threadgroup") || atKeyword("thread") || atKeyword("decltype") || atElaboratedStructLocal();
 
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (!definedType && looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
+		if (!definedType && looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
 			// Falls through to the expression statement below.
 		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
@@ -441,6 +441,8 @@ StatementPtr Parser::parseStatement() {
 			const size_t typeFrom = _position;
 			if (definedType) {
 				declaration.type = base = *definedType;
+			} else if (atKeyword("decltype")) {
+				declaration.type = base = parseDecltypeLocal();
 			} else {
 				declaration.type = parseType(true, true, &base);
 			}
@@ -494,6 +496,7 @@ StatementPtr Parser::parseStatement() {
 				declaration.initializer = parseAssignment();
 				checkVariableAlignment(declaration);
 				recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
+				_blocks.back().references.insert(declaration.name);
 				statement->declaration = std::move(declaration);
 				expect(TokenKind::Semicolon, "after a reference declaration");
 				return statement;
@@ -622,6 +625,39 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 
 // What later constant expressions and sizeof read of a local. One whose array length waits for lowering has no
 // length here, so it is left out and a sizeof of it waits too; a constexpr one is folded here and cannot wait.
+// "decltype(name) x": the declared type of a local or a parameter. A reference is refused, since the new name
+// would be one too.
+Type Parser::parseDecltypeLocal() {
+	advance();
+	expect(TokenKind::LParen, "after decltype");
+	if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::RParen) {
+		throw CompileError("decltype of anything but the name of a local or a parameter is not lowered as a type");
+	}
+	const std::string name(advance().text);
+	advance();
+	for (auto scope = _blocks.rbegin(); scope != _blocks.rend(); ++scope) {
+		if (!scope->names.count(name)) {
+			continue;
+		}
+		const auto found = scope->objectTypes.find(name);
+		if (found == scope->objectTypes.end() || scope->references.count(name)) {
+			break;
+		}
+		Type type = found->second;
+		if (type.isPointer || type.arrayLength
+			|| (type.addressSpace != AddressSpace::None && type.addressSpace != AddressSpace::Thread)) {
+			break;
+		}
+		type.isConst = type.isConst || type.isConstexpr;
+		type.isConstexpr = false;
+		type.isStatic = false;
+		type.addressSpace = AddressSpace::None;
+		return type;
+	}
+	throw CompileError("decltype(" + name + ") is lowered only for a local or a parameter declared with a value "
+		"type, not for a reference, a pointer, an array or a name declared with auto");
+}
+
 void Parser::recordLocalDeclaration(const VariableDeclaration& declaration) {
 	if (declaration.deferredLengths.empty()) {
 		recordConstant(declaration, true);
@@ -735,7 +771,7 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 		};
 		static const std::set<std::string> known = {
 			"coord", "address", "s_address", "t_address", "r_address", "filter",
-			"mag_filter", "min_filter", "mip_filter", "compare_func", "max_anisotropy", "lod_clamp", "border_color",
+			"mag_filter", "min_filter", "mip_filter", "compare_func", "max_anisotropy", "lod_clamp", "border_color", "bias",
 		};
 		// weighted_average is the default reduction and what a Vulkan sampler without a reduction
 		// mode does, so it needs no state; minimum and maximum would be dropped silently.
@@ -756,13 +792,13 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 				"selects it with VkSamplerReductionMode (VK_EXT_sampler_filter_minmax) and the reflection's sampler "
 				"has no field for it, so it would be dropped silently; mslc lowers "
 				"coord, address, s_address, t_address, r_address, filter, mag_filter, min_filter, "
-				"mip_filter, compare_func, max_anisotropy, lod_clamp and border_color");
+				"mip_filter, compare_func, max_anisotropy, lod_clamp, border_color and bias");
 		}
 		if (!known.count(family)) {
 			throw CompileError("\"" + family + "\" is not a sampler option");
 		}
 
-		if (family == "max_anisotropy" || family == "lod_clamp") {
+		if (family == "max_anisotropy" || family == "lod_clamp" || family == "bias") {
 			// A call-like option: a number, or for lod_clamp the lower and upper bound.
 			expect(TokenKind::LParen, ("after \"" + family + "\"").c_str());
 			const auto number = [&]() {
@@ -786,6 +822,12 @@ SamplerState Parser::parseSamplerOptions(TokenKind closing) {
 				}
 				if (assigned.insert("anisotropy").second) {
 					state.anisotropy = value == 0 ? 1 : static_cast<uint32_t>(value);
+				}
+			} else if (family == "bias") {
+				// MSL 2.10 gives a float and no range; a Vulkan device clamps it to maxSamplerLodBias.
+				const double value = number();
+				if (assigned.insert("bias").second) {
+					state.bias = static_cast<float>(value);
 				}
 			} else {
 				const double low = number();

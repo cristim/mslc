@@ -26,8 +26,8 @@ void Parser::skipFunctionAttribute() {
 	}
 }
 
-// "auto f(" ahead: a return type deduced from the function's return statements ([dcl.spec.auto]). Any other
-// declaration that starts with auto (auto&, auto*, a trailing return type) is refused.
+// "auto f(" ahead: a return type deduced from the function's return statements ([dcl.spec.auto]) or written after
+// the parameters. Any other declaration that starts with auto (auto&, auto*) is refused.
 bool Parser::deducedReturnAhead(const std::string& quoted) {
 	if (!atKeyword("auto")) {
 		return false;
@@ -36,7 +36,7 @@ bool Parser::deducedReturnAhead(const std::string& quoted) {
 		return true;
 	}
 	throw CompileError("the return type of " + quoted + " starts with auto and is not a plain auto, which mslc "
-		"deduces only as \"auto f(...)\" (not auto&, auto* or a trailing return type)");
+		"reads only as \"auto f(...)\" (not auto& or auto*)");
 }
 
 // The placeholder a deduced return type has until sema reads the first return statement.
@@ -206,6 +206,14 @@ bool Parser::tryParseAttributedEntryPoint() {
 	return true;
 }
 
+// MSL 1.5.4, and Apple refuses a "non-qualified" function of this name also where nothing calls it. An entry point is
+// left alone, which is not compared with Apple.
+void Parser::refuseMain(const std::string& qualified) {
+	if (qualified == "main") {
+		throw CompileError("a function that is not an entry point cannot be called \"main\"");
+	}
+}
+
 bool Parser::tryParseHelperFunction() {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)
 		&& !(at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
@@ -291,10 +299,12 @@ bool Parser::tryParseHelperFunction() {
 		throw CompileError(quoted + " has the name of a builtin type");
 	}
 	decl.name = qualify(decl.name);
+	refuseMain(decl.name);
 	declareName(decl.name, "function");
 	_helperNames.insert(decl.name);
 	const LocalScope parameters(*this);
 	parseHelperParameters(decl, quoted, false);
+	parseTrailingReturnType(decl, quoted, true);
 	if (isOperator) {
 		requireOperatorSignature(decl, quoted, false);
 	}
@@ -366,6 +376,7 @@ bool Parser::tryParseHelperFunction() {
 		return true;
 	}
 
+	_bodyOrder = decl.order;
 	decl.body = parseCompoundStatement(true);
 	_unit.helpers.push_back(std::move(decl));
 	return true;

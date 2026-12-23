@@ -102,8 +102,8 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 
 	// A function parameter has to be a pointer to a variable, which an element
 	// or a member of one is not, so those go through a temporary copied back
-	// after the call.
-	if (const Binding* named = findBinding(argument); named && !named->isAddress) {
+	// after the call. The caller copies in, once every argument has run.
+	if (const Binding* named = findBinding(argument); named && !named->isAddress && !named->isElement) {
 		return address;
 	}
 
@@ -111,7 +111,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	const Id temporary = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, type),
 		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	_builder.emit(spirv::OpStore, { temporary, loadFrom(address, type) });
+	_copyPlaces[temporary] = address;
 	copyOuts.emplace_back(address, temporary);
 	return temporary;
 }
@@ -277,6 +277,17 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			&& !type.isAuto && type.scalar != ScalarKind::Void && type.scalar != ScalarKind::Double;
 	};
 	const auto scalarOf = [](ScalarKind kind) { Type type; type.scalar = kind; return type; };
+	// A lowered call has its callee's return type, which the walk below cannot always find. An unpacked one is
+	// taken only with every argument typed: a T deduced from an untyped one may have lost its packing.
+	const auto built = _operatorCalls.find(&expression);
+	const Expression& call = built == _operatorCalls.end() ? expression : *built->second->call;
+	if (call.calledType) {
+		if (call.calledType->isPacked || std::all_of(call.arguments.begin(), call.arguments.end(),
+				[&](const ExpressionPtr& argument) { return sizeofExpressionType(*argument).has_value(); })) {
+			return call.calledType;
+		}
+		return std::nullopt;
+	}
 	// The integer promotions: anything narrower than an int, a bool included, is an int.
 	const auto promoted = [&](Type type) {
 		if (type.vectorWidth == 0 && !isFloatKind(type.scalar)
@@ -700,9 +711,34 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		case ExpressionKind::Call: {
 			// The return type of the one function the name can find: any overload, template, library
 			// function beside it or argument-dependent lookup would need the arguments' types.
+			if (expression.left->kind == ExpressionKind::InitList
+				|| (expression.left->kind == ExpressionKind::Identifier && _bindings.count(expression.left->name))) {
+				// A lambda's call: its type is the one the call produces, read from code that is dropped.
+				if (const StructDecl* owner = structValueOf(*expression.left); owner && owner->lambda) {
+					std::optional<Type> type;
+					const std::optional<Type> savedCalledType = expression.calledType;
+					discardLifted([&] {
+						const Id value = emitExpression(expression);
+						// Not deducedTypeOf, which asks for the type of this very call.
+						if (value != InvalidId) {
+							type = deducedShapeOf(expression, value, "sizeof of a lambda's call");
+						}
+					});
+					expression.calledType = savedCalledType;
+					// A 3-component result may be packed, which the value does not tell.
+					if (type && type->vectorWidth == 3 && !type->isMatrix()) {
+						return std::nullopt;
+					}
+					return type;
+				}
+			}
 			if (expression.left->kind != ExpressionKind::Identifier
 				|| (!expression.left->fileScope && _bindings.count(expression.left->name) > 0)) {
 				return std::nullopt;
+			}
+			if (isAsTypeCall(expression)) {
+				const auto& target = expression.left->templateArguments;
+				return target.size() == 1 && target[0].isType ? std::optional<Type>(target[0].type) : std::nullopt;
 			}
 			std::set<std::string> adl;
 			const std::vector<std::string> names = namesOfCall(expression, &adl);
@@ -957,26 +993,12 @@ uint64_t Emitter::measuredOperand(const Expression& node) {
 	return node.isAlignof ? alignofOperand(operand) : sizeofOperand(operand);
 }
 
-// Whether a name, or the name an element or a member is reached from, is an object the walk cannot size: an entry
-// point's "float in[]", bound as its element where Apple sizes the pointer it decays to (and in[0] as the pointee),
-// or an auto local whose initialiser may be a packed vector the walk did not type. (A local that hides the parameter
-// is in the function's own storage.)
+// Whether a name is an auto local whose initialiser may be a packed vector the walk did not type, so that the walk
+// cannot size it.
 bool Emitter::namesUnsizedObject(const Expression& place) {
-	const Expression* root = &place;
-	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
-		root = root->left.get();
-	}
-	const auto bound = root->kind == ExpressionKind::Identifier && !root->fileScope ? _bindings.find(root->name)
+	const auto bound = place.kind == ExpressionKind::Identifier && !place.fileScope ? _bindings.find(place.name)
 		: _bindings.end();
-	if (bound == _bindings.end()) {
-		return false;
-	}
-	if (bound->second.packedUnknown) {
-		return root == &place;
-	}
-	return !_helper && _entryPoint && bound->second.storageClass == spirv::StorageClass::PhysicalStorageBuffer
-		&& std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
-			[&](const Parameter& parameter) { return parameter.arraySuffix && parameter.name == root->name; });
+	return bound != _bindings.end() && bound->second.packedUnknown;
 }
 
 // The walk's type for an expression that has been lowered, so is known to be well formed: a braced list of a scalar,
@@ -1008,6 +1030,11 @@ bool Emitter::mayBePacked(const Expression& expression) {
 		// deduced by now, a template's pattern is not); one that returns its own type parameter is packed only if
 		// an argument is, which the scan below finds.
 		const size_t count = expression.arguments.size();
+		// A name no function or template of the file has is a library function's, which returns nothing packed.
+		if (helpersCalled(expression).empty() && templatesCalled(expression).empty()
+			&& !_bindings.count(expression.left->name)) {
+			return false;
+		}
 		for (const HelperFunction* helper: helpersCalled(expression)) {
 			const Type& result = returnTypeOf(*helper->definition);
 			if (acceptsArgumentCount(helper->definition->parameters, count) && result.isPacked) {

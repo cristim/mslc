@@ -23,16 +23,23 @@ std::string Parser::parseOperatorName(const std::string& quoted, bool member) {
 	size_t parameters = 0;
 	if (at(TokenKind::LParen) && lookahead().kind != TokenKind::RParen) {
 		parameters = 1;
-		for (size_t i = 1, depth = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+		// Angle brackets are counted outside parentheses only: inside them ">>" is a shift.
+		for (size_t i = 1, parentheses = 0, angles = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
 			const TokenKind token = lookahead(i).kind;
-			depth += token == TokenKind::LParen || token == TokenKind::Less;
-			if (token == TokenKind::RParen && depth == 0) {
+			if (token == TokenKind::RParen && parentheses == 0) {
 				break;
 			}
-			if (depth > 0 && (token == TokenKind::RParen || token == TokenKind::Greater)) {
-				--depth;
+			if (token == TokenKind::LParen || token == TokenKind::RParen) {
+				parentheses += token == TokenKind::LParen ? 1 : -1;
+			} else if (parentheses == 0) {
+				angles += token == TokenKind::Less;
+				if (token == TokenKind::Greater && angles > 0) {
+					--angles;
+				} else if (token == TokenKind::ShiftRight && angles > 1) {
+					angles -= 2;
+				}
+				parameters += angles == 0 && token == TokenKind::Comma;
 			}
-			parameters += depth == 0 && token == TokenKind::Comma;
 		}
 	}
 	const bool isUnary = symbol != "=" && parameters == (member ? 0 : 1);
@@ -102,16 +109,13 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
 
-	// "T (&a)[N]" in a function template is a reference to an array, which is not lowered. A call ranks the
-	// instance as it would one taking "T a[N]" (the argument is an array either way), so a function beside the
-	// template can still be chosen; the instance is refused when its body is read, if it is chosen.
-	const bool arrayReference = helper && _inInstance && at(TokenKind::LParen)
-		&& lookahead().kind == TokenKind::Ampersand;
+	// "T (&a)[N]", a reference to an array, lowers to the pointer "T *a"; the length is checked at each call and
+	// sizeof reads the array's.
+	if (at(TokenKind::LParen) && lookahead().kind == TokenKind::Star) {
+		throw CompileError("a parameter that is a pointer to an array or to a function (\"T (*a)...\") is not lowered");
+	}
+	const bool arrayReference = at(TokenKind::LParen) && lookahead().kind == TokenKind::Ampersand;
 	if (arrayReference) {
-		if (!_signatureOnly) {
-			throw CompileError("a parameter that is a reference to an array (\"T (&a)[N]\") is not lowered yet; "
-				"take the array as \"T a[N]\"");
-		}
 		advance();
 		advance();
 	}
@@ -127,8 +131,25 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.name = std::string(advance().text);
 		declareLocal(param.name);
 	}
+	Type referenced;
 	if (arrayReference) {
+		// An entry point's attribute stands after the name, "T (&a [[buffer(0)]])[4]": Apple refuses it after the
+		// length ("'buffer' attribute cannot be applied to types").
+		if (at(TokenKind::LBracket)) {
+			if (helper) {
+				throw CompileError("an attribute on a helper's reference to an array is not lowered");
+			}
+			param.attributes = parseParameterAttributes();
+		}
 		expect(TokenKind::RParen, "to close the name of a reference to an array");
+		referenced = parseReferencedArray(param, helper);
+		if (at(TokenKind::LBracket)) {
+			throw CompileError("an attribute cannot follow the length of a reference to an array; write it after "
+				"the name, \"T (&" + param.name + " [[buffer(n)]])[N]\"");
+		}
+		if (!_blocks.empty()) {
+			_blocks.back().arrayReferences.insert(param.name);
+		}
 	}
 
 	if (helper) {
@@ -192,7 +213,10 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (at(TokenKind::LBracket)) {
 			checkHelperParameterAttributes(param, what);
 		}
-		recordObjectType(param.name, param.type);
+		recordObjectType(param.name, arrayReference ? referenced : param.type);
+		if (param.isReference && !_blocks.empty()) {
+			_blocks.back().references.insert(param.name);
+		}
 		return param;
 	}
 
@@ -209,27 +233,47 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 			"yet; mslc takes a texture or sampler by value");
 	}
 
-	// "float values[4]" is an array suffix, "[[buffer(0)]]" is an attribute
-	// list, and both start with a bracket, so the second one has to be
-	// checked before the first is consumed.
-	const bool arraySuffix = at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
-	if (arraySuffix) {
+	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
+	if (!unnamed && param.type.arrayLength) {
+		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
+			"lowered; write a pointer to the element");
+	}
+
+	// "float values[]" and "float values[4]" are "float *values" (C++17 [dcl.fct]/5). The suffix and
+	// "[[buffer(0)]]" both start with a bracket, so the second one has to be told apart first.
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
+		if (param.type.resource != ResourceKind::None) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of textures or samplers, which is "
+				"not lowered");
+		}
+		if (param.type.isPointer || param.isReference) {
+			throw CompileError("parameter \"" + param.name + "\" is an array of pointers or references, "
+				"which is not lowered");
+		}
+		if (param.type.addressSpace == AddressSpace::None) {
+			throw CompileError("pointer type must have explicit address space qualifier");
+		}
+		// The size is dropped with the array.
+		if (!at(TokenKind::RBracket) && parseConstantIndex("an array length") <= 0) {
+			throw CompileError("zero-length arrays are not permitted in C++");
+		}
 		expect(TokenKind::RBracket, "to close an array parameter");
-		param.arraySuffix = true;
+		param.type.isPointer = true;
 	}
 
 	if (at(TokenKind::LBracket)) {
 		param.attributes = parseParameterAttributes();
 	}
 
-	if (!arraySuffix) {
-		recordObjectType(param.name, param.type);
+	recordObjectType(param.name, arrayReference ? referenced : param.type);
+	if (param.isReference && !_blocks.empty()) {
+		_blocks.back().references.insert(param.name);
 	}
 	return param;
 }
 // thread and threadgroup position, index and size builtins a uint or ushort scalar or vector, and
-// [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
+// [[vertex_id]], [[instance_id]], [[base_vertex]] and [[base_instance]] a uint or ushort scalar by value. In a function
 
 // QUIRK: a parameter of a function that is not an entry point may carry the attributes an entry point's
 // parameter takes ([[buffer(n)]], [[texture(n)]], [[stage_in]], [[user(...)]], a builtin, ...), and they have no
@@ -269,9 +313,9 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer && !type.arrayLength
 			: name == "position" ? !place && !resource && type.namedType.empty() && type.scalar == ScalarKind::Float
 				&& type.vectorWidth == 4 && !type.isMatrix() && !type.arrayLength
-			: name == "base_vertex" || name == "base_instance" ? integerScalarType
-			: builtinFromName(name) && name != "front_facing" && name != "vertex_id" && name != "instance_id"
-				&& name != "frag_coord" ? integerBuiltinType
+			: name == "vertex_id" || name == "instance_id" || name == "base_vertex" || name == "base_instance"
+				? integerScalarType
+			: builtinFromName(name) && name != "front_facing" && name != "frag_coord" ? integerBuiltinType
 			: true;
 		if (!fits) {
 			wrong = name;
@@ -286,6 +330,77 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 		}
 		throw CompileError(message);
 	}
+}
+
+// The "[N]..." after "(&a)": turns the parameter into the pointer it lowers to and returns the array type it names.
+Type Parser::parseReferencedArray(Parameter& param, bool helper) {
+	const std::string what = "parameter \"" + param.name + "\" is a reference to an array";
+	Type& type = param.type;
+	if (type.isPointer || param.isReference || type.resource != ResourceKind::None || type.isStdArray || type.arrayLength) {
+		throw CompileError(what + " of pointers, references, textures, samplers or array<T, N>, which is not lowered");
+	}
+	if (type.addressSpace == AddressSpace::None) {
+		throw CompileError(what + " and names no address space");
+	}
+	if (!helper && type.addressSpace != AddressSpace::Device && type.addressSpace != AddressSpace::Constant) {
+		throw CompileError(what + " in the " + addressSpaceName(type.addressSpace) + " address space, which is "
+			"lowered for an entry point's device and constant buffers only");
+	}
+	if (!at(TokenKind::LBracket)) {
+		throw CompileError("expected '[' after a parameter \"(&" + param.name + ")\"; a reference to a function is not lowered");
+	}
+	// "[K]" with K still to deduce from the argument's length: only the constant's name alone deduces ([temp.deduct.type]).
+	// The marker of the constant a name stands for while that constant is still to deduce, else nothing.
+	const auto unbound = [&](std::string_view name) {
+		for (auto block = _blocks.rbegin(); block != _blocks.rend(); ++block) {
+			const auto found = block->names.find(std::string(name));
+			if (found != block->names.end()) {
+				return found->second.rfind("<template ", 0) == 0 && !_enumConstants.count(found->second)
+					? found->second : std::string();
+			}
+		}
+		return std::string();
+	};
+	std::string deduced;
+	if (_signatureOnly && lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RBracket) {
+		deduced = unbound(lookahead().text);
+	}
+	if (_signatureOnly && deduced.empty()) {
+		int depth = 0;
+		for (size_t i = 0; lookahead(i).kind != TokenKind::EndOfFile; ++i) {
+			const TokenKind token = lookahead(i).kind;
+			if (depth == 0 && token != TokenKind::LBracket) {
+				break;
+			}
+			depth += token == TokenKind::LBracket ? 1 : token == TokenKind::RBracket ? -1 : 0;
+			if (token == TokenKind::Identifier && !unbound(lookahead(i).text).empty()) {
+				throw CompileError(what + " whose length names the template parameter \""
+					+ std::string(lookahead(i).text) + "\" other than alone in its only dimension, which is not lowered");
+			}
+		}
+	}
+	Type array = type;
+	if (!deduced.empty()) {
+		advance();
+		advance();
+		advance();
+		param.referencedLengthParam = deduced;
+		array.arrayLength = 1;
+	} else if (parseArrayDimensions(array) || !array.arrayLength) {
+		throw CompileError(what + " of unknown length, which is not lowered");
+	} else {
+		param.referencedLength = *array.arrayLength;
+	}
+	if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		throw CompileError(what + " with a length deduced in more than one dimension, which is not lowered");
+	}
+	if (!array.innerArrayLengths.empty()
+		&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Constant)) {
+		throw CompileError(what + " of arrays in device or constant memory, which is not lowered; put the rows in a struct");
+	}
+	type.isPointer = true;
+	type.innerArrayLengths = array.innerArrayLengths;
+	return array;
 }
 
 ParameterAttributes Parser::parseParameterAttributes() {
@@ -615,6 +730,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 
 	// parseCompoundStatement consumes the opening brace itself, so consuming it
 	// here as well would make it look for a second one.
+	_bodyOrder = decl.order;
 	decl.body = parseCompoundStatement(true);
 
 	return decl;
@@ -789,7 +905,20 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true);
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
+			" of entry " + std::to_string(pending.slotIndex));
+		if (instantiated.lambdas) {
+			for (StructDecl& closure: instantiated.lambdas->structs) {
+				_unit.structs.push_back(std::move(closure));
+			}
+			for (FunctionDecl& call: instantiated.lambdas->helpers) {
+				_unit.helpers.push_back(std::move(call));
+			}
+			for (FunctionTemplate& call: instantiated.lambdas->templates) {
+				_unit.templates.push_back(std::move(call));
+			}
+			instantiated.lambdas.reset();
+		}
 		for (size_t i = 0; i < pending.parameters.size(); ++i) {
 			const auto givenKey = parameterAttributeKey(pending.parameters[i].attributes);
 			if (givenKey != parameterAttributeKey(ParameterAttributes{})
