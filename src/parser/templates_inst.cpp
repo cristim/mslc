@@ -287,6 +287,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				throw CompileError("expected a member name in the initialiser list of " + quoted);
 			}
 			const std::string field(advance().text);
+			if (field == unqualifiedName(declaration.memberOf) && !_memberFields->count(field)) {
+				throw CompileError("a delegating constructor template is not lowered yet (" + quoted + ")");
+			}
 			if (!_memberFields->count(field)) {
 				throw CompileError("\"" + field + "\" in the initialiser list of " + quoted + " is not a member");
 			}
@@ -352,6 +355,10 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		selfLocal->declaration = VariableDeclaration();
 		selfLocal->declaration->type = decl.returnType;
 		selfLocal->declaration->name = "this";
+		selfLocal->declaration->listedMembers.emplace();
+		for (const auto& initialiser: initialisers) {
+			selfLocal->declaration->listedMembers->insert(initialiser.first);
+		}
 		wrapper->children.push_back(std::move(selfLocal));
 		for (const std::string& fieldName: declaration.memberFieldOrder) {
 			for (auto& [name, value]: initialisers) {
@@ -360,6 +367,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				}
 				auto assign = std::make_unique<Expression>();
 				assign->kind = ExpressionKind::Assign;
+				assign->initialises = true;
 				assign->line = decl.line;
 				assign->left = std::make_unique<Expression>();
 				assign->left->kind = ExpressionKind::Member;

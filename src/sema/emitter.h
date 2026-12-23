@@ -423,6 +423,8 @@ uint32_t descriptorSet() const {
 	bool provenByFolding(const Expression& expression, const std::string& excluded);
 	FoldedConstant foldComparison(BinaryOperator op, FoldedConstant left, FoldedConstant right);
 	FoldedConstant foldInitializer(const Type& type, const Expression& initializer, bool braced = false);
+	bool constantRunsConstructor(const Type& type) const;
+	void requireNoConstantConstructor(const Type& type) const;
 	void foldStructInitializer(FoldedConstant& folded, const StructDecl& decl,
 		const Expression& initializer);
 	FoldedConstant foldMatrix(const Expression& expression, const Type* expected);
@@ -883,6 +885,27 @@ uint32_t descriptorSet() const {
 	bool dependsOnTemplate(const Expression& call);
 	std::string describeTemplate(const FunctionTemplate& declaration, const FunctionDecl& pattern) const;
 	HelperFunction* definedHelper(HelperFunction* entry);
+	// The argument of a constructor call that is the implicit copy constructor, or null.
+	const Expression* impliedCopy(const Expression& call);
+	std::optional<bool> isPrvalue(const Expression& expression);
+	bool declaresCopy(const std::string& type);
+	// What a return has to evaluate so that a copy constructor runs where C++ runs it.
+	const Expression& returnedExpression(const Statement& statement, const Type& type);
+	// The constructor call "type(source)".
+	const Expression& copiedExpression(const std::string& type, const Expression& source);
+	// What "T x = source;" evaluates, so that a copy constructor runs where C++ runs it.
+	const Expression& copyInitialiser(const Type& type, const Expression& source);
+	void refuseUnrunCopy(const Expression& source, const Type& target, Id value, const std::string& place);
+	const StructDecl* classOf(const Expression& expression);
+	void refuseMixedCopy(const Expression& conditional, Id value);
+	// Whether the struct an expression gives, if adlStructOf finds none, is known only by emitting it.
+	bool typedOnlyByEmission(const Expression& expression);
+	// The value of an object with no initialiser: what its default constructor gives, or else each member and
+	// element by the same rule; zero where no constructor is involved.
+	Id emitDefaultValue(const Type& type);
+	Id emitDefaultMembers(const StructDecl& decl, const Type& type, const std::set<std::string>& listed);
+	// The constructor calls emitDefaultValue made, which outlive the emission as the parser's calls do.
+	std::vector<ExpressionPtr> _defaultCalls;
 	// What a call can denote before its arguments are known: every function of every name the
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);

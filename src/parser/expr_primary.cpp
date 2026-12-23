@@ -582,6 +582,7 @@ ExpressionPtr Parser::parsePrimary() {
 			Type type;
 			type.namedType = braced;
 			list->constructType = type;
+			list = constructFromList(type, std::move(list), false);
 			list->namesConcreteStruct = resolved.rfind("<template ", 0) != 0;
 			return list;
 		}

@@ -1,5 +1,6 @@
-// EXPECT: error an array of B, which has a constructor, needs a value for every element
-// B() = default still has to run the constructor of the member a, which is not lowered for array elements.
+// EXPECT: valid
+// DISASM: OpFunctionCall
+// B() = default still runs the constructor of the member a, for every element: clang++ gives 5.
 #include <metal_stdlib>
 using namespace metal;
 struct A { float x; A() { x = 5; } };

@@ -214,6 +214,9 @@ std::vector<const FunctionTemplate*> Emitter::templatesCalled(const Expression& 
 // overloads of its arity have to agree. A template returning its own parameter has no struct or enum
 // here until it is deduced.
 const Type* Emitter::returningType(const Expression& call, std::string (*aspect)(const Type&)) {
+	if (call.constructorCall) {
+		return &*call.constructType;
+	}
 	const Type* chosen = nullptr;
 	const std::vector<HelperFunction*> named = helpersCalled(call);
 	const std::vector<const FunctionTemplate*> templates = templatesCalled(call);
@@ -347,7 +350,9 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	std::vector<HelperFunction*> candidates;
 	const bool dependent = !_callerOrderOverride && isInstance(_helper) && dependsOnTemplate(call);
 	for (HelperFunction* entry: onlyTemplates ? std::vector<HelperFunction*>() : set) {
-		const bool viaAdl = dependent && adl.count(entry->definition->name);
+		// A constructor is visible wherever its class is complete, which the parser has checked; an instance of a
+		// class template may name a struct declared below the template.
+		const bool viaAdl = call.constructorCall || (dependent && adl.count(entry->definition->name));
 		if (entry->firstOrder > callerOrder() && !viaAdl) {
 			continue;
 		}
@@ -740,8 +745,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& _types.structForm(_builder.typeOf(arguments[0].value), argForm)
 				&& argForm.name == candidate.declaration->memberOf) {
 				throw CompileError("copy construction of \"" + candidate.declaration->memberOf
-					+ "\" with parentheses when it declares a constructor template is not lowered yet; "
-					"copy it with \"=\" instead");
+					+ "\" with parentheses when it declares a constructor template is not lowered yet");
 			}
 		}
 		try {

@@ -77,8 +77,6 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
   across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
   argument-dependent lookup refusal.
 - `using metal::simdgroup_matrix;` and then the unqualified template-id.
-- `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
-  constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
 - `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
 
 - An offset from a conditional pointer, `g((c ? w : r) + 1)`, where `g` is overloaded: Apple ranks it by the arms'
@@ -94,11 +92,60 @@ in threadgroup memory; a threadgroup scalar of any struct with a defaulted const
 way), `device simdgroup_float8x8*` as a buffer, and `m.__elements` (Apple's storage
 member is private). `alignof(simdgroup_float8x8)` is 4 here and 256 on Apple; `sizeof` agrees (256, half 128).
 
+## Constructors: what is not lowered (#558)
+
+A struct's constructors are one overload set, ranked as overloaded functions are. Refused with a diagnostic:
+
+- A copy constructor beside another constructor that does anything, and a deleted copy constructor: a copy does
+  not run a declared copy constructor everywhere yet (#559).
+- A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
+  an array element or member `{a, b}`), and one with a nested bare list.
+- A delegating constructor template, and `member{...}` in an initialiser list.
+- `S<T>(..)` and `S<T>{..}` as a delegating initialiser in a class template; write `S(..)` or `S{..}`.
+- `sizeof(S(1u))` of a struct with several constructors; write `sizeof(S)`.
+- A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
+  it, where `S` or a member has a default constructor that runs. Master compiled `threadgroup B t;`, where only
+  a member of `B` has one, and ran nothing.
+- Default initialisation of a struct with a union beside a member that has such a constructor.
+- `S s{..}` of an aggregate whose only constructors are `= default` and `= delete`: a deleted one can be chosen
+  for the braces, which C++ does not do.
+- A file-scope constant or constant array of a struct that, or a member of which, has a constructor that does
+  anything, however the initialiser is written. Master filled a braced one member by member, which was right
+  only where the constructor did the same, as `S(uint x) : a(x) {}` does. It is refused even when the constant
+  is never used, which master compiled.
+- In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
+  constructor there.
+- A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a
+  constructor template taking `U &` would win. Master compiled `H(V q) : v(q)` with a member of `V` declaring one,
+  and `H(thread const V &p) : v(p)` where `V` has `template <typename U> V(thread U &a)`.
+- A copy of a struct with a declared copy constructor from a conditional with one temporary arm and one that
+  is not. Master compiled it and ran the copy constructor for either arm.
+
+A return runs a declared copy constructor unless it names a temporary, or a local that every return in the
+local's scope names (C++17 permits both; clang++ copies some of those locals, as where an inner one hides the name).
+The return of an entry point runs none. Refused, of a struct with a declared copy constructor: returning a
+parameter passed by value (`Q id(Q x) { return x; }`, which master compiled, right only where the argument was a
+temporary), returning from an `auto` function, and returning, other than as above, a struct a member of which
+declares one.
+
+A variable initialised with `=` (also `auto`, in a for header, among several declarators and the variable of a
+range-based for) runs a declared copy constructor as C++ does. Of #559, these copies run no constructor and are
+refused where the source is not a temporary, for a struct that declares one or has a member that does:
+
+- an argument or a default argument passed by value;
+- an element or member of a braced list, `T a[2] = {x, x}` and `H h = {x}`, and a copy of a whole array;
+- a member initialiser of a member with no constructor of its own, and any copy of a struct a member of which
+  declares the constructor;
+- a conditional with one temporary arm.
+
+Master compiled these and ran nothing, so `uint f(T x)` called as `f(a)` is refused even where the constructor
+only copies. Still wrong, as on master: a constructor template taking `U &` is not run by `T b = a;`, an argument
+or a return.
+
+Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
+
 ## Found while lowering simdgroup_matrix, not fixed (#477)
 
-- A member's constructor is not run when the enclosing struct is default-constructed:
-  `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
-  Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
 - `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
   parameter. spirv-val accepts the duplicate.
 
@@ -1419,7 +1466,7 @@ below the template that rebinds a name, and a later overload found by argument-d
 
 - Refused, with a diagnostic naming the template and the arguments: partial and explicit specialisation,
   `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
-  plain struct), overloaded constructors (also refused in a plain struct),
+  plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that

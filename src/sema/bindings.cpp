@@ -181,6 +181,7 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 				throw CompileError(quoted + " cannot take a struct of textures and samplers apart; name its members");
 			}
 		}
+		refuseUnrunCopy(initializer, type, value, quoted);
 		const Id typeId = declaredTypeOf(type);
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, typeId),

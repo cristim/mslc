@@ -636,6 +636,10 @@ Id Emitter::emitCall(const Expression& expression) {
 	if (const StructDecl* interpolant = interpolantReceiver(expression)) {
 		return emitInterpolation(expression, *interpolant);
 	}
+	if (const Expression* source = impliedCopy(expression)) {
+		rejectAtomicStructCopy(*expression.constructType, "a copy of \"" + expression.constructType->namedType + "\"");
+		return convertImplicit(emitExpression(*source), declaredTypeOf(*expression.constructType));
+	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
 	HelperFunction* helper = findHelper(expression, receiver, prepared);
@@ -984,6 +988,23 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				"where the template is declared, which is not lowered yet");
 		}
 	}
+	if (call.constructorCall) {
+		if (set.empty() && templates.empty()) {
+			throw CompileError("no constructor of \"" + call.constructType->namedType + "\" takes "
+				+ std::to_string(call.arguments.size()) + " arguments");
+		}
+		HelperFunction* chosen = resolveOverload(call, set, templates, adl, prepared);
+		const FunctionDecl& definition = *chosen->definition;
+		if (definition.isDeleted) {
+			throw CompileError("call to the deleted constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\"");
+		}
+		if (call.copyListInit && definition.isExplicit) {
+			throw CompileError("\"= {...}\" chooses the explicit constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\", which C++ does not allow");
+		}
+		return chosen;
+	}
 	// validateHelpers checked the calls of a plain helper by name (arity, declared above, defined);
 	// an instance's calls, default-argument calls, and non-operator calls skipped because of using-alternatives
 	// or ADL, are checked by resolving them.
@@ -993,6 +1014,154 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		return resolveOverload(call, set, templates, adl, prepared);
 	}
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();
+}
+
+bool Emitter::typedOnlyByEmission(const Expression& expression) {
+	if (const Expression* op = operatorCall(expression)) {
+		return typedOnlyByEmission(*op);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return typedOnlyByEmission(*expression.right);
+		case ExpressionKind::Conditional:
+			return typedOnlyByEmission(*expression.arguments.at(0)) || typedOnlyByEmission(*expression.arguments.at(1));
+		// A call of a function template or of an overloaded function; a member call may be either.
+		case ExpressionKind::Call:
+			return !expression.constructorCall && (expression.left->kind != ExpressionKind::Identifier
+				|| !templatesCalled(expression).empty() || helpersCalled(expression).size() > 1);
+		default: return false;
+	}
+}
+
+// The class of an expression, evaluating it on trial where only that tells.
+const StructDecl* Emitter::classOf(const Expression& expression) {
+	const StructDecl* found = nullptr;
+	try {
+		found = adlStructOf(expression);
+	} catch (const CompileError&) {
+		// The overloads of a call in it differ in what they return.
+	}
+	if (!found && typedOnlyByEmission(expression)) {
+		Id value = InvalidId;
+		discardLifted([&] { value = emitExpression(expression); });
+		const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+		found = source ? _unit.findStruct(*source) : nullptr;
+	}
+	return found;
+}
+
+const Expression* Emitter::impliedCopy(const Expression& call) {
+	if (!call.constructorCall || call.arguments.size() != 1) {
+		return nullptr;
+	}
+	const Expression& argument = *call.arguments.front();
+	// An array, a pointer, a texture or a bare list is no object of the class, and has no value to look at.
+	if (argument.kind == ExpressionKind::InitList && !argument.constructType) {
+		return nullptr;
+	}
+	const OverloadArgument form = classifyArgument(argument);
+	if (form.kind == OverloadArgument::Kind::Array || form.kind == OverloadArgument::Kind::Resource
+		|| form.pointerLike || form.resourceStruct) {
+		return nullptr;
+	}
+	const std::string& type = call.constructType->namedType;
+	const StructDecl* found = classOf(argument);
+	if (!found || found->name != type) {
+		return nullptr;
+	}
+	const auto isDeclaredCopy = [](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); };
+	const std::vector<HelperFunction*> declared = helpersCalled(call);
+	const bool declaredCopy = std::any_of(declared.begin(), declared.end(), isDeclaredCopy);
+	// The implicit copy wins against a template that takes U or const U&, and loses to one that takes U&.
+	bool templateWins = false;
+	for (const FunctionTemplate* declaration: templatesCalled(call)) {
+		std::vector<TemplateArgument> given;
+		const FunctionDecl* pattern = templatePattern(*declaration, {}, given);
+		templateWins = templateWins || (pattern && !pattern->parameters.empty()
+			&& pattern->parameters.front().isMutableReference());
+	}
+	const bool memberCopy = !declaredCopy && declaresCopy(type);
+	// With no constructor to run, a copy and the object itself hold the same value.
+	if (!declaredCopy && !templateWins && !memberCopy) {
+		return &argument;
+	}
+	// A prvalue of the class is the object itself: C++17 runs no copy constructor for it.
+	const std::optional<bool> prvalue = isPrvalue(argument);
+	if (!prvalue) {
+		throw CompileError("a copy of \"" + type + "\" from an expression that may or may not be a temporary "
+			"is not lowered yet");
+	}
+	if (*prvalue) {
+		return &argument;
+	}
+	if (declaredCopy || templateWins) {
+		return nullptr;
+	}
+	throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
+		"lowered yet");
+}
+
+// Whether a copy of a struct runs a declared copy constructor, its own or a member's.
+bool Emitter::declaresCopy(const std::string& type) {
+	const StructDecl* decl = _unit.findStruct(type);
+	if (!decl) {
+		return false;
+	}
+	const size_t tail = type.rfind("::");
+	const std::vector<HelperFunction*> own = helpersNamed(type + "::"
+		+ (tail == std::string::npos ? type : type.substr(tail + 2)));
+	return std::any_of(own.begin(), own.end(),
+			[](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); })
+		|| std::any_of(decl->fields.begin(), decl->fields.end(), [this](const StructField& field) {
+			return !field.type.namedType.empty() && !field.type.isPointer && declaresCopy(field.type.namedType);
+		});
+}
+
+// Whether an expression of class type is a prvalue; nothing where that is not known.
+std::optional<bool> Emitter::isPrvalue(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::InitList: return true;
+		// A member of a temporary is an xvalue, which is copied like an lvalue.
+		case ExpressionKind::Identifier:
+		case ExpressionKind::Member: return false;
+		case ExpressionKind::Comma: return isPrvalue(*expression.right);
+		case ExpressionKind::Conditional: {
+			const std::optional<bool> first = isPrvalue(*expression.arguments[0]);
+			const std::optional<bool> second = isPrvalue(*expression.arguments[1]);
+			return first == second ? first : std::nullopt;
+		}
+		case ExpressionKind::Index: {
+			const StructDecl* owner = indexOperatorOwner(expression);
+			if (!owner) {
+				return false;
+			}
+			const HelperFunction* chosen = nullptr;
+			discardLifted([&] {
+				std::vector<Id> prepared;
+				chosen = resolveIndexOverload(expression, *owner, prepared, true);
+			});
+			return chosen ? std::optional<bool>(!chosen->definition->returnsReference) : std::nullopt;
+		}
+		case ExpressionKind::Call:
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign: {
+			if (expression.constructorCall) {
+				return true;
+			}
+			const Expression* overload = operatorCall(expression);
+			// A built-in operator that yields a class names an object: "*p", "a = b".
+			if (!overload && expression.kind != ExpressionKind::Call) {
+				return false;
+			}
+			const Id savedObject = std::exchange(_pendingObject, InvalidId);
+			const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+			discardLifted([&] { emitExpression(expression); });
+			_pendingObject = savedObject;
+			_pendingAddress = savedAddress;
+			return !_referenceCalls.count(&expression) && !(overload && _referenceCalls.count(overload));
+		}
+		default: return std::nullopt;
+	}
 }
 
 // A function a call selects has to have a body here, or be one the unit imports.

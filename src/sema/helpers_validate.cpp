@@ -198,8 +198,9 @@ std::set<std::string> overloadedNames(const TranslationUnit& unit) {
 	std::set<std::string> overloaded;
 	for (const FunctionDecl& helper: unit.helpers) {
 		const size_t tail = helper.name.rfind("::");
-		// A member keeps one signature per name, except an operator, whose overloads differ by operand.
-		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
+		// A member keeps one signature per name, except an operator, whose overloads differ by operand,
+		// and a constructor.
+		if (!helper.isConstructor && tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
 			&& helper.name.compare(tail + 2, 8, "operator") != 0) {
 			continue;
 		}
@@ -301,8 +302,9 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			if (unit.findFunction(name)) {
 				throw CompileError("cannot call the entry point \"" + name + "\"");
 			}
-			// Several names are one overload set, chosen by the arguments at emission.
-			if (!call->left->overloadNames.empty()) {
+			// Several names are one overload set, chosen by the arguments at emission. So is a constructor
+			// call, which may also be an implicit copy.
+			if (!call->left->overloadNames.empty() || call->constructorCall) {
 				continue;
 			}
 			// A template declared above the caller competes with the helper; one below is no candidate.

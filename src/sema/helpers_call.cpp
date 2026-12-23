@@ -213,7 +213,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			discardLifted([&] {
 				const Expression* recv = nullptr;
 				std::vector<Id> prep;
-				chosen = findHelper(expression, recv, prep);
+				chosen = impliedCopy(expression) ? nullptr : findHelper(expression, recv, prep);
 			});
 			_pendingObject = savedPending;
 			_pendingAddress = savedAddress;
@@ -1259,6 +1259,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			&& !(parameter.isReference && parameter.type.isStdArray);
 		const Id value = evaluated ? prepared[i]
 			: named ? emitNamed(*call.arguments[i]) : emitExpression(*call.arguments[i]);
+		// A reference binds the object, and C++ makes no copy for it.
+		if (!parameter.isReference) {
+			refuseUnrunCopy(*call.arguments[i], parameter.type, value, "passing argument " + std::to_string(i + 1)
+				+ " of \"" + definition.name + "\" by value");
+		}
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
@@ -1266,7 +1271,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			rejectUnreadablePlace(*call.arguments[i], value, call, definition.name);
 		}
 		try {
-			const Id converted = convertImplicit(value, valueType);
+			// Braces forbid a narrowing conversion of a scalar argument.
+			const Id converted = written.listInit && i < written.arguments.size() && parameter.type.namedType.empty()
+					&& parameter.type.enumName.empty() && parameter.type.isScalar()
+				? convertListScalar(value, parameter.type, *call.arguments[i])
+				: convertImplicit(value, valueType);
 			if (const auto place = _readPlaces.find(value); named && place != _readPlaces.end()) {
 				late[converted] = place->second;
 			}

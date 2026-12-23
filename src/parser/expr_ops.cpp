@@ -510,6 +510,9 @@ ExpressionPtr Parser::parseCast() {
 	advance();
 	const NestingScope scope(*this);
 	expression->arguments.push_back(parseUnary());
+	if (auto call = constructWithConstructor(*type, expression->arguments, expression->line)) {
+		return call;
+	}
 	measure(*expression);
 	return expression;
 }

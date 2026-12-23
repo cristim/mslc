@@ -194,8 +194,11 @@ void Parser::parseLocalInitializer(VariableDeclaration& declaration) {
 
 	if (match(TokenKind::Assign)) {
 		declaration.initializer = parseInitializer();
+		if (declaration.initializer->kind == ExpressionKind::InitList && !declaration.initializer->constructType) {
+			declaration.initializer = constructFromList(declaration.type, std::move(declaration.initializer), true);
+		}
 	} else if (at(TokenKind::LBrace)) {
-		declaration.initializer = parseInitializerList();
+		declaration.initializer = constructFromList(declaration.type, parseInitializerList(), false);
 	} else if (at(TokenKind::LParen)) {
 		// Direct initialisation, float3 specularTerm(0); . The name comes
 		// first here, so the list after it constructs the variable's own
