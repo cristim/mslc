@@ -970,12 +970,12 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 
 	if (!isConstructor && !isStatic) {
 		parseObjectQualifiers(fn.parameters[0], quoted);
-		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined where its reference
-		// is used, which only the subscript does.
+		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined: at the call, or
+		// where the subscript's reference is used.
 		if (fn.parameters[0].type.addressSpace == AddressSpace::Threadgroup
-			&& !(memberName == "operator[]" && fn.returnsReference)) {
-			throw CompileError(quoted + " is qualified threadgroup; only an operator[] that returns a reference is "
-				"lowered there");
+			&& memberName != "operator[]" && fn.returnsReference) {
+			throw CompileError(quoted + " is qualified threadgroup and returns a reference; only an operator[] does "
+				"that there");
 		}
 	}
 
