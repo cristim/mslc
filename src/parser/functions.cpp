@@ -107,6 +107,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.isReference = true;
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
+	// "thread const texture2d<float> t" spells out the space a by-value parameter is in anyway.
+	if (helper && !param.isReference && !param.type.isPointer && param.type.resource != ResourceKind::None
+		&& param.type.addressSpace == AddressSpace::Thread) {
+		param.type.addressSpace = AddressSpace::None;
+	}
 
 	// "T (&a)[N]", a reference to an array, lowers to the pointer "T *a"; the length is checked at each call and
 	// sizeof reads the array's.
