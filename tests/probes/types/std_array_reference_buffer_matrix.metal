@@ -1,4 +1,4 @@
-// EXPECT: error of bool or of matrices
+// EXPECT: error of bool, packed vectors or matrices
 // A device reference to an array of matrices is refused.
 #include <metal_stdlib>
 using namespace metal;

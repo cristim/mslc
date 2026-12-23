@@ -676,9 +676,14 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 				throw CompileError("the reference \"" + declaration.name + "\" is not in the address space of "
 					"the array it is bound to");
 			}
-			if (written->isMatrix()) {
-				throw CompileError("the reference \"" + declaration.name + "\" is to an array<T, N> of matrices "
-					"in a buffer, which is not lowered");
+			if (written->scalar == ScalarKind::Bool || written->isPacked || written->isMatrix()) {
+				throw CompileError("the reference \"" + declaration.name + "\" is to an array<T, N> of bool, "
+					"packed vectors or matrices in a buffer, which is not lowered");
+			}
+			const bool memberConst = written->isConst || hasConstMember(place);
+			if (memberConst && !constReference && declaration.bindings.empty()) {
+				throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
+					"constant memory or a const member");
 			}
 			Binding binding;
 			binding.id = address;
@@ -690,7 +695,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 			binding.pointeeMsl.coherent = declaration.type.coherent || rootCoherent;
 			binding.pointeeMsl.isConst = declaration.type.isConst;
 			binding.structType = written->namedType.empty() ? nullptr : _unit.findStruct(written->namedType);
-			binding.readOnly = constReference || rootReadOnly;
+			binding.readOnly = constReference || rootReadOnly || memberConst;
 			binding.isAddress = true;
 			_bindings[declaration.name] = binding;
 			return;

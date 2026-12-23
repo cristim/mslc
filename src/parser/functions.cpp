@@ -213,12 +213,12 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 				"take yet; it takes scalar, vector, matrix and struct values, a thread or threadgroup pointer, "
 				"and a device or constant pointer to a buffer");
 		}
-		// In device memory the callee reads the caller's layout, which a bool or a matrix element has no
-		// stand-alone form of.
+		// In device memory the callee reads the caller's layout, which a bool, a packed vector or a matrix
+		// element has no stand-alone form of.
 		if (param.isMemoryArrayReference() && param.type.addressSpace == AddressSpace::Device
-			&& (param.type.scalar == ScalarKind::Bool || param.type.isMatrix())) {
-			throw CompileError(what + "is a device reference to an array<T, N> of bool or of matrices, which is not "
-				"lowered");
+			&& (param.type.scalar == ScalarKind::Bool || param.type.isPacked || param.type.isMatrix())) {
+			throw CompileError(what + "is a device reference to an array<T, N> of bool, packed vectors or matrices, "
+				"which is not lowered");
 		}
 		if (param.type.arrayLength && !param.type.isStdArray) {
 			throw CompileError(what + "is an array, which a helper function does not take yet");

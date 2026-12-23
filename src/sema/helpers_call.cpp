@@ -453,7 +453,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		const Binding* rootBinding = root.kind == ExpressionKind::Identifier ? findBinding(root)
 			: pointerForm(root) ? pointerRoot(root) : nullptr;
 		const bool coherentMismatch = !constant && !type.coherent && rootBinding && rootBinding->pointeeMsl.coherent;
-		if (!written || !sameArrayType(type, *written) || argument.inThread || argument.inConstant != constant
+		if (!written || !sameArrayType(type, *written) || (constant ? !argument.inConstant : !argument.inDevice)
 			|| (!constant && !type.isConst && readOnly) || coherentMismatch) {
 			return none;
 		}
