@@ -287,7 +287,7 @@ bool Emitter::secondMayProduceStruct(const Expression& expression) {
 				}
 				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
 					std::vector<TemplateArgument> arguments;
-					const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+					const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 						: templatePattern(*declaration, expression.left->templateArguments, arguments);
 					if (pattern && pattern->returnType.isAuto) {
 						return true;

@@ -148,9 +148,15 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
 				|| atCoherentQualifier(_position)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atInterpolant(nameTokens) || atTraitType(nameTokens)))))
-		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
+		|| atKeyword("typename") || atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
+		// [temp.res]: without typename "T::b" is no type, so C++ drops the candidate. Reading it as one would keep it.
+		if (const std::string* bound = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+				? blockName(std::string(current().text)) : nullptr;
+			_signatureOnly && bound && bound->rfind("<template ", 0) == 0) {
+			throw CompileError("\"" + std::string(current().text) + "::...\" names a type here only with \"typename\" before it");
+		}
 		Type type = parseType(true, false);
 		// parseType reads the first array length only; float[2][3] has more.
 		while (type.arrayLength && at(TokenKind::LBracket)) {

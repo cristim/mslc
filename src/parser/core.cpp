@@ -642,6 +642,7 @@ void Parser::parseNamespaceAlias() {
 
 // The type a "using N = type;" names, up to the ";".
 Type Parser::parseAliasTarget() {
+	const size_t from = _position;
 	const Type target = parseType();
 	if (target.isPointer && target.arrayLength) {
 		throw CompileError("a type alias of an array of pointers is not supported");
@@ -649,7 +650,20 @@ Type Parser::parseAliasTarget() {
 	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
 		throw CompileError("a type alias of a type with an address space is not supported");
 	}
-	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)) {
+	// "using U = T;" in an instance, T bound to a struct declared below the template: the target has to be spelled
+	// through a parameter or an alias in a block.
+	const auto spelledThroughBound = [&] {
+		for (size_t i = from; i < _position; ++i) {
+			const std::string* bound = _tokens[i].kind == TokenKind::Identifier
+				? blockName(std::string(_tokens[i].text)) : nullptr;
+			if (bound && (bound->rfind("<template ", 0) == 0 || bound->rfind("<alias ", 0) == 0)) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)
+		&& !spelledThroughBound()) {
 		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
 	}
 	return target;
@@ -1012,6 +1026,8 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 		return;
 	}
 	if (!_skipDefaults) {
+		// A default argument is not part of the signature a candidate is removed for.
+		const RestoreFlag value(_signatureOnly, false);
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		rejectParameterNames(*parameter.defaultValue, parameters, quoted);
 		return;

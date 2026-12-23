@@ -372,7 +372,9 @@ std::string Emitter::run() {
 			if (helper.body) {
 				HelperFunction& function = _helpers[helper.name];
 				function.definition = &helper;
-				function.firstOrder = firstDeclared.at(helper.name);
+				// A struct's member is visible wherever the parser could name it: T::f in an instance reaches
+				// a struct declared below the template.
+				function.firstOrder = isMemberName(helper.name) ? 0 : firstDeclared.at(helper.name);
 			}
 			continue;
 		}
@@ -382,7 +384,7 @@ std::string Emitter::run() {
 		HelperFunction& function = entry.first->second;
 		if (entry.second) {
 			function.definition = &helper;
-			function.firstOrder = helper.order;
+			function.firstOrder = isMemberName(helper.name) ? 0 : helper.order;
 			_overloads[helper.name].push_back(&function);
 		} else if (helper.body && !function.definition->body) {
 			function.definition = &helper;
