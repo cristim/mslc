@@ -973,11 +973,11 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		fn.parameters[0].type.isConst = sawConst;
 		fn.parameters[0].type.addressSpace = space == AddressSpace::None ? AddressSpace::Thread : space;
 		fn.parameters[0].isReference = (space != AddressSpace::None && space != AddressSpace::Thread) || !sawConst;
-		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined where its reference
-		// is used, which only the subscript does.
-		if (space == AddressSpace::Threadgroup && !(memberName == "operator[]" && fn.returnsReference)) {
-			throw CompileError(quoted + " is qualified threadgroup; only an operator[] that returns a reference is "
-				"lowered there");
+		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined: at the call, or
+		// where the subscript's reference is used.
+		if (space == AddressSpace::Threadgroup && memberName != "operator[]" && fn.returnsReference) {
+			throw CompileError(quoted + " is qualified threadgroup and returns a reference; only an operator[] does "
+				"that there");
 		}
 	}
 
