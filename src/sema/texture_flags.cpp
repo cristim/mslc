@@ -75,6 +75,13 @@ bool Emitter::awaitsTextureIndex(const Binding& texture) const {
 // calling helper's parameter. An argument buffer member and an exported helper's parameter have none, and get one
 // that reads no flag, unless the callee tests for null, which would then answer for a texture it knows nothing of.
 Id Emitter::textureIndexArgument(const Binding& texture, bool testsNull) {
+	if (texture.indexFromConstant) {
+		throw CompileError(testsNull
+			? "is_null_texture is not lowered on a texture whose [[texture]] index is a function "
+				"constant: its flag bit is found by the Metal index"
+			: "a write to a float or half colour texture whose [[texture]] index is a function "
+				"constant is not lowered: the flag that says it is sRGB is found by the Metal index");
+	}
 	if (texture.hasMetalIndex) {
 		if (texture.metalIndexOffset == InvalidId) {
 			return constantU32(texture.metalIndex);
