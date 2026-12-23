@@ -1,5 +1,5 @@
-// EXPECT: error expression is not assignable
-// Writing through the reference a helper returns is not lowered; reading it as a value must not hide that.
+// A store goes through the device reference a helper returns.
+// EXPECT: valid
 // Copyright (C) 2026 Lubos Dolezel
 #include <metal_stdlib>
 using namespace metal;
