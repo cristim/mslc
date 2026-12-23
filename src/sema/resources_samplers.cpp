@@ -44,6 +44,18 @@ void Emitter::localizeBuiltins() {
 	}
 	std::set<std::string> written;
 	collectWritten(*_entryPoint->body, references, written);
+	// A lambda's reference capture binds a reference too. Its body is a function of its own, so the captures are
+	// what say which names it may bind or store to.
+	for (const StructDecl& decl: _unit.structs) {
+		if (!decl.lambda) {
+			continue;
+		}
+		for (const LambdaCapture& capture: decl.lambda->captures) {
+			if (capture.byReference) {
+				written.insert(capture.name);
+			}
+		}
+	}
 	for (const Parameter& parameter: _entryPoint->parameters) {
 		const auto binding = _bindings.find(parameter.name);
 		if (!parameter.attributes.builtin || binding == _bindings.end()
