@@ -1,4 +1,4 @@
-// EXPECT: error the function constant "c" is an array, and mslc lowers scalar function constants only
+// EXPECT: error the function constant "c" is an array, and mslc lowers scalar and vector function constants only
 //
 // An array, its length given or taken from an initialiser, is no scalar.
 constant int c[] [[function_constant(0)]];

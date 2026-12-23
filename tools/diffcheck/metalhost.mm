@@ -60,6 +60,7 @@ struct Leaf { NSUInteger off; const char *scalar; };
 static bool shape(MTLDataType t, const char **scalar, int *rows, int *cols, NSUInteger *colStride) {
 #define V(S, N, T) case MTLDataType##T##N: *scalar = S; *rows = N; *cols = 1; *colStride = 0; return true;
 #define SCALAR(S, T) case MTLDataType##T: *scalar = S; *rows = 1; *cols = 1; *colStride = 0; return true;
+#define PIXEL(S, N, T) case MTLDataType##T: *scalar = S; *rows = N; *cols = 1; *colStride = 0; return true;
 #define KIND(S, T) SCALAR(S, T) V(S, 2, T) V(S, 3, T) V(S, 4, T)
 #define M(S, C, R, T) case MTLDataType##T##C##x##R: *scalar = S; *rows = R; *cols = C; *colStride = (R == 3 ? 4 : R) * (S[0] == 'h' ? 2 : 4); return true;
 #define MATS(S, T) M(S, 2, 2, T) M(S, 2, 3, T) M(S, 2, 4, T) M(S, 3, 2, T) M(S, 3, 3, T) M(S, 3, 4, T) M(S, 4, 2, T) M(S, 4, 3, T) M(S, 4, 4, T)
@@ -68,6 +69,12 @@ static bool shape(MTLDataType t, const char **scalar, int *rows, int *cols, NSUI
         KIND("ushort", UShort) KIND("char", Char) KIND("uchar", UChar) KIND("long", Long) KIND("ulong", ULong)
         KIND("bool", Bool)
         MATS("float", Float) MATS("half", Half)
+        // The pixel data types (MSL 2.7), as the integers they are stored in.
+        PIXEL("uchar", 1, R8Unorm) PIXEL("uchar", 1, R8Snorm) PIXEL("uchar", 2, RG8Unorm) PIXEL("uchar", 2, RG8Snorm)
+        PIXEL("uchar", 4, RGBA8Unorm) PIXEL("uchar", 4, RGBA8Unorm_sRGB) PIXEL("uchar", 4, RGBA8Snorm)
+        PIXEL("ushort", 1, R16Unorm) PIXEL("ushort", 1, R16Snorm) PIXEL("ushort", 2, RG16Unorm) PIXEL("ushort", 2, RG16Snorm)
+        PIXEL("ushort", 4, RGBA16Unorm) PIXEL("ushort", 4, RGBA16Snorm)
+        PIXEL("uint", 1, RGB10A2Unorm) PIXEL("uint", 1, RG11B10Float) PIXEL("uint", 1, RGB9E5Float)
         default: return false;
     }
 }

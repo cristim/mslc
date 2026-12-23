@@ -80,6 +80,7 @@ static void rejectSelfReadingList(const VariableDeclaration& declaration) {
 // store. Used to refuse such an initialiser on a constexpr; a form that is
 // not recognised as runtime is left to the lowering, which folds what it can.
 bool Emitter::readsRuntimeValue(const Expression& expression) const {
+	if (expression.constantValue) { return false; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::FloatLiteral:
@@ -99,7 +100,11 @@ bool Emitter::readsRuntimeValue(const Expression& expression) const {
 		case ExpressionKind::Identifier: {
 			const auto local = expression.fileScope ? _bindings.end() : _bindings.find(expression.name);
 			if (local == _bindings.end()) {
-				return false;
+				// A vector function constant and a computed one have no value until a function runs.
+				const auto constant = _functionConstants.find(expression.name);
+				const auto derived = _derivedFunctionConstants.find(expression.name);
+				return (constant != _functionConstants.end() && constant->second.declaration->type.vectorWidth > 1)
+					|| (derived != _derivedFunctionConstants.end() && derived->second.computed);
 			}
 			return _localFolded.count(local->second.id) == 0 && !local->second.pointeeMsl.isConstexpr
 				&& !local->second.constantValue;
@@ -262,23 +267,23 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 				: std::nullopt;
 		case ExpressionKind::Conditional: {
 			// The arms are the value: the same enum in both is that enum, an arm that is
-			// known not to be one makes the whole an integer, and two different named
+			// known not to be one makes the whole an integer, and two different
 			// enums undergo the usual arithmetic conversions to int.
 			const auto first = enumOf(*expression.arguments.at(0));
 			const auto second = enumOf(*expression.arguments.at(1));
 			if (first && second && *first == *second) {
 				return first;
 			}
-			if ((first && first->empty()) || (second && second->empty())) {
-				return std::string();
-			}
-			if (first && second && *first != "<anonymous>" && *second != "<anonymous>") {
+			if ((first && first->empty()) || (second && second->empty()) || (first && second)) {
 				return std::string();
 			}
 			return std::nullopt;
 		}
 		case ExpressionKind::Call: {
 			const Type* returnedType = nullptr;
+			if (const auto deduced = enumDeducedByCall(expression)) {
+				return deduced;
+			}
 			if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.enumName;
@@ -375,6 +380,54 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 	}
 }
 
+// A template's pattern does not say which enum its instance returns for an enum argument (a returned T, a
+// conditional_t of it), so the call is resolved, and what it emits dropped, to read the chosen function.
+// Nothing for a call that names no template or passes no enum.
+std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
+	// A file-scope initialiser is in no function, so it has no caller to resolve a call from.
+	const FunctionDecl* caller = _helper ? _helper : _entryPoint;
+	if (!caller) {
+		return std::nullopt;
+	}
+	if (call.enumResultIn == caller) {
+		return call.enumResult;
+	}
+	const auto keep = [&](std::optional<std::string> tag) {
+		call.enumResultIn = caller;
+		call.enumResult = tag;
+		return tag;
+	};
+	bool templated = false;
+	if (call.left->kind == ExpressionKind::Identifier) {
+		templated = !templatesCalled(call).empty();
+	} else if (call.left->kind == ExpressionKind::Member) {
+		const StructDecl* owner = structOf(*call.left->left);
+		templated = owner && !memberTemplatesOf(owner->name, call.left->memberName).empty();
+	}
+	if (!templated || std::none_of(call.arguments.begin(), call.arguments.end(), [&](const ExpressionPtr& argument) {
+			const auto tag = enumOf(*argument);
+			return tag && !tag->empty();
+		})) {
+		return keep(std::nullopt);
+	}
+	const Id savedPending = std::exchange(_pendingObject, InvalidId);
+	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+	const HelperFunction* chosen = nullptr;
+	discardLifted([&] {
+		const Expression* receiver = nullptr;
+		std::vector<Id> prepared;
+		chosen = findHelper(call, receiver, prepared);
+	});
+	_pendingObject = savedPending;
+	_pendingAddress = savedAddress;
+	if (!chosen) {
+		return keep(std::nullopt);
+	}
+	const Type& returned = returnTypeOf(*chosen->definition);
+	return keep(returned.isAuto || returned.isPointer || returned.arrayLength
+		? std::nullopt : std::optional<std::string>(returned.enumName));
+}
+
 std::string Emitter::scopedEnumOf(const Expression& expression) {
 	const auto tag = enumOf(expression);
 	return tag && _unit.scopedEnums.count(*tag) ? *tag : std::string();
@@ -414,7 +467,7 @@ void Emitter::checkConditionalOperands(const Expression& condition, const Expres
 
 Id Emitter::emitNonComponent(const Expression& expression, const std::string& what) {
 	requireEnumValue("", expression, what);
-	return emitExpression(expression);
+	return pixelValue(emitExpression(expression));
 }
 
 // The error for a store of something that is not the target's enum. An
@@ -428,7 +481,7 @@ void Emitter::requireEnumValue(const std::string& target, const Expression& valu
 		}
 		return;
 	}
-	if (!given || *given == target || *given == "<anonymous>") {
+	if (!given || *given == target || isUnnamedEnum(*given)) {
 		return;
 	}
 	throw CompileError(what + " has the enum type " + target + ", and "
@@ -523,6 +576,7 @@ Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 			requireEnumValue(leaf.enumName, *entry, "an element of the initializer list");
 		}
 		const Id value = emitExpression(*entry);
+		refuseUnrunCopy(*entry, leaf, value, "an array element");
 		return leaf.namedType.empty() && leaf.isScalar()
 			? convertListScalar(value, leaf, *entry)
 			: convertImplicit(value, declaredTypeOf(leaf));
@@ -581,11 +635,13 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	element.innerArrayLengths.clear();
 	const Id arrayType = arrayTypeOf(type);
 
-	// A struct with a constructor runs it for every element the list does not give, which
-	// is not lowered: zero-filling would skip it and read a different value.
+	// A constructor is not run in threadgroup storage, and an element whose default constructor is deleted
+	// by a const member cannot be left to it: zero-filling either would read a different value.
+	const bool constructs = _unit.runsConstructor(element);
 	if (!element.namedType.empty()) {
 		const StructDecl* decl = _unit.findStruct(element.namedType);
-		if (decl && decl->hasConstructors && (threadgroup || !_unit.defaultConstructsTrivially(*decl))) {
+		if (decl && (threadgroup ? decl->hasConstructors || constructs
+				: decl->hasConstructors && !constructs && !_unit.defaultConstructsTrivially(*decl))) {
 			size_t elements = 1;
 			for (const uint32_t length: type.innerArrayLengths) { elements *= length; }
 			elements *= *type.arrayLength;
@@ -603,9 +659,11 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 	Id initial = InvalidId;
 	if (!storageOnly && !threadgroup) {
 		if (!declaration.initializer) {
-			initial = _types.zero(arrayType);
+			initial = constructs ? emitDefaultValue(type) : _types.zero(arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList && type.isStdArray) {
-			initial = convertImplicit(emitExpression(*declaration.initializer), arrayType);
+			const Id value = emitExpression(*declaration.initializer);
+			refuseUnrunCopy(*declaration.initializer, type, value, "the array \"" + declaration.name + "\"");
+			initial = convertImplicit(value, arrayType);
 		} else if (declaration.initializer->kind != ExpressionKind::InitList) {
 			throw CompileError("array initializer must be an initializer list");
 		} else {
@@ -637,6 +695,10 @@ void Emitter::emitLocalArray(const VariableDeclaration& declaration, const Type&
 }
 
 void Emitter::emitVariableDeclaration(const VariableDeclaration& declaration, bool storageOnly) {
+	if (!declaration.bindings.empty()) {
+		emitBindingDeclaration(declaration, storageOnly);
+		return;
+	}
 	if (declaration.type.isAuto) {
 		if (storageOnly) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" is declared where its "
@@ -721,14 +783,19 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 }
 
 // The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
-// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
+// as written. True when that is not known: the initialiser may be packed and its spelling does not say.
 bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
 	if (!deduced.isVector() || deduced.isMatrix()) {
 		return false;
 	}
 	const std::optional<Type> written = loweredExpressionType(initializer);
-	deduced.isPacked = written && written->isPacked;
-	return !written && mayBePacked(initializer);
+	if (written || !mayBePacked(initializer)) {
+		deduced.isPacked = written && written->isPacked;
+		return false;
+	}
+	const std::optional<bool> packing = writtenPacking(initializer);
+	deduced.isPacked = packing.value_or(false);
+	return !packing;
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
@@ -744,7 +811,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	const bool vote = given && (*given == "metal::simd_vote" || *given == "metal::quad_vote");
 	if (given && !given->empty() && !vote) {
 		throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
-			+ *given + ", which is not lowered yet; write the enum type");
+			+ (isUnnamedEnum(*given) ? std::string("of an unnamed enum") : *given) + ", which is not lowered yet; write the enum type");
 	}
 
 	std::set<std::string> names;
@@ -779,12 +846,37 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		pointer.isPointer = true;
 		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;
 		pointer.isPointerConst = declaration.type.isConst;
+		// A conditional of a plain and a coherent pointer is a coherent one.
+		const std::function<bool(const Expression&)> coherent = [&](const Expression& arm) {
+			if (arm.kind == ExpressionKind::Conditional) {
+				return coherent(*arm.arguments[0]) || coherent(*arm.arguments[1]);
+			}
+			const Binding* from = pointerRoot(arm);
+			return from && from->pointeeMsl.coherent;
+		};
+		pointer.coherent = coherent(initializer);
 		checkDeclarationAlignment(declaration, 8);
 		declarePointerLocal(declaration, pointer);
 		return;
 	}
-	const Id value = emitExpression(initializer);
+	// Only a unit with a copy constructor needs the class before the value.
+	const StructDecl* source = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), isCopyConstructor)
+		? classOf(initializer) : nullptr;
+	Type copied;
+	if (source && declaresCopy(source->name)) {
+		// An array of the class gives the same class, and is no object of it to copy construct.
+		Id trial = InvalidId;
+		discardLifted([&] { trial = emitExpression(initializer); });
+		const std::string* name = trial == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(trial), nullptr);
+		if (name && *name == source->name) {
+			copied.namedType = source->name;
+		}
+	}
+	const Id value = emitExpression(copyInitialiser(copied, initializer));
 	Type type = deduceAutoType(declaration.type, _builder.typeOf(value), declaration.name);
+	if (type.arrayLength) {
+		refuseUnrunCopy(initializer, type, value, "the array \"" + declaration.name + "\"");
+	}
 	if (vote) {
 		type.enumName = *given;
 	}
@@ -817,6 +909,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	if (const StructDecl* resources = resourceStructOf(type)) {
 		declareResourceStruct(declaration, *resources);
 		return;
+	}
+	if (!declaration.initializer && !type.isPointer && _unit.holdsInterpolant(type.namedType)) {
+		throw CompileError("the local \"" + declaration.name + "\" is or holds an interpolant, which has to be "
+			"initialised as a copy of a [[stage_in]] one");
 	}
 	if (type.resource != ResourceKind::None) {
 		if (declaration.initializer) {
@@ -914,14 +1010,26 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 	} else if (!storageOnly && declaration.initializer) {
 		const Id initializer = declaration.initializer->kind == ExpressionKind::InitList
 			? emitInitListValue(type, *declaration.initializer)
-			: emitExpression(*declaration.initializer);
+			: emitExpression(copyInitialiser(type, *declaration.initializer));
 		initial = convertImplicit(initializer, typeId);
+	} else if (!storageOnly && declaration.listedMembers) {
+		// A constructor's own object: its constructor is the one running, so only its members are.
+		const StructDecl& decl = *_unit.findStruct(type.namedType);
+		const bool constructs = std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+			return !declaration.listedMembers->count(field.name) && _unit.runsConstructor(field.type);
+		});
+		initial = constructs ? convertImplicit(emitDefaultMembers(decl, type, *declaration.listedMembers), typeId)
+			: _types.zero(typeId);
 	} else if (!storageOnly) {
-		initial = _types.zero(typeId);
+		initial = _unit.runsConstructor(type) ? convertImplicit(emitDefaultValue(type), typeId) : _types.zero(typeId);
 	}
 
 	if (!storageOnly) {
 		_builder.emit(spirv::OpStore, { id, initial });
+	}
+
+	if (!storageOnly && declaration.initializer && (type.isConst || type.isConstexpr)) {
+		recordIntVector(id, type, *declaration.initializer);
 	}
 
 	const Type& declared = type;
@@ -972,6 +1080,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 
 void Emitter::declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId) {
 	checkThreadgroupLocal(declaration);
+	if (_unit.runsConstructor(type)) {
+		throw CompileError("the threadgroup local \"" + declaration.name + "\" needs a constructor run, which is "
+			"not lowered in threadgroup storage");
+	}
 	const auto reserved = _threadgroupLocals.find(&declaration);
 	if (reserved == _threadgroupLocals.end()) {
 		throw CompileError("the threadgroup local \"" + declaration.name + "\" is not lowered yet");

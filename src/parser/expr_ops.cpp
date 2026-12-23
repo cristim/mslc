@@ -129,6 +129,48 @@ ExpressionPtr Parser::parseMultiplicative() {
 		  { TokenKind::Percent, BinaryOperator::Modulo } });
 }
 
+// Whether the name here is qualified by something that depends on a template parameter of the function being read,
+// as "T::b", "S<T>::b" and "N::S<T*>::I::b" are. Without "typename" such a name is not a type ([temp.res]).
+bool Parser::atDependentQualifiedName() const {
+	bool dependent = false;
+	// After "::" a name is a member, never a template parameter.
+	size_t i = at(TokenKind::ColonColon) ? 1 : 0;
+	while (lookahead(i).kind == TokenKind::Identifier) {
+		dependent = dependent || ((i == 0 || lookahead(i - 1).kind != TokenKind::ColonColon)
+			&& _ownTemplateParameters.count(std::string(lookahead(i).text)));
+		if (lookahead(++i).kind == TokenKind::Less) {
+			// Through the matching ">". A "<" or ">" inside parentheses is an operator.
+			int angles = 0;
+			int parentheses = 0;
+			do {
+				const Token& token = lookahead(i);
+				if (token.kind == TokenKind::EndOfFile || token.kind == TokenKind::Semicolon) {
+					return false;
+				}
+				parentheses += token.kind == TokenKind::LParen ? 1 : token.kind == TokenKind::RParen ? -1 : 0;
+				if (parentheses == 0) {
+					angles += token.kind == TokenKind::Less ? 1 : token.kind == TokenKind::Greater ? -1
+						: token.kind == TokenKind::ShiftRight ? -2 : 0;
+				}
+				dependent = dependent || (token.kind == TokenKind::Identifier && lookahead(i - 1).kind != TokenKind::ColonColon
+					&& _ownTemplateParameters.count(std::string(token.text)));
+				++i;
+			} while (angles > 0);
+		}
+		if (lookahead(i).kind != TokenKind::ColonColon) {
+			break;
+		}
+		if (dependent) {
+			return true;
+		}
+		++i;
+		if (lookahead(i).kind == TokenKind::Identifier && lookahead(i).text == "template") {
+			++i;
+		}
+	}
+	return false;
+}
+
 // "(type-id)" at the current "(", consumed through its ")". A bare type name and a parenthesised expression both
 // start with "(", so a type is taken only where one can begin and ")" follows it; otherwise nothing is consumed.
 std::optional<Type> Parser::tryParseParenthesizedTypeId() {
@@ -146,10 +188,22 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 		|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name)
 			&& !(kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && memberHidesName(name))
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
-				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atTraitType(nameTokens)))))
-		|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
+				|| atCoherentQualifier(_position)
+				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atInterpolant(nameTokens) || atTraitType(nameTokens)))))
+		|| atKeyword("typename") || atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
 		|| (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {
+		// C++ drops the candidate whose signature has this.
+		// "T::b{...}" is left to the expression, which refuses it.
+		if (_signatureOnly && lookahead(nameTokens).kind != TokenKind::LBrace && atDependentQualifiedName()) {
+			throw SubstitutionFailure("a member named through a template parameter is a type here only with \"typename\" before it");
+		}
+		// A class template's parameter in its member template: C++ refuses this where the class is instantiated.
+		if (const std::string* bound = kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+				? blockName(std::string(current().text)) : nullptr;
+			_signatureOnly && bound && bound->rfind("<template ", 0) == 0 && !atDependentQualifiedName()) {
+			throw CompileError("\"" + std::string(current().text) + "::...\" names a type here only with \"typename\" before it");
+		}
 		Type type = parseType(true, false);
 		// parseType reads the first array length only; float[2][3] has more.
 		while (type.arrayLength && at(TokenKind::LBracket)) {
@@ -177,6 +231,7 @@ ExpressionPtr Parser::parseSizeof() {
 	const size_t startLine = line();
 	const bool wantsAlignment = current().text != "sizeof";
 	const auto measureType = [&](const Type& type) {
+		requireSizeGiven(type, _unit);
 		return wantsAlignment ? alignofType(type, _unit) : sizeofType(type, _unit);
 	};
 	advance();
@@ -245,6 +300,23 @@ ExpressionPtr Parser::parseSizeof() {
 			expression->left.reset();
 			return expression;
 		}
+	}
+	// An enumerator, "S<T>::b" among them, is a constant here and has its enum's underlying type.
+	const Expression& operand = *expression->left;
+	// A negative enumerator is a negation that carries the enum's name; a minus written in the source does not.
+	const Expression& constant = operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::Negate
+		&& !operand.enumName.empty() ? *operand.left : operand;
+	const auto aligned = _enumAligned.find(constant.enumName);
+	if (constant.kind == ExpressionKind::IntLiteral && !constant.enumName.empty()
+		&& (aligned == _enumAligned.end() || !aligned->second)) {
+		Type type;
+		type.scalar = constant.intKind;
+		expression->kind = ExpressionKind::IntLiteral;
+		expression->intKind = ScalarKind::ULong;
+		expression->isSizeof = true;
+		expression->intValue = measureType(type);
+		expression->left.reset();
+		return expression;
 	}
 	// A declared name is sized here, where the scope that decides which declaration it finds is open.
 	if (const std::optional<Type> declared = declaredObjectType(*expression->left)) {
@@ -431,7 +503,7 @@ ExpressionPtr Parser::parseCast() {
 	}
 
 	// "(device const T *)p": a qualifier or an address space only a type can begin.
-	if (isTypeQualifier(first.text) || addressSpaceFor(first.text)) {
+	if (isTypeQualifier(first.text) || addressSpaceFor(first.text) || atCoherentQualifier(_position + 1)) {
 		return parsePointerCast();
 	}
 
@@ -509,6 +581,9 @@ ExpressionPtr Parser::parseCast() {
 	advance();
 	const NestingScope scope(*this);
 	expression->arguments.push_back(parseUnary());
+	if (auto call = constructWithConstructor(*type, expression->arguments, expression->line)) {
+		return call;
+	}
 	measure(*expression);
 	return expression;
 }
@@ -600,6 +675,8 @@ ExpressionPtr Parser::parseNamedCast() {
 	}
 	if (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) {
 		parseSpecifierRun(type);
+	} else if (size_t vecTokens = 0; atLibraryVec(vecTokens)) {
+		type = parseType(false, false);
 	} else {
 		size_t nameTokens = 0;
 		auto target = peekCastTargetName(nameTokens);
@@ -690,6 +767,7 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 				|| (!type->isPointer && _forwardStructs.count(type->namedType) && !_unit.findStruct(type->namedType))) {
 				throw CompileError("alignas of the incomplete type \"" + typeName(*type) + "\"");
 			}
+			requireSizeGiven(*type, _unit);
 			value = alignofType(*type, _unit);
 		} else {
 			if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::RParen
@@ -705,9 +783,20 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 
 size_t Parser::alignasTokensAhead(size_t offset) const {
 	size_t length = 0;
-	while (lookahead(offset + length).kind == TokenKind::Identifier
-		&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
-		&& lookahead(offset + length + 1).kind == TokenKind::LParen) {
+	for (;;) {
+		if (lookahead(offset + length).kind == TokenKind::LBracket) {
+			const size_t list = attributeTokensAhead(offset + length);
+			if (list == 0) {
+				break;
+			}
+			length += list;
+			continue;
+		}
+		if (!(lookahead(offset + length).kind == TokenKind::Identifier
+			&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
+			&& lookahead(offset + length + 1).kind == TokenKind::LParen)) {
+			break;
+		}
 		int depth = 0;
 		size_t i = length + 1;
 		for (; lookahead(offset + i).kind != TokenKind::EndOfFile; ++i) {
@@ -747,6 +836,8 @@ void Parser::checkTypeAligned(uint32_t aligned, Type target, const std::string& 
 // not known yet (auto) is checked where it is, by sema.
 void Parser::parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading,
 	uint32_t leadingAligned) {
+	// A Metal attribute follows the name of a file-scope constant only.
+	skipStandardAttributes(AttributeTarget::Declaration, _blocks.empty());
 	const size_t from = _position;
 	const StructHead trailing = parseAlignmentSpecifiers();
 	declaration.alignment = std::max(leading.value_or(0), trailing.requested.value_or(0));
