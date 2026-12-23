@@ -413,10 +413,10 @@ float atomic feature (#524). The loop compares bits, so it ends for a NaN too; w
 device's. `atomic_load_explicit` and `atomic_store_explicit` on it are refused: 6.16.4.1 and 6.16.4.2 support
 `atomic_float` only in device memory. A Mac probe of whether Apple accepts them at `-std=metal4.1` is open.
 
-`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
-the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
-against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
-compares every pair of special values with an Apple GPU).
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits, as C++ does: `+0` does not equal `-0`, and
+a NaN equals the same NaN. An Apple M2 on macOS 27 does this (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values). An earlier measurement on other Apple hardware or OS saw success reported
+for an unordered float equality with the memory unchanged; that is not copied.
 
 ## atomic_thread_fence (#494)
 
