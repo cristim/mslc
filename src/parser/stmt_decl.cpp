@@ -578,7 +578,7 @@ StatementPtr Parser::parseStatement() {
 		}
 		if (!definedType && looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
 			// Falls through to the expression statement below.
-		} else if (looksLikeType && bindingAhead()) {
+		} else if (!definedType && looksLikeType && bindingAhead()) {
 			// An alignas ahead of the list aligns the hidden object, which changes no layout.
 			statement->kind = StatementKind::DeclarationStatement;
 			statement->declaration = parseBindingDeclaration();
