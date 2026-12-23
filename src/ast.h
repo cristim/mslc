@@ -255,6 +255,9 @@ struct ParameterAttributes {
 		SampleID,
 		PrimitiveID,
 		SampleMask,
+		PointCoord,
+		RenderTargetArrayIndex,
+		ViewportArrayIndex,
 		ThreadIndexInSimdgroup,
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,
@@ -647,6 +650,8 @@ struct FieldAttributes {
 	std::string functionConstant;
 	std::optional<DepthMode> depthMode;
 	bool sampleMask = false;
+	// [[front_facing]], [[sample_id]], [[primitive_id]] or [[point_coord]] on a fragment input field.
+	std::optional<ParameterAttributes::Builtin> fragmentInput;
 	// [[stencil]]: a fragment output's stencil reference value.
 	bool stencil = false;
 

@@ -407,7 +407,8 @@ std::string Emitter::run() {
 		_numWorkgroupsVariable = InvalidId;
 		_masksGridSize = false;
 		_stageInputs.clear();
-		_attachmentParameters.clear();
+		_loadedParameters.clear();
+		_inputBuiltins.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
 		_fragCoordParameter = nullptr;
