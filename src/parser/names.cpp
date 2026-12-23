@@ -155,7 +155,7 @@ bool isMetalBuiltinTypeName(std::string_view text) {
 	if (isScalarTypeName(text, kind)) {
 		return text.front() == 'u' || text.substr(text.size() - 2) == "_t";
 	}
-	if (text == "atomic_int" || text == "atomic_uint" || text == "atomic_float") {
+	if (text == "atomic_int" || text == "atomic_uint" || text == "atomic_float" || text == "atomic_bool") {
 		return true;
 	}
 	const bool packed = text.substr(0, 7) == "packed_";
@@ -216,6 +216,79 @@ bool isTypeQualifier(std::string_view text) {
 		|| text == "volatile" || text == "__restrict";
 }
 
+bool coherentQualifierAt(const std::vector<Token>& tokens, size_t i) {
+	const auto is = [&](size_t at, TokenKind kind) { return at < tokens.size() && tokens[at].kind == kind; };
+	if (!is(i, TokenKind::Identifier) || tokens[i].text != "coherent") {
+		return false;
+	}
+	// "coherent device", "device coherent uint"
+	if (is(i + 1, TokenKind::Identifier)) {
+		return true;
+	}
+	// "coherent(device)"
+	if (is(i + 1, TokenKind::LParen)) {
+		return is(i + 2, TokenKind::Identifier) && (tokens[i + 2].text == "device" || tokens[i + 2].text == "threadgroup")
+			&& is(i + 3, TokenKind::RParen);
+	}
+	// "device uint coherent *p": after a type name, where "*" and "&" cannot be operators.
+	if (i == 0 || !is(i - 1, TokenKind::Identifier) || tokens[i - 1].text == "return" || tokens[i - 1].text == "case"
+		|| tokens[i - 1].text == "else" || tokens[i - 1].text == "do") {
+		return false;
+	}
+	return is(i + 1, TokenKind::Star) || is(i + 1, TokenKind::Ampersand) || is(i + 1, TokenKind::AndAnd);
+}
+
+// Whether the source declares a type named coherent: a struct, class, union, enum or template parameter,
+// a using alias or a typedef.
+bool declaresTypeCoherent(const std::vector<Token>& tokens) {
+	bool inTypedef = false;
+	int braces = 0;
+	for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+		const std::string_view text = tokens[i].text;
+		if (tokens[i].kind == TokenKind::LBrace) {
+			++braces;
+		} else if (tokens[i].kind == TokenKind::RBrace) {
+			--braces;
+		} else if (text == "typedef") {
+			inTypedef = true;
+			braces = 0;
+		} else if (tokens[i].kind == TokenKind::Semicolon && braces == 0) {
+			inTypedef = false;
+		} else if (text == "coherent") {
+			const std::string_view before = i > 0 ? tokens[i - 1].text : std::string_view();
+			if (before == "struct" || before == "class" || before == "union" || before == "enum"
+				|| before == "typename" || (before == "using" && tokens[i + 1].kind == TokenKind::Assign)
+				|| (inTypedef && braces == 0 && tokens[i + 1].kind == TokenKind::Semicolon)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Over the tokens, since a template's body is not parsed until it is instantiated.
+bool spellsDeviceCoherence(const std::vector<Token>& tokens) {
+	const bool typeName = declaresTypeCoherent(tokens);
+	bool spelled = false;
+	for (size_t i = 0; i < tokens.size(); ++i) {
+		if (tokens[i].kind == TokenKind::Identifier && tokens[i].text == "memory_coherence_device") {
+			spelled = true;
+		}
+		if (!coherentQualifierAt(tokens, i)
+			|| (tokens[i + 1].kind == TokenKind::LParen && tokens[i + 2].text == "threadgroup")) {
+			continue;
+		}
+		if (!typeName) {
+			spelled = true;
+		} else if (tokens[i + 1].text == "device" || tokens[i + 1].kind == TokenKind::LParen
+			|| (i > 0 && tokens[i - 1].text == "device" && tokens[i + 1].kind == TokenKind::Identifier)) {
+			// The type wins in the parser, so the qualifier could be dropped where its scope reaches.
+			throw CompileError("a source that names a type coherent cannot also use the coherent qualifier");
+		}
+	}
+	return spelled;
+}
+
 // The texture and sampler type names. Only texture1d, texture2d, texturecube, texture3d,
 // texture2d_array and sampler are lowered; the rest are recognised so they are
 // reported by name rather than read as a struct type and failing later.
@@ -255,6 +328,8 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "thread_index_in_threadgroup") { return Builtin::ThreadIndexInThreadgroup; }
 	if (name == "threads_per_threadgroup") { return Builtin::ThreadsPerThreadgroup; }
 	if (name == "threadgroups_per_grid") { return Builtin::ThreadgroupsPerGrid; }
+	if (name == "threads_per_grid") { return Builtin::ThreadsPerGrid; }
+	if (name == "dispatch_threads_per_threadgroup") { return Builtin::DispatchThreadsPerThreadgroup; }
 	if (name == "vertex_id") { return Builtin::VertexID; }
 	if (name == "instance_id") { return Builtin::InstanceID; }
 	if (name == "base_vertex") { return Builtin::BaseVertex; }
@@ -266,7 +341,8 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "primitive_id") { return Builtin::PrimitiveID; }
 	if (name == "thread_index_in_simdgroup") { return Builtin::ThreadIndexInSimdgroup; }
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
-	if (name == "threads_per_simdgroup") { return Builtin::ThreadsPerSimdgroup; }
+	// MSL 5.2.3.6: thread_execution_width is an alias of threads_per_simdgroup.
+	if (name == "threads_per_simdgroup" || name == "thread_execution_width") { return Builtin::ThreadsPerSimdgroup; }
 	if (name == "simdgroups_per_threadgroup") { return Builtin::SimdgroupsPerThreadgroup; }
 	if (name == "thread_index_in_quadgroup") { return Builtin::ThreadIndexInQuadgroup; }
 	if (name == "quadgroup_index_in_threadgroup") { return Builtin::QuadgroupIndexInThreadgroup; }

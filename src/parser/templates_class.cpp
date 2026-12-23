@@ -87,8 +87,13 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (alignasLength && !dependent) {
 		head = parseStructHeadAlignment();
 	} else {
-		for (size_t i = 0; i < alignasLength; ++i) {
-			advance();
+		// The alignas part waits for the instance; an attribute is read here, where an instance does not look.
+		while (_position < first + 1 + alignasLength) {
+			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+				skipStandardAttributes(AttributeTarget::FunctionOrType);
+			} else {
+				advance();
+			}
 		}
 		if (alignasGiven) {
 			head.requested = 0;
@@ -438,7 +443,7 @@ std::vector<TemplateArgument> Parser::parseTemplateArguments(const std::string& 
 	std::vector<TemplateArgument> arguments;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		do {
-			arguments.push_back(parseTemplateArgument());
+			arguments.push_back(parseTemplateArgument(true));
 		} while (match(TokenKind::Comma));
 	}
 	closeAngle(("to close the template arguments of \"" + owner + "\"").c_str());
@@ -502,7 +507,8 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 		}
 	}
 	const auto [spelled, instance] = instanceName(alias, arguments);
-	if (_typedefs.count(instance)) {
+	// One first used outside a signature is read again in one, where its target can fail to substitute.
+	if (_typedefs.count(instance) && (!_signatureOnly || _substitutedAliases.count(instance))) {
 		return instance;
 	}
 	// An alias that names itself, directly or through others, would never end.
@@ -517,6 +523,7 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	Type target;
 	try {
 		const TemplateRead read(*this, alias.tokens, alias, alias.parameters, alias.parameters.size(), arguments);
+		ownSubstitutedParameters(alias.parameters, alias.parameters.size());
 		target = parseAliasTarget();
 		if (!at(TokenKind::EndOfFile)) {
 			throw CompileError("unexpected \"" + std::string(current().text) + "\" after the type");
@@ -533,7 +540,19 @@ std::string Parser::instantiateAlias(const AliasTemplate& alias, std::vector<Tem
 	}
 	_typedefs[instance] = target;
 	_declared[instance] = "typedef";
+	if (_signatureOnly) {
+		_substitutedAliases.insert(instance);
+	}
 	return instance;
+}
+
+// In a signature, an alias template's target and a class template's default argument are substituted like the
+// signature itself, so a member named through their own parameters needs "typename" there too. A class body does
+// not: its S<T>::b names a member of the current instantiation.
+void Parser::ownSubstitutedParameters(const std::vector<TemplateParameter>& parameters, size_t count) {
+	for (size_t i = 0; _signatureOnly && i < count; ++i) {
+		_ownTemplateParameters.insert(parameters[i].name);
+	}
 }
 
 // Whether the declaration that starts here is "template <...> struct Name<...>", a specialization of the class
@@ -724,41 +743,23 @@ std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplat
 	return own->defined ? own : nullptr;
 }
 
-// The struct "Name<arguments>", declared as the template's tokens read with the arguments bound. It is
-// an ordinary struct once declared: its fields and its member functions and constructors, which become
-// helpers named after it, are read where the template is used, and each distinct argument list is one
-// struct. A member function sees what the template's declaration sees: it counts as declared where the
-// template is, so a function written after the template is not one it can call.
-std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments) {
-	const std::string quoted = "the class template \"" + declaration.name + "\"";
+void Parser::completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
+	std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced) {
 	const std::vector<TemplateParameter>& parameters = declaration.parameters;
-	if (arguments.size() > parameters.size()) {
-		throw ClassTemplateError(quoted + " takes " + std::to_string(parameters.size()) + " arguments, and "
-			+ std::to_string(arguments.size()) + " are given");
-	}
-	bool dependent = false;
-	for (const TemplateArgument& argument: arguments) {
-		if (argument.unbound) {
-			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
-				"function template is not lowered yet");
-		}
-		dependent = dependent || (argument.isType
-			&& (isDeductionMarker(argument.type) || !argument.type.vectorWidthParam.empty()));
-	}
-	if (dependent && arguments.size() < parameters.size()) {
-		throw ClassTemplateError("an instance of " + quoted + " that depends on the parameters of a function "
-			"template and leaves an argument to its default is not lowered yet");
-	}
-
 	try {
 		for (size_t index = arguments.size(); index < parameters.size(); ++index) {
 			const TemplateParameter& parameter = parameters[index];
+			if (index < deduced.size() && deduced[index]) {
+				arguments.push_back(*deduced[index]);
+				continue;
+			}
 			if (!parameter.hasDefault) {
 				throw CompileError("too few template arguments for " + quoted + ": \"" + parameter.name
-					+ "\" has no default");
+					+ "\" has no default" + (deduced.empty() ? "" : " and is not deduced"));
 			}
 			// Only the parameters before this one are in scope.
 			const TemplateRead read(*this, parameter.defaultTokens, declaration, parameters, index, arguments);
+			ownSubstitutedParameters(parameters, index);
 			TemplateArgument argument;
 			argument.isType = parameter.isType;
 			if (parameter.isType) {
@@ -784,9 +785,43 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 			arguments.push_back(std::move(argument));
 		}
 	} catch (const CompileError& error) {
+		// In a signature a default that does not substitute takes the template out of the candidates.
+		if (_signatureOnly && dynamic_cast<const SubstitutionFailure*>(&error)) {
+			throw;
+		}
 		throw ClassTemplateError("in " + quoted + " (declared at line " + std::to_string(declaration.line) + "): "
 			+ error.what());
 	}
+}
+
+// The struct "Name<arguments>", declared as the template's tokens read with the arguments bound. It is
+// an ordinary struct once declared: its fields and its member functions and constructors, which become
+// helpers named after it, are read where the template is used, and each distinct argument list is one
+// struct. A member function sees what the template's declaration sees: it counts as declared where the
+// template is, so a function written after the template is not one it can call.
+std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
+	const std::string& member) {
+	const std::string quoted = "the class template \"" + declaration.name + "\"";
+	const std::vector<TemplateParameter>& parameters = declaration.parameters;
+	if (arguments.size() > parameters.size()) {
+		throw ClassTemplateError(quoted + " takes " + std::to_string(parameters.size()) + " arguments, and "
+			+ std::to_string(arguments.size()) + " are given");
+	}
+	bool dependent = false;
+	for (const TemplateArgument& argument: arguments) {
+		if (argument.unbound) {
+			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
+				"function template is not lowered yet");
+		}
+		dependent = dependent || (argument.isType
+			&& (isDeductionMarker(argument.type) || argument.type.hasSizeParam()));
+	}
+	if (dependent && arguments.size() < parameters.size()) {
+		throw ClassTemplateError("an instance of " + quoted + " that depends on the parameters of a function "
+			"template and leaves an argument to its default is not lowered yet");
+	}
+
+	completeTemplateArguments(declaration, quoted, arguments);
 
 	const auto [spelled, instance] = instanceName(declaration, arguments);
 	if (dependent) {
@@ -800,10 +835,19 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		_dependentInstances[marker.namedType] = DependentInstance { declaration.name, arguments };
 		return instance;
 	}
-	if (_unit.findStruct(instance) || _classInProgress.count(instance)) {
+	if ((_unit.findStruct(instance) && !_broughtStructs.count(instance)) || _classInProgress.count(instance)) {
 		return instance;
 	}
 	if (_frozenClasses) {
+		// "Box<T>::k" needs only the member, which an instance made after this template's names were taken has too.
+		// A member type that names a struct or enum this parser does not have needs the instance, as any other name.
+		if (const auto found = member.empty() ? _structMembers->end() : _structMembers->find(instance + "::" + member);
+			found != _structMembers->end()) {
+			const std::optional<Type>& alias = found->second.alias;
+			if (!alias || (alias->enumName.empty() && (alias->namedType.empty() || _unit.findStruct(alias->namedType)))) {
+				return instance;
+			}
+		}
 		if (const auto seeded = _seedKeys.find(instance); seeded != _seedKeys.end() && seeded->second <= _frozenAt) {
 			throw ClassTemplateError("the instance \"" + instance + "\" of " + quoted + " is named inside a function "
 				"template, but its argument types are declared after the template; declare them above it");
@@ -908,7 +952,7 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		}
 	}
 	// An instance's members are where its definition (the primary or the specialization) is declared, so they
-	// call what is declared above it; instances of one class template call each other whichever came first (sema).
+	// call the free functions declared above it. A member is visible wherever it can be named (sema).
 	const size_t instanceOrder = definition.order;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		// A nested instance's helpers were stamped with their own template's order when it was made.
@@ -1118,7 +1162,10 @@ ExpressionPtr Parser::tryParseTraitValue() {
 	std::vector<Type> operands;
 	const size_t wanted = trait == "is_same" ? 2 : 1;
 	for (;;) {
+		const bool outer = _traitOperand;
+		_traitOperand = true;
 		operands.push_back(parseType());
+		_traitOperand = outer;
 		if (operands.size() < wanted) {
 			expect(TokenKind::Comma, ("between the types of \"" + trait + "\"").c_str());
 			continue;
