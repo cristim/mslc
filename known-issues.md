@@ -458,10 +458,12 @@ NaN. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146
 0x3e924924); the half result is converted from that float and agrees where measured (146 gives 0x3492, -500 gives
 0xbbd4), though every half would be the same with a division.
 
-Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
-exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
-such values differ by one; snorm10a2 has the same form, e.g. `1.5f / 511.0f` packs as 2 where the exact product
-gives 1; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
+The pack functions round the exact product `f * max`, except `pack_float_to_unorm565`, which rounds the float product.
+Both are measured on Apple's GPU, for each function and field width, on inputs where the two differ (for a half they
+differ only in 16-bit fields). `pack_*_to_snorm10a2` rounds the float product: its NaN result (the most negative value of each field) is measured,
+its rounding near a tie is not. Stores to pixel data types round the exact product, measured for 2, 8, 10 and 16-bit fields.
+
+Gaps left in these: `constexpr int c =
 ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
 `sizeof(pack_*(..))` is refused, though Apple accepts it. `fast::ilogb` and `precise::ilogb` lower like `ilogb`, converting a scalar to float as the other fast and
 precise functions do. A helper named `divide`,
