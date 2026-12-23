@@ -310,6 +310,7 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 			}
 			return _builder.emitTyped(spirv::OpCompositeConstruct, toType, lanes);
 		}
+		throw CompileError("a packed vector is not implicitly converted to another vector or scalar type");
 	}
 
 	// An array of one layout as the same array of another (a stride differs between a buffer's
