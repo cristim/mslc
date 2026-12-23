@@ -874,7 +874,11 @@ Binding Emitter::resourceArrayElement(const Expression& indexExpression, const B
 	Binding element = array;
 	element.resourceArrayLength = 0;
 	if (literal) {
-		element.metalIndex += static_cast<uint32_t>(*literal);
+		if (element.metalIndex) {
+			if (auto* metalIndex = std::get_if<uint32_t>(&*element.metalIndex)) {
+				*metalIndex += static_cast<uint32_t>(*literal);
+			}
+		}
 	} else {
 		element.metalIndexOffset = index;
 	}

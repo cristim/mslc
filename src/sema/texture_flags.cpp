@@ -112,23 +112,28 @@ Id Emitter::declarePushBlock(Id variable) {
 // count the host pushed. The member's position depends on every index the entry point asks for, so the access
 // chain names a constant that finishPushBlock defines.
 Id Emitter::emitStorageMipCount(const Binding& texture) {
-	if (!texture.hasMetalIndex) {
+	if (!texture.metalIndex) {
 		throw CompileError("get_num_mip_levels on a write or read_write texture is lowered with storage mip counts "
 			"on a texture parameter of the entry point itself, not on one handed to a helper function or reached "
 			"through an argument buffer");
+	}
+	const auto* metalIndex = std::get_if<uint32_t>(&*texture.metalIndex);
+	if (!metalIndex) {
+		throw CompileError("get_num_mip_levels on a write or read_write texture whose [[texture]] index is a "
+			"function constant is not lowered: its count is found by the Metal index");
 	}
 	if (texture.metalIndexOffset != InvalidId) {
 		throw CompileError("get_num_mip_levels with storage mip counts is lowered on an element of a texture array "
 			"picked by a constant index, not by one known only at run time");
 	}
-	auto found = _textureFlags.mipCounts.find(texture.metalIndex);
+	auto found = _textureFlags.mipCounts.find(*metalIndex);
 	if (found == _textureFlags.mipCounts.end()) {
 		const uint32_t capacity = mipCountCapacity(_entryPoint->stage);
 		if (_textureFlags.mipCounts.size() == capacity) {
 			throw CompileError("get_num_mip_levels is called on more than " + std::to_string(capacity)
 				+ " write or read_write textures, the most whose mip counts fit in the push constants of this stage");
 		}
-		found = _textureFlags.mipCounts.emplace(texture.metalIndex, _builder.nextId()).first;
+		found = _textureFlags.mipCounts.emplace(*metalIndex, _builder.nextId()).first;
 	}
 	if (_textureFlags.mipVariable == InvalidId) {
 		_textureFlags.mipVariable = _textureFlags.variable != InvalidId ? _textureFlags.variable : _builder.nextId();
