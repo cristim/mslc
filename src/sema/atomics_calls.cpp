@@ -116,8 +116,10 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 	if (threadgroup) {
 		throw CompileError(function + " takes a cast of a threadgroup place of the atomic's own type only");
 	}
-	return _builder.emitTyped(spirv::OpBitcast,
-		_types.pointer(wanted, _types.scalar(target.scalar)), { address });
+	// Through the integer address: NVIDIA's compiler crashes on an OpBitcast between these two pointer types.
+	const Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { address });
+	return _builder.emitTyped(spirv::OpConvertUToPtr,
+		_types.pointer(wanted, _types.scalar(target.scalar)), { integer });
 }
 
 Id Emitter::atomicAddress(const Expression& given, const std::string& function, bool& isSigned, bool* isFloat) {
@@ -206,6 +208,19 @@ Id Emitter::atomicAddress(const Expression& given, const std::string& function, 
 			"pointer, or the address of one of its elements");
 	}
 	const Binding* found = findBinding(*pointer);
+	// "&x" of a "device atomic_uint &x" parameter is the address it was passed.
+	if (found && addressOfLocal && found->pointeeMsl.isAtomic && found->isAddress
+		&& found->storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
+		if (found->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and \"" + pointer->name
+				+ "\" is a const reference; only atomic_load_explicit reads it");
+		}
+		isSigned = found->pointeeMsl.scalar == ScalarKind::Int;
+		if (isFloat) {
+			*isFloat = found->pointeeMsl.scalar == ScalarKind::Float;
+		}
+		return found->id;
+	}
 	if (!found || !found->pointeeMsl.isAtomic
 		|| (!found->isBuffer && found->storageClass != spirv::StorageClass::Workgroup)) {
 		throw CompileError(function + " takes a device atomic_uint or atomic_int pointer, or &local for a "
