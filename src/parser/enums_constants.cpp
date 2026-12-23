@@ -757,9 +757,9 @@ uint32_t Parser::declaredObjectAlignment(const Expression& operand) const {
 // finds says. Nothing else is typed here (a member, a call, a vector component), and a name whose
 // innermost declaration has no recorded type is not looked up further out, which would size a
 // variable that hides it wrongly.
-std::optional<Type> Parser::declaredObjectType(const Expression& operand) const {
+std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index) {
-		std::optional<Type> base = declaredObjectType(*operand.left);
+		std::optional<Type> base = declaredObjectType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -790,14 +790,14 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand) const 
 				continue;
 			}
 			// A dependent name is sized by sema, except a reference to an array, which sema sees as a pointer.
-			if (operand.templateDependent && !scope->arrayReferences.count(operand.name)) {
+			if (operand.templateDependent && !instanced && !scope->arrayReferences.count(operand.name)) {
 				return std::nullopt;
 			}
 			const auto type = scope->objectTypes.find(operand.name);
 			return type == scope->objectTypes.end() ? std::nullopt : std::optional<Type>(type->second);
 		}
 	}
-	if (operand.templateDependent) {
+	if (operand.templateDependent && !instanced) {
 		return std::nullopt;
 	}
 	for (const VariableDeclaration& global: _unit.globals) {

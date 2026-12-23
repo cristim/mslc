@@ -396,6 +396,7 @@ private:
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
 		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
+		std::map<std::string, std::shared_ptr<const ClassTemplate>> variableTemplates;
 		std::map<std::string, std::vector<std::pair<std::string, std::string>>> memberTypeNames;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, uint32_t> globalAlignments;
@@ -586,6 +587,36 @@ private:
 	void parseAliasTemplate(std::vector<TemplateParameter> parameters);
 	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
 	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
+	// Variable templates, by qualified name, kept as a class template is: the tokens after "template <...>" to the
+	// ";". A use is replaced by the initialiser read with the arguments bound, converted to the declared type.
+	std::map<std::string, std::shared_ptr<const ClassTemplate>> _variableTemplates;
+	// Where the "=", "{" or ";" that follows the name of a variable template is, from the current token; zero for
+	// a declaration that is not one.
+	size_t variableTemplateDeclarator() const;
+	void parseVariableTemplate(ClassTemplate& declaration);
+	ExpressionPtr instantiateVariable(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
+	// Marks the names that a local where the caller is would hide, as "::name" would be, and refuses a call.
+	void keepFileScopeNames(Expression& expression) const;
+	// Each variable template instance's value, which its uses copy: the initialiser is read once.
+	std::map<std::string, std::shared_ptr<const Expression>> _variableValues;
+	ExpressionPtr readVariable(const ClassTemplate& declaration, const std::vector<TemplateArgument>& arguments,
+		const std::string& spelled, const std::string& instance);
+	// Appends the parameters that the arguments leave out: what was deduced for one, or else its default.
+	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
+		std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced = {});
+	// Class template argument deduction ([over.match.class.deduct]): a class template named without arguments takes
+	// them from the constructor its initialiser calls, or is a copy of an instance of itself.
+	bool isDeducedClass(const Type& type) const;
+	// The type of an expression, where the parser is certain of it; nothing otherwise.
+	std::optional<Type> argumentType(const Expression& expression) const;
+	// The initialiser of an object of the instance that the arguments deduce, whose name is put in type.
+	ExpressionPtr constructDeduced(const ClassTemplate& primary, std::vector<ExpressionPtr> arguments, Type& type,
+		size_t atLine);
+	// The elements of the braced list that starts here, as a constructor's arguments.
+	std::vector<ExpressionPtr> parseBracedArguments();
+	void parseDeducedInitializer(VariableDeclaration& declaration);
+	// Refuses "Name(parameters) -> Name<arguments>;" for a class template.
+	void rejectDeductionGuide() const;
 	// The qualified name of the instance, declared if it is new.
 	// member is the name that follows "::" after the arguments, when nothing follows that name.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
@@ -829,11 +860,11 @@ private:
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
 	void recordLocalDeclaration(const VariableDeclaration& declaration);
 	Type parseDecltypeLocal();
-	std::optional<Type> declaredObjectType(const Expression& operand) const;
+	std::optional<Type> declaredObjectType(const Expression& operand, bool instanced = false) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
 	// declaredObjectType, and a member of a declared struct value that is itself typed this way.
-	std::optional<Type> declaredPartType(const Expression& operand) const;
+	std::optional<Type> declaredPartType(const Expression& operand, bool instanced = false) const;
 	// The expression an array<T, N> member call is: a constant of the length for size(),
 	// max_size() and empty(), the element at 0 or N - 1 for front() and back(). Null when the
 	// receiver is not a declared array<T, N> or the call is another one; consumes the "()" if it
