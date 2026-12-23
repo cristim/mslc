@@ -2435,6 +2435,38 @@ binding indices and gates on `[[stage_in]]` members are not lowered. A gate on a
 template is accepted and dropped, like that parameter's other attributes, whatever constant it names. A computed
 constant's values were not compared with Apple's GPU: the diffcheck hosts set no function constants.
 
+## Structured bindings (#537): what is not lowered
+
+`auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array, a
+vector (by component) or a `metal::array` (into its one member, the C array), in a block, in the init statement
+of `if`, `switch` and `for`, and in a range-based `for`. A copy of a C array that is const or in constant memory has
+const elements, as in C++; Apple refuses the copy of one in constant memory (`auto [a, b] = kTable`, measured). A reference form names an address space, as measured on
+Apple; `thread auto&& [a, b] = p` refers to `p`, there too. A plain reference
+local (`auto& r = p`) is still accepted without one.
+
+Refused:
+
+- A matrix or scalar source (Apple refuses a matrix, measured), and tuple-like types of the program.
+- A reference to the components of a vector lvalue.
+- A struct with an anonymous union, or with a pointer, texture or sampler member.
+- By reference, an array in device or constant memory (a member or an element) that is not a one-dimensional array
+  of scalars, vectors or matrices. A by-value binding of the same struct is taken.
+- A binding at program scope, a `static` or `constexpr` one, and a braced list as the source.
+- `auto&` to a temporary.
+- A C array that is a member of a temporary, by value (`auto [a, b] = make().arr;`): put the temporary in a local.
+- A range-based for over a binding whose source's type the declarations do not give (the result of a call,
+  or in a template a member of a parameter of dependent type, as for any range there).
+- A reference binding to what a call returns by reference (a function, a method, an `operator[]` returning a
+  const reference): mslc reads a returned reference as a value and has no address for it. A mutable
+  `operator[]` that mslc can inline is bound to the referred object. Apple accepts `const thread auto&` on such a
+  call and aliases it (measured).
+- A reference binding to `c ? p : q`, `(p, q)` or `(p = q)`; Apple binds the chosen operand of `c ? p : q`
+  (measured).
+- An array binding is passed to a helper's pointer parameter no more than the member it names is, and a
+  `metal::array` member bound through device or constant memory is not passed whole to a helper.
+- `alignas` on a binding is accepted and not checked against the type's alignment.
+- `decltype` of a binding is not lowered (Apple: `const uint` for a `const auto` one, measured).
+
 ## References to arrays as parameters (#570)
 
 `T (&a)[N]` (MSL 2.12.1.3 writes `const T (&a)[N]`; C++17 [dcl.ref]) is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a

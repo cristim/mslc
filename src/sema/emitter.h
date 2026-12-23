@@ -668,7 +668,12 @@ uint32_t descriptorSet() const {
 	Id emitMatrixElementwise(BinaryOperator op, Id left, Id right);
 	Id emitUnary(const Expression& expression);
 	Id emitUnaryOperation(UnaryOperator op, Id operand, Id type);
-	void emitReferenceDeclaration(const VariableDeclaration& declaration);
+	// type is what the place holds, where the caller knows it (an array, which no auto deduces). onlyRead binds
+	// const memory without a const in the declaration: the source of a by-value copy.
+	void emitReferenceDeclaration(const VariableDeclaration& declaration, const Type* type = nullptr,
+		bool onlyRead = false);
+	// "auto [a, b] = e;": one hidden local, a copy or a reference, and each name a reference to a part of it.
+	void emitBindingDeclaration(const VariableDeclaration& declaration, bool storageOnly);
 	void emitLocalArray(const VariableDeclaration& declaration, const Type& type, bool storageOnly);
 	void declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId);
 	Id arrayTypeOf(const Type& type);
@@ -779,7 +784,10 @@ uint32_t descriptorSet() const {
 	std::optional<Binding> pointerMemberBinding(const Expression& expression);
 	size_t arrayMemberRank(const Expression& expression, size_t& outIndices);
 	std::optional<Id> emitArrayMemberElement(const Expression& expression, bool asAddress);
-	Id emitMemberAddress(const Expression& expression, Id& outFieldType);
+	// wholeArray takes the address of a C array member itself, which only a reference to it does.
+	Id emitMemberAddress(const Expression& expression, Id& outFieldType, bool wholeArray = false);
+	// The address of a C array: a variable, a member, or an element of one with further dimensions.
+	Id emitArrayAddress(const Expression& place);
 
 	// The file-scope constant an expression names, or null when it names
 	// something else. A constant is a value and not a place, which is what
