@@ -5,7 +5,9 @@ namespace mslc {
 Emitter::OperatorCall::~OperatorCall() {
 	// The operands belong to the expression this call stands for.
 	for (ExpressionPtr& argument: call->arguments) {
-		argument.release();
+		if (!own.count(argument.get())) {
+			argument.release();
+		}
 	}
 	if (call->left && call->left->kind == ExpressionKind::Member) {
 		call->left->left.release();
@@ -147,6 +149,8 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			const size_t tail = helper.name.rfind("::");
 			const size_t first = tail == std::string::npos ? 0 : tail + 2;
 			return helper.name.compare(first, 8, "operator") == 0 && helper.name.compare(first, 10, "operator[]") != 0;
+		}) || std::any_of(_unit.templates.begin(), _unit.templates.end(), [](const FunctionTemplate& declaration) {
+			return declaration.lambda != nullptr;
 		});
 	}
 	if (!*_declaresOperators) {
@@ -156,7 +160,11 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	if (!owner && (unary || expression.kind == ExpressionKind::Call || expression.kind == ExpressionKind::Assign || !structValueOf(*second))) {
 		return nullptr;
 	}
-	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	if (expression.kind == ExpressionKind::Assign && owner && owner->lambda) {
+		throw CompileError("a lambda cannot be assigned: its type's copy assignment is deleted");
+	}
+	const bool member = owner && (!helpersNamed(owner->name + "::" + name).empty()
+		|| (owner->lambda && !memberTemplatesOf(owner->name, name).empty()));
 	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
 		&& !second->constructType) {
 		throw CompileError("assigning a braced list to a struct with " + name + " is not lowered yet; "
@@ -208,6 +216,12 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	}
 	if (second) {
 		call.arguments.emplace_back(second);
+	}
+	if (member && expression.kind == ExpressionKind::Call && owner->lambda) {
+		for (ExpressionPtr& argument: hiddenArguments(*owner, expression.line)) {
+			built->own.insert(argument.get());
+			call.arguments.push_back(std::move(argument));
+		}
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
 		call.arguments.emplace_back(argument.get());

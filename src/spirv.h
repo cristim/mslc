@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -138,6 +139,9 @@ public:
 
 	// The recorded type of a value, or InvalidId when the id is unknown.
 	Id typeOf(Id value) const;
+
+	// The literal of an OpConstant of at most 32 bits, or nothing for any other value.
+	std::optional<uint32_t> literalOf(Id value) const;
 
 	// The section an opcode belongs in, given where the caller is emitting. An
 	// opcode with a required section ignores the current one, so a constant
