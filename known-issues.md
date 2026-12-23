@@ -304,10 +304,10 @@ needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consume
 extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
 device memory only), and min, max, and, or and xor, which Apple does not declare for it.
 
-`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
-the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
-against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
-compares every pair of special values with an Apple GPU).
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits, as C++ does: `+0` does not equal `-0`, and
+a NaN equals the same NaN. An Apple M2 on macOS 27 does this (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values). An earlier measurement on other Apple hardware or OS saw success reported
+for an unordered float equality with the memory unchanged; that is not copied.
 
 ## atomic_thread_fence (#494)
 

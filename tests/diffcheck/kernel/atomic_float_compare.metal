@@ -1,5 +1,5 @@
-// compare_exchange_weak on an atomic_float over every pair of special values: memory is written only when the
-// bits match, success is reported by an unordered float equality of the old value and expected (Apple).
+// compare_exchange_weak on an atomic_float over every pair of special values: memory is written, and success
+// reported, only when the bits match.
 // RUN: grid=64 local=8 cases=1
 #include <metal_stdlib>
 using namespace metal;
