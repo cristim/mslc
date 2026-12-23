@@ -950,8 +950,9 @@ device argument of a `device T &` parameter, or deducing T from a device argumen
 and so is a `threadgroup` `operator[]` that returns a reference. Apple accepts, and mslc refuses (each a loud
 error): any other `threadgroup` member function; writing through a reference a helper or a named member function
 returns (`s.at(1) = 2`; `operator[]` can be written through); passing such a result to a `device T &` parameter;
-binding a reference local to the result of a `const` `operator[]` of a device object; and `->` on a device
-pointer to call a member function (`(*p).f()` works).
+and binding a reference local to the result of a `const` `operator[]` of a device object. `->` on a device or
+constant pointer calls a member (`tests/diffcheck/kernel/device_pointer_member_calls.metal`); `(*(c + 1)).f()` on a
+`constant` pointer is still refused as not in the constant space.
 
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
