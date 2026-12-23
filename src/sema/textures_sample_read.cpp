@@ -61,7 +61,8 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 		: isCubeKind(kind) ? "gradientcube" : "gradient2d";
 
 	Id lod = InvalidId, bias = InvalidId, minLod = InvalidId, gradientX = InvalidId, gradientY = InvalidId, offset = InvalidId;
-	Id variableOffset = InvalidId;  // an offset that is not a constant, on a 2D texture
+	Id variableOffset = InvalidId;  // an offset that is not a constant
+	const uint32_t offsetWidth = kind == ResourceKind::Texture3D ? 3 : 2;
 	bool levelZero = false;  // level(0) written as a literal
 	int stage = 0;  // the option, then min_lod_clamp, then the offset, in this order
 	for (size_t i = fixed; i < arguments.size(); ++i) {
@@ -111,18 +112,14 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 					: "the sample argument after the offset is not lowered");
 			}
 			stage = 3;
-			const uint32_t offsetWidth = kind == ResourceKind::Texture3D ? 3 : 2;
 			offset = constantOffset(option, offsetWidth);
-			if (offset == InvalidId && kind == ResourceKind::Texture2D) {
+			if (offset == InvalidId) {
 				// Vulkan takes a constant texel offset only, so an offset that is computed (a loop variable, say) moves the
 				// coordinate instead, below.
 				variableOffset = emitExpression(option);
-				if (_builder.typeOf(variableOffset) != _types.vector(ScalarKind::Int, 2)) {
-					throw CompileError("the offset of sample has to be an int2");
+				if (_builder.typeOf(variableOffset) != _types.vector(ScalarKind::Int, offsetWidth)) {
+					throw CompileError("the offset of sample has to be an int" + std::to_string(offsetWidth));
 				}
-			} else if (offset == InvalidId) {
-				throw CompileError("the offset of sample has to be a constant int" + std::to_string(offsetWidth)
-					+ " from -8 to 7: Vulkan takes a constant texel offset");
 			}
 		}
 	}
@@ -198,20 +195,27 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	}
 	Id sampleCoordinate = coordinate;
 	if (variableOffset != InvalidId) {
-		// The offset is in texels of the level that is read, so it is divided by that level's size.
-		const Id level = offsetMipLevel(sampler, image, combined, coordinate, lod, bias, minLod, gradientX, gradientY,
-			implicit, levelZero);
-		const Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2), { image, level });
-		const Id float2 = _types.vector(ScalarKind::Float, 2);
-		const Id sizeAsFloat = _builder.emitTyped(spirv::OpConvertUToF, float2, { size });
-		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, float2, { variableOffset });
-		const Id shift = _builder.emitTyped(spirv::OpFDiv, float2, { offsetAsFloat, sizeAsFloat });
-		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, float2, { coordinate, shift });
+		// The offset is in texels of the level that is read, so it is divided by that level's size. An array's layer
+		// is not moved: position is the coordinate without it.
+		const Id floatN = _types.vector(ScalarKind::Float, offsetWidth);
+		const Id position = arrayed ? _builder.emitTyped(spirv::OpVectorShuffle, floatN, { coordinate, coordinate, 0, 1 })
+			: coordinate;
+		const Id level = offsetMipLevel(sampler, image, combined, position, lod, bias, minLod, gradientX, gradientY,
+			implicit, levelZero, offsetWidth, arrayed);
+		const Id sizeAsFloat = levelSize(image, level, offsetWidth, arrayed);
+		const Id offsetAsFloat = _builder.emitTyped(spirv::OpConvertSToF, floatN, { variableOffset });
+		const Id shift = _builder.emitTyped(spirv::OpFDiv, floatN, { offsetAsFloat, sizeAsFloat });
+		sampleCoordinate = _builder.emitTyped(spirv::OpFAdd, floatN, { position, shift });
+		if (arrayed) {
+			const Id layer = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { coordinate, 2 });
+			sampleCoordinate = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::Float, 3),
+				{ sampleCoordinate, layer });
+		}
 		if (implicit) {
 			// The shift can differ between the pixels of a quad, so the sample takes the derivatives of the unmoved
 			// coordinate. A bias scales them by 2^bias, which adds it to the lod; min_lod_clamp stays MinLod.
-			gradientX = _builder.emitTyped(spirv::OpDPdx, float2, { coordinate });
-			gradientY = _builder.emitTyped(spirv::OpDPdy, float2, { coordinate });
+			gradientX = _builder.emitTyped(spirv::OpDPdx, floatN, { position });
+			gradientY = _builder.emitTyped(spirv::OpDPdy, floatN, { position });
 			if (bias != InvalidId) {
 				// Exp2 of a huge bias is infinite, and infinity times a zero derivative is NaN.
 				constexpr uint32_t kExp2 = 29;
@@ -219,8 +223,8 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 				const Id bounded = glslInstruction(kFClamp, floatType,
 					{ bias, packFloatConstant(floatType, -32.0f), packFloatConstant(floatType, 32.0f) });
 				const Id scale = glslInstruction(kExp2, floatType, { bounded });
-				gradientX = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientX, scale });
-				gradientY = _builder.emitTyped(spirv::OpVectorTimesScalar, float2, { gradientY, scale });
+				gradientX = _builder.emitTyped(spirv::OpVectorTimesScalar, floatN, { gradientX, scale });
+				gradientY = _builder.emitTyped(spirv::OpVectorTimesScalar, floatN, { gradientY, scale });
 				bias = InvalidId;
 			}
 			implicit = false;
@@ -282,12 +286,22 @@ Id Emitter::emitTextureSample(const Expression& call, const Binding& texture, bo
 	return textureTexel(texture, sampled);
 }
 
+// The size of a level in texels, as a float vector of the texture's dimensions, without an array's layer count.
+Id Emitter::levelSize(Id image, Id level, uint32_t dimensions, bool arrayed) {
+	const uint32_t components = dimensions + (arrayed ? 1 : 0);
+	Id size = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, components), { image, level });
+	if (arrayed) {
+		size = _builder.emitTyped(spirv::OpVectorShuffle, _types.vector(ScalarKind::UInt, dimensions), { size, size, 0, 1 });
+	}
+	return _builder.emitTyped(spirv::OpConvertUToF, _types.vector(ScalarKind::Float, dimensions), { size });
+}
+
 // The mip level a sample reads, as the uint OpImageQuerySizeLod takes, to scale a computed offset by. It is
 // the nearest level to the lod, clamped to the image's levels: exact for a nearest mip filter, while a linear one
 // blends two levels and gets the offset of the nearer. The lod_clamp of a sampler is applied only by
 // OpImageQueryLod, that is, to implicit derivatives without a bias.
 Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
-	Id gradientX, Id gradientY, bool implicit, bool levelZero) {
+	Id gradientX, Id gradientY, bool implicit, bool levelZero, uint32_t dimensions, bool arrayed) {
 	// An embedded sampler with no mip filter reads level 0, whatever the lod.
 	const bool noMips = std::any_of(_embeddedSamplers.begin(), _embeddedSamplers.end(), [&](const EmbeddedSampler& other) {
 		return other.variable == sampler.id && other.state.mipFilter == SamplerMipFilter::None;
@@ -310,11 +324,10 @@ Id Emitter::offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coo
 	Id lambda = lod;
 	if (gradientX != InvalidId) {
 		// log2 of the longer of the two gradients in texels of level 0.
-		const Id base = _builder.emitTyped(spirv::OpImageQuerySizeLod, _types.vector(ScalarKind::UInt, 2),
-			{ image, constantU32(0) });
-		const Id texels = _builder.emitTyped(spirv::OpConvertUToF, float2, { base });
+		const Id texels = levelSize(image, constantU32(0), dimensions, arrayed);
+		const Id floatN = _types.vector(ScalarKind::Float, dimensions);
 		const auto length = [&](Id gradient) {
-			return glslInstruction(kLength, floatType, { _builder.emitTyped(spirv::OpFMul, float2, { gradient, texels }) });
+			return glslInstruction(kLength, floatType, { _builder.emitTyped(spirv::OpFMul, floatN, { gradient, texels }) });
 		};
 		// At least one texel, which is level 0: Log2 is undefined at zero.
 		const Id longer = glslInstruction(kFMax, floatType, { length(gradientX), length(gradientY) });

@@ -1,5 +1,7 @@
-// EXPECT: error the offset of sample has to be a constant int2 from -8 to 7
-// An array texture has no computed offset, so a constant out of range stays refused.
+// EXPECT: valid
+// A constant out of range moves the coordinate on an array texture too.
+// DISASM-NOT: ConstOffset
+// DISASM-MATCH: OpImageSampleExplicitLod .* Grad
 #include <metal_stdlib>
 using namespace metal;
 constant int2 far = int2(8, 0);
