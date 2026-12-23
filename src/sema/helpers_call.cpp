@@ -1137,7 +1137,10 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					"texture and sampler pointers, which a function takes only from a call that names one (it is "
 					"emitted once per set of descriptors), so \"" + definition.name + "\" is not lowered here");
 			}
-			if (parameter.type.resource != ResourceKind::None) {
+			if (i < helper.atomicImages.size() && helper.atomicImages[i]) {
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::UniformConstant,
+					resourcePointee(parameter.type, true)));
+			} else if (parameter.type.resource != ResourceKind::None) {
 				helper.parameterTypes.push_back(helperParameterType(parameter.type));
 			} else if (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
@@ -1389,6 +1392,21 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		if (parameter.type.resource != ResourceKind::None) {
 			Binding named;
 			const Id variable = resourceArgument(*call.arguments[i], parameter, definition.name, named);
+			const bool atomicCopy = first + i < helper.atomicImages.size() && helper.atomicImages[first + i];
+			// An imported helper's signature is fixed, so it is given an image of no other format.
+			if (!parameter.type.arrayLength && named.atomicImage != atomicCopy) {
+				throw CompileError("the argument for parameter \"" + parameter.name + "\" of \"" + definition.name
+					+ "\" is a texture an atomic is run on, whose image has a format that parameter's has not");
+			}
+			if (!parameter.type.arrayLength && parameter.type.isTexture() && !named.atomicImage
+				&& needsAtomicImage(imageFormatKey(definition, first + i))) {
+				if (named.formatKey.empty()) {
+					throw CompileError("\"" + definition.name + "\" runs an atomic on parameter \"" + parameter.name
+						+ "\", and a texture reached through an argument buffer, an array element or an exported "
+						"helper's parameter cannot have the format that needs");
+				}
+				noteAtomicImageNeed(named.formatKey);
+			}
 			if (std::count(helper.flagParameters.begin(), helper.flagParameters.end(), first + i)) {
 				const bool testsNull = _textureFlagNeeds.at(textureParameterKey(definition, first + i));
 				noteTextureFlagNeed(named, testsNull);
@@ -2409,6 +2427,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	rewriteArgumentReferences(definition);
 	std::vector<bool> offsetParameters(definition.parameters.size(), false);
 	std::vector<Id> types(definition.parameters.size(), InvalidId);
+	std::vector<bool> atomicImages(definition.parameters.size(), false);
+	bool anyAtomicImage = false;
 	bool any = false;
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		const Parameter& parameter = definition.parameters[first + i];
@@ -2442,6 +2462,13 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			argumentReferences[first + i] = std::move(reference);
 			any = true;
 			continue;
+		}
+		if (parameter.type.isTexture() && !parameter.type.arrayLength && definition.body) {
+			const std::optional<ResolvedResource> resolved = peekResource(*call.arguments[i]);
+			if (resolved && resolved->binding.atomicImage) {
+				atomicImages[first + i] = true;
+				anyAtomicImage = any = true;
+			}
 		}
 		if (!parameter.type.isPointer || parameter.type.resource != ResourceKind::None) {
 			continue;
@@ -2567,8 +2594,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	key.insert(key.end(), variables.begin(), variables.end());
 	key.insert(key.end(), offsetParameters.begin(), offsetParameters.end());
 	key.insert(key.end(), resourceLeaves.begin(), resourceLeaves.end());
-	const auto slot = _pointerSpecialisations.emplace(std::make_pair(generic.definition, key), generic);
+	if (anyAtomicImage) {
+		key.insert(key.end(), atomicImages.begin(), atomicImages.end());
+	}
+	const auto slot = _pointerSpecialisations.try_emplace(std::make_pair(generic.definition, key));
 	if (slot.second) {
+		// A function of its own: nothing of what the generic one was typed with carries over.
+		slot.first->second.definition = generic.definition;
+		slot.first->second.firstOrder = generic.firstOrder;
+		if (anyAtomicImage) {
+			slot.first->second.atomicImages = atomicImages;
+		}
 		slot.first->second.arrayLengths = lengths;
 		slot.first->second.threadgroupVariables = variables;
 		slot.first->second.offsetParameters = offsetParameters;
