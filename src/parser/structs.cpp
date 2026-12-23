@@ -703,7 +703,7 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 			} else {
 				parseType();
 			}
-			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier && lookahead().text == "operator") {
+			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier) {
 				advance();
 			}
 			if (atKeyword("operator")) {
@@ -877,8 +877,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		advance();
 	} else {
 		fn.returnType = autoReturn ? deducedReturnType() : parseType();
-		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier
-			&& lookahead().text == "operator";
+		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier;
 		if (referenceReturn) {
 			advance();
 		}
@@ -959,15 +958,23 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 				throw CompileError("a volatile member function is not lowered (" + quoted + ")");
 			} else if (const auto found = addressSpaceFor(word)) {
 				if (space != AddressSpace::None) { throw CompileError("duplicate address-space qualifier on " + quoted); }
-				if (*found != AddressSpace::Thread && *found != AddressSpace::Constant) {
-					throw CompileError(quoted + " is qualified " + std::string(word) + "; only thread and constant member functions are lowered");
+				if (*found != AddressSpace::Thread && *found != AddressSpace::Constant && *found != AddressSpace::Device
+					&& *found != AddressSpace::Threadgroup) {
+					throw CompileError(quoted + " is qualified " + std::string(word)
+						+ "; only thread, constant, device and threadgroup member functions are lowered");
 				}
 				space = *found;
 			} else { break; }
 		}
 		fn.parameters[0].type.isConst = sawConst;
-		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
+		fn.parameters[0].type.addressSpace = space == AddressSpace::None ? AddressSpace::Thread : space;
+		fn.parameters[0].isReference = (space != AddressSpace::None && space != AddressSpace::Thread) || !sawConst;
+		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined where its reference
+		// is used, which only the subscript does.
+		if (space == AddressSpace::Threadgroup && !(memberName == "operator[]" && fn.returnsReference)) {
+			throw CompileError(quoted + " is qualified threadgroup; only an operator[] that returns a reference is "
+				"lowered there");
+		}
 	}
 
 	if (autoReturn) {
