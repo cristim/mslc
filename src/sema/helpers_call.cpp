@@ -2524,6 +2524,10 @@ Id Emitter::deviceArrayArgument(const Expression& argument, const Parameter& par
 		throw CompileError(what + " is not in the device address space, and parameter \"" + parameter.name
 			+ "\" is a reference into it");
 	}
+	if (valueTypeAt(address) != laidOutArrayType(parameter.type)) {
+		throw CompileError(what + " is a packed or unaligned array member; passing it as a device reference "
+			"is not lowered yet");
+	}
 	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
 		throw CompileError(what + " is const, and parameter \"" + parameter.name + "\" can change it");
 	}

@@ -680,6 +680,10 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 				throw CompileError("the reference \"" + declaration.name + "\" is to an array<T, N> of bool, "
 					"packed vectors or matrices in a buffer, which is not lowered");
 			}
+			if (pointee != laidOutArrayType(*written)) {
+				throw CompileError("the reference \"" + declaration.name + "\" is to a packed or unaligned array "
+					"member in a buffer, which is not lowered");
+			}
 			const bool memberConst = written->isConst || hasConstMember(place);
 			if (memberConst && !constReference && declaration.bindings.empty()) {
 				throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
