@@ -189,6 +189,10 @@ Id Emitter::emitExpression(const Expression& expression) {
 		}
 
 		case ExpressionKind::FloatLiteral: {
+			if (expression.floatIsBFloat) {
+				return bfloatFromBits(_builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::UShort),
+					{ bfloatBitsOf(expression.floatValue) }));
+			}
 			if (expression.floatIsHalf) {
 				return _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::Half),
 					{ halfBitsOf(expression.floatValue) });
@@ -288,7 +292,8 @@ Id Emitter::emitStep(const Expression& expression, bool wantValue) {
 	// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below
 	// would take one as b += 1.
 	const std::optional<Type> target = placeType(*expression.left);
-	if (target && target->scalar == ScalarKind::Bool && !target->isPointer) {
+	// A pointer local to atomic_bool has its pointee as its place type here, and steps like any pointer.
+	if (target && target->storageScalar() == ScalarKind::Bool && !target->isPointer) {
 		throw CompileError("++ and -- do not apply to a bool");
 	}
 	if (target && target->isMatrix() && !target->isPointer) {

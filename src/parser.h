@@ -186,6 +186,8 @@ class Parser {
 	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
+	// The type of a parameter is being parsed, where array<T, N> may hold textures or samplers.
+	bool _resourceArrayParameter = false;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;
 	std::string _lastEnumOwner;
@@ -1002,6 +1004,7 @@ private:
 	bool _traitOperand = false;
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
+	static void rejectKeywordName(const std::string& name);
 	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
 		uint32_t leadingAligned);
 	void parseSamplerLocal(VariableDeclaration& declaration);

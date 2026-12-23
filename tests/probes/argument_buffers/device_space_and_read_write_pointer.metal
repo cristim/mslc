@@ -1,7 +1,8 @@
 // EXPECT: valid
 // A device argument buffer and a writable pointer member.
 // REFLECT: "address_space": "device"
-// REFLECT: "kind": "Pointer", "id": 1, "array_length": 1, "offset": 8, "size": 8, "descriptor": { "set": 0, "binding": 0 }, "descriptor_type": "Address", "member": 0, "access": "ReadWrite"
+// REFLECT: "kind": "Buffer", "metal_index": 3, "descriptor": { "set": 0, "binding": 0 }, "member": 0, "param_index": 0, "name": "r"
+// REFLECT: "kind": "Pointer", "id": 1, "array_length": 1, "offset": 8, "size": 8, "descriptor": { "set": 0, "binding": 0 }, "descriptor_type": "Address", "access": "ReadWrite"
 // REFLECT: "descriptor_type": "StorageImage", "texture_access": "Write"
 #include <metal_stdlib>
 using namespace metal;

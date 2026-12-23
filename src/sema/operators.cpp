@@ -10,14 +10,23 @@ Id Emitter::emitUnary(const Expression& expression) {
 		throw CompileError("taking an address with '&' is not supported; only an atomic_*_explicit "
 			"function takes the address of an element");
 	}
+	if (expression.unaryOperator == UnaryOperator::Not) {
+		if (const std::optional<Id> truth = emitPointerTruth(*expression.left)) {
+			return _builder.emitTyped(spirv::OpLogicalNot, _boolType, { *truth });
+		}
+	}
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + withoutCast(scoped));
 	}
 	if (isStep(expression.unaryOperator)) {
 		return emitStep(expression, true);
 	}
 	const Id operand = pixelValue(emitExpression(*expression.left));
 	const Id type = _builder.typeOf(operand);
+
+	if (_types.holdsBFloat(type)) {
+		return emitBFloatUnary(expression.unaryOperator, operand);
+	}
 
 	// Apple rejects every unary operator on a matrix, unary plus included, and
 	// OpFNegate takes no matrix.
@@ -84,6 +93,13 @@ Emitter::ArithmeticConversion Emitter::usualArithmeticConversion(Id leftOperandT
 	// and an int would compare as uchars.
 	Id leftType = leftOperandType;
 	Id rightType = rightOperandType;
+
+	if (_types.isBFloat(leftType) || _types.isBFloat(rightType)) {
+		rejectHalfBesideBFloat(leftType, rightType);
+		const Id common = _types.isFloat(leftType) ? leftType : _types.isFloat(rightType) ? rightType
+			: _types.scalar(ScalarKind::BFloat);
+		return { common, false };
+	}
 
 	// The integer promotions come before the usual arithmetic conversions,
 	// not after them, and skipping them loses a sign. Anything narrower than
@@ -287,7 +303,8 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 	if (trueWidth > 1 || falseWidth > 1) {
 		const Id vector = trueWidth > 1 ? trueType : falseType;
 		const Id scalar = trueWidth > 1 ? falseType : trueType;
-		if (_types.isFloat(scalar) && !_types.isFloat(vector)) {
+		// Beside a bfloat vector the broadcast refuses a float itself, with the reason.
+		if (_types.isFloat(scalar) && !_types.isFloat(vector) && !_types.isBFloatVector(vector)) {
 			throw CompileError("a floating-point scalar cannot be combined with an integer vector");
 		}
 		return vector;
@@ -427,10 +444,10 @@ Id Emitter::emitBinary(const Expression& expression) {
 		return emitCall(*call);
 	}
 	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
-	const Id left = emitExpression(*expression.left);
-
 	const bool isLogical = expression.binaryOperator == BinaryOperator::LogicalAnd
 		|| expression.binaryOperator == BinaryOperator::LogicalOr;
+	const std::optional<Id> truth = isLogical ? emitPointerTruth(*expression.left) : std::nullopt;
+	const Id left = truth ? *truth : emitExpression(*expression.left);
 	const Id leftType = _builder.typeOf(left);
 	if (isLogical && !_types.matrixInfo(leftType) && _types.vectorWidth(leftType) <= 1) {
 		return emitShortCircuit(expression.binaryOperator, left, *expression.right);
@@ -459,6 +476,11 @@ Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
 	left = pixelValue(left);
 	right = pixelValue(right);
 	const Id leftType = _builder.typeOf(left);
+
+	if (op != BinaryOperator::LogicalAnd && op != BinaryOperator::LogicalOr
+		&& (_types.holdsBFloat(leftType) || _types.holdsBFloat(_builder.typeOf(right)))) {
+		return emitBFloatOperation(op, left, right);
+	}
 
 	if (_types.matrixInfo(leftType) || _types.matrixInfo(_builder.typeOf(right))) {
 		return emitMatrixProduct(op, left, right);
@@ -818,6 +840,12 @@ Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	}
 	const Id valueType = _builder.typeOf(value);
 	const std::string spelled = std::string(binaryOperatorSpelling(op)) + "=";
+
+	// "b += i" stores a bfloat and "f += b" a float; "b += 1.0f" would narrow a float implicitly.
+	if (_types.holdsBFloat(targetType) || _types.holdsBFloat(valueType)) {
+		const Id result = emitBinaryOperation(op, current, value);
+		return convert(result, _builder.typeOf(result), targetType);
+	}
 
 	// A bool operand, scalar or vector, follows the binary operator's own rules (a scalar is promoted to
 	// int, a bool vector takes & | ^), and the store converts the result back to the target's type.

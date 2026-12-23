@@ -380,7 +380,8 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 			throw CompileError("\"->" + name + "\" needs a pointer on its left");
 		}
 		const Id address = pointerValueOf(*pointed);
-		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType) : address,
+		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType)
+			: _types.hasStorageForm(pointed->pointeeType) ? boolAddress(address, pointed->pointeeType) : address,
 			pointed->pointeeType);
 	} else {
 		vector = emitExpression(*expression.left);
@@ -397,10 +398,7 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 			{ vector, indices[0] });
 	}
 
-	std::vector<uint32_t> operands = { vector, vector };
-	operands.insert(operands.end(), indices.begin(), indices.end());
-	return _builder.emitTyped(spirv::OpVectorShuffle,
-		_types.withWidth(type, static_cast<uint32_t>(indices.size())), operands);
+	return shuffle(_types.withWidth(type, static_cast<uint32_t>(indices.size())), vector, vector, indices);
 }
 
 // The array member s.field[i][j] names, when the base of this index chain is a
@@ -664,7 +662,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		if (decl->fields[field].unionId != 0) {
 			const Type& member = decl->fields[field].type;
 			if (member.arrayLength || member.isPointer || member.isPacked || member.isMatrix() || !member.namedType.empty()
-				|| member.scalar == ScalarKind::Bool) {
+				|| member.storageScalar() == ScalarKind::Bool) {
 				throw CompileError("the union member \"" + step.memberName + "\" of \"" + declName + "\" is not a "
 					"scalar or a vector, which is all a union member can be here");
 			}
@@ -688,8 +686,12 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	const bool arrayInBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	// A pointer member in a buffer takes its type from the laid-out struct below: its pointee may have no
 	// value form, as a struct that holds pointers has none.
+	// Nor may a struct that holds textures or pointers have one, which an argument buffer's nested member is.
 	// declaredTypeOf answers a C array with its element's type, which is not what the address points at.
-	outFieldType = current.isPointer && arrayInBuffer ? InvalidId
+	const StructDecl* held = current.namedType.empty() || current.arrayLength || current.isPointer
+		? nullptr : _unit.findStruct(current.namedType);
+	const bool structPlace = arrayInBuffer && held && structHolds(_unit, *held, kHoldsDescriptors | kHoldsPointers);
+	outFieldType = structPlace || (current.isPointer && arrayInBuffer) ? InvalidId
 		: current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);
 	if ((current.arrayLength || current.isPointer) && arrayInBuffer) {
 		// A struct in a buffer holds its array with a stride, which is another type than the
@@ -729,10 +731,13 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	// and has no buffer of its own, but its fields are laid out the same way.
 	const bool inBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	const bool packed = inBuffer && current.isPacked && !current.isPointer && !current.arrayLength;
-	const bool bytes = inBuffer && _types.isBool(outFieldType);
+	const bool bytes = inBuffer && _types.hasStorageForm(outFieldType);
 	if (unionOffset) {
 		if (!inBuffer) {
 			throw CompileError("a member of an anonymous union is lowered only in a buffer");
+		}
+		if (_types.holdsBFloat(outFieldType)) {
+			throw CompileError("a bfloat member of an anonymous union is not lowered yet");
 		}
 		// The union is a byte array; the member is read where it starts in it, through a pointer of its own type.
 		operands.push_back(constantU32(static_cast<uint32_t>(*unionOffset)));

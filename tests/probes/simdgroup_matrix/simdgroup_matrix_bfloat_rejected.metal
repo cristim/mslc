@@ -1,4 +1,4 @@
-// EXPECT: error simdgroup_bfloat8x8 is not lowered: mslc has no bfloat
+// EXPECT: error simdgroup_bfloat8x8 is not lowered
 // Apple accepts simdgroup_bfloat8x8.
 #include <metal_stdlib>
 using namespace metal;
