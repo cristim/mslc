@@ -302,7 +302,8 @@ struct Parameter {
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
-		return isReference && !type.isConst && type.resource == ResourceKind::None && !isDeviceReference();
+		return isReference && !type.isConst && type.resource == ResourceKind::None && !isDeviceReference()
+			&& type.addressSpace != AddressSpace::Threadgroup && type.addressSpace != AddressSpace::Constant;
 	}
 
 	// "device T &": it names the caller's device memory itself, so it is passed as an address.
@@ -900,6 +901,8 @@ struct FunctionDecl {
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.
 	// A use as a place is refused.
 	bool returnsReference = false;
+	// The address space the returned reference names (returnType holds the value type without it).
+	AddressSpace referenceSpace = AddressSpace::Thread;
 
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
