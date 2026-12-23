@@ -343,6 +343,15 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		}
 		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 			field.attributes = parseFieldAttributes();
+			const bool buffer = field.type.isPointer && field.type.resource == ResourceKind::None;
+			if ((field.attributes.bufferIndex && !buffer)
+				|| (field.attributes.textureIndex && (field.type.isPointer || !field.type.isTexture()))
+				|| (field.attributes.samplerIndex && (field.type.isPointer
+					|| field.type.resource != ResourceKind::Sampler))) {
+				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" is a "
+					+ typeName(field.type) + ", which its [[buffer]], [[texture]] or [[sampler]] attribute is not "
+					"valid for");
+			}
 			// Apple's grammar puts the length of a [[clip_distance]] array after the attribute and
 			// refuses "float c[2] [[clip_distance]]" ("attribute cannot be applied to types").
 			if (arrayBeforeAttributes && field.attributes.clipDistance) {

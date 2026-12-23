@@ -86,6 +86,7 @@ namespace {
 					+ error.what());
 			}
 		}();
+		mslc::expandResourceParameters(unit);
 
 		mslc::spirv::Builder builder;
 		const bool declaresFunctions = !unit.functions.empty() || !unit.helpers.empty();

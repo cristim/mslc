@@ -345,6 +345,10 @@ struct Parameter {
 	// Parameter names and types at the declaration that supplied this default, for unevaluated sizeof.
 	std::shared_ptr<const std::vector<std::pair<std::string, Type>>> defaultParameters;
 
+	// What reflection calls it: a member of a struct of resources, named by its dotted path, goes by its own name
+	// as it does in Apple's reflection.
+	std::string reflectedName() const { return name.substr(name.rfind('.') + 1); }
+
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
@@ -712,6 +716,12 @@ struct FieldAttributes {
 	// location n.
 	std::optional<uint32_t> attributeIndex;
 
+	// [[buffer(n)]], [[texture(n)]] and [[sampler(n)]]: where a member of a struct of resources that an entry point
+	// takes by value is bound (MSL 2.12.2, 5.2.1).
+	std::optional<uint32_t> bufferIndex;
+	std::optional<uint32_t> textureIndex;
+	std::optional<uint32_t> samplerIndex;
+
 	// [[flat]], [[center_no_perspective]] and the rest: how a stage-crossing
 	// field is interpolated. None when the field names no qualifier.
 	Interpolation interpolation = Interpolation::None;
@@ -1075,6 +1085,9 @@ struct FunctionDecl {
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }
 
+	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
+	std::string expansionError;
+
 	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
 	// from this expression, read where the parameters are in scope.
 	std::shared_ptr<const Expression> decltypeReturn;
@@ -1088,6 +1101,9 @@ struct FunctionDecl {
 
 // A constructor that a copy of its own struct calls: S(const thread S&) and the like.
 bool isCopyConstructor(const FunctionDecl& function);
+
+// Refuses two parameters of one kind at one slot.
+void checkUniqueResourceSlots(const FunctionDecl& decl);
 
 // A template instance is read by a parser of its own, so the closure types of its lambdas and their operator()
 // reach the unit through the instance: the emitter adds them when it commits the instance.
