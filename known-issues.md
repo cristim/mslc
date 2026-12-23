@@ -278,8 +278,8 @@ target's natural alignment. It is undefined in the source: Apple aligns the addr
 Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer (`(threadgroup float*)shmem`
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
-a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), and the named casts
-`reinterpret_cast<device T*>(p)` and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
+a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to
+anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
 from a float; so does mslc.
 
 A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an

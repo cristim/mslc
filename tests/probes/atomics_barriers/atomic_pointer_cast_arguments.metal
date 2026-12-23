@@ -19,6 +19,7 @@ kernel void atomic_pointer_cast_arguments(device U &u [[buffer(0)]], device floa
     atomic_compare_exchange_weak_explicit((device atomic_uint *)&n[i], &expected, 1u, memory_order_relaxed,
         memory_order_relaxed);
     o[0] = atomic_load_explicit((const device atomic_uint *)n, memory_order_relaxed);
+    atomic_fetch_add_explicit(reinterpret_cast<device atomic_uint *>(&n[i]), 1u, memory_order_relaxed);
     threadgroup uint s;
     atomic_store_explicit((threadgroup atomic_uint *)&s, 0u, memory_order_relaxed);
     atomic_fetch_add_explicit((threadgroup atomic_uint *)&s, 1u, memory_order_relaxed);
