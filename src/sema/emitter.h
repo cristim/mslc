@@ -110,6 +110,8 @@ class Emitter {
 	std::map<uint32_t, Id> _bufferBoolTypes;
 	// The matrix type of a member that holds one by reference, wrapped in a struct.
 	std::map<uint32_t, Id> _bufferMatrixTypes;
+	// The members that hold a packed vector by reference.
+	std::set<uint32_t> _bufferPackedMembers;
 	// The binding-0 block, and the loaded buffer pointer for each member.
 	TypeTable::AddressBlock _addressBlock;
 	// The push constant block of per-draw texture flags (texture_flags.cpp), when the entry point has one.
@@ -209,7 +211,8 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
-	std::map<uint32_t, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
+	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
 	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
 	Id _helperInvocation = InvalidId;
@@ -226,6 +229,10 @@ class Emitter {
 	// whether it comes from a stage-struct [[position]] field or a direct
 	// [[position]]/[[frag_coord]] parameter.
 	bool _hasFragCoordInput = false;
+	// The parameter that is that variable, null when a stage-struct field is.
+	const Parameter* _fragCoordParameter = nullptr;
+	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
+	bool _perSample = false;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -265,6 +272,48 @@ class Emitter {
 	// A member call's receiver, evaluated early to learn its struct.
 	Id _pendingObject = InvalidId;
 	Id _pendingAddress = InvalidId;
+	// An object or const reference operand names its object, so it is loaded again right before the call, from
+	// the place found before the arguments ran (c.get(c.bump(1))). A conditional one holds its arms' places.
+	struct ReadPlace {
+		Id type = InvalidId;
+		Id address = InvalidId;
+		Id condition = InvalidId;
+		std::vector<ReadPlace> arms;
+	};
+	std::map<Id, ReadPlace> _readPlaces; // by the value first loaded
+	std::optional<ReadPlace> stablePlace(const Expression& operand);
+	bool isConstReferenceByPointer(const FunctionDecl& function, size_t index);
+	Id wholeVariable(const Expression& argument, Id type);
+	std::set<Id> _pointerConstReferences; // their parameter ids
+	Id loadPlace(const ReadPlace& place);
+	// What a returned reference may refer to, and the calls that copied it (cristim/mslc#551): C++ would read
+	// it only later, so a write between such a call and what uses the copy is refused.
+	struct Referred {
+		std::set<Id> variables;
+		std::vector<Id> calls; // their result ids
+	};
+	// "consumer" is the result id of what uses the copy. Looked into once every function has its body.
+	struct ReferenceCheck {
+		Id consumer = InvalidId;
+		Referred referred;
+		std::string what;
+	};
+	std::map<const Expression*, Referred> _referenceRoots; // by the call returning the reference
+	std::map<Id, Referred> _referenceCopies; // by the value copied
+	std::vector<ReferenceCheck> _referenceChecks;
+	std::map<Id, Id> _copyPlaces; // by the temporary a reference argument is passed through
+	bool referredRoots(const Expression& expression, Referred& referred);
+	void copyReferred(const Expression& to, const Expression& from);
+	void checkReferenceWrites();
+	// A conditional operand with no place to read again is evaluated before the arguments, which is only
+	// right when they write nothing.
+	bool onlyReads(const Expression& expression);
+	bool isTemporaryChoice(const Expression& expression);
+	void rejectUnreadablePlace(const Expression& operand, Id value, const Expression& call, const std::string& function);
+	bool canSaveEffects(const Expression& place);
+	void saveEffects(ExpressionPtr& node, std::vector<std::string>& saved);
+	// The value of an operand, remembering in _readPlaces where an object it names is.
+	Id emitNamed(const Expression& operand);
 	std::map<std::vector<Id>, Id> _functionTypes;
 	// The helper whose body is being emitted, or null inside an entry point.
 	const FunctionDecl* _helper = nullptr;
@@ -284,6 +333,7 @@ public:
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
 		_options(options), _types(types) {
 		for (const FunctionTemplate& declaration: unit.templates) {
+			_templateIndex.emplace(&declaration, _templateIndex.size());
 			_templatesByName[declaration.name].push_back(&declaration);
 			if (!declaration.memberOf.empty()) {
 				_memberTemplateNames.insert(declaration.name.substr(declaration.name.rfind("::") + 2));
@@ -402,7 +452,7 @@ uint32_t descriptorSet() const {
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
-	void copyWrittenBuiltins();
+	void localizeBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
 	void reserveThreadgroupLocals(const Statement& statement);
@@ -501,6 +551,7 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
 	void declareStageOutputs();
 	void loadStageInputs();
+	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);
 	void declareAttachments();
@@ -623,6 +674,8 @@ uint32_t descriptorSet() const {
 	struct OperatorCall {
 		ExpressionPtr call;
 		ExpressionPtr postfixInt;
+		// Arguments the call owns itself; the others belong to the expression it stands for.
+		std::set<const Expression*> own;
 		~OperatorCall();
 	};
 	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
@@ -661,6 +714,7 @@ uint32_t descriptorSet() const {
 	bool structHoldsAtomic(const std::string& name, int depth = 0) const;
 	void rejectAtomicStructCopy(const Type& type, const std::string& what) const;
 	void rejectAtomicMemberUse(const Expression& place);
+	Id emitIndexValue(const Expression& expression, bool asAddress, bool allowVoid);
 	Id emitIndex(const Expression& expression, bool asAddress, bool allowVoid = false);
 	bool isElementAccess(const Expression& expression) const;
 	Id emitElementAccess(const Expression& expression, bool asAddress);
@@ -729,6 +783,7 @@ uint32_t descriptorSet() const {
 		size_t rootOrder = 0;
 	};
 	std::map<std::string, std::vector<const FunctionTemplate*>> _templatesByName;
+	std::map<const FunctionTemplate*, size_t> _templateIndex;
 	std::map<std::string, std::unique_ptr<TemplateInstance>> _instances;
 	std::map<const FunctionDecl*, TemplateInstance*> _instanceOf;
 	std::map<std::string, std::unique_ptr<FunctionDecl>> _patterns;
@@ -750,6 +805,8 @@ uint32_t descriptorSet() const {
 		size_t given, const std::vector<OverloadArgument>& arguments, std::vector<TemplateArgument>& deduced);
 	TemplateInstance& templateInstance(const FunctionTemplate& declaration, std::vector<TemplateArgument> arguments);
 	void commitInstance(TemplateInstance& instance);
+	// Adds the closures of an instance's lambdas to the unit and registers their operator().
+	void adoptLambdas(TemplateInstance& instance);
 	bool isInstance(const FunctionDecl* function) const { return function && _instanceOf.count(function) != 0; }
 	bool callsDependentTemplate(const Expression& call);
 	bool deducedResultIsFundamental(const Expression& call);
@@ -812,6 +869,8 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// The length "T (&a)[N]" would bind: none for a + n or &a[i], whose binding is the array stepped into.
+		uint32_t arrayElements() const { return binding && !offsetPointer ? binding->arrayElements() : 0; }
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
@@ -874,13 +933,32 @@ uint32_t descriptorSet() const {
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);
 	Id referenceArgument(const Expression& argument, const Parameter& parameter,
-		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts,
-		Id preAddress = InvalidId);
+		const std::string& function, size_t position, std::vector<std::pair<Id, Id>>& copyOuts, Id preAddress = InvalidId);
 	Id resourceArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& function);
 	Id resourcePointee(const Type& type, bool atomic = false);
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
+	// What tells a variable from another of its name: an entry point's buffer has no id, only its member of the
+	// block, and a thread pointer only the names it is rewritten into.
+	using VariableKey = std::tuple<Id, uint32_t, bool, std::string, const void*>;
+	static VariableKey variableKey(const Binding& binding) {
+		return { binding.id, binding.memberIndex, binding.isBuffer, binding.pointerBase, binding.resourceFields.get() };
+	}
+	// The function a lambda was last created in and the variables its hidden captures named there.
+	struct LambdaHome {
+		const FunctionDecl* function = nullptr;
+		std::map<std::string, VariableKey> captured;
+	};
+	std::map<std::string, LambdaHome> _lambdaHomes;
+	// Types a lambda's captures, at the initialiser that creates it; nothing for any other expression.
+	void resolveLambdas(const Expression* expression);
+	void resolveLambda(const Expression& list);
+	Id emitLambda(const Expression& list);
+	// The arguments a call of a lambda passes for its hidden captures.
+	std::vector<ExpressionPtr> hiddenArguments(const StructDecl& closure, size_t line);
+	void bindCaptures(const FunctionDecl& definition);
+	bool hasHiddenCaptures(const std::string& structName) const;
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);
 	bool emitVoidCall(const Expression& call, const std::string* returnedBy);
@@ -889,6 +967,7 @@ uint32_t descriptorSet() const {
 	const Type& returnTypeOf(const FunctionDecl& function) const;
 	void deduceReturnType(HelperFunction& helper);
 	Type deducedTypeOf(const Expression& returned, Id value, const std::string& quoted);
+	Type deducedShapeOf(const Expression& returned, Id value, const std::string& quoted);
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
@@ -904,7 +983,7 @@ uint32_t descriptorSet() const {
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
-	void declareSubgroupLaneInputs();
+	void appendSubgroupBuiltins();
 	Id helperInvocationInput();
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);

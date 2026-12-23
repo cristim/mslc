@@ -628,9 +628,11 @@ void collectWritten(const Expression& expression, const ReferenceSlots& referenc
 		const Expression& callee = *expression.left;
 		const std::string name = callee.kind == ExpressionKind::Identifier ? unqualifiedName(callee.name)
 			: callee.kind == ExpressionKind::Member ? callee.name : std::string();
-		for (size_t i = 0; !name.empty() && i < expression.arguments.size(); ++i) {
+		for (size_t i = 0; i < expression.arguments.size(); ++i) {
 			const Expression& root = writtenRoot(*expression.arguments[i]);
-			if (root.kind == ExpressionKind::Identifier && references.count({ name, i })) {
+			// An object's operator() is called by the object's name, or none, so any call may reach one.
+			if (root.kind == ExpressionKind::Identifier
+				&& (references.count({ name, i }) || references.count({ "operator()", i }))) {
 				names.insert(root.name);
 			}
 		}
@@ -731,14 +733,16 @@ bool callsFunction(const Statement& statement, const std::function<bool(const st
 	return false;
 }
 
+bool isBarrier(std::string_view name) {
+	return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier;
+}
+
 bool callsBarrier(const Expression& expression) {
-	return callsFunction(expression, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
+	return callsFunction(expression, isBarrier);
 }
 
 bool callsBarrier(const Statement& statement) {
-	return callsFunction(statement, [](const std::string& name) {
-		return name == "threadgroup_barrier" || name == "simdgroup_barrier" || name == kSimdgroupMatrixBarrier; });
+	return callsFunction(statement, isBarrier);
 }
 
 // The identifiers a body names where no parameter or local of that name is in
