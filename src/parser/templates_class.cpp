@@ -87,8 +87,13 @@ void Parser::parseClassTemplate(ClassTemplate& declaration) {
 	if (alignasLength && !dependent) {
 		head = parseStructHeadAlignment();
 	} else {
-		for (size_t i = 0; i < alignasLength; ++i) {
-			advance();
+		// The alignas part waits for the instance; an attribute is read here, where an instance does not look.
+		while (_position < first + 1 + alignasLength) {
+			if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+				skipStandardAttributes(AttributeTarget::FunctionOrType);
+			} else {
+				advance();
+			}
 		}
 		if (alignasGiven) {
 			head.requested = 0;

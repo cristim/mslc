@@ -1227,7 +1227,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
 
 - `using T = S; T{1,2}`: an alias of a struct, scalar, vector, pointer (`using P = device float*;`) or array
   (`using A = float[4];`) works at file scope and in a function (it ends with its block). Still refused where Apple
-  accepts: an attribute (`using T [[maybe_unused]] = S;`), a function
+  accepts: a function
   alias that hides another declaration of its name, a `const` or address space written beside a pointer alias
   (`const P p`), a pointer or array of an array alias (`A x[2]`, `A*`), and an array alias as a struct member or a
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
@@ -2059,6 +2059,36 @@ and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+## Standard attributes: where they are read, and what stays refused (#547)
+
+`[[maybe_unused]]` and `[[deprecated]]` (with or without a message) are read and dropped on variables, parameters,
+data members, functions, classes, enumerations, enumerators and type aliases; `[[nodiscard]]` on functions, classes and
+enumerations. No warning is given for a discarded result or a deprecated name. `[[likely]]`, `[[unlikely]]`,
+`[[unroll]]`, `[[unroll(N)]]` and `[[clang::loop_unroll(...)]]` are read and dropped ahead of a statement.
+
+Apple's compiler (Metal 4.0, macOS 26.7.3) compiles an unknown attribute (`[[foo]] uint x = 1;`); mslc refuses it,
+so that a misspelled `[[bufer(1)]]` is not dropped silently. The attributes of a function template that nothing
+instantiates are not read, so a misspelled one there goes unnoticed.
+
+Valid and refused here:
+
+- On a namespace (`namespace [[deprecated("m")]] n`): "expected a namespace name, found [".
+- After the name of a member function (`uint f [[maybe_unused]] () const`): "a member function is not lowered yet".
+- After the name of a function template: "an attribute in the declaration of function template ... is not lowered yet".
+- A trailing comma ahead of a function (`[[maybe_unused,]] uint h()`): "expected an attribute name in [[...]]".
+- A list, also an empty one, between a type and its name (`uint [[]] x`): "expected a variable name, found [" (a
+  parameter or a member says the same of its own name).
+- A hint ahead of a `case` label (`[[likely]] case 1:`): the label is not read after a list.
+- A trailing comma ahead of a constant or a typedef (`[[maybe_unused,]] constant uint c = 1;`): "expected an attribute name in [[...]]".
+- An empty list after a function's parameters (`uint h() [[]]`): "attributes on helper function ... are not lowered yet".
+- `[[gnu::...]]`, other `[[clang::...]]` and `[[no_unique_address]]`; whether Apple takes the last needs a Mac probe.
+
+A scoped enum in a struct body (`struct A { enum class [[maybe_unused]] E { e0 }; };`) is refused with or without the
+attribute. Accepted although C++17 refuses it: two Metal attributes without a comma (`[[buffer(0) function_constant(c)]]`),
+and a list between the specifiers of a function (`static [[maybe_unused]] inline`). Also accepted: a standard attribute after a parenthesised local
+(`uint (x) [[maybe_unused]] = 1;`), and a hint ahead of `typedef`, `using` or `static_assert`. Where C++17 forbids a standard
+attribute in type position (`uint [[maybe_unused]] x;`) mslc refuses without naming it.
 
 ## C++-spelled function attributes: what stays refused
 

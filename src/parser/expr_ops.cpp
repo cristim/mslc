@@ -705,9 +705,20 @@ std::optional<uint32_t> Parser::parseAlignasList() {
 
 size_t Parser::alignasTokensAhead(size_t offset) const {
 	size_t length = 0;
-	while (lookahead(offset + length).kind == TokenKind::Identifier
-		&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
-		&& lookahead(offset + length + 1).kind == TokenKind::LParen) {
+	for (;;) {
+		if (lookahead(offset + length).kind == TokenKind::LBracket) {
+			const size_t list = attributeTokensAhead(offset + length);
+			if (list == 0) {
+				break;
+			}
+			length += list;
+			continue;
+		}
+		if (!(lookahead(offset + length).kind == TokenKind::Identifier
+			&& (lookahead(offset + length).text == "alignas" || lookahead(offset + length).text == "__attribute__")
+			&& lookahead(offset + length + 1).kind == TokenKind::LParen)) {
+			break;
+		}
 		int depth = 0;
 		size_t i = length + 1;
 		for (; lookahead(offset + i).kind != TokenKind::EndOfFile; ++i) {
@@ -747,6 +758,8 @@ void Parser::checkTypeAligned(uint32_t aligned, Type target, const std::string& 
 // not known yet (auto) is checked where it is, by sema.
 void Parser::parseVariableAlignment(VariableDeclaration& declaration, std::optional<uint32_t> leading,
 	uint32_t leadingAligned) {
+	// A Metal attribute follows the name of a file-scope constant only.
+	skipStandardAttributes(AttributeTarget::Declaration, _blocks.empty());
 	const size_t from = _position;
 	const StructHead trailing = parseAlignmentSpecifiers();
 	declaration.alignment = std::max(leading.value_or(0), trailing.requested.value_or(0));

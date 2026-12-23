@@ -101,6 +101,29 @@ Stage stageForKeyword(std::string_view word) {
 }
 
 
+// The tokens of a template header as its signature spells them.
+std::string Parser::signatureText(size_t from, size_t to) {
+	std::string text;
+	for (size_t i = from; i < to; ++i) {
+		// A standard attribute makes no other template.
+		if (_tokens[i].kind == TokenKind::LBracket && _tokens[i + 1].kind == TokenKind::LBracket) {
+			std::vector<std::pair<size_t, size_t>> items;
+			const size_t end = attributeItems(i, items);
+			for (const auto& item: items) {
+				if (!isStandardItem(item)) {
+					for (size_t token = item.first; token < item.second; ++token) {
+						text += "[[" + std::string(_tokens[token].text) + " ";
+					}
+				}
+			}
+			i = end - 1;
+			continue;
+		}
+		text += std::string(_tokens[i].text) + " ";
+	}
+	return text;
+}
+
 // The declarator of a function template, after its header, to the end of its body or ';': fills the
 // tokens, the signature and whether it has a body, and returns the name. A member also takes "const" after
 // its parameters.
@@ -241,9 +264,7 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 		advance();
 	}
 
-	for (size_t i = headerStart; i < signatureEnd; ++i) {
-		declaration.signature += std::string(_tokens[i].text) + " ";
-	}
+	declaration.signature += signatureText(headerStart, signatureEnd);
 	declaration.tokens.assign(_tokens.begin() + declaratorStart, _tokens.begin() + _position);
 	declaration.tokens.emplace_back();
 	refuseBarePointers(headerStart, typeParameterNames(declaration.parameters));
@@ -592,10 +613,7 @@ void Parser::parseTemplateDeclaration() {
 	const std::string name = readTemplateFunction(declaration, headerStart, false);
 	// A prototype and its definition spell one signature whether the stage is in a list or a keyword.
 	if (listEnd != listStart) {
-		std::string lists;
-		for (size_t i = listStart; i < listEnd; ++i) {
-			lists += std::string(_tokens[i].text) + " ";
-		}
+		const std::string lists = signatureText(listStart, listEnd);
 		declaration.signature.replace(declaration.signature.find(lists), lists.size(),
 			keyword ? std::string() : stageName + " ");
 	}
