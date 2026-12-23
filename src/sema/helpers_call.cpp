@@ -870,7 +870,24 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a reference that can change it");
 	}
-	const Id address = preAddress != InvalidId ? preAddress : emitPlaceAddress(argument);
+	Id address = preAddress;
+	if (parameter.type.isAtomic) {
+		// An atomic is only named through the atomic functions, so its address is the one they take for "&place".
+		Expression addressOf;
+		addressOf.kind = ExpressionKind::Unary;
+		addressOf.unaryOperator = UnaryOperator::AddressOf;
+		addressOf.line = argument.line;
+		addressOf.left = cloneExpression(argument);
+		bool isSigned = false;
+		bool isFloat = false;
+		address = atomicAddress(addressOf, parameter.type.isConst ? "atomic_load_explicit" : callee, isSigned, &isFloat);
+		if ((parameter.type.scalar == ScalarKind::Int) != isSigned
+			|| (parameter.type.scalar == ScalarKind::Float) != isFloat) {
+			throw CompileError(what + " is not the atomic type of parameter \"" + parameter.name + "\"");
+		}
+	} else if (address == InvalidId) {
+		address = emitPlaceAddress(argument);
+	}
 	const auto storage = _types.storageClassOf(_builder.typeOf(address));
 	// A buffer bound by reference is the Block form of its struct, laid out like the element form.
 	const Id referred = storage ? valueTypeAt(address) : InvalidId;
