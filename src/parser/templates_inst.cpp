@@ -48,6 +48,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		}
 	}
 	bindTemplateArguments(declaration, arguments);
+	for (const TemplateParameter& parameter: declaration.parameters) {
+		_ownTemplateParameters.insert(parameter.name);
+	}
 
 	const auto skipAttributes = [&] {
 		while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -450,6 +453,9 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	earlier.name = declaration.name;
 	earlier.parameters.assign(declaration.parameters.begin(), declaration.parameters.begin() + index);
 	parser.bindTemplateArguments(earlier, std::vector<TemplateArgument>(bound.begin(), bound.begin() + index));
+	for (const TemplateParameter& own: earlier.parameters) {
+		parser._ownTemplateParameters.insert(own.name);
+	}
 	TemplateArgument result;
 	result.isType = parameter.isType;
 	try {
@@ -720,6 +726,7 @@ void Parser::swapContext(Context& other) {
 	std::swap(_memberStruct, other.memberStruct);
 	std::swap(_parameterBlock, other.parameterBlock);
 	std::swap(_dependentParameters, other.dependentParameters);
+	std::swap(_ownTemplateParameters, other.ownTemplateParameters);
 	std::swap(_switchDepth, other.switchDepth);
 	std::swap(_declaratorTail, other.declaratorTail);
 	std::swap(_noGreater, other.noGreater);

@@ -492,6 +492,9 @@ void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalS
 		}
 		recordConstant(_unit.globals.back(), false);
 		StructMember& member = (*_structMembers)[decl.name + "::" + bare];
+		if (const Type& type = _unit.globals.back().type; !type.isAuto) {
+			member.object = type;
+		}
 		if (const auto value = _constantInts.find(decl.name + "::" + bare); value != _constantInts.end()) {
 			member.value = value->second;
 		}
