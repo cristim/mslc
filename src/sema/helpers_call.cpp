@@ -1140,8 +1140,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	const ExpressionPtr completed = takeDefaultArguments(written, definition, receiver ? 1 : 0, prepared);
 	const Expression& call = completed ? *completed : written;
 	if (receiver && definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
-		return emitThreadgroupMemberCall(call, definition, *receiver, prepared.empty() ? prepared
-			: std::vector<Id>(prepared.begin(), prepared.end()));
+		return emitThreadgroupMemberCall(call, definition, *receiver, prepared);
 	}
 	noteCall(definition);
 	if (definition.returnsReference) {
