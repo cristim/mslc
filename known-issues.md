@@ -451,6 +451,24 @@ as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count 
 dispatches more for a non-uniform grid. diffcheck dispatches
 the same group count on both sides, so it cannot catch this.
 
+## Kernel grid and threadgroup sizes under a non-uniform dispatch (#509)
+
+`[[threads_per_grid]]` is `NumWorkgroups` times the threadgroup size, lowered to the grid size instead when the module
+was built with `--mask-grid-size`, the kernel has grid size constants and the host set them. Without them (option off,
+or a barrier anywhere in the kernel or a helper function of the source) a grid that is not a multiple of the
+threadgroup size reads rounded up to whole threadgroups. indium refuses such a dispatch of a kernel without the
+constants; another host must do the same. `[[threads_per_threadgroup]]` is the dispatch size in every threadgroup, so
+it equals `[[dispatch_threads_per_threadgroup]]`; on Apple it is smaller in a partial threadgroup. diffcheck dispatches
+whole threadgroups, so no test compares either case with Apple.
+
+`[[grid_origin]]` and `[[grid_size]]` (MSL 5.2.3.6) read the region set with `setStageInRegion:`, with or without a
+stage input (darlinghq/indium#79). indium passes the region to its metallib translations through specialization
+constants; a module with its own reflection, as mslc's, has no field for them. The region is not passed to mslc's
+modules yet, so mslc rejects both attributes.
+
+`[[thread_execution_width]]` is accepted in a fragment function: MSL 5.2.3.6 calls it an alias of
+`[[threads_per_simdgroup]]`, but Table 5.5 lists only the latter for fragment functions. Not checked against Apple.
+
 ## [[sample_id]] needs the sampleRateShading feature and is not value-checked (#406)
 
 `[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the

@@ -264,8 +264,12 @@ struct ParameterAttributes {
 		QuadgroupsPerThreadgroup,
 		DispatchQuadgroupsPerThreadgroup,
 		DispatchSimdgroupsPerThreadgroup,
+		ThreadsPerGrid,
+		DispatchThreadsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
+	// The builtin was written as thread_execution_width, for a diagnostic to name it so.
+	bool executionWidthAlias = false;
 
 	// [[stage_in]]
 	bool stageIn = false;

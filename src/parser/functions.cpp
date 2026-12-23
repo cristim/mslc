@@ -461,8 +461,12 @@ ParameterAttributes Parser::parseParameterAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "grid_origin" || name == "grid_size") {
+			throw CompileError("[[" + name + "]] reads the region set with setStageInRegion:, which is not passed to "
+				"mslc's modules yet");
 		} else if (auto builtin = builtinFromName(name)) {
 			attributes.builtin = builtin;
+			attributes.executionWidthAlias = name == "thread_execution_width";
 		} else if (isMSLBuiltinName(name)) {
 			throw CompileError("builtin attribute \"" + name + "\" is recognised but not "
 				"supported yet; mslc reports it rather than ignoring it");

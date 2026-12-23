@@ -215,33 +215,45 @@ void Emitter::loadStageInputs() {
 	bindLocal(_stageIn->name, local, structType, _stageIn->type);
 }
 
-// [[threads_per_threadgroup]] is the workgroup size, which the module holds as
-// three spec constants for indium to fill in. indium refuses a partial
-// threadgroup, so the size is the same for every group. The parameter lives
-// in the function's own storage, as a by-value parameter does.
-void Emitter::loadThreadsPerThreadgroup() {
-	if (!_threadsPerThreadgroup) {
-		return;
+// [[threads_per_threadgroup]] and [[dispatch_threads_per_threadgroup]] are the workgroup size, which the
+// module holds as three spec constants for indium to fill in. In a partial threadgroup of a dispatchThreads
+// Metal's threads_per_threadgroup is smaller; mslc gives the dispatch value there too (known-issues.md).
+// [[threads_per_grid]] is the threadgroup count times that size, or in a kernel that skips threads the grid
+// size where the host set one: the constants default to the largest value, so the smaller of the two is
+// right either way. The parameter lives in the function's own storage, as a by-value parameter does.
+void Emitter::loadSizeBuiltins() {
+	for (const Parameter* parameter: _sizeBuiltins) {
+		const bool grid = *parameter->attributes.builtin == ParameterAttributes::Builtin::ThreadsPerGrid;
+		const Type& type = parameter->type;
+		const Id declared = declaredTypeOf(type);
+		const Id component = _types.scalar(type.scalar);
+		const uint32_t width = type.isScalar() ? 1 : type.vectorWidth;
+		const Id groups = grid ? _builder.emitTyped(spirv::OpLoad, _types.vector(ScalarKind::UInt, 3),
+			{ _numWorkgroupsVariable }) : InvalidId;
+		std::vector<uint32_t> parts;
+		for (uint32_t i = 0; i < width; ++i) {
+			Id part = _localSize[i];
+			if (grid) {
+				const Id count = _builder.emitTyped(spirv::OpCompositeExtract, _uintType, { groups, i });
+				part = _builder.emitTyped(spirv::OpIMul, _uintType, { count, _localSize[i] });
+				if (_masksGridSize) {
+					const Id less = _builder.emitTyped(spirv::OpULessThan, _boolType, { _gridSize[i], part });
+					part = _builder.emitTyped(spirv::OpSelect, _uintType, { less, _gridSize[i], part });
+				}
+			}
+			parts.push_back(type.scalar == ScalarKind::UInt ? part
+				: _builder.emitTyped(spirv::OpUConvert, component, { part }));
+		}
+
+		const Id value = width == 1 ? parts[0]
+			: _builder.emitTyped(spirv::OpCompositeConstruct, declared, parts);
+		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, declared),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { local, value });
+
+		bindLocal(parameter->name, local, declared, type);
 	}
-
-	const Type& type = _threadsPerThreadgroup->type;
-	const Id declared = declaredTypeOf(type);
-	const Id component = _types.scalar(type.scalar);
-	const uint32_t width = type.isScalar() ? 1 : type.vectorWidth;
-	std::vector<uint32_t> parts;
-	for (uint32_t i = 0; i < width; ++i) {
-		parts.push_back(type.scalar == ScalarKind::UInt ? _localSize[i]
-			: _builder.emitTyped(spirv::OpUConvert, component, { _localSize[i] }));
-	}
-
-	const Id value = width == 1 ? parts[0]
-		: _builder.emitTyped(spirv::OpCompositeConstruct, declared, parts);
-	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
-		_types.pointer(spirv::StorageClass::Function, declared),
-		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	_builder.emit(spirv::OpStore, { local, value });
-
-	bindLocal(_threadsPerThreadgroup->name, local, declared, type);
 }
 
 // A quadgroup is four consecutive lanes of a simdgroup, and four consecutive threads of a workgroup (the

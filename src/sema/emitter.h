@@ -196,9 +196,8 @@ class Emitter {
 	std::vector<StageVariable> _outputs;
 	// The [[stage_in]] parameter and one Input per field.
 	const Parameter* _stageIn = nullptr;
-	// The kernel's [[threads_per_threadgroup]] parameter, and the spec constants
-	// that hold the workgroup size it reads.
-	const Parameter* _threadsPerThreadgroup = nullptr;
+	// The kernel's grid and threadgroup size parameters (loadSizeBuiltins).
+	std::vector<const Parameter*> _sizeBuiltins;
 	// The parameters whose value is derived from a builtin or the workgroup size.
 	struct DerivedBuiltin {
 		const Parameter* parameter;
@@ -213,6 +212,8 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	// The NumWorkgroups Input variable, when the kernel reads it.
+	Id _numWorkgroupsVariable = InvalidId;
 	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
 	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
@@ -366,9 +367,10 @@ uint32_t descriptorSet() const {
 	// the SPIR-V type, so a pointer's own scaling would walk the wrong elements.
 	Id elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
 		bool negateOffset = false);
-	void loadThreadsPerThreadgroup();
+	void loadSizeBuiltins();
 	void loadDerivedBuiltins();
 	void declareGridMaskInput();
+	void declareComputeIdInput(Id& variable, spirv::BuiltInValue builtin);
 	void emitGridMask();
 	// The address of a packed vector's storage, viewed as a pointer to the
 	// vector itself, which is what a load or store wants.

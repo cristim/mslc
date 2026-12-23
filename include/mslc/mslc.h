@@ -84,7 +84,7 @@ typedef struct {
 	 * the specialization constants at the ids named by the reflection's "grid_size_spec_ids" give. The
 	 * constants default to 0xFFFFFFFF, so a dispatch that does not set them runs every thread, and a
 	 * dispatch of a grid that is not a multiple of the threadgroup size sets them to the grid size
-	 * (Metal's dispatchThreads:). A kernel with a barrier has no such ids in its reflection: a thread that
+	 * (Metal's dispatchThreads:), which is also what [[threads_per_grid]] then reads. A kernel with a barrier has no such ids in its reflection: a thread that
 	 * returns before a barrier leaves the others waiting for it in Vulkan. All threads of such a kernel run,
 	 * those outside the grid too, and the host has to allow for what they write. A function template counts
 	 * whether it is used or not, and so does a function that a library declares and another one defines. */
