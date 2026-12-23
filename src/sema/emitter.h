@@ -41,6 +41,9 @@ class Emitter {
 	std::map<const Expression*, Binding> _castRoots;
 	std::map<const Expression*, const Expression*> _arrowIndexed;
 	const Expression* vectorArrowAsIndex(const Expression& expression);
+	const Expression& decayed(const Expression& expression);
+	std::map<const Expression*, const Expression*> _decayed;
+	const Expression* arrowMemberCall(const Expression& call);
 	// Thread and threadgroup pointer locals (array_pointers.cpp): how many are declared, and the rewritten
 	// expressions that replace each use of one.
 	struct ArrayPointerValue {
@@ -729,7 +732,8 @@ uint32_t descriptorSet() const {
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	void prepareIndexReceiver(const Expression& receiver);
-	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced);
+	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced,
+		bool reading = false);
 	bool throughIndexOperator(const Expression& place);
 	const FunctionDecl* indexOperatorPlace(const Expression& index);
 	// Which operator[] call bindIndexOperatorPlace inlines: any (a store needs the place and says why there is
@@ -738,6 +742,12 @@ uint32_t descriptorSet() const {
 	const Expression* bindIndexOperatorPlace(const Expression& place, IndexPlace which);
 	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
+	struct InlineFrame;
+	HelperFunction* referenceFunction(const Expression& call);
+	bool throughReferenceCall(const Expression& place);
+	Id emitReferenceCallAddress(const Expression& call, HelperFunction& helper, Type& referenced);
+	Id emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition, const Expression& receiver,
+		const std::vector<Id>& prepared);
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 		std::vector<Id>& prepared, bool discard = false);
@@ -783,6 +793,11 @@ uint32_t descriptorSet() const {
 	std::vector<std::string> namesOfCall(const Expression& call, std::set<std::string>* adlOnly = nullptr);
 	const StructDecl* adlStructOf(const Expression& argument);
 	bool inConstantSpace(const Expression& place);
+	bool inDeviceSpace(const Expression& place);
+	bool inThreadgroupSpace(const Expression& place);
+	Id deviceReferentType(const Type& type);
+	Id deviceReferenceArgument(const Expression& argument, const Parameter& parameter, const std::string& callee,
+		size_t position, Id preAddress = InvalidId);
 	std::optional<Type> placeType(const Expression& place);
 	void checkReferenceReturned(const Expression& returned, std::vector<const Expression*>& calls);
 	std::optional<Type> sizeofPlaceType(const Expression& place);
@@ -903,6 +918,11 @@ uint32_t descriptorSet() const {
 		// A place in the constant address space (a constant buffer, a file-scope constant, or a
 		// constant reference parameter of this function): the only thing a constant reference binds.
 		bool inConstant = false;
+		// A place in device memory: the only thing a device reference binds.
+		bool inDevice = false;
+		// A place in threadgroup memory, and whether a device or threadgroup place may be written.
+		bool inThreadgroup = false;
+		bool writable = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
@@ -957,7 +977,11 @@ uint32_t descriptorSet() const {
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);
+	bool isBufferElement(const Expression& element);
 	const Binding* pointerRoot(const Expression& expression);
+	// What "&place" points at when the place is a member, element or reference in device or constant memory;
+	// null for any other operand.
+	const Binding* placeAddressRoot(const Expression& addressOf);
 	const Binding* castRoot(const Expression& cast);
 	Id pointerCastValue(const Expression& cast);
 	Id pointerValueOf(const Binding& binding);
@@ -1018,6 +1042,7 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
@@ -1081,6 +1106,7 @@ uint32_t descriptorSet() const {
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
 	Id convertArray(Id value, Id fromType, Id toType);
+	Id convertElement(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);
 	Id composeStruct(Id type, const std::vector<uint32_t>& parts);
 	Id constantStruct(Id type, const std::vector<uint32_t>& parts);
