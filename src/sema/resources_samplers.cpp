@@ -246,7 +246,12 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		}
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, length, atomic);
 		Binding& declared = _bindings[entry.parameter->name];
-		declared.metalIndex = entry.metalIndex;
+		if (const auto* metalIndex = std::get_if<uint32_t>(&entry.metalIndex)) {
+			declared.hasMetalIndex = true;
+			declared.metalIndex = *metalIndex;
+		} else {
+			declared.indexFromConstant = true;
+		}
 
 		// A texel buffer is its own kind, so that a consumer that binds every "Texture" as an
 		// image view skips it rather than binding the wrong descriptor type.
@@ -874,7 +879,9 @@ Binding Emitter::resourceArrayElement(const Expression& indexExpression, const B
 	Binding element = array;
 	element.resourceArrayLength = 0;
 	if (literal) {
-		element.metalIndex += static_cast<uint32_t>(*literal);
+		if (element.hasMetalIndex) {
+			element.metalIndex += static_cast<uint32_t>(*literal);
+		}
 	} else {
 		// A helper's array parameter already has an offset: the index of its first element.
 		element.metalIndexOffset = array.metalIndexOffset == InvalidId ? index
