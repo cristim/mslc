@@ -107,6 +107,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.isReference = true;
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
+	// "thread const texture2d<float> t" spells out the space a by-value parameter is in anyway.
+	if (helper && !param.isReference && !param.type.isPointer && param.type.resource != ResourceKind::None
+		&& param.type.addressSpace == AddressSpace::Thread) {
+		param.type.addressSpace = AddressSpace::None;
+	}
 
 	// "T (&a)[N]" in a function template is a reference to an array, which is not lowered. A call ranks the
 	// instance as it would one taking "T a[N]" (the argument is an array either way), so a function beside the
