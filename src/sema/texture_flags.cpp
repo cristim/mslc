@@ -82,14 +82,32 @@ std::string Emitter::textureFlagsJson() const {
 		+ ", \"srgb_write_mask_offset\": " + std::to_string(_textureFlags.offset + 4 * kSrgbWordBase) + " },\n";
 }
 
-// The bit for a Metal texture index in one of the two vectors, as a bool.
-Id Emitter::textureFlagBit(uint32_t metalIndex, bool srgbVector) {
-	const uint32_t word = (srgbVector ? kSrgbWordBase : 0) + metalIndex / 32;
-	const Id pointer = _builder.emitTyped(spirv::OpAccessChain,
-		_types.pointer(spirv::StorageClass::PushConstant, _uintType), { _textureFlags.variable, constantU32(word) });
-	const Id loaded = _builder.emitTyped(spirv::OpLoad, _uintType, { pointer });
-	const Id masked = _builder.emitTyped(spirv::OpBitwiseAnd, _uintType,
-		{ loaded, constantU32(1u << (metalIndex % 32)) });
+// The bit for a texture's Metal index in one of the two vectors, as a bool.
+Id Emitter::textureFlagBit(const Binding& texture, bool srgbVector) {
+	const uint32_t base = srgbVector ? kSrgbWordBase : 0;
+	const auto load = [&](uint32_t word) {
+		const Id pointer = _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::PushConstant, _uintType), { _textureFlags.variable, constantU32(word) });
+		return _builder.emitTyped(spirv::OpLoad, _uintType, { pointer });
+	};
+	Id loaded = InvalidId;
+	Id bit = InvalidId;
+	const uint32_t metalIndex = std::get<uint32_t>(*texture.metalIndex);
+	if (texture.metalIndexOffset == InvalidId) {
+		loaded = load(base + metalIndex / 32);
+		bit = constantU32(1u << (metalIndex % 32));
+	} else {
+		// The block's words are struct members, which only a constant selects, so the four are gathered first.
+		const Id index = _builder.emitTyped(spirv::OpIAdd, _uintType,
+			{ texture.metalIndexOffset, constantU32(metalIndex) });
+		const Id words = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::UInt, 4),
+			{ load(base), load(base + 1), load(base + 2), load(base + 3) });
+		loaded = _builder.emitTyped(spirv::OpVectorExtractDynamic, _uintType,
+			{ words, _builder.emitTyped(spirv::OpShiftRightLogical, _uintType, { index, constantU32(5) }) });
+		bit = _builder.emitTyped(spirv::OpShiftLeftLogical, _uintType,
+			{ constantU32(1), _builder.emitTyped(spirv::OpBitwiseAnd, _uintType, { index, constantU32(31) }) });
+	}
+	const Id masked = _builder.emitTyped(spirv::OpBitwiseAnd, _uintType, { loaded, bit });
 	return _builder.emitTyped(spirv::OpINotEqual, _boolType, { masked, constantU32(0) });
 }
 
@@ -107,14 +125,14 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 	}
 	if (!resolved->binding.metalIndex || _textureFlags.variable == InvalidId) {
 		throw CompileError("is_null_texture is lowered on a texture parameter of the entry point itself, not on one "
-			"handed to a helper function, reached through an argument buffer or taken from an array");
+			"handed to a helper function or reached through an argument buffer");
 	}
 	const auto* metalIndex = std::get_if<uint32_t>(&*resolved->binding.metalIndex);
 	if (!metalIndex) {
 		throw CompileError("is_null_texture is not lowered on a texture whose [[texture]] index is a function "
 			"constant: its flag bit is found by the Metal index");
 	}
-	return textureFlagBit(*metalIndex, false);
+	return textureFlagBit(resolved->binding, false);
 }
 
 // The value a write stores into a float or half colour texture: unchanged when the texture is not sRGB, and
@@ -147,7 +165,7 @@ Id Emitter::encodeSrgbWrite(Id texel, const Binding& texture) {
 		{ _builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 0 }),
 			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 1 }),
 			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 2 }), alpha });
-	return _builder.emitTyped(spirv::OpSelect, vector4, { textureFlagBit(*metalIndex, true), combined, texel });
+	return _builder.emitTyped(spirv::OpSelect, vector4, { textureFlagBit(texture, true), combined, texel });
 }
 
 } // namespace mslc

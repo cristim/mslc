@@ -137,7 +137,8 @@ textures and samplers in `bindings`:
 textures and texel buffers) become one UniformConstant variable of an `OpTypeArray` of N elements at
 one binding, with descriptor count N. `array_length` is N in the reflection.
 
-- A literal index lowers to an access chain with that index; one past the end is an error.
+- A constant index (a literal or any constant expression that folds) lowers to an access chain with that index;
+  one outside the array is an error.
 - Any other index is dynamic, and is decorated `NonUniform` (the index, the access chain, and the
   loaded image or sampler), because MSL allows a non-uniform index unless `uniform<T>` says
   otherwise, and a `[[flat]]` stage input is not dynamically uniform.
@@ -156,6 +157,30 @@ one binding, with descriptor count N. `array_length` is N in the reflection.
   `maxPerStageDescriptorSampledImages`, `maxPerStageDescriptorSamplers` (the guaranteed minimum is
   small, so a 512 sampler array can exceed it), the matching `...UpdateAfterBind` limits if the layout
   uses UPDATE_AFTER_BIND, and `maxDescriptorSetSampledImages`. Lavapipe supports all of this.
+
+## Arrays as entry point parameters
+
+`array<texture2d<float>, N> t [[texture(k)]]` and `array<sampler, N> s [[sampler(k)]]` as parameters (MSL 2.12.1)
+are lowered like a stage 2 member: one variable of an array of N at one binding, with descriptor count N, and
+the same indexing rules, capabilities, device features and limits. The array takes the Metal indices `k` to
+`k+N-1`; without an attribute it takes the first run of N free ones.
+
+The reflection has one entry for the whole array, of a kind of its own, so that a host that binds one
+descriptor per entry refuses it instead of building a layout the module does not fit (darling-metal rejects the
+whole library's reflection, not only that function):
+
+```json
+{ "kind": "TextureArray", "array_length": 4, "metal_index": 0, "descriptor": { "set": 0, "binding": 1 },
+  "texture_access": "Sample", "param_index": 1, "name": "t" }
+{ "kind": "SamplerArray", "array_length": 2, "metal_index": 0, "descriptor": { "set": 0, "binding": 2 },
+  "param_index": 2, "name": "s" }
+```
+
+What a host has to do (indium and darling-metal do not yet): read the two kinds and `array_length`; declare
+the binding with `descriptorCount` N and `VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT`; write element `j` with the
+texture or sampler set at index `metal_index + j`; set the `texture_flags` bits of each of those indices, when the
+function has the block; and count N descriptors in the pool and in the per-stage limits. A texture buffer array has
+the kind `TextureBufferArray` and a `descriptor_type`.
 
 ## (c) Refused, each with an error naming the construct
 

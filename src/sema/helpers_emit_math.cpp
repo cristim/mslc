@@ -105,7 +105,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bound.id = values[i];
 			// A caller may pass an element picked by a non-uniform index, which a helper emitted once cannot
 			// tell from a uniform one, so with a descriptor array in the entry point what it loads is non-uniform.
-			if (hasResourceArrays()) {
+			if (hasResourceArrays() && !parameter.type.arrayLength) {
 				_nonUniformIds.insert(values[i]);
 			}
 			bound.isPointer = true;
@@ -114,6 +114,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bound.pointeeMsl = parameter.type;
 			bound.pointeeMsl.isPointer = false;
 			bound.pointeeMsl.addressSpace = AddressSpace::None;
+			bound.resourceArrayLength = parameter.type.arrayLength.value_or(0);
+			bound.pointeeMsl.arrayLength.reset();
+			bound.pointeeMsl.isStdArray = false;
 			bound.resourcePointer = parameter.type.isPointer;
 			_bindings[parameter.name] = bound;
 			continue;

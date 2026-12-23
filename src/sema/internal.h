@@ -284,6 +284,8 @@ struct Binding {
 	Id id = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
 	std::optional<ResourceIndex> metalIndex;
+	// An element of a texture array picked at run time: a uint to add to metalIndex, which is the array's first.
+	spirv::Id metalIndexOffset = InvalidId;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;

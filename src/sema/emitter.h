@@ -478,7 +478,7 @@ uint32_t descriptorSet() const {
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
-	Id textureFlagBit(uint32_t metalIndex, bool srgbVector);
+	Id textureFlagBit(const Binding& texture, bool srgbVector);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
@@ -1024,6 +1024,8 @@ uint32_t descriptorSet() const {
 		bool nullPointer = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// t[i] on an array of textures or samplers: binding is the array's, and the argument is one element.
+		bool arrayElement = false;
 		// An atomic lvalue that an overload takes by reference: not read, and it reaches no value parameter.
 		bool atomicPlace = false;
 		// The length "T (&a)[N]" would bind: none for a + n or &a[i], whose binding is the array stepped into.
