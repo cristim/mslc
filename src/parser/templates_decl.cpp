@@ -482,8 +482,10 @@ void Parser::parseExplicitInstantiation() {
 	if (hostName) { throw CompileError("[[host_name]] is only supported on an explicit instantiation of an entry point"); }
 	if (annotation) { throw CompileError("[[user_annotation]] is only supported on an explicit instantiation of an entry point"); }
 
+	// The parameter list is the first "(" outside template argument lists; list is where the last of those opens.
 	size_t open = 0;
-	for (; lookahead(open).kind != TokenKind::LParen; ++open) {
+	size_t list = 0;
+	for (size_t angles = 0, parentheses = 0;; ++open) {
 		const Token& token = lookahead(open);
 		if (token.kind == TokenKind::EndOfFile || token.kind == TokenKind::Semicolon) {
 			throw CompileError("an explicit template instantiation is not lowered");
@@ -492,14 +494,26 @@ void Parser::parseExplicitInstantiation() {
 			&& (token.text == "kernel" || token.text == "vertex" || token.text == "fragment"))) {
 			throw CompileError("an explicit template instantiation of an entry point is not lowered");
 		}
+		if (token.kind == TokenKind::LParen) {
+			if (angles == 0 && parentheses == 0) {
+				break;
+			}
+			++parentheses;
+		} else if (token.kind == TokenKind::RParen) {
+			parentheses -= parentheses > 0;
+		} else if (parentheses == 0) {
+			if (token.kind == TokenKind::Less && angles++ == 0) {
+				list = open;
+			} else if (token.kind == TokenKind::Greater && angles > 0) {
+				--angles;
+			} else if (token.kind == TokenKind::ShiftRight && angles > 1) {
+				angles -= 2;
+			}
+		}
 	}
 	size_t name = open;
-	if (name > 0 && lookahead(name - 1).kind == TokenKind::Greater) {
-		int depth = 0;
-		do {
-			--name;
-			depth += lookahead(name).kind == TokenKind::Greater ? 1 : lookahead(name).kind == TokenKind::Less ? -1 : 0;
-		} while (depth > 0 && name > 0);
+	if (name > 0 && (lookahead(name - 1).kind == TokenKind::Greater || lookahead(name - 1).kind == TokenKind::ShiftRight)) {
+		name = list;
 	}
 	if (name == 0 || lookahead(name - 1).kind != TokenKind::Identifier
 		|| (name > 1 && lookahead(name - 2).kind == TokenKind::ColonColon)) {
@@ -587,6 +601,7 @@ void Parser::parseTemplateDeclaration() {
 	}
 
 	const std::string qualified = qualify(name);
+	if (declaration.stage == Stage::None) { refuseMain(qualified); }
 	declaration.name = qualified;
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
@@ -598,7 +613,7 @@ void Parser::parseTemplateDeclaration() {
 	declareName(qualified, "function");
 	if (declaration.stage != Stage::None) { rejectUsingConflict(qualified, "function", nullptr); }
 	(declaration.stage == Stage::None ? _unit.functionTemplates : _entryTemplateNames).insert(qualified);
-	std::vector<FunctionTemplate>& targetList = declaration.stage == Stage::None
+	std::deque<FunctionTemplate>& targetList = declaration.stage == Stage::None
 		? _unit.templates : _unit.entryTemplates;
 	declaration.endAt = _position;
 
