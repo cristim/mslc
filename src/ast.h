@@ -10,6 +10,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
+#include <variant>
 #include <vector>
 
 namespace mslc {
@@ -218,18 +220,35 @@ std::string typeName(const Type& type);
 // The keyword an address space is written with, for diagnostics.
 const char* addressSpaceName(AddressSpace space);
 
+// A [[buffer]], [[texture]] or [[sampler]] index given by a function constant: the constant's value plus
+// offset, which only the host that specialises the function knows.
+struct FunctionConstantIndex {
+	std::string constant;
+	int64_t offset = 0;
+
+	bool operator==(const FunctionConstantIndex& other) const {
+		return constant == other.constant && offset == other.offset;
+	}
+	bool operator<(const FunctionConstantIndex& other) const {
+		return std::tie(constant, offset) < std::tie(other.constant, other.offset);
+	}
+};
+
+// A resource's Metal index: written in the source, or a function constant's.
+using ResourceIndex = std::variant<uint32_t, FunctionConstantIndex>;
+
 // Parameter attributes. MSL attaches these with [[...]] and they carry all the
 // binding information, so they are modelled explicitly rather than discarded.
 struct ParameterAttributes {
 	// [[buffer(n)]]
-	std::optional<uint32_t> bufferIndex;
+	std::optional<ResourceIndex> bufferIndex;
 
 	// [[threadgroup(n)]]: a kernel's threadgroup memory argument
 	std::optional<uint32_t> threadgroupIndex;
 
 	// [[texture(n)]] and [[sampler(n)]]
-	std::optional<uint32_t> textureIndex;
-	std::optional<uint32_t> samplerIndex;
+	std::optional<ResourceIndex> textureIndex;
+	std::optional<ResourceIndex> samplerIndex;
 
 	// [[function_constant(c)]]: the program-scope constant c says whether the argument is there. It is
 	// declared either way; a gated argument may share its index with another argument (see parseFunctionDeclaration).

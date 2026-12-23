@@ -248,6 +248,10 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 		if (field.attributes.blendIndex) {
 			throw CompileError(what + " has [[index(n)]], which is only valid on a fragment output");
 		}
+		if (!field.attributes.functionConstant.empty() && !field.attributes.colorIndex) {
+			throw CompileError(what + " is gated by [[function_constant]], which is not lowered on a vertex output "
+				"or a fragment input");
+		}
 		if (field.attributes.colorIndex) {
 			if (!isInput) {
 				throw CompileError(what + " is [[color(n)]], which is not valid on a vertex output; it names a "
@@ -542,8 +546,13 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			"vertex attribute " + what));
 		_builder.emit(spirv::OpDecorate, { variables.back().variable,
 			static_cast<uint32_t>(spirv::Decoration::Location), index });
+		std::string gate = gateJson(field.attributes.functionConstant);
+		// The host may have to make up this input, so it needs its component type.
+		if (!gate.empty()) {
+			gate += ", \"type\": \"" + stageFieldTypeName(field.type) + "\"";
+		}
 		addReflectionEntry("{ \"kind\": \"VertexInput\", \"metal_index\": "
-			+ std::to_string(index) + ", \"location\": " + std::to_string(index)
+			+ std::to_string(index) + ", \"location\": " + std::to_string(index) + gate
 			+ ", \"name\": \"" + field.name + "\" }");
 	}
 

@@ -298,6 +298,35 @@ void Emitter::declareDerivedFunctionConstant(const VariableDeclaration& declarat
 	}
 }
 
+std::string Emitter::metalIndexJson(const ResourceIndex& index) {
+	if (const auto* fixed = std::get_if<uint32_t>(&index)) {
+		return "\"metal_index\": " + std::to_string(*fixed);
+	}
+	const auto& from = std::get<FunctionConstantIndex>(index);
+	_functionConstantReads[_entryPoint].insert(from.constant);
+	const uint32_t specId = kFunctionConstantSpecializationID
+		+ *_functionConstants.at(from.constant).declaration->functionConstantIndex;
+	return "\"metal_index_constant\": { \"spec_id\": " + std::to_string(specId)
+		+ ", \"offset\": " + std::to_string(from.offset) + " }";
+}
+
+std::string Emitter::gateJson(const std::string& gate) {
+	if (gate.empty()) {
+		return std::string();
+	}
+	std::set<std::string>& reads = _functionConstantReads[_entryPoint];
+	if (const std::string* constant = functionConstantNamed(gate)) {
+		reads.insert(*constant);
+	} else if (const auto derived = _derivedFunctionConstants.find(gate); derived != _derivedFunctionConstants.end()) {
+		reads.insert(derived->second.reads.begin(), derived->second.reads.end());
+	} else if (const auto constant = _constants.find(gate); constant == _constants.end()) {
+		throw CompileError("the [[function_constant]] gate \"" + gate + "\" is not a program-scope constant");
+	} else if (_types.vectorWidth(_builder.typeOf(constant->second.id)) > 1) {
+		throw CompileError("the [[function_constant]] gate \"" + gate + "\" is a vector; a gate is a scalar");
+	}
+	return ", \"function_constant\": \"" + gate + "\"";
+}
+
 // The bool a [[function_constant(name)]] gate reads: name is a program-scope constant, which the parser
 // checked, and a numeric one gates as "not zero".
 Id Emitter::gateValue(const std::string& name) {

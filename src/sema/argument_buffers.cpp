@@ -38,7 +38,7 @@ const StructDecl* Emitter::argumentBufferStructOf(const Type& type) const {
 // shader never reads the buffer's memory. Textures and samplers are declared with the other resources
 // (declareArgumentBufferResources); a pointer member is a member of the binding-0 address block, as a pointer
 // parameter of the same name would be.
-void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex) {
+void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex) {
 	const StructDecl& decl = *argumentBufferStructOf(parameter.type);
 	const std::string what = "argument buffer \"" + parameter.name + "\" (" + decl.name + ")";
 	if (parameter.type.isPointer) {
@@ -168,8 +168,9 @@ void Emitter::declareArgumentBufferResources() {
 			}
 			members += (members.empty() ? "" : ", ") + json;
 		}
-		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", \"metal_index\": " + std::to_string(buffer.metalIndex)
+		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", " + metalIndexJson(buffer.metalIndex)
 			+ ", \"param_index\": " + std::to_string(buffer.index)
+			+ gateJson(buffer.parameter->attributes.functionConstant)
 			+ ", \"name\": \"" + buffer.parameter->name + "\", \"address_space\": \""
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(offset) + ", \"alignment\": 8, \"members\": [ " + members + " ] }");

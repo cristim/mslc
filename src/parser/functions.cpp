@@ -414,6 +414,16 @@ ParameterAttributes Parser::parseParameterAttributes() {
 	ParameterAttributes attributes;
 	std::set<std::string> seen;
 
+	std::optional<FunctionConstantIndex> constantIndex;
+	const auto resourceIndex = [&](const std::string& name, std::optional<uint32_t> argument) -> ResourceIndex {
+		if (constantIndex) {
+			return *constantIndex;
+		}
+		if (!argument) {
+			throw CompileError("[[" + name + "]] needs an index");
+		}
+		return *argument;
+	};
 	const auto visit = [&](const std::string& name, std::optional<uint32_t> argument, const std::string& identifier) {
 		if (name == "function_constant") {
 			if (identifier.empty()) {
@@ -427,25 +437,16 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		}
 
 		if (name == "buffer") {
-			if (!argument) {
-				throw CompileError("[[buffer]] needs an index");
-			}
-			attributes.bufferIndex = argument;
+			attributes.bufferIndex = resourceIndex(name, argument);
 		} else if (name == "threadgroup") {
 			if (!argument) {
 				throw CompileError("[[threadgroup]] needs an index");
 			}
 			attributes.threadgroupIndex = argument;
 		} else if (name == "texture") {
-			if (!argument) {
-				throw CompileError("[[texture]] needs an index");
-			}
-			attributes.textureIndex = argument;
+			attributes.textureIndex = resourceIndex(name, argument);
 		} else if (name == "sampler") {
-			if (!argument) {
-				throw CompileError("[[sampler]] needs an index");
-			}
-			attributes.samplerIndex = argument;
+			attributes.samplerIndex = resourceIndex(name, argument);
 		} else if (name == "depth") {
 			throw CompileError("[[depth]] is not valid on an input parameter");
 		} else if (name == "stencil") {
@@ -483,7 +484,7 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		}
 	};
 	do {
-		parseAttributeList(seen, visit);
+		parseAttributeList(seen, visit, &constantIndex);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
 
 	if (!attributes.functionConstant.empty() && attributes.stageIn) {
@@ -595,11 +596,12 @@ FieldAttributes Parser::parseFieldAttributes() {
 	do {
 		parseAttributeList(seen, visit);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
-	// A gated stage input or output other than a colour or the sample mask would change the interface between
-	// stages, which is fixed when a pipeline is made here.
-	if (!attributes.functionConstant.empty() && !attributes.colorIndex && !attributes.sampleMask) {
-		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]] or [[sample_mask]] "
-			"field only");
+	// A gated field crossing between stages would change their interface, which is fixed when a pipeline is
+	// made here. A vertex attribute stays declared and the host feeds it; sema refuses the other uses of one.
+	if (!attributes.functionConstant.empty() && !attributes.colorIndex && !attributes.sampleMask
+		&& !attributes.attributeIndex) {
+		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]], [[sample_mask]] "
+			"or vertex [[attribute(n)]] field only");
 	}
 	// Apple checks a blend source index where the field is declared, in a struct no stage uses too.
 	if (attributes.blendIndex) {
@@ -620,7 +622,7 @@ FieldAttributes Parser::parseFieldAttributes() {
 }
 
 void Parser::parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-	std::optional<uint32_t>, const std::string&)>& visit) {
+	std::optional<uint32_t>, const std::string&)>& visit, std::optional<FunctionConstantIndex>* constantIndex) {
 	expect(TokenKind::LBracket, "to open an attribute list");
 	expect(TokenKind::LBracket, "to open an attribute");
 
@@ -645,6 +647,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 		std::optional<uint32_t> argument;
 		std::string identifier;
+		if (constantIndex) {
+			constantIndex->reset();
+		}
 		if (at(TokenKind::LParen)) {
 			if (name == "sample_mask") {
 				throw CompileError("[[sample_mask]] takes no argument");
@@ -695,7 +700,17 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			} else if (name == "function_constant") {
 				parseFunctionConstantArgument(argument, identifier);
 			} else {
-				argument = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				const bool resource = name == "buffer" || name == "texture" || name == "sampler";
+				const bool location = name == "color";
+				std::optional<FunctionConstantIndex> fromConstant;
+				if ((resource && constantIndex) || location) {
+					fromConstant = parseFunctionConstantIndex(name);
+				}
+				if (fromConstant) {
+					*constantIndex = fromConstant;
+				} else {
+					argument = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
 			}
 			expect(TokenKind::RParen, "to close an attribute argument");
 		}
@@ -771,6 +786,125 @@ std::string Parser::parseAttributeString(const std::string& attribute) {
 		throw CompileError("[[" + attribute + "]] needs a string of UTF-8 with no NUL character");
 	}
 	return value;
+}
+
+// The argument of [[buffer]], [[texture]] or [[sampler]] that reads a function constant: an integer one, or
+// a constant initialised as such a constant plus or minus an integer literal, over any number of steps. Nothing,
+// with the position unmoved, when the argument folds or reads none. [[color]] refuses one.
+std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const std::string& attribute) {
+	const size_t start = _position;
+	ExpressionPtr expression;
+	try {
+		expression = parseAssignment();
+	} catch (const CompileError&) {
+		// parseConstantIndex parses it again and reports this with the attribute's name.
+	}
+
+	// What folds is an ordinary constant, even one with a function constant in an arm it does not take.
+	const auto folds = [&] {
+		try {
+			evaluateConstant(*expression, false, true);
+			return true;
+		} catch (const CompileError&) {
+			return false;
+		}
+	};
+	if (!expression || folds() || !readsFunctionConstant(*expression)) {
+		_position = start;
+		return std::nullopt;
+	}
+	if (attribute == "color") {
+		throw CompileError("[[color]] with an index from a function constant is not lowered: a Location "
+			"is a literal in SPIR-V, so the index has to be fixed in the module");
+	}
+
+	if (const auto index = constantIndexOf(*expression)) {
+		return index;
+	}
+	throw CompileError("attribute \"" + attribute + "\" reads a function constant, and mslc takes such an index "
+		"only as a scalar integer function constant, or as a constant initialised as one plus or minus an integer "
+		"literal");
+}
+
+// Whether an expression names a function constant or a constant computed from one, among those declared so far.
+// A parameter or local of that name hides it.
+bool Parser::readsFunctionConstant(const Expression& expression) const {
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (!expression.fileScope) {
+			for (const auto& block: _blocks) {
+				if (block.names.count(expression.name)) {
+					return false;
+				}
+			}
+		}
+		return _constantIndexes.count(expression.name) > 0;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (readsFunctionConstant(*argument)) {
+			return true;
+		}
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (readsFunctionConstant(*element.value)) {
+			return true;
+		}
+	}
+	return (expression.left && readsFunctionConstant(*expression.left))
+		|| (expression.right && readsFunctionConstant(*expression.right));
+}
+
+// The index a name gives a resource, if it is one that gives any.
+std::optional<FunctionConstantIndex> Parser::constantIndexOf(const Expression& expression) const {
+	if (expression.kind != ExpressionKind::Identifier || !readsFunctionConstant(expression)) {
+		return std::nullopt;
+	}
+	return _constantIndexes.at(expression.name);
+}
+
+// Notes a file-scope constant that is, or reads, a function constant, with the index it gives a resource: a
+// function constant itself, or an int or uint initialised as such a constant plus or minus an integer literal.
+// Kept by name, not read from the globals, since a template instance's parser has none of them.
+void Parser::recordConstantIndex(const VariableDeclaration& global) {
+	const Expression* value = global.initializer.get();
+	if (!global.functionConstantIndex && !(value && readsFunctionConstant(*value))) {
+		return;
+	}
+	std::optional<FunctionConstantIndex>& index = _constantIndexes[global.name];
+	const Type& type = global.type;
+	int64_t low = 0, high = 0;
+	if (type.vectorWidth > 1 || type.isPointer || type.arrayLength || !type.enumName.empty()
+		|| type.scalar == ScalarKind::Long || type.scalar == ScalarKind::ULong
+		|| !integerRange(type.scalar, low, high)) {
+		return;
+	}
+	if (global.functionConstantIndex) {
+		index = FunctionConstantIndex{ global.name, 0 };
+		return;
+	}
+	// A computed constant is an int or a uint (declareDerivedFunctionConstant).
+	if ((type.scalar != ScalarKind::Int && type.scalar != ScalarKind::UInt) || value->kind != ExpressionKind::Binary) {
+		return;
+	}
+	const auto literal = [](const Expression& node) {
+		return node.kind == ExpressionKind::IntLiteral && !node.isSizeof
+			&& (node.intKind == ScalarKind::Int || node.intKind == ScalarKind::UInt);
+	};
+	const bool add = value->binaryOperator == BinaryOperator::Add;
+	const Expression* operand = nullptr;
+	int64_t step = 0;
+	if (add && literal(*value->left)) {
+		operand = value->right.get();
+		step = static_cast<int64_t>(value->left->intValue);
+	} else if ((add || value->binaryOperator == BinaryOperator::Subtract) && literal(*value->right)) {
+		operand = value->left.get();
+		step = static_cast<int64_t>(value->right->intValue);
+		step = add ? step : -step;
+	} else {
+		return;
+	}
+	if (const auto from = constantIndexOf(*operand)) {
+		index = FunctionConstantIndex{ from->constant, from->offset + step };
+	}
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -865,19 +999,27 @@ void Parser::checkUniqueResourceSlots(const FunctionDecl& decl) const {
 	// [[function_constant]]. Apple's compiler accepts such a slot, as when a function takes its source as a
 	// texture2d or a texture2d_array at texture(0) and a function constant picks one (metal 32023.883, macOS 26);
 	// each such parameter has a binding of its own here.
-	std::set<std::pair<std::string, uint32_t>> slots;
+	std::set<std::pair<std::string, ResourceIndex>> slots;
 	for (const Parameter& parameter: decl.parameters) {
 		if (!parameter.attributes.functionConstant.empty()) {
 			continue;
 		}
-		const std::pair<const char*, std::optional<uint32_t>> taken[] = {
+		const std::pair<const char*, std::optional<ResourceIndex>> taken[] = {
 			{ "buffer", parameter.attributes.bufferIndex },
 			{ "texture", parameter.attributes.textureIndex },
 			{ "sampler", parameter.attributes.samplerIndex },
 		};
 		for (const auto& [kindName, index]: taken) {
 			if (index && !slots.emplace(kindName, *index).second) {
-				throw CompileError("the " + std::string(kindName) + " index " + std::to_string(*index)
+				std::string spelled;
+				if (const auto* fixed = std::get_if<uint32_t>(&*index)) {
+					spelled = std::to_string(*fixed);
+				} else {
+					const auto& from = std::get<FunctionConstantIndex>(*index);
+					spelled = from.constant + (from.offset > 0 ? " + " + std::to_string(from.offset)
+						: from.offset < 0 ? " - " + std::to_string(-from.offset) : "");
+				}
+				throw CompileError("the " + std::string(kindName) + " index " + spelled
 					+ " is used by more than one parameter of \"" + decl.name + "\"");
 			}
 		}
