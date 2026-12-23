@@ -151,7 +151,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 	}
 	requireLanesWithin(name, lanes, _types.vectorWidth(vectorType));
 
-	Id value = earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression);
+	Id value = pixelValue(earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression));
 	const Id component = _types.componentOf(vectorType);
 	const auto count = static_cast<uint32_t>(lanes.size());
 

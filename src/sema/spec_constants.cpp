@@ -157,7 +157,9 @@ Id Emitter::emitAsType(const Expression& call) {
 		throw CompileError("as_type<" + spelled + "> is not lowered: mslc reinterprets as a scalar or a vector "
 			"of the integer, half and float types");
 	}
-	const Id value = emitNonComponent(*call.arguments[0], "as_type<" + spelled + ">");
+	requireEnumValue("", *call.arguments[0], "as_type<" + spelled + ">");
+	const Id value = emitExpression(*call.arguments[0]);
+	refusePixel(_builder.typeOf(value));
 	const Id valueType = _builder.typeOf(value);
 	ScalarKind fromScalar;
 	uint32_t fromWidth = 1;

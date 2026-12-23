@@ -466,7 +466,7 @@ void Emitter::checkConditionalOperands(const Expression& condition, const Expres
 
 Id Emitter::emitNonComponent(const Expression& expression, const std::string& what) {
 	requireEnumValue("", expression, what);
-	return emitExpression(expression);
+	return pixelValue(emitExpression(expression));
 }
 
 // The error for a store of something that is not the target's enum. An

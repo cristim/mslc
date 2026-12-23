@@ -1105,6 +1105,12 @@ uint32_t descriptorSet() const {
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id emitInterleaveBuiltin(const std::string& name, const std::vector<ExpressionPtr>& arguments);
 	Id emitSignedFieldToFloat(Id word, uint32_t width, uint32_t shift);
+	// The conversions of one field per component, which the pixel data types share with <metal_pack>.
+	Id unpackNormalized(Id words, PackEncoding encoding, uint32_t bits, uint32_t n);
+	Id roundProduct(Id f, uint32_t max, uint32_t n);
+	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n, bool exact);
+	Id unpackFields(const FieldPackBuiltin& builtin, Id word);
+	Id packFields(const FieldPackBuiltin& builtin, Id floats, bool exact);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
@@ -1146,6 +1152,21 @@ uint32_t descriptorSet() const {
 	Id loadFrom(Id pointer, Id pointeeType);
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
+	void refusePixel(Id type);
+	// Pixel data types (sema/pixel_types.cpp): the declaration of the one a type is, or null; the ALU value of
+	// stored bits and back. pixelValue is the ALU value of a pixel data type and any other value as it is.
+	const StructDecl* pixelOf(Id type);
+	Id pixelAluType(const StructDecl& decl);
+	Id pixelBits(Id pixel, const StructDecl& decl);
+	Id pixelLoad(Id pixel, const StructDecl& decl);
+	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
+	Id pixelValue(Id value);
+	Id srgbToLinear(Id bytes);
+	// The packed float formats of 8.7.4 and 8.7.5, between a uint and a float3.
+	Id unpackRg11b10(Id word);
+	Id packRg11b10(Id value);
+	Id unpackRgb9e5(Id word);
+	Id packRgb9e5(Id value);
 	Id convertArray(Id value, Id fromType, Id toType);
 	Id convertElement(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);

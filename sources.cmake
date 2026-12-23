@@ -25,6 +25,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/expr.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/ast.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/simdgroup_matrix.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/core.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/declarations.cpp
@@ -71,6 +72,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resources_samplers.cpp

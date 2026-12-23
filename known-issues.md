@@ -2611,6 +2611,33 @@ Also refused in packs: a `device T &` or `threadgroup T &` parameter and a point
 fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
 `f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.
 
+## Pixel data types (MSL 2.7, #568)
+
+`r8unorm<T>` to `rgb9e5<T>` are lowered as structs of their stored bits, so they have table 2.6's size and
+alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. As Apple has it
+(measured on its GPU), wherever a value of the ALU type T is expected a pixel data type converts to T, a value
+that converts to T converts to the pixel data type (also in `P(v)`, `{v}` and between two formats of one T),
+`P()` and `{}` are zero bits, and two of one kind compare to one `bool`.
+
+Refused, as by Apple: compound assignment, components (`.x`, `.r`, swizzles, `[]`), `p == v` with the value of
+T on the right, another vector type, a list of components, an entry point's vertex output and a file-scope
+constant of a pixel data type.
+
+Accepted though Apple refuses it as ambiguous: `v == p` with a scalar `v` on the left of a one-channel type,
+`1.0h == r8unorm<half>(v)`.
+
+Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8unorm<half2>`,
+`rgba8unorm<float>`, `r16unorm<half>`, `rgba16unorm<half4>`, `rgb10a2<float3>`, `rg11b10f<float4>` and so on)
+and deducing T from a `device rgba8unorm<T> *` parameter. An overloaded function does not count a value of T as
+fitting a parameter of a pixel data type: `f(P)` beside `f(int)` is refused for a `half4`, where `f(P(v))` works.
+
+The values of loads and stores match Apple's for the inputs measured. A colour stored to `srgba8unorm` follows the
+formula of 8.7.7, and Apple's may be one step off it near a tie (0.00499245 is 15.54 steps: Apple stores 15, mslc
+16); 8.7.7 allows an error below one step. `srgba8unorm` decodes through a table of
+multiples of 1/4095, as measured for all 256 bytes. `==` between two pixel data types compares the stored bits, so
+snorm8 -128 and -127 are not equal, as on Apple. A load of an rg11b10f NaN keeps the field's mantissa bits in the float, where Apple gives
+0x7fc00000.
+
 ## References to arrays as parameters (#570)
 
 `T (&a)[N]` (MSL 2.12.1.3 writes `const T (&a)[N]`; C++17 [dcl.ref]) is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a

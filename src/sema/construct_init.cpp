@@ -76,6 +76,17 @@ Id Emitter::emitConstruct(const Expression& expression) {
 			"as in (void)x;");
 	}
 
+	// A pixel data type from one value converts it, and from none holds zero bits.
+	if (const StructDecl* decl = target.isPointer || target.arrayLength ? nullptr : _unit.findStruct(target.namedType);
+		decl && decl->pixel) {
+		if (expression.arguments.size() > 1) {
+			throw CompileError(spelled + " is built from one value");
+		}
+		const Id type = declaredTypeOf(target);
+		return expression.arguments.empty() ? _types.zero(type)
+			: convertImplicit(emitExpression(*expression.arguments.front()), type);
+	}
+
 	// Only a scalar or a vector is a value a constructor produces. A pointer,
 	// an array or a struct is not: "float* p(0)" is a null pointer in C++ and
 	// not a pointer built from a value, and a local of a pointer type whose
@@ -142,7 +153,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 		std::vector<uint32_t> columns;
 		for (const ExpressionPtr& argument: expression.arguments) {
-			const Id column = emitExpression(*argument);
+			const Id column = pixelValue(emitExpression(*argument));
 			if (_builder.typeOf(column) != _types.matrixInfo(toType)->column) {
 				throw CompileError("a column of " + spelled + " has to be a "
 					+ std::string(scalarKindName(target.scalar))
@@ -393,6 +404,7 @@ bool Emitter::provenByFolding(const Expression& expression, const std::string& e
 
 Id Emitter::convertListScalar(Id value, const Type& target, const Expression& expression) {
 	requireEnumValue(target.enumName, expression, "an element of the initializer list");
+	value = pixelValue(value);
 	const auto from = _types.scalarKindOf(_builder.typeOf(value));
 	if (!from) { throw CompileError("a scalar initializer list needs a scalar value"); }
 	const ScalarKind to = target.scalar;
@@ -533,7 +545,8 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 		const StructDecl* fieldDecl = field.namedType.empty() || field.arrayLength.has_value()
 			|| element.value->kind == ExpressionKind::InitList || !element.fieldName.empty()
 			? nullptr : _unit.findStruct(field.namedType);
-		if (fieldDecl && !fieldDecl->hasConstructors) {
+		// No brace elision into a pixel data type: the value would fill its stored bits.
+		if (fieldDecl && !fieldDecl->hasConstructors && !fieldDecl->pixel) {
 			Id sourceType = InvalidId;
 			const ExpressionKind kind = element.value->kind;
 			const bool literal = kind == ExpressionKind::IntLiteral || kind == ExpressionKind::FloatLiteral
@@ -665,6 +678,17 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 		if (decl.lambda && list.constructType && list.constructType->namedType == target.namedType) {
 			return emitLambda(list);
 		}
+		if (decl.pixel) {
+			// As Apple has it: nothing is zero bits and one value converts; a list of components is refused.
+			if (list.elements.empty()) {
+				return _types.zero(toType);
+			}
+			const InitializerElement& only = list.elements.front();
+			if (list.elements.size() > 1 || !only.fieldName.empty() || only.value->kind == ExpressionKind::InitList) {
+				throw CompileError("brace initialization of " + spelled + " takes one value");
+			}
+			return convertImplicit(emitExpression(*only.value), toType);
+		}
 		// {} initialises an object as no initialiser does where a constructor is involved.
 		if (list.elements.empty() && _unit.runsConstructor(target)) {
 			return emitDefaultValue(target);
@@ -722,7 +746,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 					+ std::to_string(target.vectorWidth) + " values in braces");
 			}
 			Id column = element.value->kind == ExpressionKind::InitList
-				? emitInitListValue(columnType, *element.value) : emitExpression(*element.value);
+				? emitInitListValue(columnType, *element.value) : pixelValue(emitExpression(*element.value));
 			// A scalar fills the whole column, as it does in Apple's compiler.
 			if (_types.scalarKindOf(_builder.typeOf(column)) && element.value->kind != ExpressionKind::InitList) {
 				Type component = columnType;
@@ -750,7 +774,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	uint32_t width = 0;
 	for (const InitializerElement& element: list.elements) {
 		Id value = element.value->kind == ExpressionKind::InitList
-			? emitListScalarValue(component, *element.value) : emitExpression(*element.value);
+			? emitListScalarValue(component, *element.value) : pixelValue(emitExpression(*element.value));
 		const Id valueType = _builder.typeOf(value);
 		if (_types.scalarKindOf(valueType)) {
 			if (element.value->kind != ExpressionKind::InitList) { value = convertListScalar(value, component, *element.value); }

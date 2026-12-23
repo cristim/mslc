@@ -634,6 +634,7 @@ private:
 	bool atTraitType(size_t& nameTokens) const;
 	// vec<T, N> after its qualifiers, folded into type as the vector of N T.
 	void parseLibraryVec(Type& type, size_t nameTokens);
+	void parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens);
 	// Whether a using directive in scope, directly or through the namespaces it nominates, reaches metal.
 	bool libraryNominatedFromHere() const;
 	// The library's resource type name that a library prefix qualifies, or 0.

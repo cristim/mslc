@@ -86,6 +86,9 @@ void Emitter::requireNoConstantConstructor(const Type& type) const {
 void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& decl,
 	const Expression& initializer) {
 
+	if (decl.pixel) {
+		throw CompileError("a constant " + decl.name + " is not lowered: a braced list would fill its stored bits");
+	}
 	if (initializer.elements.size() > decl.fields.size()) {
 		throw CompileError("struct \"" + decl.name + "\" is initialised with "
 			+ std::to_string(initializer.elements.size()) + " values, and it has "

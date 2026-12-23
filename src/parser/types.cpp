@@ -525,16 +525,21 @@ bool Parser::atLibraryVec(size_t& nameTokens) const {
 		return false;
 	}
 	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
-	if (first.kind != TokenKind::Identifier || (first.text != "vec" && first.text != "metal")) {
+	if (first.kind != TokenKind::Identifier
+		|| (first.text != "vec" && first.text != "metal" && !findPixelFormat(first.text))) {
 		return false;
 	}
-	// A local or a member of the enclosing struct named vec hides the library's, unless qualified.
-	if (kind() == TokenKind::Identifier && current().text == "vec" && lookahead().kind != TokenKind::ColonColon
-		&& (isLocal("vec") || memberHidesName("vec"))) {
+	// A local or a member of the enclosing struct of the name hides the library's, unless qualified.
+	const bool named = kind() == TokenKind::Identifier
+		&& (current().text == "vec" || findPixelFormat(current().text));
+	if (named && lookahead().kind != TokenKind::ColonColon
+		&& (isLocal(std::string(current().text)) || memberHidesName(std::string(current().text)))) {
 		return false;
 	}
 	const std::string name = peekResolved(nameTokens);
-	if (name != "metal::vec" && (name != "vec" || _declared.count("vec"))) {
+	const std::string library = name.rfind("metal::", 0) == 0 ? name.substr(7) : name;
+	if ((library != "vec" && !findPixelFormat(library))
+		|| (library == name && (_declared.count(name) || _classTemplates.count(name)))) {
 		return false;
 	}
 	return lookahead(nameTokens).kind == TokenKind::Less;
@@ -566,6 +571,12 @@ bool Parser::atTraitType(size_t& nameTokens) const {
 // metal::vec<T, N> is the library's name for the vector of N T: vec<float, 4> is float4, so it is
 // read as that vector. The qualifiers read before it apply to the vector.
 void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
+	const std::string spelling = peekResolved(nameTokens);
+	const std::string library = spelling.rfind("metal::", 0) == 0 ? spelling.substr(7) : spelling;
+	if (const PixelFormat* format = findPixelFormat(library)) {
+		parsePixelType(type, *format, nameTokens);
+		return;
+	}
 	for (size_t i = 0; i < nameTokens; ++i) {
 		advance();
 	}
@@ -638,6 +649,33 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	type.scalar = element.scalar;
 	type.namedType = element.namedType;
 	type.vectorWidth = static_cast<uint32_t>(count);
+}
+
+// A pixel data type (MSL 2.7), read where metal::vec is: its name is that of the struct it is lowered as
+// (findPixelStruct), which every parser and the emitter find without declaring it.
+void Parser::parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	const std::string name = format.name;
+	expect(TokenKind::Less, "to open the template argument of a pixel data type");
+	const Type element = parseType(false, false);
+	closeAngle("to close the template argument of a pixel data type");
+	const uint32_t width = format.channels > 1 ? format.channels : 0;
+	const bool taken = (element.scalar == ScalarKind::Half && format.takesHalf)
+		|| (element.scalar == ScalarKind::Float && format.takesFloat);
+	if (!taken || element.vectorWidth != width || !element.vectorWidthParam.empty() || element.isPacked
+		|| element.isMatrix() || element.isPointer || element.arrayLength || element.isAtomic
+		|| !element.namedType.empty() || !element.enumName.empty() || element.addressSpace != AddressSpace::None
+		|| element.isConst || element.isVolatile) {
+		const std::string count = width ? std::to_string(width) : "";
+		std::string allowed = format.takesHalf ? "half" + count : "";
+		if (format.takesFloat) {
+			allowed += (allowed.empty() ? "float" : " or float") + count;
+		}
+		throw CompileError(name + "<T> takes " + allowed + " as T (MSL table 2.6)");
+	}
+	type.namedType = pixelTypeName(format, element.scalar);
 }
 
 Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {

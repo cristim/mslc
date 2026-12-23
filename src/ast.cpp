@@ -298,6 +298,9 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 		}
 	}
 
+	if (const StructDecl* pixel = findPixelStruct(name)) {
+		return pixel;
+	}
 	return interpolantStruct(name);
 }
 
