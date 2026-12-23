@@ -70,15 +70,29 @@ class Emitter {
 	// "constant bool b = is_function_constant_defined(c);": b, and the c it stands for.
 	std::map<std::string, std::string> _functionConstantDefinedAliases;
 	// A file-scope constant whose initialiser reads a function constant, as "constant bool b = n > 0;" with n
-	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read.
+	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read,
+	// or with computed, a float, half or vector evaluated at run time by each function that reads it, with
+	// value unused.
 	// reads is every function constant under it, through other such constants too, for the reflection.
 	struct DerivedFunctionConstant {
 		const VariableDeclaration* declaration = nullptr;
 		Id value = InvalidId;
 		bool emitting = false;
+		bool computed = false;
 		std::set<std::string> reads;
 	};
 	std::map<std::string, DerivedFunctionConstant> _derivedFunctionConstants;
+	// The computed constants the function being emitted reads, evaluated once ahead of its body: code is what
+	// evaluates them, in the order one needs another, first its block and last the one the code ends in.
+	struct Prologue {
+		std::vector<spirv::Instruction> code;
+		std::map<std::string, Id> values;
+		Id first = InvalidId;
+		Id last = InvalidId;
+	};
+	Prologue _prologue;
+	// An integer division or remainder is being emitted into a prologue, where no condition of the source guards it.
+	bool _computingConstant = false;
 	// The calls emitted so far whose function returns a reference, which is lowered as a value.
 	std::set<const Expression*> _referenceCalls;
 	// The function constants each function reads in the code emitted for it, and the functions each calls:
@@ -499,6 +513,9 @@ uint32_t descriptorSet() const {
 	Id functionConstantValue(const std::string& name, bool defined);
 	void declareDerivedFunctionConstant(const VariableDeclaration& declaration);
 	Id derivedFunctionConstantValue(const std::string& name);
+	Id computeDerivedConstant(const VariableDeclaration& declaration);
+	void placePrologue(size_t start, Id entry);
+	void requireScalarGates() const;
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);
@@ -748,7 +765,7 @@ uint32_t descriptorSet() const {
 	ElementIndex elementIndex(const Expression& expression, uint32_t width);
 	Id emitMatrixValueColumn(Id matrixValue, const TypeTable::MatrixInfo& matrix, const Expression& index);
 	Id wordIndex(Id index, const char* what);
-	Id stepIndex(const Expression& expression, const char* what);
+	Id stepIndex(const Expression& expression, const char* what, uint32_t length = 0);
 	Id emitMember(const Expression& expression);
 	const Type* pointerMemberType(const Expression& expression);
 	std::optional<Binding> pointerMemberBinding(const Expression& expression);

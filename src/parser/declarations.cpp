@@ -494,13 +494,13 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		declaration.gnuAligned = std::max(declaration.gnuAligned, trailing.aligned);
 		const Type& type = declaration.type;
 		if (type.arrayLength || deduceLength) {
-			throw CompileError(what + " is an array, and mslc lowers scalar function constants only");
+			throw CompileError(what + " is an array, and mslc lowers scalar and vector function constants only");
 		}
-		if (type.isPointer || type.vectorWidth > 1 || type.isMatrix() || !type.namedType.empty()
+		if (type.isPointer || type.isPacked || type.isMatrix() || !type.namedType.empty()
 			|| !type.enumName.empty() || type.resource != ResourceKind::None || type.isAtomic
 			|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Double) {
-			throw CompileError(what + " has the type " + typeName(type) + ", and mslc lowers scalar function "
-				"constants only");
+			throw CompileError(what + " has the type " + typeName(type) + ", and mslc lowers scalar and vector "
+				"function constants only, none of them packed");
 		}
 		if (at(TokenKind::Assign) || at(TokenKind::LBrace)) {
 			throw CompileError(what + " has an initialiser, but its value is given when a function is made");

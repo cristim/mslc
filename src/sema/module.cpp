@@ -148,7 +148,9 @@ void Emitter::emitEntryPoint(Id functionType) {
 	// is written explicitly rather than taken from the emit's return.
 	_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
 		{ kFunctionControlNone, functionType });
-	beginBlock(_builder.nextId());
+	const Id entryBlock = _builder.nextId();
+	const size_t body = _builder.functionsMark();
+	beginBlock(entryBlock);
 	preloadBufferBases();
 	loadStageInputs();
 	loadSizeBuiltins();
@@ -159,6 +161,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 	if (!_terminated) {
 		terminate(spirv::OpReturn, { });
 	}
+	placePrologue(body, entryBlock);
 	_builder.emit(spirv::OpFunctionEnd, { });
 	flushDeferredFunctions();
 

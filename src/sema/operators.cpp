@@ -525,6 +525,15 @@ Id Emitter::emitArithmetic(BinaryOperator op, Id left, Id right) {
 	const uint32_t leftWidth = _types.vectorWidth(leftType);
 	const uint32_t rightWidth = _types.vectorWidth(rightType);
 	const auto emit = [&](Id type, Id leftOperand, Id rightOperand) {
+		// A computed constant is evaluated whether or not the source's conditions reach its use, so a zero
+		// divisor, for which SPIR-V leaves the behaviour undefined, becomes one.
+		if (_computingConstant && (op == BinaryOperator::Divide || op == BinaryOperator::Modulo)
+			&& !_types.isFloat(type)) {
+			const uint32_t width = _types.vectorWidth(type);
+			const Id zero = _builder.emitTyped(spirv::OpIEqual,
+				width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType, { rightOperand, _types.zero(type) });
+			rightOperand = _builder.emitTyped(spirv::OpSelect, type, { zero, _types.one(type), rightOperand });
+		}
 		return _builder.emitTyped(arithmeticOpcode(op, _types.isFloat(type),
 			_types.isSignedInt(type)), type, { leftOperand, rightOperand });
 	};

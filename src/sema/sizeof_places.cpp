@@ -1237,6 +1237,11 @@ Id Emitter::constantReferenceArgument(const Expression& argument, const Paramete
 	if (isVectorComponent(argument)) {
 		throw CompileError(what + " is a component of a vector, which a reference parameter cannot name" + reason);
 	}
+	if (const Expression& root = storeRoot(argument); root.kind == ExpressionKind::Identifier && !findBinding(root)
+		&& (functionConstantNamed(root.name) || _derivedFunctionConstants.count(root.name))) {
+		throw CompileError(what + " is a function constant or a constant derived from one, which mslc does not bind "
+			"to a reference yet" + reason);
+	}
 	if (!inConstantSpace(argument)) {
 		throw CompileError(what + " is not in the constant address space" + reason
 			+ "; Apple does not bind it to a value of another address space");

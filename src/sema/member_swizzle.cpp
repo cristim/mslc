@@ -583,7 +583,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 					throw CompileError("the index " + std::to_string(*literal) + " is outside the array member of "
 						+ std::to_string(*current.arrayLength));
 				}
-				operands.push_back(stepIndex(*step.index, "array element"));
+				operands.push_back(stepIndex(*step.index, "array element", *current.arrayLength));
 				current.dropOuterDimension();
 				continue;
 			}
@@ -597,7 +597,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 					throw CompileError("the index " + std::to_string(*literal) + " is outside the array \""
 						+ rootName + "\" of " + std::to_string(*current.arrayLength));
 				}
-				operands.push_back(stepIndex(*step.index, "array element"));
+				operands.push_back(stepIndex(*step.index, "array element", *current.arrayLength));
 				current.dropOuterDimension();
 				continue;
 			}

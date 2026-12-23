@@ -2354,6 +2354,26 @@ A sample or sample_compare with an `int2` offset (`int3` on a `texture3d`) that 
 
 Members of an array of vectors, vector `&`, `<<` and `/`, and swizzles of a constant are not folded, so such an offset is treated as computed.
 
+## Vector function constants and derived float, half and vector constants: what the host and mslc lack (#515)
+
+A vector function constant is reflected with a type such as `float4`, `component_spec_ids` (one SpecId per
+component, `spec_id` being the first) and one `defined_spec_id`. The host fills scalars only, so darling-metal
+reports a function that reads a vector one as unusable until it sets each listed SpecId from the component.
+
+A float, half or vector constant derived from function constants is computed at run time, once at the start of
+each function that reads it, so it cannot gate or size an array. Its initialiser takes operators, conversions,
+constructors and `as_type`, not calls. In it an integer division or remainder by zero divides by one instead
+(an ordinary run-time division is not guarded, and `INT_MIN / -1` is not here either), and a run-time index
+outside a file-scope array or matrix reads its last element or column.
+A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` and is still refused when its
+initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Also refused: binding a
+function constant or a constant derived from one to a `constant T &` parameter, and packed vector function
+constants and derived constants, `constant int i = is_function_constant_defined(c);` (only a bool, float, half or
+vector holds it), and binding a constant to a local reference (`constant int& r = n;`). Function constants as
+binding indices and gates on `[[stage_in]]` members are not lowered. A gate on a parameter of a helper or function
+template is accepted and dropped, like that parameter's other attributes, whatever constant it names. A computed
+constant's values were not compared with Apple's GPU: the diffcheck hosts set no function constants.
+
 ## References to arrays as parameters (#570)
 
 `T (&a)[N]` (MSL 2.12.1.3 writes `const T (&a)[N]`; C++17 [dcl.ref]) is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a
