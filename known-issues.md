@@ -931,6 +931,13 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## Member arrays as pointers
+
+A one-dimensional C array member in device or constant memory (`s.v`, `p->v`) is a pointer to its first element
+where a pointer is taken: a helper argument, a pointer local, `s.v + n`
+(`tests/diffcheck/kernel/member_array_decay.metal`). Not lowered, each a loud error: a `thread` or `threadgroup`
+member array, a member array of packed vectors or `bool`, a two-dimensional one, and `*s.v`.
+
 ## The address of a member or element
 
 `&s.m`, `&s.a[i]`, `&p->m` and `&r` of a device or constant reference are pointer values when the place is in

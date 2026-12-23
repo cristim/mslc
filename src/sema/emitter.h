@@ -32,6 +32,8 @@ class Emitter {
 	std::map<const Expression*, Binding> _castRoots;
 	std::map<const Expression*, const Expression*> _arrowIndexed;
 	const Expression* vectorArrowAsIndex(const Expression& expression);
+	const Expression& decayed(const Expression& expression);
+	std::map<const Expression*, const Expression*> _decayed;
 	const Expression* arrowMemberCall(const Expression& call);
 	// Thread and threadgroup pointer locals (array_pointers.cpp): how many are declared, and the rewritten
 	// expressions that replace each use of one.
