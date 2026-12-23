@@ -487,6 +487,7 @@ bool isAsTypeCall(const Expression& call) {
 }
 
 Id Emitter::emitCall(const Expression& expression) {
+	expression.calledType.reset();
 	if (const Expression* call = operatorCall(expression)) {
 		return emitCall(*call);
 	}
@@ -746,7 +747,10 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 			if (const Expression* place = bindIndexOperatorPlace(*calledOn, IndexPlace::Lowerable)) {
 				calledOn = place;
 			}
-			_pendingObject = emitExpression(*calledOn);
+			_pendingObject = emitNamed(*calledOn);
+			if (const auto place = _readPlaces.find(_pendingObject); place != _readPlaces.end()) {
+				_pendingAddress = place->second.address;
+			}
 			if (const std::string* owner = _types.structNameOf(_builder.typeOf(_pendingObject), nullptr)) {
 				ownerName = *owner;
 			}
