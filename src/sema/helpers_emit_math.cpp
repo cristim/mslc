@@ -124,6 +124,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				bound.elementPointer = true;
 				bound.atomicReference = parameter.atomicReference;
 				bound.pointerConst = parameter.atomicReference;
+				bound.referencedLength = parameter.referencedLength;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
 				bound.pointeeMsl = parameter.type;
@@ -150,6 +151,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 					parameter.type.isPointerConst || parameter.atomicReference);
 				_bindings[parameter.name].atomicReference = parameter.atomicReference;
 			}
+			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
+			_bindings[parameter.name].referencedLength = parameter.referencedLength;
 			continue;
 		}
 
@@ -164,6 +167,18 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 		_builder.emit(spirv::OpStore, { variable, values[i] });
 		bindLocal(parameter.name, variable, type, parameter.type);
+	}
+
+	bindCaptures(definition);
+
+	// decltype's operand is typed with the parameters alone in scope, and not evaluated.
+	if (definition.decltypeReturn) {
+		Type declared;
+		discardLifted([&] {
+			const Id value = emitExpression(*definition.decltypeReturn);
+			declared = deducedTypeOf(*definition.decltypeReturn, value, "\"" + definition.name + "\"");
+		});
+		_deducedReturns[&definition] = declared;
 	}
 
 	emitFunctionBody(*definition.body);
@@ -284,6 +299,12 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 		&& statement.expression->kind == ExpressionKind::InitList && !statement.expression->constructType) {
 		throw CompileError(quoted + " is declared auto, and a braced list deduces no return type");
 	}
+	// A decltype type is known before the body, and each return converts to it.
+	if (_helper->decltypeReturn && statement.expression) {
+		const Id value = emitExpression(*statement.expression);
+		terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(returnTypeOf(*_helper))) });
+		return;
+	}
 	if (returnTypeOf(*_helper).isAuto) {
 		if (!statement.expression) {
 			_deducedReturns[_helper] = Type();
@@ -291,7 +312,12 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 			return;
 		}
 		const Id value = emitExpression(*statement.expression);
-		_deducedReturns[_helper] = deducedTypeOf(*statement.expression, value, quoted);
+		const Type deduced = deducedTypeOf(*statement.expression, value, quoted);
+		if (hasHiddenCaptures(deduced.namedType)) {
+			throw CompileError(quoted + " returns a lambda that captures by reference (or a buffer, texture or "
+				"sampler), which is not lowered");
+		}
+		_deducedReturns[_helper] = deduced;
 		// A struct read from a buffer is the laid-out form; the function returns the value form.
 		terminate(spirv::OpReturnValue, { convertImplicit(value, declaredTypeOf(returnTypeOf(*_helper))) });
 		return;
