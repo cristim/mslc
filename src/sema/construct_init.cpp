@@ -67,10 +67,24 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 	const Type& target = *expression.constructType;
 	const std::string spelled = typeName(target);
+	if (!target.isPointer && _unit.holdsInterpolant(target.namedType)) {
+		throw CompileError(spelled + " is or holds an interpolant, which is only made as a copy of a [[stage_in]] one");
+	}
 
 	if (isVoidCast(expression)) {
 		throw CompileError("a cast to void has no value; it can only be a statement of its own, "
 			"as in (void)x;");
+	}
+
+	// A pixel data type from one value converts it, and from none holds zero bits.
+	if (const StructDecl* decl = target.isPointer || target.arrayLength ? nullptr : _unit.findStruct(target.namedType);
+		decl && decl->pixel) {
+		if (expression.arguments.size() > 1) {
+			throw CompileError(spelled + " is built from one value");
+		}
+		const Id type = declaredTypeOf(target);
+		return expression.arguments.empty() ? _types.zero(type)
+			: convertImplicit(emitExpression(*expression.arguments.front()), type);
 	}
 
 	// Only a scalar or a vector is a value a constructor produces. A pointer,
@@ -140,7 +154,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 		std::vector<uint32_t> columns;
 		for (const ExpressionPtr& argument: expression.arguments) {
-			const Id column = emitExpression(*argument);
+			const Id column = pixelValue(emitExpression(*argument));
 			if (_builder.typeOf(column) != _types.matrixInfo(toType)->column) {
 				throw CompileError("a column of " + spelled + " has to be a "
 					+ std::string(scalarKindName(target.scalar))
@@ -246,6 +260,7 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 }
 
 bool Emitter::canFoldExpression(const Expression& expression, const std::string& excluded) {
+	if (expression.constantValue) { return true; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral: return true;
@@ -334,6 +349,7 @@ bool Emitter::canFoldExpression(const Expression& expression, const std::string&
 // What a constant expression is made of: constants at the leaves, and only the
 // operators that fold.
 bool Emitter::constantLeaves(const Expression& expression, const std::string& excluded) {
+	if (expression.constantValue) { return true; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::BoolLiteral:
@@ -391,6 +407,7 @@ bool Emitter::provenByFolding(const Expression& expression, const std::string& e
 
 Id Emitter::convertListScalar(Id value, const Type& target, const Expression& expression) {
 	requireEnumValue(target.enumName, expression, "an element of the initializer list");
+	value = pixelValue(value);
 	const auto from = _types.scalarKindOf(_builder.typeOf(value));
 	if (!from) { throw CompileError("a scalar initializer list needs a scalar value"); }
 	const ScalarKind to = target.scalar;
@@ -421,8 +438,8 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	const size_t targets = _jumpTargets.size();
 	// what the lifted code reads is not read
 	const auto functionConstantReads = _functionConstantReads;
+	const Prologue prologue = _prologue;
 	const auto numSamplesReaders = _numSamplesReaders;
-	const auto helperInvocationReaders = _helperInvocationReaders;
 	const auto builtinReads = _builtinReads;
 	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
@@ -434,7 +451,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	// its body aside), and it is not emitted again: what it reads stays read.
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;
 	std::set<const FunctionDecl*> keptReaders;
-	std::set<const FunctionDecl*> keptHelperReaders;
 	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> keptBuiltinReads;
 	for (const auto& [function, type]: _deducedReturns) {
 		if (deducedBefore.count(function)) {
@@ -446,9 +462,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		if (_numSamplesReaders.count(function)) {
 			keptReaders.insert(function);
 		}
-		if (_helperInvocationReaders.count(function)) {
-			keptHelperReaders.insert(function);
-		}
 		for (const auto& [key, reads]: _builtinReads) {
 			if (key.second == function) {
 				keptBuiltinReads.emplace(key, reads);
@@ -456,8 +469,8 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		}
 	}
 	_functionConstantReads = functionConstantReads;
+	_prologue = prologue;
 	_numSamplesReaders = numSamplesReaders;
-	_helperInvocationReaders = helperInvocationReaders;
 	_builtinReads = builtinReads;
 	for (const auto& [key, reads]: keptBuiltinReads) {
 		_builtinReads[key].insert(reads.begin(), reads.end());
@@ -466,7 +479,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());
 	}
 	_numSamplesReaders.insert(keptReaders.begin(), keptReaders.end());
-	_helperInvocationReaders.insert(keptHelperReaders.begin(), keptHelperReaders.end());
 	// A short-circuit or ?: inside the element moved these to a label that the lift removed.
 	_currentBlock = block;
 	_terminated = terminated;
@@ -536,7 +548,8 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 		const StructDecl* fieldDecl = field.namedType.empty() || field.arrayLength.has_value()
 			|| element.value->kind == ExpressionKind::InitList || !element.fieldName.empty()
 			? nullptr : _unit.findStruct(field.namedType);
-		if (fieldDecl && !fieldDecl->hasConstructors) {
+		// No brace elision into a pixel data type: the value would fill its stored bits.
+		if (fieldDecl && !fieldDecl->hasConstructors && !fieldDecl->pixel) {
 			Id sourceType = InvalidId;
 			const ExpressionKind kind = element.value->kind;
 			const bool literal = kind == ExpressionKind::IntLiteral || kind == ExpressionKind::FloatLiteral
@@ -578,6 +591,7 @@ Id Emitter::emitInitSlot(const Type& field, const InitSlot& slot, std::vector<st
 	}
 	if (!values[slot.index]) { values[slot.index] = emitExpression(expression); }
 	const Id value = *values[slot.index];
+	refuseUnrunCopy(expression, field, value, "a braced member");
 	return field.namedType.empty() && field.isScalar()
 		? convertListScalar(value, field, expression)
 		: convertImplicit(value, declaredTypeOf(field));
@@ -608,10 +622,56 @@ Id Emitter::emitStructElements(const Type& target, const StructDecl& decl,
 	return composite;
 }
 
+Id Emitter::emitDefaultValue(const Type& type) {
+	if (!_unit.runsConstructor(type)) {
+		return _types.zero(type.arrayLength ? arrayTypeOf(type) : declaredTypeOf(type));
+	}
+	if (type.arrayLength) {
+		Expression none;
+		none.kind = ExpressionKind::InitList;
+		return emitArrayListValue(type, none);
+	}
+	const StructDecl& decl = *_unit.findStruct(type.namedType);
+	if (decl.ambiguousDefault) {
+		throw CompileError("the default constructor of \"" + decl.name + "\" is ambiguous: two take no arguments");
+	}
+	if (!decl.hasConstructors || decl.trivialDefault) {
+		return emitDefaultMembers(decl, type, {});
+	}
+	const size_t tail = decl.name.rfind("::");
+	auto call = std::make_unique<Expression>();
+	call->kind = ExpressionKind::Call;
+	call->constructorCall = true;
+	call->constructType = Type();
+	call->constructType->namedType = decl.name;
+	call->left = std::make_unique<Expression>();
+	call->left->kind = ExpressionKind::Identifier;
+	call->left->name = decl.name + "::" + (tail == std::string::npos ? decl.name : decl.name.substr(tail + 2));
+	_defaultCalls.push_back(std::move(call));
+	return convertImplicit(emitExpression(*_defaultCalls.back()), declaredTypeOf(type));
+}
+
+Id Emitter::emitDefaultMembers(const StructDecl& decl, const Type& type, const std::set<std::string>& listed) {
+	if (decl.unionCount) {
+		throw CompileError("default construction of \"" + decl.name + "\", which has a union and a member with a "
+			"constructor, is not lowered");
+	}
+	std::vector<uint32_t> fields;
+	for (const StructField& field: decl.fields) {
+		fields.push_back(!listed.count(field.name) ? emitDefaultValue(field.type)
+			: _types.zero(field.type.arrayLength ? arrayTypeOf(field.type) : declaredTypeOf(field.type)));
+	}
+	return composeStruct(declaredTypeOf(type), fields);
+}
+
 Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	if (target.addressSpace != AddressSpace::None) {
 		throw CompileError("a local in the " + std::string(addressSpaceName(target.addressSpace))
 			+ " address space is not lowered yet; every local mslc declares is thread-private");
+	}
+	if (_unit.holdsInterpolant(target.namedType)) {
+		throw CompileError(typeName(target) + " is or holds an interpolant, which is only made as a copy of a "
+			"[[stage_in]] one");
 	}
 	if (target.arrayLength) { return emitArrayListValue(target, list); }
 	const Id toType = declaredTypeOf(target);
@@ -620,6 +680,21 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 		const StructDecl& decl = *_unit.findStruct(target.namedType);
 		if (decl.lambda && list.constructType && list.constructType->namedType == target.namedType) {
 			return emitLambda(list);
+		}
+		if (decl.pixel) {
+			// As Apple has it: nothing is zero bits and one value converts; a list of components is refused.
+			if (list.elements.empty()) {
+				return _types.zero(toType);
+			}
+			const InitializerElement& only = list.elements.front();
+			if (list.elements.size() > 1 || !only.fieldName.empty() || only.value->kind == ExpressionKind::InitList) {
+				throw CompileError("brace initialization of " + spelled + " takes one value");
+			}
+			return convertImplicit(emitExpression(*only.value), toType);
+		}
+		// {} initialises an object as no initialiser does where a constructor is involved.
+		if (list.elements.empty() && _unit.runsConstructor(target)) {
+			return emitDefaultValue(target);
 		}
 		if (decl.hasConstructors) {
 			if (list.elements.empty() && _unit.defaultConstructsTrivially(decl)) {
@@ -644,6 +719,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 			values[0] = emitExpression(*list.elements.front().value);
 			const std::string* sourceName = _types.structNameOf(_builder.typeOf(*values[0]), nullptr);
 			if (sourceName && *sourceName == target.namedType) {
+				refuseUnrunCopy(*list.elements.front().value, target, *values[0], "a braced list");
 				return convertImplicit(*values[0], toType);
 			}
 		}
@@ -673,7 +749,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 					+ std::to_string(target.vectorWidth) + " values in braces");
 			}
 			Id column = element.value->kind == ExpressionKind::InitList
-				? emitInitListValue(columnType, *element.value) : emitExpression(*element.value);
+				? emitInitListValue(columnType, *element.value) : pixelValue(emitExpression(*element.value));
 			// A scalar fills the whole column, as it does in Apple's compiler.
 			if (_types.scalarKindOf(_builder.typeOf(column)) && element.value->kind != ExpressionKind::InitList) {
 				Type component = columnType;
@@ -701,7 +777,7 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	uint32_t width = 0;
 	for (const InitializerElement& element: list.elements) {
 		Id value = element.value->kind == ExpressionKind::InitList
-			? emitListScalarValue(component, *element.value) : emitExpression(*element.value);
+			? emitListScalarValue(component, *element.value) : pixelValue(emitExpression(*element.value));
 		const Id valueType = _builder.typeOf(value);
 		if (_types.scalarKindOf(valueType)) {
 			if (element.value->kind != ExpressionKind::InitList) { value = convertListScalar(value, component, *element.value); }

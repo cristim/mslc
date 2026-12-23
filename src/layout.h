@@ -74,4 +74,8 @@ uint64_t sizeofType(const Type& type, const TranslationUnit& unit);
 // What alignof gives a type: the alignment sizeofType pads to, so a float3 is 16 and a struct its widest member's.
 uint64_t alignofType(const Type& type, const TranslationUnit& unit);
 
+// The specification gives an interpolant no size, so sizeof and alignof of one, or of a struct that holds one,
+// are refused: the layout mslc would fold is that of its own hidden member.
+void requireSizeGiven(const Type& type, const TranslationUnit& unit);
+
 }

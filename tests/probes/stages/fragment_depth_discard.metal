@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 // DISASM: OpStore %gl_FragDepth
 #include <metal_stdlib>
 using namespace metal;
