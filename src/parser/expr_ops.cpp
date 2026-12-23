@@ -513,6 +513,44 @@ ExpressionPtr Parser::parseCast() {
 	return expression;
 }
 
+void Parser::checkPointerCastTarget(const Type& target) const {
+	if (target.addressSpace != AddressSpace::Device && target.addressSpace != AddressSpace::Constant
+		&& !(target.isAtomic && target.addressSpace == AddressSpace::Threadgroup)) {
+		throw CompileError("a cast to a pointer is lowered in the device and constant address spaces only");
+	}
+	if (target.arrayLength || target.isAuto || target.resource != ResourceKind::None
+		|| (target.scalar == ScalarKind::Void && target.namedType.empty())) {
+		throw CompileError("a cast to a qualified, pointer or reference type is not supported");
+	}
+}
+
+// "reinterpret_cast<device T *>(operand)": between pointers, or from an integer, it is the C-style cast.
+// Casts of values and to references stay refused.
+ExpressionPtr Parser::parseReinterpretCast() {
+	static const char* const kUnsupported = "reinterpret_cast is not supported except to a device or constant "
+		"pointer; use static_cast or a functional cast for a value conversion";
+	const size_t atLine = line();
+	advance();
+	expect(TokenKind::Less, "after reinterpret_cast");
+	const Type target = parseType(false, false);
+	if (!target.isPointer) {
+		throw CompileError(kUnsupported);
+	}
+	checkPointerCastTarget(target);
+	expect(TokenKind::Greater, "to close the type of reinterpret_cast");
+	expect(TokenKind::LParen, "before the operand of reinterpret_cast");
+	auto expression = std::make_unique<Expression>();
+	expression->kind = ExpressionKind::Construct;
+	expression->line = atLine;
+	expression->constructType = target;
+	expression->isPointerCast = true;
+	const NestingScope scope(*this);
+	expression->arguments.push_back(parseAssignment());
+	expect(TokenKind::RParen, "to close the operand of reinterpret_cast");
+	measure(*expression);
+	return expression;
+}
+
 // "(device const T *)operand": a C-style cast to a device or constant pointer. Any other
 // qualified type, a thread or threadgroup pointer, a reference and a pointer to void or
 // to an array stay refused. The cast is a Construct whose type is the pointer; sema lowers it
@@ -532,13 +570,7 @@ ExpressionPtr Parser::parsePointerCast() {
 	if (!at(TokenKind::RParen) || !target.isPointer) {
 		throw CompileError(kUnsupported);
 	}
-	if (target.addressSpace != AddressSpace::Device && target.addressSpace != AddressSpace::Constant) {
-		throw CompileError("a cast to a pointer is lowered in the device and constant address spaces only");
-	}
-	if (target.arrayLength || target.isAuto || target.resource != ResourceKind::None
-		|| (target.scalar == ScalarKind::Void && target.namedType.empty())) {
-		throw CompileError(kUnsupported);
-	}
+	checkPointerCastTarget(target);
 	advance();
 	auto expression = std::make_unique<Expression>();
 	expression->kind = ExpressionKind::Construct;
