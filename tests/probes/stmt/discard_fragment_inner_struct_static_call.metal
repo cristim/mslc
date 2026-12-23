@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %void
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 #include <metal_stdlib>
 namespace N {
 struct metal { static void discard_fragment() { } };

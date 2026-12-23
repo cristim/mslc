@@ -84,6 +84,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	Parameter param;
 	const bool helper = !helperName.empty();
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	param.type = parseType(true);
 
 	if (param.type.isStatic || param.type.isConstexpr) {
@@ -126,7 +127,8 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	// A prototype and an unused parameter may leave the name out.
 	const bool unnamed = (helper || allowUnnamed)
-		&& (at(TokenKind::Comma) || at(TokenKind::RParen) || (allowUnnamed && at(TokenKind::LBracket)));
+		&& (at(TokenKind::Comma) || at(TokenKind::RParen) || (helper && at(TokenKind::Assign))
+			|| (allowUnnamed && at(TokenKind::LBracket)));
 	if (!unnamed && kind() != TokenKind::Identifier) {
 		throw CompileError("expected a parameter name, found " + std::string(tokenKindName(kind())));
 	}
@@ -134,6 +136,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	if (!unnamed) {
 		param.name = std::string(advance().text);
 		declareLocal(param.name);
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 	}
 	Type referenced;
 	if (arrayReference) {
@@ -158,6 +161,14 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	if (helper) {
 		const std::string what = "parameter \"" + param.name + "\" of helper function \"" + helperName + "\" ";
+		// An atomic cannot be copied, so a reference to one is passed as its address.
+		if (param.isReference && param.type.isAtomic && !param.type.isPointer
+			&& (param.type.addressSpace == AddressSpace::Device
+				|| param.type.addressSpace == AddressSpace::Threadgroup)) {
+			param.isReference = false;
+			param.type.isPointer = true;
+			param.atomicReference = true;
+		}
 		if (param.type.isStdArray && (param.type.isPointer || at(TokenKind::LBracket))) {
 			throw CompileError(what + "is a pointer to or an array of array<T, N>, which is not lowered");
 		}
@@ -170,6 +181,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 					"which a helper function does not take yet");
 			}
 			parseArrayDimensions(param.type);
+			skipStandardAttributes(AttributeTarget::None, true);
 			param.type.arrayLength.reset();
 			param.type.isPointer = true;
 			if (param.type.addressSpace == AddressSpace::None) {
@@ -178,21 +190,22 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		// A pointer to the caller's local array, thread or threadgroup; the emitter checks the argument.
 		const bool threadPointer = param.type.isPointer && !param.isReference
-			&& (param.type.addressSpace == AddressSpace::Thread || param.type.addressSpace == AddressSpace::Threadgroup)
-			&& param.type.resource == ResourceKind::None && !param.type.isAtomic;
+			&& (param.type.addressSpace == AddressSpace::Threadgroup
+				|| (param.type.addressSpace == AddressSpace::Thread && !param.type.isAtomic))
+			&& param.type.resource == ResourceKind::None;
 		// A pointer to a buffer in device or constant memory; the emitter passes the
 		// whole buffer the argument names.
 		const bool bufferPointer = param.type.isPointer && !param.isReference
-			&& param.type.resource == ResourceKind::None && !param.type.isAtomic
+			&& param.type.resource == ResourceKind::None
 			&& (param.type.addressSpace == AddressSpace::Device
-				|| param.type.addressSpace == AddressSpace::Constant);
+				|| (param.type.addressSpace == AddressSpace::Constant && !param.type.isAtomic));
 		// A vec whose length is not known yet, or is one Metal has no vector for, is checked once it is a type.
 		const bool pending = param.type.widthNotDeduced() || param.type.isUnloweredVector();
 		if (!pending && param.type.isPointer && !threadPointer && !bufferPointer && !isResourcePointer(param.type)) {
 			throw CompileError(what + "is a pointer outside the thread, threadgroup, device and constant "
-				"address spaces or to an atomic or a resource, which a helper function does not take yet; it "
-				"takes scalar, vector, matrix and struct values, a thread or threadgroup pointer to a local "
-				"array, and a device or constant pointer to a buffer");
+				"address spaces, to a thread or constant atomic or to a resource, which a helper function does not "
+				"take yet; it takes scalar, vector, matrix and struct values, a thread or threadgroup pointer, "
+				"and a device or constant pointer to a buffer");
 		}
 		if (param.type.arrayLength && !param.type.isStdArray) {
 			throw CompileError(what + "is an array, which a helper function does not take yet");
@@ -220,7 +233,9 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (at(TokenKind::LBracket)) {
 			checkHelperParameterAttributes(param, what);
 		}
-		recordObjectType(param.name, arrayReference ? referenced : param.type);
+		Type declared = param.type;
+		declared.isPointer = declared.isPointer && !param.atomicReference;  // sizeof is the atomic's.
+		recordObjectType(param.name, arrayReference ? referenced : declared);
 		if (param.isReference && !_blocks.empty()) {
 			_blocks.back().references.insert(param.name);
 		}
@@ -267,6 +282,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		expect(TokenKind::RBracket, "to close an array parameter");
 		param.type.isPointer = true;
+		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
 	if (at(TokenKind::LBracket)) {
@@ -328,6 +344,7 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 			wrong = name;
 		}
 	});
+	skipStandardAttributes(AttributeTarget::Declaration, true);
 	if (!wrong.empty()) {
 		_position = start;
 		const std::string message = what + "has an attribute, [[" + wrong + "]], that its type " + typeName(type)
@@ -414,6 +431,16 @@ ParameterAttributes Parser::parseParameterAttributes() {
 	ParameterAttributes attributes;
 	std::set<std::string> seen;
 
+	std::optional<FunctionConstantIndex> constantIndex;
+	const auto resourceIndex = [&](const std::string& name, std::optional<uint32_t> argument) -> ResourceIndex {
+		if (constantIndex) {
+			return *constantIndex;
+		}
+		if (!argument) {
+			throw CompileError("[[" + name + "]] needs an index");
+		}
+		return *argument;
+	};
 	const auto visit = [&](const std::string& name, std::optional<uint32_t> argument, const std::string& identifier) {
 		if (name == "function_constant") {
 			if (identifier.empty()) {
@@ -427,42 +454,45 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		}
 
 		if (name == "buffer") {
-			if (!argument) {
-				throw CompileError("[[buffer]] needs an index");
-			}
-			attributes.bufferIndex = argument;
+			attributes.bufferIndex = resourceIndex(name, argument);
 		} else if (name == "threadgroup") {
 			if (!argument) {
 				throw CompileError("[[threadgroup]] needs an index");
 			}
 			attributes.threadgroupIndex = argument;
 		} else if (name == "texture") {
-			if (!argument) {
-				throw CompileError("[[texture]] needs an index");
-			}
-			attributes.textureIndex = argument;
+			attributes.textureIndex = resourceIndex(name, argument);
 		} else if (name == "sampler") {
-			if (!argument) {
-				throw CompileError("[[sampler]] needs an index");
-			}
-			attributes.samplerIndex = argument;
+			attributes.samplerIndex = resourceIndex(name, argument);
 		} else if (name == "depth") {
 			throw CompileError("[[depth]] is not valid on an input parameter");
 		} else if (name == "stencil") {
 			throw CompileError("[[stencil]] is not valid on an input parameter");
 		} else if (name == "sample_mask") {
 			attributes.builtin = ParameterAttributes::Builtin::SampleMask;
+		} else if (name == "point_coord") {
+			attributes.builtin = ParameterAttributes::Builtin::PointCoord;
+		} else if (name == "render_target_array_index") {
+			attributes.builtin = ParameterAttributes::Builtin::RenderTargetArrayIndex;
+		} else if (name == "viewport_array_index") {
+			attributes.builtin = ParameterAttributes::Builtin::ViewportArrayIndex;
 		} else if (name == "invariant") {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
 			attributes.stageIn = true;
+		} else if (interpolationFromName(name)) {
+			throw CompileError("the attribute [[" + name + "]] applies to a struct member only");
 		} else if (name == "color") {
 			if (!argument) {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "grid_origin" || name == "grid_size") {
+			throw CompileError("[[" + name + "]] reads the region set with setStageInRegion:, which is not passed to "
+				"mslc's modules yet");
 		} else if (auto builtin = builtinFromName(name)) {
 			attributes.builtin = builtin;
+			attributes.executionWidthAlias = name == "thread_execution_width";
 		} else if (isMSLBuiltinName(name)) {
 			throw CompileError("builtin attribute \"" + name + "\" is recognised but not "
 				"supported yet; mslc reports it rather than ignoring it");
@@ -471,7 +501,7 @@ ParameterAttributes Parser::parseParameterAttributes() {
 		}
 	};
 	do {
-		parseAttributeList(seen, visit);
+		parseAttributeList(seen, visit, AttributeTarget::Declaration, &constantIndex);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
 
 	if (!attributes.functionConstant.empty() && attributes.stageIn) {
@@ -539,6 +569,13 @@ FieldAttributes Parser::parseFieldAttributes() {
 			}
 			checkAttributeIndex(name, *argument);
 			attributes.attributeIndex = argument;
+		} else if (name == "buffer" || name == "texture" || name == "sampler") {
+			if (!argument) {
+				throw CompileError("[[" + name + "]] needs an index");
+			}
+			checkAttributeIndex(name, *argument);
+			(name == "buffer" ? attributes.bufferIndex : name == "texture" ? attributes.textureIndex
+				: attributes.samplerIndex) = argument;
 		} else if (name == "id") {
 			if (!argument) {
 				throw CompileError("[[id]] needs an index: [[id(n)]]");
@@ -565,10 +602,17 @@ FieldAttributes Parser::parseFieldAttributes() {
 					"\"" + name + "\" follows another");
 			}
 			attributes.interpolation = *interpolation;
+		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id" || name == "point_coord") {
+			if (attributes.fragmentInput) {
+				throw CompileError("a struct field has more than one built-in attribute; \"" + name + "\" follows another");
+			}
+			attributes.fragmentInput = name == "point_coord"
+				? ParameterAttributes::Builtin::PointCoord : *builtinFromName(name);
 		} else if (builtinFromName(name)) {
 			throw CompileError("builtin attribute \"" + name + "\" is not valid on a struct "
 				"field; only [[position]], [[invariant]], [[attribute(n)]], [[color(n)]], [[depth(mode)]], [[sample_mask]], [[point_size]], [[user(name)]] and the "
-				"interpolation attributes are");
+				"interpolation attributes are, with [[front_facing]], [[sample_id]], [[primitive_id]] and [[point_coord]] "
+				"on a fragment input");
 		} else {
 			throw CompileError("unsupported attribute \"" + name + "\" on a struct field");
 		}
@@ -576,11 +620,12 @@ FieldAttributes Parser::parseFieldAttributes() {
 	do {
 		parseAttributeList(seen, visit);
 	} while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket);
-	// A gated stage input or output other than a colour or the sample mask would change the interface between
-	// stages, which is fixed when a pipeline is made here.
-	if (!attributes.functionConstant.empty() && !attributes.colorIndex && !attributes.sampleMask) {
-		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]] or [[sample_mask]] "
-			"field only");
+	// A gated field crossing between stages would change their interface, which is fixed when a pipeline is
+	// made here. A vertex attribute stays declared and the host feeds it; sema refuses the other uses of one.
+	if (!attributes.functionConstant.empty() && !attributes.colorIndex && !attributes.sampleMask
+		&& !attributes.attributeIndex) {
+		throw CompileError("[[function_constant]] on a struct field is lowered on a [[color(n)]], [[sample_mask]] "
+			"or vertex [[attribute(n)]] field only");
 	}
 	// Apple checks a blend source index where the field is declared, in a struct no stage uses too.
 	if (attributes.blendIndex) {
@@ -600,8 +645,13 @@ FieldAttributes Parser::parseFieldAttributes() {
 	return attributes;
 }
 
+static bool isStandardAttribute(std::string_view name) {
+	return name == "maybe_unused" || name == "nodiscard" || name == "deprecated";
+}
+
 void Parser::parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-	std::optional<uint32_t>, const std::string&)>& visit) {
+	std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target,
+	std::optional<FunctionConstantIndex>* constantIndex) {
 	expect(TokenKind::LBracket, "to open an attribute list");
 	expect(TokenKind::LBracket, "to open an attribute");
 
@@ -616,6 +666,12 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 		}
 
 		const std::string name(advance().text);
+		if (dropStandardAttribute(name, target)) {
+			if (!match(TokenKind::Comma) && !at(TokenKind::RBracket)) {
+				throw CompileError("expected , or ] after the attribute [[" + name + "]]");
+			}
+			continue;
+		}
 
 		// [[user]], [[depth]], [[sample_mask]], [[point_size]] and the interpolation
 		// attributes say more than once in their own words, where the field is parsed.
@@ -626,6 +682,9 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 
 		std::optional<uint32_t> argument;
 		std::string identifier;
+		if (constantIndex) {
+			constantIndex->reset();
+		}
 		if (at(TokenKind::LParen)) {
 			if (name == "sample_mask") {
 				throw CompileError("[[sample_mask]] takes no argument");
@@ -646,7 +705,28 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				throw CompileError("[[stencil]] takes no argument");
 			}
 			advance();
-			if (name == "user" || name == "depth") {
+			if (name == "host_name" || name == "user_annotation") {
+				identifier = parseAttributeString(name);
+			} else if (name == "required_threads_per_threadgroup") {
+				for (size_t i = 0; i < _threadgroupSize.size(); ++i) {
+					if (i != 0) {
+						expect(TokenKind::Comma, "between the three arguments of [[required_threads_per_threadgroup]]");
+					}
+					_threadgroupSize[i] = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
+				argument = _threadgroupSize[0];
+			} else if (name == "max_total_threads_per_threadgroup" && _deferredMaxThreads) {
+				if (!_deferredMaxThreads->empty()) {
+					throw CompileError("attribute 'max_total_threads_per_threadgroup' cannot appear more than once on a declaration");
+				}
+				const size_t first = _position;
+				for (int depth = 0; !at(TokenKind::EndOfFile) && (depth > 0 || !at(TokenKind::RParen)); advance()) {
+					depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
+				}
+				_deferredMaxThreads->assign(_tokens.begin() + first, _tokens.begin() + _position);
+				_deferredMaxThreads->emplace_back();
+				argument = 1;
+			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
 						+ std::string(tokenKindName(kind())));
@@ -655,17 +735,321 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 			} else if (name == "function_constant") {
 				parseFunctionConstantArgument(argument, identifier);
 			} else {
-				argument = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				const bool resource = name == "buffer" || name == "texture" || name == "sampler";
+				const bool location = name == "color";
+				std::optional<FunctionConstantIndex> fromConstant;
+				if ((resource && constantIndex) || location) {
+					fromConstant = parseFunctionConstantIndex(name);
+				}
+				if (fromConstant) {
+					*constantIndex = fromConstant;
+				} else {
+					argument = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
 			}
 			expect(TokenKind::RParen, "to close an attribute argument");
 		}
 
 		visit(name, argument, identifier);
 
-		match(TokenKind::Comma);
+		// Two Metal attributes without a comma are still taken (known-issues.md).
+		if (!match(TokenKind::Comma) && kind() == TokenKind::Identifier && isStandardAttribute(current().text)) {
+			throw CompileError("expected , or ] ahead of the attribute [[" + std::string(current().text) + "]]");
+		}
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
+}
+
+namespace {
+
+// What an OpEntryPoint literal and the reflection JSON can both hold (RFC 3629: no overlong form, surrogate or
+// code point past U+10FFFF).
+bool isUtf8WithoutNul(std::string_view text) {
+	for (size_t i = 0; i < text.size();) {
+		const auto lead = static_cast<unsigned char>(text[i]);
+		const size_t length = lead == 0 ? 0 : lead < 0x80 ? 1 : lead >= 0xC2 && lead <= 0xDF ? 2
+			: lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+		if (length == 0 || length > text.size() - i) {
+			return false;
+		}
+		for (size_t k = 1; k < length; ++k) {
+			if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) {
+				return false;
+			}
+		}
+		const auto second = length > 1 ? static_cast<unsigned char>(text[i + 1]) : 0;
+		if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) || (lead == 0xF0 && second < 0x90)
+			|| (lead == 0xF4 && second > 0x8F)) {
+			return false;
+		}
+		i += length;
+	}
+	return true;
+}
+
+}
+
+// Adjacent literals are one string ([lex.string]). The simple escapes are read as the characters they stand for;
+// a numeric one is refused, since a NUL or a stray byte would cut or corrupt the name a host looks up.
+std::string Parser::parseAttributeString(const std::string& attribute) {
+	if (!at(TokenKind::StringLiteral)) {
+		throw CompileError("[[" + attribute + "]] needs a string literal argument");
+	}
+	std::string value;
+	while (at(TokenKind::StringLiteral)) {
+		const std::string_view raw = advance().text;
+		const std::string_view inner = raw.substr(1, raw.size() - 2);
+		for (size_t i = 0; i < inner.size(); ++i) {
+			char c = inner[i];
+			if (c == '\\') {
+				const char escaped = i + 1 < inner.size() ? inner[++i] : '\0';
+				if (escaped == 'n') {
+					c = '\n';
+				} else if (escaped == 't') {
+					c = '\t';
+				} else if (escaped == '"' || escaped == '\'' || escaped == '\\' || escaped == '?') {
+					c = escaped;
+				} else {
+					throw CompileError("only the escapes \\\" \\' \\\\ \\? \\n and \\t are lowered in [[" + attribute + "]]");
+				}
+			}
+			value += c;
+		}
+	}
+	if (value.empty()) {
+		throw CompileError("[[" + attribute + "]] cannot be empty");
+	}
+	if (!isUtf8WithoutNul(value)) {
+		throw CompileError("[[" + attribute + "]] needs a string of UTF-8 with no NUL character");
+	}
+	return value;
+}
+
+// The argument of [[buffer]], [[texture]] or [[sampler]] that reads a function constant: an integer one, or
+// a constant initialised as such a constant plus or minus an integer literal, over any number of steps. Nothing,
+// with the position unmoved, when the argument folds or reads none. [[color]] refuses one.
+std::optional<FunctionConstantIndex> Parser::parseFunctionConstantIndex(const std::string& attribute) {
+	const size_t start = _position;
+	ExpressionPtr expression;
+	try {
+		expression = parseAssignment();
+	} catch (const CompileError&) {
+		// parseConstantIndex parses it again and reports this with the attribute's name.
+	}
+
+	// What folds is an ordinary constant, even one with a function constant in an arm it does not take.
+	const auto folds = [&] {
+		try {
+			evaluateConstant(*expression, false, true);
+			return true;
+		} catch (const CompileError&) {
+			return false;
+		}
+	};
+	if (!expression || folds() || !readsFunctionConstant(*expression)) {
+		_position = start;
+		return std::nullopt;
+	}
+	if (attribute == "color") {
+		throw CompileError("[[color]] with an index from a function constant is not lowered: a Location "
+			"is a literal in SPIR-V, so the index has to be fixed in the module");
+	}
+
+	if (const auto index = constantIndexOf(*expression)) {
+		return index;
+	}
+	throw CompileError("attribute \"" + attribute + "\" reads a function constant, and mslc takes such an index "
+		"only as a scalar integer function constant, or as a constant initialised as one plus or minus an integer "
+		"literal");
+}
+
+// Whether an expression names a function constant or a constant computed from one, among those declared so far.
+// A parameter or local of that name hides it.
+bool Parser::readsFunctionConstant(const Expression& expression) const {
+	if (expression.kind == ExpressionKind::Identifier) {
+		if (!expression.fileScope) {
+			for (const auto& block: _blocks) {
+				if (block.names.count(expression.name)) {
+					return false;
+				}
+			}
+		}
+		return _constantIndexes.count(expression.name) > 0;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (readsFunctionConstant(*argument)) {
+			return true;
+		}
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (readsFunctionConstant(*element.value)) {
+			return true;
+		}
+	}
+	return (expression.left && readsFunctionConstant(*expression.left))
+		|| (expression.right && readsFunctionConstant(*expression.right));
+}
+
+// The index a name gives a resource, if it is one that gives any.
+std::optional<FunctionConstantIndex> Parser::constantIndexOf(const Expression& expression) const {
+	if (expression.kind != ExpressionKind::Identifier || !readsFunctionConstant(expression)) {
+		return std::nullopt;
+	}
+	return _constantIndexes.at(expression.name);
+}
+
+// Notes a file-scope constant that is, or reads, a function constant, with the index it gives a resource: a
+// function constant itself, or an int or uint initialised as such a constant plus or minus an integer literal.
+// Kept by name, not read from the globals, since a template instance's parser has none of them.
+void Parser::recordConstantIndex(const VariableDeclaration& global) {
+	const Expression* value = global.initializer.get();
+	if (!global.functionConstantIndex && !(value && readsFunctionConstant(*value))) {
+		return;
+	}
+	std::optional<FunctionConstantIndex>& index = _constantIndexes[global.name];
+	const Type& type = global.type;
+	int64_t low = 0, high = 0;
+	if (type.vectorWidth > 1 || type.isPointer || type.arrayLength || !type.enumName.empty()
+		|| type.scalar == ScalarKind::Long || type.scalar == ScalarKind::ULong
+		|| !integerRange(type.scalar, low, high)) {
+		return;
+	}
+	if (global.functionConstantIndex) {
+		index = FunctionConstantIndex{ global.name, 0 };
+		return;
+	}
+	// A computed constant is an int or a uint (declareDerivedFunctionConstant).
+	if ((type.scalar != ScalarKind::Int && type.scalar != ScalarKind::UInt) || value->kind != ExpressionKind::Binary) {
+		return;
+	}
+	const auto literal = [](const Expression& node) {
+		return node.kind == ExpressionKind::IntLiteral && !node.isSizeof
+			&& (node.intKind == ScalarKind::Int || node.intKind == ScalarKind::UInt);
+	};
+	const bool add = value->binaryOperator == BinaryOperator::Add;
+	const Expression* operand = nullptr;
+	int64_t step = 0;
+	if (add && literal(*value->left)) {
+		operand = value->right.get();
+		step = static_cast<int64_t>(value->left->intValue);
+	} else if ((add || value->binaryOperator == BinaryOperator::Subtract) && literal(*value->right)) {
+		operand = value->left.get();
+		step = static_cast<int64_t>(value->right->intValue);
+		step = add ? step : -step;
+	} else {
+		return;
+	}
+	if (const auto from = constantIndexOf(*operand)) {
+		index = FunctionConstantIndex{ from->constant, from->offset + step };
+	}
+}
+
+// C++17 [dcl.attr]: these change nothing mslc emits, so the name and the message of deprecated are read and dropped.
+bool Parser::dropStandardAttribute(const std::string& name, AttributeTarget target) {
+	if (!isStandardAttribute(name)) {
+		return false;
+	}
+	if (target == AttributeTarget::None || (name == "nodiscard" && target != AttributeTarget::FunctionOrType)) {
+		throw CompileError("the attribute [[" + name + "]] does not apply here");
+	}
+	if (match(TokenKind::LParen)) {
+		if (name != "deprecated") {
+			throw CompileError("[[" + name + "]] takes no argument");
+		}
+		if (kind() != TokenKind::StringLiteral) {
+			throw CompileError("the argument of [[deprecated]] has to be a string literal");
+		}
+		while (kind() == TokenKind::StringLiteral) {
+			advance();
+		}
+		expect(TokenKind::RParen, "to close the argument of [[deprecated]]");
+	}
+	return true;
+}
+
+size_t Parser::attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const {
+	size_t i = open + 2;
+	size_t first = i;
+	for (int depth = 0; _tokens[i].kind != TokenKind::EndOfFile; ++i) {
+		const TokenKind token = _tokens[i].kind;
+		if (depth == 0 && (token == TokenKind::Comma || token == TokenKind::RBracket)) {
+			if (i > first) {
+				items.emplace_back(first, i);
+			}
+			first = i + 1;
+			if (token == TokenKind::RBracket) {
+				return std::min(i + 2, _tokens.size());
+			}
+			continue;
+		}
+		depth += token == TokenKind::LParen || token == TokenKind::LBracket || token == TokenKind::LBrace ? 1
+			: token == TokenKind::RParen || token == TokenKind::RBracket || token == TokenKind::RBrace ? -1 : 0;
+	}
+	return i;
+}
+
+bool Parser::isStandardItem(const std::pair<size_t, size_t>& item) const {
+	size_t end = item.first + 1;
+	if (_tokens[item.first].kind != TokenKind::Identifier || !isStandardAttribute(_tokens[item.first].text)
+		|| (end < item.second && _tokens[end].kind == TokenKind::ColonColon)) {
+		return false;
+	}
+	// The name, or the name and one parenthesised argument: anything more is another attribute without its comma.
+	if (end < item.second && _tokens[end].kind == TokenKind::LParen) {
+		for (size_t depth = 0; end < item.second;) {
+			depth += _tokens[end].kind == TokenKind::LParen;
+			depth -= _tokens[end].kind == TokenKind::RParen;
+			++end;
+			if (depth == 0) {
+				break;
+			}
+		}
+	}
+	if (end != item.second) {
+		throw CompileError("expected , or ] after the attribute [[" + std::string(_tokens[item.first].text) + "]]");
+	}
+	return true;
+}
+
+void Parser::skipStandardAttributes(AttributeTarget target, bool leaveOthers) {
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		std::vector<std::pair<size_t, size_t>> items;
+		attributeItems(_position, items);
+		for (const auto& item: items) {
+			if (isStandardItem(item)) {
+				continue;
+			}
+			if (leaveOthers) {
+				return;
+			}
+			// The name as written, with its scope. Its arguments are not read: they may name what is not known here.
+			std::string name;
+			for (size_t i = item.first; i < item.second && (_tokens[i].kind == TokenKind::ColonColon
+				|| (_tokens[i].kind == TokenKind::Identifier
+					&& (i == item.first || _tokens[i - 1].kind == TokenKind::ColonColon))); ++i) {
+				name += std::string(_tokens[i].text);
+			}
+			throw CompileError("the attribute \"" + name
+				+ "\" cannot be written here; only [[maybe_unused]], [[nodiscard]] and [[deprecated]] are dropped");
+		}
+		std::set<std::string> seen;
+		parseAttributeList(seen, [](const std::string&, std::optional<uint32_t>, const std::string&) {}, target);
+	}
+}
+
+std::string Parser::skipDeclarationAttributes() {
+	std::string name;
+	for (size_t open = _position; _tokens[open].kind == TokenKind::LBracket
+		&& _tokens[open + 1].kind == TokenKind::LBracket;) {
+		std::vector<std::pair<size_t, size_t>> items;
+		open = attributeItems(open, items);
+		if (name.empty() && !items.empty()) {
+			name = std::string(_tokens[items.front().first].text);
+		}
+	}
+	skipStandardAttributes(AttributeTarget::Declaration);
+	return name;
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -715,6 +1099,7 @@ FunctionDecl Parser::parseFunctionDeclaration(Stage stage) {
 	}
 
 	decl.name = std::string(advance().text);
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	if (std::find(_namespacePath.begin(), _namespacePath.end(), kAnonymousNamespace) != _namespacePath.end()) {
 		throw CompileError(std::string(stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment") + " function cannot be declared in anonymous namespace");
 	}
@@ -755,30 +1140,6 @@ void Parser::parseEntryParameterList(std::vector<Parameter>& out, const std::str
 	expect(TokenKind::RParen, "to close a parameter list");
 }
 
-void Parser::checkUniqueResourceSlots(const FunctionDecl& decl) const {
-	// Two parameters of one kind cannot take the same slot, unless every one of them but one is gated by
-	// [[function_constant]]. Apple's compiler accepts such a slot, as when a function takes its source as a
-	// texture2d or a texture2d_array at texture(0) and a function constant picks one (metal 32023.883, macOS 26);
-	// each such parameter has a binding of its own here.
-	std::set<std::pair<std::string, uint32_t>> slots;
-	for (const Parameter& parameter: decl.parameters) {
-		if (!parameter.attributes.functionConstant.empty()) {
-			continue;
-		}
-		const std::pair<const char*, std::optional<uint32_t>> taken[] = {
-			{ "buffer", parameter.attributes.bufferIndex },
-			{ "texture", parameter.attributes.textureIndex },
-			{ "sampler", parameter.attributes.samplerIndex },
-		};
-		for (const auto& [kindName, index]: taken) {
-			if (index && !slots.emplace(kindName, *index).second) {
-				throw CompileError("the " + std::string(kindName) + " index " + std::to_string(*index)
-					+ " is used by more than one parameter of \"" + decl.name + "\"");
-			}
-		}
-	}
-}
-
 bool fitsNonTypeTemplateConstant(ScalarKind kind, int64_t value) {
 	if (kind == ScalarKind::Bool) { return value == 0 || value == 1; }
 	int64_t low = 0, high = 0;
@@ -801,6 +1162,38 @@ auto parameterAttributeKey(const ParameterAttributes& a) {
 
 }
 
+void checkUniqueResourceSlots(const FunctionDecl& decl) {
+	// Two parameters of one kind cannot take the same slot, unless every one of them but one is gated by
+	// [[function_constant]]. Apple's compiler accepts such a slot, as when a function takes its source as a
+	// texture2d or a texture2d_array at texture(0) and a function constant picks one (metal 32023.883, macOS 26);
+	// each such parameter has a binding of its own here.
+	std::set<std::pair<std::string, ResourceIndex>> slots;
+	for (const Parameter& parameter: decl.parameters) {
+		if (!parameter.attributes.functionConstant.empty()) {
+			continue;
+		}
+		const std::pair<const char*, std::optional<ResourceIndex>> taken[] = {
+			{ "buffer", parameter.attributes.bufferIndex },
+			{ "texture", parameter.attributes.textureIndex },
+			{ "sampler", parameter.attributes.samplerIndex },
+		};
+		for (const auto& [kindName, index]: taken) {
+			if (index && !slots.emplace(kindName, *index).second) {
+				std::string spelled;
+				if (const auto* fixed = std::get_if<uint32_t>(&*index)) {
+					spelled = std::to_string(*fixed);
+				} else {
+					const auto& from = std::get<FunctionConstantIndex>(*index);
+					spelled = from.constant + (from.offset > 0 ? " + " + std::to_string(from.offset)
+						: from.offset < 0 ? " - " + std::to_string(-from.offset) : "");
+				}
+				throw CompileError("the " + std::string(kindName) + " index " + spelled
+					+ " is used by more than one parameter of \"" + decl.name + "\"");
+			}
+		}
+	}
+}
+
 bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,
 	size_t given, const std::vector<Parameter>& gotParams, std::vector<TemplateArgument>& arguments) const {
 	if (pattern.parameters.size() != gotParams.size()) { return false; }
@@ -819,7 +1212,7 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 			}
 			return true;
 		}
-		if (!patType.vectorWidthParam.empty()) {
+		if (patType.hasSizeParam()) {
 			return false;
 		}
 		size_t idx = tmpl.parameters.size();
@@ -835,6 +1228,9 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 		bound.arrayLength.reset();
 		bound.innerArrayLengths.clear();
 		if (patType.isConst || !ptrOrRef) { bound.isConst = false; }
+		// "coherent device T *" takes the qualifier itself; T by value drops it.
+		if (patType.coherent && !gotType.coherent) { return false; }
+		if (patType.coherent || !ptrOrRef) { bound.coherent = false; }
 		if (known[idx]) { return sameFullType(arguments[idx].type, bound, true); }
 		known[idx] = true;
 		arguments[idx] = TemplateArgument { true, bound, 0, false };
@@ -856,6 +1252,26 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 	return true;
 }
 
+// The attribute's argument with the template's parameters bound, read as a further parameter's default would be.
+void Parser::checkMaxThreads(const FunctionTemplate& tmpl, const std::vector<TemplateArgument>& arguments) const {
+	FunctionTemplate extended = tmpl;
+	TemplateParameter size;
+	size.isType = false;
+	size.hasDefault = true;
+	size.defaultTokens = tmpl.maxThreads;
+	extended.parameters.push_back(std::move(size));
+	const std::string what = "max_total_threads_per_threadgroup of the entry-point template \"" + tmpl.name + "\"";
+	int64_t value = 0;
+	try {
+		value = templateDefault(extended, tmpl.parameters.size(), arguments).value;
+	} catch (const CompileError& error) {
+		throw CompileError(what + " needs a constant integer argument (" + error.what() + ")");
+	}
+	if (value < 1 || value > UINT32_MAX) {
+		throw CompileError("invalid value for " + what + ": " + std::to_string(value));
+	}
+}
+
 void Parser::resolveEntryInstantiations() {
 	for (auto& [name, typedefinition]: _functionTypedefs) {
 		functionTypedefSignature(typedefinition);
@@ -865,11 +1281,6 @@ void Parser::resolveEntryInstantiations() {
 			const FunctionDecl& signature = functionTypedefSignature(_functionTypedefs.at(pending.functionTypedef));
 			pending.returnType = signature.returnType;
 			pending.parameters = signature.parameters;
-		}
-		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].name == pending.hostName) {
-				throw CompileError("two entry points are named \"" + pending.hostName + "\"; entry points are identified by name, so the names must differ");
-			}
 		}
 		FunctionDecl pendingSig { pending.stage, pending.returnType, {}, pending.parameters, nullptr, pending.line };
 		const FunctionTemplate* chosen = nullptr;
@@ -894,10 +1305,10 @@ void Parser::resolveEntryInstantiations() {
 			}
 			if (!argsFit) { continue; }
 			try {
-				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false);
+				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!deduceEntryArguments(tmpl, pattern, pending.explicitArgs.size(), pending.parameters, arguments)) { continue; }
 				const FunctionDecl finalSig = pending.explicitArgs.size() == tmpl.parameters.size()
-					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false);
+					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!sameFullType(finalSig.returnType, pendingSig.returnType, false) || !sameParameterTypes(finalSig, pendingSig)) { continue; }
 			} catch (const SubstitutionFailure&) { continue; }
 			if (!tmpl.hasBody) { sawProtoMatch = true; continue; }
@@ -912,7 +1323,10 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
+		if (!chosen->maxThreads.empty()) {
+			checkMaxThreads(*chosen, chosenArgs);
+		}
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true, _unit,
 			" of entry " + std::to_string(pending.slotIndex));
 		if (instantiated.lambdas) {
 			for (StructDecl& closure: instantiated.lambdas->structs) {
@@ -934,7 +1348,10 @@ void Parser::resolveEntryInstantiations() {
 					+ "\" at line " + std::to_string(pending.line) + " do not match the entry-point template");
 			}
 		}
-		instantiated.name = pending.hostName;
+		// MSL 5.1.11: without a host_name a specialization has the template's name, so only one can.
+		instantiated.name = pending.hostName.value_or(chosen->name);
+		// MSL 5.1.12: an instantiation inherits the template's annotation unless it has its own.
+		instantiated.userAnnotation = pending.userAnnotation ? pending.userAnnotation : chosen->userAnnotation;
 		_unit.functions[pending.slotIndex] = std::move(instantiated);
 	}
 }

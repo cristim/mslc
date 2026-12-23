@@ -15,6 +15,9 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::ThreadsPerThreadgroup:
 			return "threads_per_threadgroup";
 		case ParameterAttributes::Builtin::ThreadgroupsPerGrid: return "threadgroups_per_grid";
+		case ParameterAttributes::Builtin::ThreadsPerGrid: return "threads_per_grid";
+		case ParameterAttributes::Builtin::DispatchThreadsPerThreadgroup:
+			return "dispatch_threads_per_threadgroup";
 		case ParameterAttributes::Builtin::VertexID: return "vertex_id";
 		case ParameterAttributes::Builtin::InstanceID: return "instance_id";
 		case ParameterAttributes::Builtin::BaseVertex: return "base_vertex";
@@ -25,6 +28,9 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::SampleID: return "sample_id";
 		case ParameterAttributes::Builtin::PrimitiveID: return "primitive_id";
 		case ParameterAttributes::Builtin::SampleMask: return "sample_mask";
+		case ParameterAttributes::Builtin::PointCoord: return "point_coord";
+		case ParameterAttributes::Builtin::RenderTargetArrayIndex: return "render_target_array_index";
+		case ParameterAttributes::Builtin::ViewportArrayIndex: return "viewport_array_index";
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup: return "thread_index_in_simdgroup";
 		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
 			return "simdgroup_index_in_threadgroup";
@@ -44,6 +50,12 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 	return "unknown";
 }
 
+// builtinName of the parameter's builtin, or the alias the source wrote for it.
+static const char* writtenBuiltinName(const Parameter& parameter) {
+	return parameter.attributes.executionWidthAlias ? "thread_execution_width"
+		: builtinName(*parameter.attributes.builtin);
+}
+
 // Whether Vulkan allows this builtin in this execution model. The dispatch
 // ids are compute only and frag_coord is fragment only, and a module that
 // used one in the wrong stage is rejected by validation rather than being a
@@ -56,6 +68,8 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::ThreadIndexInThreadgroup:
 		case ParameterAttributes::Builtin::ThreadsPerThreadgroup:
 		case ParameterAttributes::Builtin::ThreadgroupsPerGrid:
+		case ParameterAttributes::Builtin::ThreadsPerGrid:
+		case ParameterAttributes::Builtin::DispatchThreadsPerThreadgroup:
 		case ParameterAttributes::Builtin::SimdgroupIndexInThreadgroup:
 		case ParameterAttributes::Builtin::SimdgroupsPerThreadgroup:
 		case ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup:
@@ -79,11 +93,96 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::PrimitiveID:
 		case ParameterAttributes::Builtin::SampleMask:
 		case ParameterAttributes::Builtin::Position:
+		case ParameterAttributes::Builtin::PointCoord:
+		case ParameterAttributes::Builtin::RenderTargetArrayIndex:
+		case ParameterAttributes::Builtin::ViewportArrayIndex:
 			return stage == Stage::Fragment;
 		case ParameterAttributes::Builtin::None: break;
 	}
 
 	return false;
+}
+
+// A fragment built-in read from a parameter or a [[stage_in]] field (MSL 5.2.3.4, Table 5.5).
+StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
+	const std::string& what) {
+	using Builtin = ParameterAttributes::Builtin;
+	const std::string attribute = std::string("[[") + builtinName(builtin) + "]]";
+	if (!builtinAllowedInStage(builtin, _entryPoint->stage)) {
+		throw CompileError(std::string("builtin \"") + builtinName(builtin) + "\" is not available in a "
+			+ (_entryPoint->stage == Stage::Kernel ? "kernel" : "vertex") + " function (" + what + ")");
+	}
+
+	const bool plain = !type.isPointer && !type.arrayLength && !type.isMatrix() && type.namedType.empty()
+		&& !type.isPacked && !type.isAtomic && type.enumName.empty();
+	const bool uintScalar = type.scalar == ScalarKind::UInt && type.vectorWidth == 0;
+	spirv::BuiltInValue spvBuiltin = spirv::BuiltIn::SampleMask;
+	const char* expected = "a uint scalar";
+	bool fits = uintScalar;
+	std::optional<spirv::CapabilityValue> capability;
+	switch (builtin) {
+		case Builtin::FrontFacing:
+			spvBuiltin = spirv::BuiltIn::FrontFacing;
+			expected = "a bool";
+			fits = type.scalar == ScalarKind::Bool && type.vectorWidth == 0;
+			break;
+		case Builtin::PointCoord:
+			spvBuiltin = spirv::BuiltIn::PointCoord;
+			expected = "a float2";
+			fits = type.scalar == ScalarKind::Float && type.vectorWidth == 2;
+			break;
+		case Builtin::SampleID:
+			spvBuiltin = spirv::BuiltIn::SampleId;
+			// Per-sample invocation: Vulkan needs the sampleRateShading feature.
+			capability = spirv::Capability::SampleRateShading;
+			_perSample = true;
+			break;
+		case Builtin::PrimitiveID:
+			spvBuiltin = spirv::BuiltIn::PrimitiveId;
+			// A fragment shader reads PrimitiveId only under Geometry (or mesh shading) in Vulkan.
+			capability = spirv::Capability::Geometry;
+			break;
+		case Builtin::SampleMask: break;
+		case Builtin::RenderTargetArrayIndex:
+			spvBuiltin = spirv::BuiltIn::Layer;
+			expected = "a uint, ushort or uchar";
+			fits = (type.scalar == ScalarKind::UInt || type.scalar == ScalarKind::UShort
+				|| type.scalar == ScalarKind::UChar) && type.vectorWidth == 0;
+			capability = spirv::Capability::ShaderLayer;
+			break;
+		case Builtin::ViewportArrayIndex:
+			spvBuiltin = spirv::BuiltIn::ViewportIndex;
+			capability = spirv::Capability::ShaderViewportIndex;
+			break;
+		default: throw CompileError(what + " is " + attribute + ", which is not lowered yet");
+	}
+	if (!plain || !fits) {
+		throw CompileError(what + " is " + attribute + ", which has to be " + expected);
+	}
+	if (!_inputBuiltins.insert(spvBuiltin).second) {
+		throw CompileError(what + " repeats " + attribute + ", which a function takes once");
+	}
+
+	StageVariable input;
+	input.valueType = declaredTypeOf(type);
+	input.arrayOfOne = builtin == Builtin::SampleMask;
+	const bool floating = builtin == Builtin::FrontFacing || builtin == Builtin::PointCoord;
+	input.interfaceType = floating ? input.valueType
+		: input.arrayOfOne ? _types.array(_types.scalar(ScalarKind::UInt), 1) : _types.scalar(ScalarKind::UInt);
+	input.variable = _builder.emitDeclTyped(spirv::OpVariable,
+		_types.pointer(spirv::StorageClass::Input, input.interfaceType),
+		{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+	if (capability) {
+		_types.requireCapability(*capability);
+	}
+	_interface.push_back(input.variable);
+	_builder.emit(spirv::OpDecorate, { input.variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+		static_cast<uint32_t>(spvBuiltin) });
+	// VUID-StandaloneSpirv-Flat-04744: an integer fragment input is flat.
+	if (!floating) {
+		_builder.emit(spirv::OpDecorate, { input.variable, static_cast<uint32_t>(spirv::Decoration::Flat) });
+	}
+	return input;
 }
 
 // A parameter taken by value (a stage input, a builtin) lives in the thread
@@ -124,7 +223,7 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 // A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
 // Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
 // own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
-void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex,
+void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
 	bool reflect) {
 	// A threadgroup pointer with no [[buffer]] is an argument of its own and was
 	// handled above; with [[buffer]] Apple rejects it, and so does the check below.
@@ -236,13 +335,14 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 	if (!reflect) {
 		return;
 	}
-	addReflectionEntry("{ \"kind\": \"Buffer\", \"metal_index\": "
-		+ std::to_string(bindingIndex)
+	addReflectionEntry("{ \"kind\": \"Buffer\", "
+		+ metalIndexJson(bindingIndex)
 		+ ", \"descriptor\": { \"set\": " + std::to_string(descriptorSet())
 		+ ", \"binding\": 0 }"
 		+ ", \"member\": " + std::to_string(memberIndex)
 		+ ", \"param_index\": " + std::to_string(index)
-		+ ", \"name\": \"" + parameter.name + "\" }");
+		+ gateJson(parameter.attributes.functionConstant)
+		+ ", \"name\": \"" + parameter.reflectedName() + "\" }");
 }
 
 // Binds every entry point parameter: a builtin or resource attribute gets
@@ -257,8 +357,20 @@ void Emitter::declareParameters() {
 	std::map<const Parameter*, uint32_t> implicitBufferIndices;
 	{
 		std::set<uint32_t> taken;
+		bool fromConstant = false;
 		for (const Parameter& parameter: _entryPoint->parameters) {
-			if (parameter.attributes.bufferIndex) { taken.insert(*parameter.attributes.bufferIndex); }
+			const auto& declared = parameter.attributes.bufferIndex;
+			if (!declared) { continue; }
+			if (const auto* fixed = std::get_if<uint32_t>(&*declared)) {
+				taken.insert(*fixed);
+			} else {
+				fromConstant = true;
+			}
+		}
+		// The lowest free index depends on the constant's value, so there is none to give here.
+		if (fromConstant && !implicitlyBound.empty()) {
+			throw CompileError("parameter \"" + implicitlyBound.front()->name + "\" has no [[buffer(n)]], and "
+				"another parameter's buffer index is a function constant, so mslc cannot assign one; write it");
 		}
 		uint32_t next = 0;
 		for (const Parameter* parameter: implicitlyBound) {
@@ -315,11 +427,11 @@ void Emitter::declareParameters() {
 	// Apple takes each built-in attribute once per function, and the position-like attributes in one
 	// shape: all scalars, or all vectors of the same width. Its thread_index_in_threadgroup has to be a
 	// uint when thread_position_in_threadgroup is one. Vulkan forbids two Input variables of one BuiltIn.
-	std::set<spirv::BuiltInValue> inputBuiltinsSeen;
 	std::optional<uint32_t> positionWidth;
 	std::optional<ScalarKind> localPositionScalar;
 	std::optional<ScalarKind> localIndexScalar;
-	std::optional<ScalarKind> threadsPerThreadgroupScalar;
+	std::optional<ScalarKind> threadgroupSizeScalar;
+	std::optional<ScalarKind> gridScalar;
 	const auto checkPositionAttributes = [&](const Parameter& parameter) {
 		using Builtin = ParameterAttributes::Builtin;
 		const Builtin builtin = *parameter.attributes.builtin;
@@ -329,12 +441,22 @@ void Emitter::declareParameters() {
 		} else if (builtin == Builtin::ThreadPositionInThreadgroup) {
 			localPositionScalar = parameter.type.scalar;
 		}
-		if (builtin == Builtin::ThreadsPerThreadgroup) {
-			threadsPerThreadgroupScalar = parameter.type.scalar;
+		// MSL 5.2.3.6: the thread position and the two threadgroup sizes are one type, and so are the thread
+		// position in the grid and the grid size.
+		if (builtin == Builtin::ThreadPositionInThreadgroup || builtin == Builtin::ThreadsPerThreadgroup
+			|| builtin == Builtin::DispatchThreadsPerThreadgroup) {
+			if (threadgroupSizeScalar && *threadgroupSizeScalar != parameter.type.scalar) {
+				throw CompileError(name + ", which has to have the same element type as the function's "
+					"thread_position_in_threadgroup, threads_per_threadgroup and dispatch_threads_per_threadgroup");
+			}
+			threadgroupSizeScalar = parameter.type.scalar;
 		}
-		if (localPositionScalar && threadsPerThreadgroupScalar && localPositionScalar != threadsPerThreadgroupScalar) {
-			throw CompileError(name + ", which has to have the same element type as the "
-				"function's thread_position_in_threadgroup and threads_per_threadgroup");
+		if (builtin == Builtin::ThreadPositionInGrid || builtin == Builtin::ThreadsPerGrid) {
+			if (gridScalar && *gridScalar != parameter.type.scalar) {
+				throw CompileError(name + ", which has to have the same element type as the function's "
+					"thread_position_in_grid and threads_per_grid");
+			}
+			gridScalar = parameter.type.scalar;
 		}
 		if (localIndexScalar == ScalarKind::UShort && localPositionScalar == ScalarKind::UInt) {
 			throw CompileError(name + ", which has to be a uint when thread_position_in_threadgroup is a "
@@ -342,7 +464,8 @@ void Emitter::declareParameters() {
 		}
 		if (builtin == Builtin::ThreadPositionInGrid || builtin == Builtin::ThreadgroupPositionInGrid
 			|| builtin == Builtin::ThreadPositionInThreadgroup || builtin == Builtin::ThreadsPerThreadgroup
-			|| builtin == Builtin::ThreadgroupsPerGrid) {
+			|| builtin == Builtin::ThreadgroupsPerGrid || builtin == Builtin::ThreadsPerGrid
+			|| builtin == Builtin::DispatchThreadsPerThreadgroup) {
 			if (positionWidth && *positionWidth != parameter.type.vectorWidth) {
 				throw CompileError(name + ", which has to be a scalar when the function's other position "
 					"attributes are scalars, or a vector of the same width when they are vectors");
@@ -418,7 +541,7 @@ void Emitter::declareParameters() {
 					"compiler takes by value");
 			}
 			requireThreadAddressSpace(parameter, "[[color(n)]]");
-			_attachmentParameters.push_back({ &parameter, declareFramebufferFetch(parameter.type,
+			_loadedParameters.push_back({ &parameter, declareFramebufferFetch(parameter.type,
 				*parameter.attributes.colorIndex, parameter.name, "parameter \"" + parameter.name + "\"") });
 			continue;
 		}
@@ -426,9 +549,15 @@ void Emitter::declareParameters() {
 		if (parameter.attributes.builtin) {
 			requireThreadAddressSpace(parameter, "a builtin");
 
-			if (*parameter.attributes.builtin == ParameterAttributes::Builtin::ThreadsPerThreadgroup) {
+			// The grid and threadgroup sizes may be vectors, and are computed at the start of the function
+			// (loadSizeBuiltins).
+			const ParameterAttributes::Builtin builtinKind = *parameter.attributes.builtin;
+			if (builtinKind == ParameterAttributes::Builtin::ThreadsPerThreadgroup
+				|| builtinKind == ParameterAttributes::Builtin::DispatchThreadsPerThreadgroup
+				|| builtinKind == ParameterAttributes::Builtin::ThreadsPerGrid) {
+				const std::string attribute = builtinName(builtinKind);
 				if (_entryPoint->stage != Stage::Kernel) {
-					throw CompileError("builtin \"threads_per_threadgroup\" is not available in a "
+					throw CompileError("builtin \"" + attribute + "\" is not available in a "
 						+ std::string(_entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
 						+ " function (parameter \"" + parameter.name + "\")");
 				}
@@ -439,25 +568,50 @@ void Emitter::declareParameters() {
 				if (!width || !unsignedInt || type.isPointer || type.isMatrix() || type.arrayLength
 					|| !type.namedType.empty() || type.isPacked || parameter.isReference) {
 					throw CompileError("parameter \"" + parameter.name + "\" is a " + typeName(type)
-						+ ", which is not valid for [[threads_per_threadgroup]]; it takes uint or ushort, "
+						+ ", which is not valid for [[" + attribute + "]]; it takes uint or ushort, "
 							"or a vector of two or three of them");
 				}
 
-				if (_threadsPerThreadgroup) {
-					throw CompileError("[[threads_per_threadgroup]] is on both \""
-						+ _threadsPerThreadgroup->name + "\" and \"" + parameter.name
-						+ "\"; a function takes it once");
+				if (!derivedBuiltinsSeen.insert(builtinKind).second) {
+					throw CompileError("parameter \"" + parameter.name + "\" repeats [[" + attribute
+						+ "]], which a function takes once");
 				}
 
 				checkPositionAttributes(parameter);
-				_threadsPerThreadgroup = &parameter;
+				_sizeBuiltins.push_back(&parameter);
 				continue;
 			}
 
 			// The quadgroup attributes and dispatch_simdgroups_per_threadgroup are values derived from a
 			// builtin or the workgroup size, so they are locals set up at the start of the function, not
 			// Input variables of their own (loadDerivedBuiltins).
-			const ParameterAttributes::Builtin builtinKind = *parameter.attributes.builtin;
+			using Builtin = ParameterAttributes::Builtin;
+			const bool readAtStart = builtinKind == Builtin::PointCoord
+				|| builtinKind == Builtin::RenderTargetArrayIndex || builtinKind == Builtin::ViewportArrayIndex;
+			if (readAtStart || builtinKind == Builtin::FrontFacing || builtinKind == Builtin::SampleID
+				|| builtinKind == Builtin::PrimitiveID || builtinKind == Builtin::SampleMask) {
+				const std::string what = "parameter \"" + parameter.name + "\"";
+				// A [[front_facing]] reference has always been taken, and stays so.
+				if (parameter.isReference && builtinKind != Builtin::FrontFacing) {
+					throw CompileError(what + " is [[" + builtinName(builtinKind) + "]], which is taken by value, "
+						"not by reference");
+				}
+				const StageVariable input = declareFragmentInput(parameter.type, builtinKind, what);
+				if (readAtStart) {
+					_loadedParameters.push_back({ &parameter, input });
+					continue;
+				}
+				// The others are used where they stand, as the Input variable itself.
+				Binding binding;
+				binding.id = input.variable;
+				binding.isPointer = true;
+				binding.pointeeType = input.interfaceType;
+				binding.storageClass = spirv::StorageClass::Input;
+				binding.firstArrayElement = input.arrayOfOne;
+				binding.readOnly = parameter.type.isConst;
+				_bindings[parameter.name] = binding;
+				continue;
+			}
 			if (builtinKind == ParameterAttributes::Builtin::ThreadIndexInQuadgroup
 				|| builtinKind == ParameterAttributes::Builtin::QuadgroupIndexInThreadgroup
 				|| builtinKind == ParameterAttributes::Builtin::QuadgroupsPerThreadgroup
@@ -538,14 +692,6 @@ void Emitter::declareParameters() {
 					case ParameterAttributes::Builtin::FragCoord:
 					case ParameterAttributes::Builtin::Position:
 						return spirv::BuiltIn::FragCoord;
-					case ParameterAttributes::Builtin::FrontFacing:
-						return spirv::BuiltIn::FrontFacing;
-					case ParameterAttributes::Builtin::SampleID:
-						return spirv::BuiltIn::SampleId;
-					case ParameterAttributes::Builtin::PrimitiveID:
-						return spirv::BuiltIn::PrimitiveId;
-					case ParameterAttributes::Builtin::SampleMask:
-						return spirv::BuiltIn::SampleMask;
 					// Vulkan's subgroup is Metal's simdgroup. The size is the device's, not Apple's 32.
 					case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 						return spirv::BuiltIn::SubgroupLocalInvocationId;
@@ -569,8 +715,6 @@ void Emitter::declareParameters() {
 				case spirv::BuiltIn::InstanceIndex:
 				case spirv::BuiltIn::BaseVertex:
 				case spirv::BuiltIn::BaseInstance:
-				case spirv::BuiltIn::SampleId:
-				case spirv::BuiltIn::PrimitiveId:
 				case spirv::BuiltIn::SubgroupLocalInvocationId:
 				case spirv::BuiltIn::SubgroupId:
 				case spirv::BuiltIn::SubgroupSize:
@@ -585,13 +729,6 @@ void Emitter::declareParameters() {
 					break;
 				case spirv::BuiltIn::FragCoord:
 					typeId = _types.vector(ScalarKind::Float, 4);
-					break;
-				// Vulkan's SampleMask input is an array of one uint (32 samples at most), read at element 0.
-				case spirv::BuiltIn::SampleMask:
-					typeId = _types.array(_types.scalar(ScalarKind::UInt), 1);
-					break;
-				case spirv::BuiltIn::FrontFacing:
-					typeId = _boolType;
 					break;
 				default:
 					typeId = _types.vector(ScalarKind::UInt, 3);
@@ -615,7 +752,7 @@ void Emitter::declareParameters() {
 			// stage's terms and is wrong on another's. Checked before the
 			// decoration, so a rejected builtin is never emitted.
 			if (!builtinAllowedInStage(*parameter.attributes.builtin, _entryPoint->stage)) {
-				throw CompileError(std::string("builtin \"") + builtinName(*parameter.attributes.builtin)
+				throw CompileError(std::string("builtin \"") + writtenBuiltinName(parameter)
 					+ "\" is not available in a "
 					+ (_entryPoint->stage == Stage::Kernel ? "kernel"
 						: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
@@ -643,15 +780,11 @@ void Emitter::declareParameters() {
 				_fragCoordParameter = &parameter;
 			}
 
-			if (spvBuiltin != spirv::BuiltIn::FragCoord && !inputBuiltinsSeen.insert(spvBuiltin).second) {
+			if (spvBuiltin != spirv::BuiltIn::FragCoord && !_inputBuiltins.insert(spvBuiltin).second) {
 				throw CompileError("parameter \"" + parameter.name + "\" repeats [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which a function takes once");
+					writtenBuiltinName(parameter) + "]], which a function takes once");
 			}
 			checkPositionAttributes(parameter);
-			if (spvBuiltin == spirv::BuiltIn::FrontFacing
-				&& (parameter.type.isPointer || declaredTypeOf(parameter.type) != _boolType)) {
-				throw CompileError("parameter \"" + parameter.name + "\" is [[front_facing]], which has to be a bool");
-			}
 
 			// Apple takes a compute id as uint or ushort, scalar or up to three
 			// wide, and rejects int, float and a fourth lane.
@@ -685,7 +818,7 @@ void Emitter::declareParameters() {
 					"scalar");
 			}
 
-			// Apple takes the base vertex, base instance and sample id as a uint or ushort scalar by
+			// Apple takes the base vertex and base instance as a uint or ushort scalar by
 			// value, and reports a reference, a pointer or an atomic.
 			const bool subgroupParameter = spvBuiltin == spirv::BuiltIn::SubgroupLocalInvocationId
 				|| spvBuiltin == spirv::BuiltIn::SubgroupId || spvBuiltin == spirv::BuiltIn::SubgroupSize
@@ -693,17 +826,11 @@ void Emitter::declareParameters() {
 			// Apple takes the simdgroup attributes of one function in a single type, uint or ushort.
 			if (subgroupParameter && subgroupScalar && *subgroupScalar != parameter.type.scalar) {
 				throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-					builtinName(*parameter.attributes.builtin) + "]], which has to be the same type as the "
+					writtenBuiltinName(parameter) + "]], which has to be the same type as the "
 					"function's other simdgroup attributes");
 			}
 			if (subgroupParameter) {
 				subgroupScalar = parameter.type.scalar;
-			}
-			if (spvBuiltin == spirv::BuiltIn::SampleMask
-				&& (parameter.type.scalar != ScalarKind::UInt || parameter.type.vectorWidth > 0 || parameter.type.isMatrix()
-					|| parameter.type.arrayLength || !parameter.type.namedType.empty() || parameter.isReference
-					|| parameter.type.isPointer || parameter.type.isAtomic)) {
-				throw CompileError("parameter \"" + parameter.name + "\" is [[sample_mask]], which has to be a uint scalar");
 			}
 			// The vertex and instance indices and bases are a uint or ushort scalar by value (MSL 5.2.3.1; Apple
 			// refuses int, short and float for all four, uchar, ulong and uint2 for vertex_id, and a reference).
@@ -722,32 +849,18 @@ void Emitter::declareParameters() {
 			}
 			const bool drawParameter = spvBuiltin == spirv::BuiltIn::BaseVertex
 				|| spvBuiltin == spirv::BuiltIn::BaseInstance
-				|| spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId
 				|| subgroupParameter;
 			if (drawParameter) {
-				// Apple's sample_id is a uint only; ushort is rejected.
-				if ((spvBuiltin == spirv::BuiltIn::SampleId || spvBuiltin == spirv::BuiltIn::PrimitiveId)
-					&& parameter.type.scalar == ScalarKind::UShort) {
-					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint scalar");
-				}
 				if (parameter.type.vectorWidth > 0 || parameter.type.isMatrix() || parameter.type.arrayLength
 					|| !parameter.type.namedType.empty() || parameter.isReference || parameter.type.isPointer
 					|| parameter.type.isAtomic
 					|| (parameter.type.scalar != ScalarKind::UInt && parameter.type.scalar != ScalarKind::UShort)) {
 					throw CompileError("parameter \"" + parameter.name + "\" is [[" +
-						builtinName(*parameter.attributes.builtin) + "]], which has to be a uint or ushort "
+						writtenBuiltinName(parameter) + "]], which has to be a uint or ushort "
 						"scalar");
 				}
 				if (subgroupParameter) {
 					_types.requireCapability(spirv::Capability::GroupNonUniform);
-				} else if (spvBuiltin == spirv::BuiltIn::PrimitiveId) {
-					// A fragment shader reads PrimitiveId only under Geometry (or mesh shading) in Vulkan.
-					_types.requireCapability(spirv::Capability::Geometry);
-				} else if (spvBuiltin == spirv::BuiltIn::SampleId) {
-					// Per-sample invocation: Vulkan needs the sampleRateShading feature.
-					_types.requireCapability(spirv::Capability::SampleRateShading);
-					_perSample = true;
 				} else {
 					// Core since SPIR-V 1.3. Vulkan also needs the shaderDrawParameters feature.
 					_types.requireCapability(spirv::Capability::DrawParameters);
@@ -782,7 +895,6 @@ void Emitter::declareParameters() {
 				binding.leadingLanes = declaredLanes;
 				binding.pointeeMsl = parameter.type;
 			}
-			binding.firstArrayElement = spvBuiltin == spirv::BuiltIn::SampleMask;
 			binding.readOnly = parameter.type.isConst;
 			_bindings[parameter.name] = binding;
 			_interface.push_back(id);
@@ -791,6 +903,9 @@ void Emitter::declareParameters() {
 			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;
+			}
+			if (spvBuiltin == spirv::BuiltIn::NumWorkgroups) {
+				_numWorkgroupsVariable = id;
 			}
 			continue;
 		}
@@ -805,7 +920,7 @@ void Emitter::declareParameters() {
 		}
 
 		// An unbinding parameter takes the lowest buffer index no attribute claims.
-		uint32_t bindingIndex = 0;
+		ResourceIndex bindingIndex;
 		if (parameter.attributes.bufferIndex) {
 			bindingIndex = *parameter.attributes.bufferIndex;
 		} else {
@@ -823,6 +938,13 @@ void Emitter::declareParameters() {
 			continue;
 		}
 		declareBufferParameter(parameter, index, bindingIndex);
+	}
+
+	// The grid size is computed from the threadgroup count.
+	for (const Parameter* parameter: _sizeBuiltins) {
+		if (*parameter->attributes.builtin == ParameterAttributes::Builtin::ThreadsPerGrid) {
+			declareComputeIdInput(_numWorkgroupsVariable, spirv::BuiltIn::NumWorkgroups);
+		}
 	}
 
 	// The Input variables the derived builtins read, in the interface like any other. The one a
@@ -899,18 +1021,25 @@ void Emitter::declareGridMaskInput() {
 	}
 	_masksGridSize = true;
 
-	if (_globalInvocationVariable == InvalidId) {
-		_builder.setSection(spirv::Section::TypesGlobals);
-		const Id vectorType = _types.vector(ScalarKind::UInt, 3);
-		_globalInvocationVariable = _builder.emitDeclTyped(spirv::OpVariable,
-			_types.pointer(spirv::StorageClass::Input, vectorType),
-			{ static_cast<uint32_t>(spirv::StorageClass::Input) });
-		_builder.setSection(spirv::Section::Annotations);
-		_builder.emit(spirv::OpDecorate, { _globalInvocationVariable,
-			static_cast<uint32_t>(spirv::Decoration::BuiltIn),
-			static_cast<uint32_t>(spirv::BuiltIn::GlobalInvocationId) });
-		_interface.push_back(_globalInvocationVariable);
+	declareComputeIdInput(_globalInvocationVariable, spirv::BuiltIn::GlobalInvocationId);
+}
+
+// The uint3 Input variable of a compute id, unless a parameter declared it already.
+void Emitter::declareComputeIdInput(Id& variable, spirv::BuiltInValue builtin) {
+	if (variable != InvalidId) {
+		return;
 	}
+	const spirv::Section section = _builder.section();
+	_builder.setSection(spirv::Section::TypesGlobals);
+	const Id vectorType = _types.vector(ScalarKind::UInt, 3);
+	variable = _builder.emitDeclTyped(spirv::OpVariable,
+		_types.pointer(spirv::StorageClass::Input, vectorType),
+		{ static_cast<uint32_t>(spirv::StorageClass::Input) });
+	_builder.setSection(spirv::Section::Annotations);
+	_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
+		static_cast<uint32_t>(builtin) });
+	_builder.setSection(section);
+	_interface.push_back(variable);
 }
 
 // if (any(position_in_grid >= grid_size)) return; at the start of the kernel.
@@ -949,9 +1078,10 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	if (element.isAtomic && element.scalar != ScalarKind::UInt && element.scalar != ScalarKind::Int) {
-		throw CompileError(what + " points at an atomic mslc does not lower in threadgroup memory; "
-			"atomic_uint and atomic_int are the ones it does");
+	// The host computes the element count from element_size, which atomic_bool does not have (MSL 2.6).
+	if (element.isAtomic && element.scalar == ScalarKind::Bool) {
+		throw CompileError(what + " points at atomic_bool, whose size the host would have to know and the "
+			"specification does not state; declare a threadgroup atomic_bool in the kernel instead");
 	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {
