@@ -429,6 +429,7 @@ ExpressionPtr Parser::parsePrimary() {
 		expression->kind = ExpressionKind::IntLiteral;
 		expression->line = line();
 		const Token literal = advance();
+		expression->isWritten = true;
 		expression->intValue = literal.integerValue;
 		expression->intKind = integerLiteralKind(literal);
 		return expression;

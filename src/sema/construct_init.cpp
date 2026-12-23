@@ -72,6 +72,12 @@ Id Emitter::emitConstruct(const Expression& expression) {
 		throw CompileError(spelled + " is or holds an interpolant, which is only made as a copy of a [[stage_in]] one");
 	}
 
+	if (isBoolConversion(expression)) {
+		if (const std::optional<Id> truth = emitPointerTruth(*expression.arguments.front())) {
+			return *truth;
+		}
+	}
+
 	if (isVoidCast(expression)) {
 		throw CompileError("a cast to void has no value; it can only be a statement of its own, "
 			"as in (void)x;");
