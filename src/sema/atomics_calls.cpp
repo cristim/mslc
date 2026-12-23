@@ -1,5 +1,7 @@
 #include "sema/emitter.h"
 
+#include <functional>
+
 namespace mslc {
 
 bool isAtomicFunction(const std::string& name) {
@@ -123,8 +125,57 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 }
 
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
-	if (argument.kind == ExpressionKind::Construct && argument.isPointerCast && argument.constructType->isAtomic) {
+	const auto isAtomicCast = [](const Expression& e) {
+		return e.kind == ExpressionKind::Construct && e.isPointerCast && e.constructType->isAtomic;
+	};
+	if (isAtomicCast(argument)) {
 		return atomicCastAddress(argument, function, isSigned, isFloat);
+	}
+	// &((device atomic_int*)p)[i], (device atomic_int*)p + i + j and i + the cast: steps of atomics from the cast.
+	std::vector<std::pair<const Expression*, bool>> steps;
+	const Expression* cast = &argument;
+	if (argument.kind == ExpressionKind::Unary && argument.unaryOperator == UnaryOperator::AddressOf
+		&& argument.left->kind == ExpressionKind::Index && argument.left->arguments.size() == 1) {
+		steps.emplace_back(argument.left->arguments[0].get(), false);
+		cast = argument.left->left.get();
+	}
+	while (cast->kind == ExpressionKind::Binary && (cast->binaryOperator == BinaryOperator::Add
+			|| cast->binaryOperator == BinaryOperator::Subtract)) {
+		const bool subtract = cast->binaryOperator == BinaryOperator::Subtract;
+		const std::function<bool(const Expression&)> holds = [&](const Expression& e) {
+			return isAtomicCast(e) || (e.kind == ExpressionKind::Binary && (e.binaryOperator == BinaryOperator::Add
+					|| e.binaryOperator == BinaryOperator::Subtract) && (holds(*e.left) || holds(*e.right)));
+		};
+		if (holds(*cast->left)) {
+			steps.emplace_back(cast->right.get(), subtract);
+			cast = cast->left.get();
+		} else if (!subtract && holds(*cast->right)) {
+			steps.emplace_back(cast->left.get(), false);
+			cast = cast->right.get();
+		} else {
+			break;
+		}
+	}
+	if (cast != &argument && isAtomicCast(*cast)) {
+		if (cast->constructType->addressSpace == AddressSpace::Threadgroup) {
+			throw CompileError(function + " takes a step from a cast to a device atomic pointer only");
+		}
+		const Id address = atomicCastAddress(*cast, function, isSigned, isFloat);
+		const Id longType = _types.scalar(ScalarKind::Long);
+		const Id ulongType = _types.scalar(ScalarKind::ULong);
+		Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, ulongType, { address });
+		// The innermost step is written first.
+		for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
+			const Id value = emitExpression(*it->first);
+			const auto kind = _types.scalarKindOf(_builder.typeOf(value));
+			if (!kind || *kind == ScalarKind::Float || *kind == ScalarKind::Half || *kind == ScalarKind::Bool) {
+				throw CompileError(function + " takes an integer step from an atomic pointer");
+			}
+			const Id bytes = _builder.emitTyped(spirv::OpIMul, longType, { convertImplicit(value, longType),
+				convertImplicit(constantU32(4), longType) });
+			integer = _builder.emitTyped(it->second ? spirv::OpISub : spirv::OpIAdd, ulongType, { integer, bytes });
+		}
+		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(address), { integer });
 	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
