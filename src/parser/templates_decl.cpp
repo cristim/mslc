@@ -606,7 +606,7 @@ void Parser::parseTemplateDeclaration() {
 	declareName(qualified, "function");
 	if (declaration.stage != Stage::None) { rejectUsingConflict(qualified, "function", nullptr); }
 	(declaration.stage == Stage::None ? _unit.functionTemplates : _entryTemplateNames).insert(qualified);
-	std::vector<FunctionTemplate>& targetList = declaration.stage == Stage::None
+	std::deque<FunctionTemplate>& targetList = declaration.stage == Stage::None
 		? _unit.templates : _unit.entryTemplates;
 	declaration.endAt = _position;
 
