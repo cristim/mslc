@@ -294,11 +294,34 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 	return true;
 }
 
+// A gated [[attribute(n)]] field is lowered in a vertex function's [[stage_in]] struct only. In a buffer it
+// would have to leave the layout when its gate is false, which is not done.
+static void requireNoGatedAttributes(const StructDecl* decl) {
+	if (!decl) {
+		return;
+	}
+	for (const StructField& field: decl->fields) {
+		if (field.attributes.attributeIndex && !field.attributes.functionConstant.empty()) {
+			throw CompileError("the member \"" + field.name + "\" of \"" + decl->name + "\" is gated by "
+				"[[function_constant]], which is not lowered in a buffer's struct");
+		}
+	}
+}
+
+// A buffer holds no interpolant: it names an input of one fragment function.
+static void rejectInterpolantInMemory(const TranslationUnit& unit, const std::string& name) {
+	if (unit.holdsInterpolant(name)) {
+		throw CompileError("struct \"" + name + "\" is or holds an interpolant, which has no memory layout");
+	}
+}
+
 // A struct as the element of an array of it: the same members with their
 // offsets, and no Block decoration. Vulkan requires a struct nested inside a
 // Block to be laid out, and rejects a Block-decorated struct inside an array, so
 // this is a third form between the value struct and the buffer's block.
 Id TypeTable::arrayElementStruct(const std::string& name) {
+	requireNoGatedAttributes(_unit.findStruct(name));
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _elementStructs.find(name);
 	if (cached != _elementStructs.end()) {
 		return cached->second;
@@ -323,6 +346,14 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 	return id;
 }
 
+// A constructor can leave a member unset, which would read as the first input, and a copy by one would assign it.
+static void rejectConstructorOverInterpolant(const TranslationUnit& unit, const StructDecl& decl) {
+	if (decl.hasConstructors && unit.holdsInterpolant(decl.name)) {
+		throw CompileError("struct \"" + decl.name + "\" holds an interpolant and declares a constructor, which mslc "
+			"does not lower: copy the [[stage_in]] interpolant into a struct without one");
+	}
+}
+
 Id TypeTable::valueStruct(const std::string& name) {
 	const auto cached = _valueStructs.find(name);
 	if (cached != _valueStructs.end()) {
@@ -336,6 +367,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 		return InvalidId;
 	}
 	requireNoResourceMembers(*decl);
+	rejectConstructorOverInterpolant(_unit, *decl);
 	if (decl->unionCount != 0) {
 		throw CompileError("struct \"" + name + "\" has an anonymous union, so it has no value form: it is lowered only where it is read and "
 			"written in a buffer, member by member, and a copy, a local, an argument, a return or a member of another "
@@ -378,6 +410,8 @@ Id TypeTable::valueStruct(const std::string& name) {
 }
 
 Id TypeTable::namedStruct(const std::string& name) {
+	requireNoGatedAttributes(_unit.findStruct(name));
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _structs.find(name);
 	if (cached != _structs.end()) {
 		return cached->second;
@@ -449,28 +483,14 @@ std::vector<const FunctionDecl*> selectEntryPoints(const TranslationUnit& unit, 
 	}
 
 	if (!found.empty()) {
-		// Two entry points of one module cannot share a name: Vulkan's validation
-		// rule is that entry points are identified by name within an execution
-		// model, and a module with two of the same is rejected with "Entry points
-		// cannot share the same name and ExecutionMode". This is reachable now
-		// that a module may carry several kernels, since a header holding a
-		// kernel and included twice declares it twice.
-		std::set<std::string> names;
-		for (const FunctionDecl* function: found) {
-			if (!names.insert(function->name).second) {
-				throw CompileError("two entry points are named \"" + function->name
-					+ "\"; a module may have several kernels, but entry points are "
-					"identified by name within one execution model, so the names must differ");
-			}
-		}
-
 		// A kernel's workgroup size is OpExecutionModeId LocalSizeId over three
 		// spec constants at SpecId 0, 1, 2, and indium writes constantID 0, 1, 2
 		// once per pipeline against the module it was handed, so there is one
 		// set of ids per module. That is why a module carries one size, and it
 		// is also why it can carry several kernels: they all read the same
 		// three constants, and [[threads_per_threadgroup]] reads that same size
-		// rather than naming one of its own.
+		// rather than naming one of its own. A kernel with a required size is
+		// the exception: its LocalSize and what it reads are literals.
 		//
 		// A second set of spec constants is still not emitted: two decorated
 		// constants per SpecId validate and no driver can resolve them.

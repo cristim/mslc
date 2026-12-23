@@ -2,8 +2,8 @@
 //
 // Apple rejects discard_fragment() in a kernel, with this note:
 //   note: function 'air.discard_fragment' is not allowed within a kernel function
-// The same reasoning as the vertex case: OpKill terminates an invocation, and a
-// compute invocation has no fragment.
+// The same reasoning as the vertex case: SPIR-V demotes only fragment invocations, and a
+// compute invocation has none.
 #include <metal_stdlib>
 using namespace metal;
 kernel void discard_fragment_in_a_kernel_is_an_error(device uint *out [[buffer(0)]])

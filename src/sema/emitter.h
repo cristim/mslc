@@ -79,15 +79,29 @@ class Emitter {
 	// "constant bool b = is_function_constant_defined(c);": b, and the c it stands for.
 	std::map<std::string, std::string> _functionConstantDefinedAliases;
 	// A file-scope constant whose initialiser reads a function constant, as "constant bool b = n > 0;" with n
-	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read.
+	// one: a specialization constant computed from those (OpSpecConstantOp), declared where it is first read,
+	// or with computed, a float, half or vector evaluated at run time by each function that reads it, with
+	// value unused.
 	// reads is every function constant under it, through other such constants too, for the reflection.
 	struct DerivedFunctionConstant {
 		const VariableDeclaration* declaration = nullptr;
 		Id value = InvalidId;
 		bool emitting = false;
+		bool computed = false;
 		std::set<std::string> reads;
 	};
 	std::map<std::string, DerivedFunctionConstant> _derivedFunctionConstants;
+	// The computed constants the function being emitted reads, evaluated once ahead of its body: code is what
+	// evaluates them, in the order one needs another, first its block and last the one the code ends in.
+	struct Prologue {
+		std::vector<spirv::Instruction> code;
+		std::map<std::string, Id> values;
+		Id first = InvalidId;
+		Id last = InvalidId;
+	};
+	Prologue _prologue;
+	// An integer division or remainder is being emitted into a prologue, where no condition of the source guards it.
+	bool _computingConstant = false;
 	// The calls emitted so far whose function returns a reference, which is lowered as a value.
 	std::set<const Expression*> _referenceCalls;
 	// The function constants each function reads in the code emitted for it, and the functions each calls:
@@ -95,10 +109,8 @@ class Emitter {
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
-	// The functions whose emitted code calls get_num_samples() or reads quad_is_helper_thread() or simd_is_helper_thread() in a
-	// fragment stage, kept the same way.
+	// The functions whose emitted code calls get_num_samples() in a fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
-	std::set<const FunctionDecl*> _helperInvocationReaders;
 	// The file-scope samplers, by name, and the ones the entry point being
 	// emitted names, which are looked up after its own parameters and locals.
 	std::map<std::string, const VariableDeclaration*> _fileScopeSamplers;
@@ -110,6 +122,8 @@ class Emitter {
 	// needs the value rather than a reference to a constant.
 	std::map<std::string, FoldedConstant> _folded;
 	std::map<Id, FoldedConstant> _localFolded;
+	// The components of the int vector constants, by the constant's id or the const local's variable id.
+	std::map<Id, std::vector<int32_t>> _intVectors;
 	// Set when a fold meets an operation a constant expression may not contain:
 	// a signed overflow, a division by zero, a shift by a bad count, a NaN. The
 	// value is still computed, since only a constexpr needs it to be an error.
@@ -192,6 +206,7 @@ class Emitter {
 	bool _minLodDeclared = false;
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
+	bool _demoteExtensionDeclared = false;
 	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
@@ -206,9 +221,8 @@ class Emitter {
 	std::vector<StageVariable> _outputs;
 	// The [[stage_in]] parameter and one Input per field.
 	const Parameter* _stageIn = nullptr;
-	// The kernel's [[threads_per_threadgroup]] parameter, and the spec constants
-	// that hold the workgroup size it reads.
-	const Parameter* _threadsPerThreadgroup = nullptr;
+	// The kernel's grid and threadgroup size parameters (loadSizeBuiltins).
+	std::vector<const Parameter*> _sizeBuiltins;
 	// The parameters whose value is derived from a builtin or the workgroup size.
 	struct DerivedBuiltin {
 		const Parameter* parameter;
@@ -217,25 +231,31 @@ class Emitter {
 		std::optional<spirv::BuiltInValue> source;
 	};
 	std::vector<DerivedBuiltin> _derivedBuiltins;
+	// The entry point's workgroup size: the module's spec constants, or literals for a kernel with a required size.
 	Id _localSize[3] = { InvalidId, InvalidId, InvalidId };
+	Id _specLocalSize[3] = { InvalidId, InvalidId, InvalidId };
 	// The grid size of a kernel that skips the threads outside it (ModuleOptions::maskGridSize): three
 	// spec constants shared by the module, and the Input variable of the thread position in the grid
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	// The NumWorkgroups Input variable, when the kernel reads it.
+	Id _numWorkgroupsVariable = InvalidId;
 	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
 	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> _builtinReads;
 	bool _masksGridSize = false;
-	// The fragment stage's HelperInvocation input and get_num_samples()'s sample count, one each for the module.
-	Id _helperInvocation = InvalidId;
+	// get_num_samples()'s sample count, one for the module.
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
-	// Framebuffer fetch: a [[color(n)]] parameter and the value it is read into.
-	struct AttachmentParameter {
+	// A parameter read into a local at the top of the function: a [[color(n)]] framebuffer fetch, or a
+	// built-in declared by declareFragmentInput.
+	struct LoadedParameter {
 		const Parameter* parameter;
 		StageVariable variable;
 	};
-	std::vector<AttachmentParameter> _attachmentParameters;
+	std::vector<LoadedParameter> _loadedParameters;
+	// The BuiltIns this entry point has an Input variable for; Vulkan forbids two of one.
+	std::set<spirv::BuiltInValue> _inputBuiltins;
 	std::set<uint32_t> _attachmentIndices;
 	// At most one BuiltIn FragCoord Input variable per fragment entry point,
 	// whether it comes from a stage-struct [[position]] field or a direct
@@ -375,6 +395,11 @@ public:
 private:
 	void emitEntryPoint(spirv::Id functionType);
 	Id constantU32(uint32_t value);
+	// MakeAvailable and MakeVisible, which an acquire-release barrier of a device-coherent module carries.
+	uint32_t availabilitySemantics(uint32_t order = 0x8) const {
+		// MakeAvailable goes with a release (0x4) or acquire-release (0x8) order, MakeVisible with an acquire (0x2) one.
+		return !_unit.deviceCoherence ? 0 : (order & (0x4 | 0x8) ? 0x2000u : 0u) | (order & (0x2 | 0x8) ? 0x4000u : 0u);
+	}
 	Id constantU64(uint64_t value);
 // indium splits descriptor sets by stage: set 0 from the vertex function,
 // set 1 from the fragment function. A kernel has one set.
@@ -392,9 +417,10 @@ uint32_t descriptorSet() const {
 	// the SPIR-V type, so a pointer's own scaling would walk the wrong elements.
 	Id elementStep(Id pointer, const Expression& index, Id pointeeType, uint32_t stride,
 		bool negateOffset = false);
-	void loadThreadsPerThreadgroup();
+	void loadSizeBuiltins();
 	void loadDerivedBuiltins();
 	void declareGridMaskInput();
+	void declareComputeIdInput(Id& variable, spirv::BuiltInValue builtin);
 	void emitGridMask();
 	// The address of a packed vector's storage, viewed as a pointer to the
 	// vector itself, which is what a load or store wants.
@@ -424,8 +450,9 @@ uint32_t descriptorSet() const {
 	bool constantLeaves(const Expression& expression, const std::string& excluded);
 	bool namesConstexprAggregate(const Expression& expression);
 	bool provenByFolding(const Expression& expression, const std::string& excluded);
-	FoldedConstant foldComparison(BinaryOperator op, FoldedConstant left, FoldedConstant right);
 	FoldedConstant foldInitializer(const Type& type, const Expression& initializer, bool braced = false);
+	bool constantRunsConstructor(const Type& type) const;
+	void requireNoConstantConstructor(const Type& type) const;
 	void foldStructInitializer(FoldedConstant& folded, const StructDecl& decl,
 		const Expression& initializer);
 	FoldedConstant foldMatrix(const Expression& expression, const Type* expected);
@@ -441,8 +468,10 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldBinary(const Expression& expression);
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
+	// The reflection's "metal_index", or "metal_index_constant" for an index from a function constant.
+	std::string metalIndexJson(const ResourceIndex& index);
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
-	void declareBufferParameter(const Parameter& parameter, size_t index, uint32_t bindingIndex);
+	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex, bool reflect = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
@@ -475,7 +504,7 @@ uint32_t descriptorSet() const {
 	struct ArgumentBuffer {
 		const Parameter* parameter = nullptr;
 		size_t index = 0;
-		uint32_t metalIndex = 0;
+		ResourceIndex metalIndex;
 		uint64_t encodedLength = 0;
 		uint32_t alignment = 1;
 		// The shader reads the buffer's memory, so it has a Buffer entry too.
@@ -484,7 +513,7 @@ uint32_t descriptorSet() const {
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
-	void declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex);
+	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
 	static constexpr size_t kMaxArgumentMembers = 4096;
 	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
 		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
@@ -533,6 +562,12 @@ uint32_t descriptorSet() const {
 	Id functionConstantValue(const std::string& name, bool defined);
 	void declareDerivedFunctionConstant(const VariableDeclaration& declaration);
 	Id derivedFunctionConstantValue(const std::string& name);
+	Id computeDerivedConstant(const VariableDeclaration& declaration);
+	void placePrologue(size_t start, Id entry);
+	void requireScalarGates() const;
+	// A gated argument's "function_constant" reflection field, empty for an ungated one. It lists the function
+	// constants behind the gate, which no code may read.
+	std::string gateJson(const std::string& gate);
 	Id gateValue(const std::string& name);
 	Id emitSpecConstantExpression(const Expression& expression, const std::string& constant);
 	Id specConstantConvert(Id value, Id type);
@@ -565,6 +600,9 @@ uint32_t descriptorSet() const {
 	void emitTextureWrite(const Expression& call, const Binding& texture);
 	void emitTextureFence(const Expression& call, const Binding& texture);
 	Id emitTextureCall(const Expression& call);
+	// The interpolant struct of the receiver of an interpolate_at_* call, or null for any other call.
+	const StructDecl* interpolantReceiver(const Expression& call);
+	Id emitInterpolation(const Expression& call, const StructDecl& interpolant);
 	Id emitTextureSample(const Expression& call, const Binding& texture, bool compare = false);
 	Id compareValue(const Expression& argument, const std::string& callName);
 	Id emitTextureRead(const Expression& call, const Binding& texture);
@@ -574,7 +612,13 @@ uint32_t descriptorSet() const {
 	Binding samplerArgument(const Expression& argument, ResourceKind kind, const std::string& callName);
 	Id samplingCoordinate(const Expression& coordinate, ResourceKind kind, const Expression* layer, const std::string& callName);
 	Id emitTextureSize(const Expression& call, const Binding& texture, SizeComponent component);
-	Id literalOffset(const Expression& expression, uint32_t width);
+	Id constantOffset(const Expression& expression, uint32_t width);
+	Id offsetMipLevel(const Binding& sampler, Id image, Id combined, Id coordinate, Id lod, Id bias, Id minLod,
+		Id gradientX, Id gradientY, bool implicit, bool levelZero, uint32_t dimensions, bool arrayed);
+	Id levelSize(Id image, Id level, uint32_t dimensions, bool arrayed);
+	std::optional<std::vector<int32_t>> constantIntVector(const Expression& expression, uint32_t width);
+	std::optional<int32_t> constantInt(const Expression& expression);
+	void recordIntVector(Id id, const Type& type, const Expression& initializer);
 	Id layerIndex(const Expression& layer, const std::string& callName, const char* what = "array index");
 	Id appendLayers(Id coordinate, ResourceKind kind, const std::vector<ExpressionPtr>& arguments, size_t first,
 		const std::string& callName);
@@ -593,6 +637,9 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
 	void declareStageOutputs();
 	void loadStageInputs();
+	Id readStageVariable(const StageVariable& input);
+	StageVariable declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
+		const std::string& what);
 	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);
@@ -669,7 +716,12 @@ uint32_t descriptorSet() const {
 	Id emitMatrixElementwise(BinaryOperator op, Id left, Id right);
 	Id emitUnary(const Expression& expression);
 	Id emitUnaryOperation(UnaryOperator op, Id operand, Id type);
-	void emitReferenceDeclaration(const VariableDeclaration& declaration);
+	// type is what the place holds, where the caller knows it (an array, which no auto deduces). onlyRead binds
+	// const memory without a const in the declaration: the source of a by-value copy.
+	void emitReferenceDeclaration(const VariableDeclaration& declaration, const Type* type = nullptr,
+		bool onlyRead = false);
+	// "auto [a, b] = e;": one hidden local, a copy or a reference, and each name a reference to a part of it.
+	void emitBindingDeclaration(const VariableDeclaration& declaration, bool storageOnly);
 	void emitLocalArray(const VariableDeclaration& declaration, const Type& type, bool storageOnly);
 	void declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId);
 	Id arrayTypeOf(const Type& type);
@@ -683,13 +735,14 @@ uint32_t descriptorSet() const {
 	Id emitArrayListValue(const Type& type, const Expression& list);
 	Id emitLocalArrayIndex(const Expression& expression, bool asAddress);
 	const Binding* arrayRootBinding(const Expression& expression, size_t& depth) const;
-	void declareFileScopeArray(const VariableDeclaration& declaration, size_t position);
+	void declareFileScopeArray(const VariableDeclaration& declaration, size_t visibleFrom);
 	void bindFileScopeArrays(size_t declaredBefore);
 	std::unique_ptr<FileScopeView> viewFileScope(const Expression& expression);
 	FileScopeView::Stack _fileScopeViews;
 	struct FileScopeArray {
 		std::string name;
-		size_t position = 0;
+		// Seen by a function with at least this many file-scope declarations above it.
+		size_t visibleFrom = 0;
 		Id variable = InvalidId;
 		Id type = InvalidId;
 		Type msl;
@@ -701,6 +754,7 @@ uint32_t descriptorSet() const {
 	void validateConstexprInitializer(const VariableDeclaration& declaration, const Type& type);
 	std::optional<std::string> enumOf(const Expression& expression);
 	bool isComponentValue(const Expression& expression);
+	std::optional<std::string> enumDeducedByCall(const Expression& call);
 	// The tag of the scoped enum an expression has the type of (component included), or empty.
 	std::string scopedEnumOf(const Expression& expression);
 	void checkBinaryComponentOperands(BinaryOperator op, const Expression& left, const Expression& right);
@@ -773,13 +827,16 @@ uint32_t descriptorSet() const {
 	ElementIndex elementIndex(const Expression& expression, uint32_t width);
 	Id emitMatrixValueColumn(Id matrixValue, const TypeTable::MatrixInfo& matrix, const Expression& index);
 	Id wordIndex(Id index, const char* what);
-	Id stepIndex(const Expression& expression, const char* what);
+	Id stepIndex(const Expression& expression, const char* what, uint32_t length = 0);
 	Id emitMember(const Expression& expression);
 	const Type* pointerMemberType(const Expression& expression);
 	std::optional<Binding> pointerMemberBinding(const Expression& expression);
 	size_t arrayMemberRank(const Expression& expression, size_t& outIndices);
 	std::optional<Id> emitArrayMemberElement(const Expression& expression, bool asAddress);
-	Id emitMemberAddress(const Expression& expression, Id& outFieldType);
+	// wholeArray takes the address of a C array member itself, which only a reference to it does.
+	Id emitMemberAddress(const Expression& expression, Id& outFieldType, bool wholeArray = false);
+	// The address of a C array: a variable, a member, or an element of one with further dimensions.
+	Id emitArrayAddress(const Expression& place);
 
 	// The file-scope constant an expression names, or null when it names
 	// something else. A constant is a value and not a place, which is what
@@ -811,6 +868,8 @@ uint32_t descriptorSet() const {
 	bool namesUnsizedObject(const Expression& place);
 	std::optional<Type> loweredExpressionType(const Expression& expression);
 	bool mayBePacked(const Expression& expression);
+	// Whether a lowered vector expression is written packed, for overload resolution; nothing where that cannot be told.
+	std::optional<bool> writtenPacking(const Expression& expression);
 	bool readWrittenPacking(Type& deduced, const Expression& initializer);
 	const StructField* typedMember(const Expression& member);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
@@ -847,7 +906,12 @@ uint32_t descriptorSet() const {
 	const ExplicitSpecialization* specializationFor(const TemplateInstance& instance) const;
 	std::vector<const FunctionTemplate*> templatesNamed(const std::string& name) const;
 	std::vector<const FunctionTemplate*> visibleTemplates(const std::vector<std::string>& names,
-		const std::set<std::string>& adl) const;
+		const std::set<std::string>& adl, const Expression& call) const;
+	// The templates a call is resolved against: one with a parameter pack is expanded for the pack size the
+	// call gives it, once per size.
+	std::vector<const FunctionTemplate*> withPacksExpanded(std::vector<const FunctionTemplate*> templates,
+		const Expression& call) const;
+	mutable std::map<std::pair<const FunctionTemplate*, size_t>, std::unique_ptr<FunctionTemplate>> _packExpansions;
 	std::vector<const FunctionTemplate*> templatesCalled(const Expression& call) const;
 	const FunctionDecl* templatePattern(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& given,
 		std::vector<TemplateArgument>& arguments);
@@ -867,6 +931,27 @@ uint32_t descriptorSet() const {
 	bool dependsOnTemplate(const Expression& call);
 	std::string describeTemplate(const FunctionTemplate& declaration, const FunctionDecl& pattern) const;
 	HelperFunction* definedHelper(HelperFunction* entry);
+	// The argument of a constructor call that is the implicit copy constructor, or null.
+	const Expression* impliedCopy(const Expression& call);
+	std::optional<bool> isPrvalue(const Expression& expression);
+	bool declaresCopy(const std::string& type);
+	// What a return has to evaluate so that a copy constructor runs where C++ runs it.
+	const Expression& returnedExpression(const Statement& statement, const Type& type);
+	// The constructor call "type(source)".
+	const Expression& copiedExpression(const std::string& type, const Expression& source);
+	// What "T x = source;" evaluates, so that a copy constructor runs where C++ runs it.
+	const Expression& copyInitialiser(const Type& type, const Expression& source);
+	void refuseUnrunCopy(const Expression& source, const Type& target, Id value, const std::string& place);
+	const StructDecl* classOf(const Expression& expression);
+	void refuseMixedCopy(const Expression& conditional, Id value);
+	// Whether the struct an expression gives, if adlStructOf finds none, is known only by emitting it.
+	bool typedOnlyByEmission(const Expression& expression);
+	// The value of an object with no initialiser: what its default constructor gives, or else each member and
+	// element by the same rule; zero where no constructor is involved.
+	Id emitDefaultValue(const Type& type);
+	Id emitDefaultMembers(const StructDecl& decl, const Type& type, const std::set<std::string>& listed);
+	// The constructor calls emitDefaultValue made, which outlive the emission as the parser's calls do.
+	std::vector<ExpressionPtr> _defaultCalls;
 	// What a call can denote before its arguments are known: every function of every name the
 	// parser found for it (not the ones argument-dependent lookup adds).
 	std::vector<HelperFunction*> helpersCalled(const Expression& call);
@@ -879,6 +964,8 @@ uint32_t descriptorSet() const {
 		const std::vector<const FunctionTemplate*>& templates, const std::set<std::string>& adl,
 		std::vector<Id>& prepared, const Expression* receiver = nullptr);
 	// The member function templates of a struct that a call through "." names, or none.
+	void requireInferableMix(const std::string& name, const std::vector<HelperFunction*>& plain,
+		const std::vector<const FunctionTemplate*>& templates, const std::vector<TemplateArgument>& given);
 	std::vector<const FunctionTemplate*> memberTemplatesOf(const std::string& owner, const std::string& member) const;
 	std::set<std::string> _memberTemplateNames;
 	const Type* returningType(const Expression& call, std::string (*aspect)(const Type&));
@@ -890,6 +977,11 @@ uint32_t descriptorSet() const {
 	size_t instantiationOrder() const {
 		const auto instance = _helper ? _instanceOf.find(_helper) : _instanceOf.end();
 		return instance == _instanceOf.end() ? callerOrder() : instance->second->rootOrder;
+	}
+	// Whether a template is declared too late for the caller. A struct's member template is not: it is visible
+	// wherever it can be named.
+	bool declaredBelow(const FunctionTemplate& declaration) const {
+		return declaration.memberOf.empty() && declaration.order > callerOrder();
 	}
 	void noteCall(const FunctionDecl& callee);
 	bool isPlainVariable(const Expression& expression) const;
@@ -933,6 +1025,10 @@ uint32_t descriptorSet() const {
 		uint32_t arrayElements() const { return binding && !offsetPointer ? binding->arrayElements() : 0; }
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
+		// For a value that is a vector of this many components: whether it is written packed, which the value does
+		// not carry. Unset where that cannot be told.
+		uint32_t width = 0;
+		std::optional<bool> packed;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
 		// parameter of the calling helper.
 		bool buffer() const {
@@ -949,7 +1045,8 @@ uint32_t descriptorSet() const {
 	// Qualification orders two references or two pointers of one conversion rank (the one to a
 	// non-const object is better); -1 where it does not apply.
 	struct ConversionCost { int rank = kNoConversion; int qualification = -1; };
-	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, bool enumArgument) const;
+	// enumTag is the argument's enum, empty for none; a scoped one does not get here.
+	ConversionCost scalarConversionCost(ScalarKind fromKind, ScalarKind toKind, const std::string& enumTag) const;
 	ConversionCost conversionCost(const OverloadArgument& argument, const Parameter& parameter);
 	ConversionCost receiverCost(const OverloadArgument& object, bool constValue, const Parameter& parameter);
 	std::string describeOverloads(const std::vector<HelperFunction*>& entries) const;
@@ -1050,15 +1147,21 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
-	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
-	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held);
+	// held is the scalar the atomic holds: Int, UInt, Float or Bool.
+	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);
+	Id atomicToBits(Id value);
+	Id atomicFromBits(Id bits, Id type);
+	Id atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);
 	Id emitVoteMember(const Expression& call);
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void appendSubgroupBuiltins();
+	void requireDemoteToHelper();
 	Id helperInvocationInput();
+	Id atomicSemantics(uint32_t order, const Expression* flags, const std::string& function);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);
@@ -1072,6 +1175,15 @@ uint32_t descriptorSet() const {
 	Id floatVariantResult(Id value, const std::string& function);
 	Id emitPackBuiltin(const PackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
 	Id emitFieldPackBuiltin(const FieldPackBuiltin& builtin, const std::vector<ExpressionPtr>& arguments);
+	Id emitInterleaveBuiltin(const std::string& name, const std::vector<ExpressionPtr>& arguments);
+	Id emitSignedFieldToFloat(Id word, uint32_t width, uint32_t shift);
+	// The conversions of one field per component, which the pixel data types share with <metal_pack>.
+	Id unpackNormalized(Id words, PackEncoding encoding, uint32_t bits, uint32_t n);
+	Id roundProduct(Id f, const std::vector<uint32_t>& maxima);
+	Id packNormalized(Id floats, PackEncoding encoding, uint32_t bits, uint32_t n);
+	Id unpackFields(const FieldPackBuiltin& builtin, Id word);
+	Id packFields(const FieldPackBuiltin& builtin, Id floats);
+	Id packSignedFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packFloatConstant(Id type, float value);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
@@ -1113,6 +1225,21 @@ uint32_t descriptorSet() const {
 	Id loadFrom(Id pointer, Id pointeeType);
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
+	void refusePixel(Id type);
+	// Pixel data types (sema/pixel_types.cpp): the declaration of the one a type is, or null; the ALU value of
+	// stored bits and back. pixelValue is the ALU value of a pixel data type and any other value as it is.
+	const StructDecl* pixelOf(Id type);
+	Id pixelAluType(const StructDecl& decl);
+	Id pixelBits(Id pixel, const StructDecl& decl);
+	Id pixelLoad(Id pixel, const StructDecl& decl);
+	Id pixelStore(Id value, const StructDecl& decl, Id pixelType);
+	Id pixelValue(Id value);
+	Id srgbToLinear(Id bytes);
+	// The packed float formats of 8.7.4 and 8.7.5, between a uint and a float3.
+	Id unpackRg11b10(Id word);
+	Id packRg11b10(Id value);
+	Id unpackRgb9e5(Id word);
+	Id packRgb9e5(Id value);
 	Id convertArray(Id value, Id fromType, Id toType);
 	Id convertElement(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);

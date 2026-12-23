@@ -87,7 +87,7 @@ StageVariable Emitter::declareFramebufferFetch(const Type& type, uint32_t index,
 	const Type* output = nullptr;
 	if (const StructDecl* decl = structValue(returned)) {
 		for (const StructField& field: decl->fields) {
-			if (field.attributes.colorIndex == index && field.attributes.functionConstant.empty()) {
+			if (fragmentColorIndex(*decl, field) == index && field.attributes.functionConstant.empty()) {
 				output = &field.type;
 			}
 		}
@@ -122,8 +122,10 @@ void Emitter::declareAttachments() {
 			fetches.push_back(&input);
 		}
 	}
-	for (AttachmentParameter& fetched: _attachmentParameters) {
-		fetches.push_back(&fetched.variable);
+	for (LoadedParameter& loaded: _loadedParameters) {
+		if (loaded.variable.attachment) {
+			fetches.push_back(&loaded.variable);
+		}
 	}
 	std::sort(fetches.begin(), fetches.end(), [](const StageVariable* a, const StageVariable* b) {
 		return *a->attachment < *b->attachment;
@@ -152,6 +154,17 @@ Id Emitter::readAttachment(const StageVariable& attachment) {
 	return convert(texel, attachment.interfaceType, attachment.valueType);
 }
 
+Id Emitter::readStageVariable(const StageVariable& input) {
+	if (input.attachment) {
+		return readAttachment(input);
+	}
+	const Id loaded = loadFrom(input.variable, input.interfaceType);
+	if (input.arrayOfOne) {
+		return _builder.emitTyped(spirv::OpCompositeExtract, input.valueType, { loaded, 0u });
+	}
+	return convert(loaded, input.interfaceType, input.valueType);
+}
+
 // Run per sample, FragCoord.xy is where the sample is, while Apple's [[position]] stays at the pixel centre
 // (MSL 5.5). floor keeps a sample on the pixel's left or top edge in its pixel. z and w: known-issues.md.
 Id Emitter::pixelCentre(Id fragCoord) {
@@ -168,13 +181,13 @@ Id Emitter::pixelCentre(Id fragCoord) {
 // the Input variables at the top of the function, so a field of it is read
 // the way a field of any local is.
 void Emitter::loadStageInputs() {
-	for (const AttachmentParameter& fetched: _attachmentParameters) {
-		const Id declared = fetched.variable.valueType;
+	for (const LoadedParameter& loaded: _loadedParameters) {
+		const Id declared = loaded.variable.valueType;
 		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
 			_types.pointer(spirv::StorageClass::Function, declared),
 			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-		_builder.emit(spirv::OpStore, { local, readAttachment(fetched.variable) });
-		bindLocal(fetched.parameter->name, local, declared, fetched.parameter->type);
+		_builder.emit(spirv::OpStore, { local, readStageVariable(loaded.variable) });
+		bindLocal(loaded.parameter->name, local, declared, loaded.parameter->type);
 	}
 
 	// A [[position]] parameter is otherwise the Input variable itself.
@@ -195,12 +208,13 @@ void Emitter::loadStageInputs() {
 	const StructDecl* decl = structValue(_stageIn->type);
 	std::vector<uint32_t> fields;
 	for (const StageVariable& input: _stageInputs) {
-		if (input.attachment) {
-			fields.push_back(readAttachment(input));
+		if (input.interpolantType != InvalidId) {
+			// The handle holds the input's place in _stageInputs, which the methods compare.
+			fields.push_back(_builder.emitDeclTyped(spirv::OpConstantComposite, input.interpolantType,
+				{ constantU32(static_cast<uint32_t>(fields.size())) }));
 			continue;
 		}
-		const Id loaded = loadFrom(input.variable, input.interfaceType);
-		const Id value = convert(loaded, input.interfaceType, input.valueType);
+		const Id value = readStageVariable(input);
 		// One StageVariable per field, in the struct's order.
 		const bool position = decl->fields[fields.size()].attributes.position;
 		fields.push_back(_perSample && position ? pixelCentre(value) : value);
@@ -215,33 +229,46 @@ void Emitter::loadStageInputs() {
 	bindLocal(_stageIn->name, local, structType, _stageIn->type);
 }
 
-// [[threads_per_threadgroup]] is the workgroup size, which the module holds as
-// three spec constants for indium to fill in. indium refuses a partial
-// threadgroup, so the size is the same for every group. The parameter lives
-// in the function's own storage, as a by-value parameter does.
-void Emitter::loadThreadsPerThreadgroup() {
-	if (!_threadsPerThreadgroup) {
-		return;
+// [[threads_per_threadgroup]] and [[dispatch_threads_per_threadgroup]] are the workgroup size, which the
+// module holds as three spec constants for indium to fill in, or as literals in a kernel with
+// [[required_threads_per_threadgroup]]. In a partial threadgroup of a dispatchThreads
+// Metal's threads_per_threadgroup is smaller; mslc gives the dispatch value there too (known-issues.md).
+// [[threads_per_grid]] is the threadgroup count times that size, or in a kernel that skips threads the grid
+// size where the host set one: the constants default to the largest value, so the smaller of the two is
+// right either way. The parameter lives in the function's own storage, as a by-value parameter does.
+void Emitter::loadSizeBuiltins() {
+	for (const Parameter* parameter: _sizeBuiltins) {
+		const bool grid = *parameter->attributes.builtin == ParameterAttributes::Builtin::ThreadsPerGrid;
+		const Type& type = parameter->type;
+		const Id declared = declaredTypeOf(type);
+		const Id component = _types.scalar(type.scalar);
+		const uint32_t width = type.isScalar() ? 1 : type.vectorWidth;
+		const Id groups = grid ? _builder.emitTyped(spirv::OpLoad, _types.vector(ScalarKind::UInt, 3),
+			{ _numWorkgroupsVariable }) : InvalidId;
+		std::vector<uint32_t> parts;
+		for (uint32_t i = 0; i < width; ++i) {
+			Id part = _localSize[i];
+			if (grid) {
+				const Id count = _builder.emitTyped(spirv::OpCompositeExtract, _uintType, { groups, i });
+				part = _builder.emitTyped(spirv::OpIMul, _uintType, { count, _localSize[i] });
+				if (_masksGridSize) {
+					const Id less = _builder.emitTyped(spirv::OpULessThan, _boolType, { _gridSize[i], part });
+					part = _builder.emitTyped(spirv::OpSelect, _uintType, { less, _gridSize[i], part });
+				}
+			}
+			parts.push_back(type.scalar == ScalarKind::UInt ? part
+				: _builder.emitTyped(spirv::OpUConvert, component, { part }));
+		}
+
+		const Id value = width == 1 ? parts[0]
+			: _builder.emitTyped(spirv::OpCompositeConstruct, declared, parts);
+		const Id local = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, declared),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { local, value });
+
+		bindLocal(parameter->name, local, declared, type);
 	}
-
-	const Type& type = _threadsPerThreadgroup->type;
-	const Id declared = declaredTypeOf(type);
-	const Id component = _types.scalar(type.scalar);
-	const uint32_t width = type.isScalar() ? 1 : type.vectorWidth;
-	std::vector<uint32_t> parts;
-	for (uint32_t i = 0; i < width; ++i) {
-		parts.push_back(type.scalar == ScalarKind::UInt ? _localSize[i]
-			: _builder.emitTyped(spirv::OpUConvert, component, { _localSize[i] }));
-	}
-
-	const Id value = width == 1 ? parts[0]
-		: _builder.emitTyped(spirv::OpCompositeConstruct, declared, parts);
-	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
-		_types.pointer(spirv::StorageClass::Function, declared),
-		{ static_cast<uint32_t>(spirv::StorageClass::Function) });
-	_builder.emit(spirv::OpStore, { local, value });
-
-	bindLocal(_threadsPerThreadgroup->name, local, declared, type);
 }
 
 // A quadgroup is four consecutive lanes of a simdgroup, and four consecutive threads of a workgroup (the
@@ -388,7 +415,8 @@ void Emitter::checkStageInterfacesAgree() const {
 				const StructField& field = decl->fields[index];
 				if (!field.attributes.position && !field.attributes.pointSize && !field.attributes.clipDistance
 					&& !field.attributes.renderTargetArrayIndex && !field.attributes.viewportArrayIndex
-					&& !field.attributes.colorIndex) {
+					&& !field.attributes.colorIndex && !field.attributes.sampleMask
+					&& !field.attributes.fragmentInput) {
 					fields.push_back({ field.attributes.userName.value_or(field.name),
 						stageFieldTypeName(field.type), *locations[index] });
 				}
@@ -509,7 +537,7 @@ void Emitter::checkStageInterfacesAgree() const {
 // from it and a store through r writes to it. A local variable is aliased by
 // copying its binding; an element or a member, or a reference parameter, is a
 // place reached by address, which the binding then holds.
-void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
+void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, const Type* type, bool onlyRead) {
 	if (declaration.type.isAtomic) {
 		// The reference is a const pointer to the atomic.
 		VariableDeclaration pointer;
@@ -530,7 +558,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		return;
 	}
 	// T& r = *p through a pointer local names the array element or variable p points at.
-	if (!declaration.type.isConst) {
+	if (!declaration.type.isConst && !onlyRead) {
 		requireStorableThroughPointer(*declaration.initializer);
 	}
 	const Expression* lowered = lowerArrayPointers(*declaration.initializer);
@@ -538,9 +566,11 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	// T& r = a[1] through an overloaded operator[] names what the call refers to. A const reference would
 	// also take a copy, so it keeps the call when the operator cannot be inlined.
 	const Expression* referred = bindIndexOperatorPlace(initializer,
-		declaration.type.isConst ? IndexPlace::Lowerable : IndexPlace::Reference);
+		declaration.type.isConst && declaration.bindings.empty() ? IndexPlace::Lowerable : IndexPlace::Reference);
 	const Expression& place = referred ? *referred : initializer;
-	if (declaration.type.isAuto) {
+	if (type) {
+		// The place is a part of an object, whose declarations give its type.
+	} else if (declaration.type.isAuto) {
 		if (const auto given = enumOf(place); given && !given->empty()) {
 			throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
 				+ *given + ", which is not lowered yet; write the enum type");
@@ -599,11 +629,19 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	const Binding* rootBinding = findBinding(root);
 	const bool rootReadOnly = (rootBinding && rootBinding->readOnly)
 		|| (!rootBinding && _constants.count(root.name));
-	const bool constReference = declaration.type.isConst
+	const bool constReference = onlyRead || declaration.type.isConst
 		|| declaration.type.addressSpace == AddressSpace::Constant;
-	if (rootReadOnly && !constReference) {
+	// The auto of a structured binding deduces const from such a source.
+	if (rootReadOnly && !constReference && declaration.bindings.empty()) {
 		throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
 			"constant memory or a const variable");
+	}
+
+	const bool rootCoherent = rootBinding && rootBinding->pointeeMsl.coherent;
+	if (rootCoherent && !declaration.type.coherent && !declaration.type.isAuto
+		&& declaration.type.addressSpace == AddressSpace::Device) {
+		throw CompileError("the reference \"" + declaration.name + "\" is bound to coherent memory and is not "
+			"coherent-qualified; only a cast drops coherent");
 	}
 
 	if (place.kind == ExpressionKind::Identifier && rootBinding
@@ -611,23 +649,35 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 		&& rootBinding->storageClass == spirv::StorageClass::Function) {
 		Binding alias = *rootBinding;
 		alias.readOnly = alias.readOnly || constReference;
-		const Type referenced = declaration.type.isAuto
-			? deduceAutoType(declaration.type, alias.pointeeType, declaration.name) : declaration.type;
-		requireSameReferent(declaration, referenced, alias.pointeeType);
+		if (!type) {
+			const Type referenced = declaration.type.isAuto
+				? deduceAutoType(declaration.type, alias.pointeeType, declaration.name) : declaration.type;
+			requireSameReferent(declaration, referenced, alias.pointeeType);
+		}
 		_bindings[declaration.name] = alias;
 		return;
 	}
 
-	const Id address = emitPlaceAddress(place);
+	const bool cArray = type && type->arrayLength && !type->isStdArray;
+	const Id address = cArray ? emitArrayAddress(place) : emitPlaceAddress(place);
 	const Id pointee = valueTypeAt(address);
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
-	Type referenced = declaration.type.isAuto
+	// A buffer lays an array out apart from a local one, and only indexing to a value of its own reads that.
+	if (cArray && *storageClass == spirv::StorageClass::PhysicalStorageBuffer && (type->arrayRank() != 1
+			|| !type->namedType.empty() || type->isPacked || type->scalar == ScalarKind::Bool)) {
+		throw CompileError("the reference \"" + declaration.name + "\" names an array in a buffer that is not a "
+			"one-dimensional array of scalars, vectors or matrices, which is not lowered; copy the struct to a "
+			"local first");
+	}
+	Type referenced = type ? *type : declaration.type.isAuto
 		? deduceAutoType(declaration.type, pointee, declaration.name) : declaration.type;
-	const bool packedUnknown = declaration.type.isAuto && readWrittenPacking(referenced, place);
-	requireSameReferent(declaration, referenced, pointee);
+	const bool packedUnknown = !type && declaration.type.isAuto && readWrittenPacking(referenced, place);
+	if (!type) {
+		requireSameReferent(declaration, referenced, pointee);
+	}
 
 	Binding binding;
 	binding.id = address;
@@ -635,6 +685,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration) {
 	binding.pointeeType = pointee;
 	binding.storageClass = *storageClass;
 	binding.pointeeMsl = referenced;
+	binding.pointeeMsl.coherent = referenced.coherent || rootCoherent;
 	binding.structType = referenced.namedType.empty()
 		? nullptr : _unit.findStruct(referenced.namedType);
 	binding.readOnly = constReference || rootReadOnly;

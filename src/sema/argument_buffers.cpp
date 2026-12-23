@@ -206,7 +206,7 @@ const StructDecl* Emitter::argumentBufferStructOf(const Type& type) const {
 // A parameter that is an argument buffer. Textures and samplers are bindings of their own, declared with the
 // other resources (declareArgumentBufferResources). The other members are read from the buffer's memory, so a
 // buffer that has any is also an ordinary buffer parameter at the same index.
-void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, uint32_t metalIndex) {
+void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex) {
 	const StructDecl& decl = *argumentBufferStructOf(parameter.type);
 	const std::string what = "argument buffer \"" + parameter.name + "\" (" + decl.name + ")";
 	if (!parameter.isReference && !parameter.type.isPointer) {
@@ -404,8 +404,9 @@ void Emitter::declareArgumentBufferResources() {
 			}
 			members += (members.empty() ? "" : ", ") + json;
 		}
-		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", \"metal_index\": " + std::to_string(buffer.metalIndex)
+		addReflectionEntry("{ \"kind\": \"ArgumentBuffer\", " + metalIndexJson(buffer.metalIndex)
 			+ ", \"param_index\": " + std::to_string(buffer.index)
+			+ gateJson(buffer.parameter->attributes.functionConstant)
 			+ ", \"name\": \"" + buffer.parameter->reflectedName() + "\", \"address_space\": \""
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(buffer.encodedLength) + ", \"alignment\": " + std::to_string(buffer.alignment)

@@ -132,6 +132,10 @@ bool fitsInKind(const FoldedConstant& constant, ScalarKind to) {
 
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out) {
+	// An expression with its constant value is emitted as that value, so nothing in it is called.
+	if (expression.constantValue) {
+		return;
+	}
 	if (expression.kind == ExpressionKind::Call) {
 		out.push_back(&expression);
 	}
@@ -198,8 +202,9 @@ std::set<std::string> overloadedNames(const TranslationUnit& unit) {
 	std::set<std::string> overloaded;
 	for (const FunctionDecl& helper: unit.helpers) {
 		const size_t tail = helper.name.rfind("::");
-		// A member keeps one signature per name, except an operator, whose overloads differ by operand.
-		if (tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
+		// A member keeps one signature per name, except an operator, whose overloads differ by operand,
+		// and a constructor.
+		if (!helper.isConstructor && tail != std::string::npos && unit.findStruct(helper.name.substr(0, tail))
 			&& helper.name.compare(tail + 2, 8, "operator") != 0) {
 			continue;
 		}
@@ -291,6 +296,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 	}
 
 	std::map<std::string, std::set<std::string>> calls;
+	std::set<std::string> entryCallees;
 	const auto checkCalls = [&](const FunctionDecl& caller, const std::vector<const Expression*>& found, size_t atOrder) {
 		for (const Expression* call: found) {
 			if (call->left->kind != ExpressionKind::Identifier) {
@@ -301,13 +307,14 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 			if (unit.findFunction(name)) {
 				throw CompileError("cannot call the entry point \"" + name + "\"");
 			}
-			// Several names are one overload set, chosen by the arguments at emission.
-			if (!call->left->overloadNames.empty()) {
+			// Several names are one overload set, chosen by the arguments at emission. So is a constructor
+			// call, which may also be an implicit copy.
+			if (!call->left->overloadNames.empty() || call->constructorCall) {
 				continue;
 			}
 			// A template declared above the caller competes with the helper; one below is no candidate.
 			if (std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
-				return declaration.name == name && declaration.order <= atOrder;
+				return declaration.name == name && (declaration.order <= atOrder || !declaration.memberOf.empty());
 			})) {
 				continue;
 			}
@@ -317,11 +324,14 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 				continue;
 			}
 
-			if (declared->second->order > atOrder && !unit.sameClassTemplate(caller.name, name)) {
+			// A struct's member is visible wherever the parser could name it, as are its default arguments.
+			const size_t scope = name.rfind("::");
+			const size_t visibleTo = scope != std::string::npos && unit.findStruct(name.substr(0, scope)) ? SIZE_MAX : atOrder;
+			if (declared->second->order > visibleTo) {
 				throw CompileError("\"" + name + "\" is called before it is declared; declare it "
 					"above its first use");
 			}
-			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), atOrder)) {
+			if (!acceptsArgumentCount(declared->second->parameters, call->arguments.size(), visibleTo)) {
 				throw CompileError("call to \"" + name + "\" passes " + std::to_string(call->arguments.size())
 					+ " arguments, and it takes " + std::to_string(declared->second->parameters.size()));
 			}
@@ -334,6 +344,8 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 
 			if (caller.isHelper()) {
 				calls[caller.name].insert(name);
+			} else {
+				entryCallees.insert(name);
 			}
 		}
 	};
@@ -388,8 +400,15 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 		path.pop_back();
 		state[name] = Visit::Done;
 	};
+	// A constexpr function is emitted only where a call of it was not folded, so its recursion matters only when
+	// what is emitted reaches it; an entry point template's calls are checked as they are lowered.
 	for (const auto& [key, definition]: defined) {
-		visit(visit, definition->name);
+		if (!definition->isConstexpr) {
+			visit(visit, definition->name);
+		}
+	}
+	for (const std::string& name: entryCallees) {
+		visit(visit, name);
 	}
 }
 

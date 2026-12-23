@@ -85,7 +85,7 @@ void Emitter::emitTextureFence(const Expression& call, const Binding& texture) {
 		throw CompileError("texture fence takes no arguments");
 	}
 	// Device (1), AcquireRelease (0x8) | ImageMemory (0x800) = 2056.
-	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048) });
+	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048 | availabilitySemantics()) });
 }
 
 // calculate_clamped_lod(sampler, coordinate) and calculate_unclamped_lod(sampler, coordinate): the
@@ -166,6 +166,9 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		throw CompileError(std::string("access::") + textureAccessName(access) + " textures lower only read(), "
 			+ (access == TextureAccess::Read ? "get_num_mip_levels() and " : "statement write() and ")
 			+ "the size queries; \"" + method + "\" is not lowered yet");
+	}
+	if (texture.pointeeMsl.coherent && (method.rfind("sample", 0) == 0 || method.rfind("gather", 0) == 0)) {
+		throw CompileError("a texture with memory_coherence_device has no " + method + ", only read()");
 	}
 	if (method == "sample" && access == TextureAccess::Sample) {
 		return emitTextureSample(call, texture);
@@ -329,25 +332,33 @@ Id Emitter::appendLayers(Id coordinate, ResourceKind kind, const std::vector<Exp
 }
 
 
-// A texel offset written as an int vector of integer literals, as the OpConstantComposite
-// ConstOffset takes, or InvalidId for any other expression. Vulkan guarantees offsets of
-// -8 to 7 only, which is Metal's documented range, so a literal beyond it is refused.
-Id Emitter::literalOffset(const Expression& expression, uint32_t width) {
-	const bool shape = expression.kind == ExpressionKind::Construct && expression.constructType
+// A texel offset that is a compile-time constant int vector, as the OpConstantComposite ConstOffset takes,
+// or InvalidId for any other expression and for a constant outside -8 to 7, the range Vulkan guarantees and
+// Metal documents: those take the computed offset where the form has one. A literal outside it is refused.
+Id Emitter::constantOffset(const Expression& expression, uint32_t width) {
+	const bool written = expression.kind == ExpressionKind::Construct && expression.constructType
 		&& expression.constructType->scalar == ScalarKind::Int && expression.constructType->vectorWidth == width
 		&& (expression.arguments.size() == width || expression.arguments.size() == 1);
-	if (!shape) {
+	if (written) {
+		for (const ExpressionPtr& argument: expression.arguments) {
+			int32_t value = 0;
+			if (!literalInteger(*argument, value)) {
+				break;
+			}
+			if (value < -8 || value > 7) {
+				throw CompileError("the texel offset " + std::to_string(value) + " is outside -8 to 7, the range Vulkan "
+					"guarantees and Metal documents");
+			}
+		}
+	}
+	const auto values = constantIntVector(expression, width);
+	if (!values) {
 		return InvalidId;
 	}
 	std::vector<uint32_t> parts;
-	for (const ExpressionPtr& argument: expression.arguments) {
-		int32_t value = 0;
-		if (!literalInteger(*argument, value)) {
-			return InvalidId;
-		}
+	for (const int32_t value: *values) {
 		if (value < -8 || value > 7) {
-			throw CompileError("the texel offset " + std::to_string(value) + " is outside -8 to 7, the range Vulkan "
-				"guarantees and Metal documents");
+			return InvalidId;
 		}
 		auto cached = _intConstants.find(value);
 		if (cached == _intConstants.end()) {
@@ -356,8 +367,136 @@ Id Emitter::literalOffset(const Expression& expression, uint32_t width) {
 		}
 		parts.push_back(cached->second);
 	}
-	parts.resize(width, parts.front());
 	return _builder.emitDeclTyped(spirv::OpConstantComposite, _types.vector(ScalarKind::Int, width), parts);
+}
+
+void Emitter::recordIntVector(Id id, const Type& type, const Expression& initializer) {
+	if (type.scalar != ScalarKind::Int || !type.isVector() || type.isMatrix() || type.isPointer || type.arrayLength
+		|| !type.namedType.empty()) {
+		return;
+	}
+	if (const auto values = constantIntVector(initializer, type.vectorWidth)) {
+		_intVectors[id] = *values;
+	}
+}
+
+// The components of an int vector expression made of constants: a constructor or brace list, a constant
+// int vector by name, and +, - and * of those. Anything else is computed at run time.
+std::optional<std::vector<int32_t>> Emitter::constantIntVector(const Expression& expression, uint32_t width) {
+	std::vector<int32_t> values;
+	if (expression.kind == ExpressionKind::Identifier) {
+		const auto local = expression.fileScope ? _bindings.end() : _bindings.find(expression.name);
+		Id id = InvalidId;
+		if (local != _bindings.end()) {
+			id = local->second.id;
+		} else if (const auto global = _constants.find(expression.name); global != _constants.end()) {
+			id = global->second.id;
+		}
+		const auto found = _intVectors.find(id);
+		if (found == _intVectors.end() || found->second.size() != width) {
+			return std::nullopt;
+		}
+		return found->second;
+	}
+	if (expression.kind == ExpressionKind::Construct && expression.constructType) {
+		const Type& type = *expression.constructType;
+		if (type.scalar != ScalarKind::Int || type.vectorWidth != width || type.isMatrix() || type.isPointer
+			|| type.arrayLength) {
+			return std::nullopt;
+		}
+		for (const ExpressionPtr& argument: expression.arguments) {
+			if (const auto scalar = constantInt(*argument)) {
+				values.push_back(*scalar);
+				continue;
+			}
+			std::optional<std::vector<int32_t>> nested;
+			for (uint32_t n = 2; n <= width && !nested; ++n) {
+				nested = constantIntVector(*argument, n);
+			}
+			if (!nested) {
+				return std::nullopt;
+			}
+			values.insert(values.end(), nested->begin(), nested->end());
+		}
+		if (values.size() == 1 && expression.arguments.size() == 1) {
+			values.resize(width, values.front());
+		}
+	} else if (expression.kind == ExpressionKind::InitList && (!expression.constructType
+		|| (expression.constructType->scalar == ScalarKind::Int && expression.constructType->vectorWidth == width
+			&& !expression.constructType->isMatrix() && !expression.constructType->isPointer
+			&& !expression.constructType->arrayLength))) {
+		for (const InitializerElement& element: expression.elements) {
+			const auto scalar = element.fieldName.empty() ? constantInt(*element.value) : std::nullopt;
+			if (!scalar) {
+				return std::nullopt;
+			}
+			values.push_back(*scalar);
+		}
+		if (values.empty()) {
+			values.resize(width, 0);
+		}
+	} else if (expression.kind == ExpressionKind::Unary && expression.left
+		&& (expression.unaryOperator == UnaryOperator::Negate || expression.unaryOperator == UnaryOperator::Plus)) {
+		const auto operand = constantIntVector(*expression.left, width);
+		if (!operand) {
+			return std::nullopt;
+		}
+		for (const int32_t value: *operand) {
+			if (value == INT32_MIN) {
+				return std::nullopt;
+			}
+			values.push_back(expression.unaryOperator == UnaryOperator::Negate ? -value : value);
+		}
+	} else if (expression.kind == ExpressionKind::Binary && (expression.binaryOperator == BinaryOperator::Add
+		|| expression.binaryOperator == BinaryOperator::Subtract || expression.binaryOperator == BinaryOperator::Multiply)) {
+		auto left = constantIntVector(*expression.left, width);
+		auto right = constantIntVector(*expression.right, width);
+		// One side may be a scalar, which applies to every component.
+		if (left && !right) {
+			if (const auto scalar = constantInt(*expression.right)) { right.emplace(width, *scalar); }
+		} else if (right && !left) {
+			if (const auto scalar = constantInt(*expression.left)) { left.emplace(width, *scalar); }
+		}
+		if (!left || !right) {
+			return std::nullopt;
+		}
+		for (uint32_t i = 0; i < width; ++i) {
+			const int64_t a = (*left)[i], b = (*right)[i];
+			const int64_t result = expression.binaryOperator == BinaryOperator::Add ? a + b
+				: expression.binaryOperator == BinaryOperator::Subtract ? a - b : a * b;
+			if (result < INT32_MIN || result > INT32_MAX) {
+				return std::nullopt;
+			}
+			values.push_back(static_cast<int32_t>(result));
+		}
+	}
+	if (values.size() != width) {
+		return std::nullopt;
+	}
+	return values;
+}
+
+// A scalar integer constant, or nothing.
+std::optional<int32_t> Emitter::constantInt(const Expression& expression) {
+	int32_t literal = 0;
+	if (literalInteger(expression, literal)) {
+		return literal;
+	}
+	// An enumerator stays with the lowering, which refuses a scoped one. A fold that fails means "not constant",
+	// never an error: canFoldExpression accepts some expressions that foldExpression then refuses.
+	const auto enumName = enumOf(expression);
+	if ((enumName && !enumName->empty()) || !provenByFolding(expression, {})) {
+		return std::nullopt;
+	}
+	const FoldedConstant folded = foldExpression(expression);
+	if (folded.isComposite || isFloatKind(folded.scalar) || folded.scalar == ScalarKind::Bool) {
+		return std::nullopt;
+	}
+	const int64_t value = static_cast<int64_t>(folded.integer);
+	if (value < INT32_MIN || value > INT32_MAX) {
+		return std::nullopt;
+	}
+	return static_cast<int32_t>(value);
 }
 
 // The sampler a sample or gather names as its first argument. A coord::pixel sampler
@@ -405,7 +544,7 @@ Id Emitter::samplingCoordinate(const Expression& argument, ResourceKind kind, co
 
 // gather(sampler, coordinate [, array index] [, int2 offset] [, component::x..w]): the
 // four texels of a 2x2 footprint at one channel, as OpImageGather. The offset is a
-// texture2d and texture2d_array argument; a literal one is ConstOffset, any other an
+// texture2d and texture2d_array argument; a constant one is ConstOffset, any other an
 // Offset operand, which needs ImageGatherExtended. A coord::pixel sampler is refused.
 Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bool compare) {
 	const auto& arguments = call.arguments;
@@ -434,7 +573,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 	const Id reference = compare ? compareValue(*arguments[fixed - 1], callName) : InvalidId;
 
 	Id offset = InvalidId;
-	bool constantOffset = false;
+	bool offsetIsConstant = false;
 	uint32_t component = 0;
 	bool componentSeen = false;
 	for (size_t i = fixed; i < arguments.size(); ++i) {
@@ -462,9 +601,9 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 			component = static_cast<uint32_t>(folded.integer);
 			componentSeen = true;
 		} else if (i == fixed && !isCubeKind(kind)) {
-			offset = literalOffset(argument, 2);
+			offset = constantOffset(argument, 2);
 			if (offset != InvalidId) {
-				constantOffset = true;
+				offsetIsConstant = true;
 			} else {
 				offset = emitExpression(argument);
 				if (_builder.typeOf(offset) != _types.vector(ScalarKind::Int, 2)) {
@@ -487,7 +626,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 		markNonUniform(combined);
 	}
 	std::vector<uint32_t> words { combined, coordinate, compare ? reference : constantU32(component) };
-	if (offset != InvalidId && constantOffset) {
+	if (offset != InvalidId && offsetIsConstant) {
 		words.push_back(0x8);  // ConstOffset
 		words.push_back(offset);
 	} else if (offset != InvalidId) {
@@ -514,7 +653,7 @@ Id Emitter::emitTextureGather(const Expression& call, const Binding& texture, bo
 bool literalInteger(const Expression& expression, int32_t& value) {
 	if (expression.kind == ExpressionKind::IntLiteral && expression.enumName != "metal::component") {
 		value = static_cast<int32_t>(expression.intValue);
-		return expression.intValue <= INT32_MAX;
+		return expression.isNarrowSigned() || expression.intValue <= INT32_MAX;
 	}
 	if (expression.kind == ExpressionKind::Unary && expression.unaryOperator == UnaryOperator::Negate
 		&& expression.left && literalInteger(*expression.left, value)) {
