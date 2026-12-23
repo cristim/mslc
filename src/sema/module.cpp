@@ -2,6 +2,27 @@
 
 namespace mslc {
 
+namespace {
+
+// A host_name is any string, so it is escaped where the reflection holds it.
+std::string jsonString(const std::string& text) {
+	std::string quoted = "\"";
+	for (const char c: text) {
+		if (c == '"' || c == '\\') {
+			quoted += '\\';
+			quoted += c;
+		} else if (static_cast<unsigned char>(c) < 0x20) {
+			const char* const digits = "0123456789abcdef";
+			quoted += std::string("\\u00") + digits[(c >> 4) & 0xF] + digits[c & 0xF];
+		} else {
+			quoted += c;
+		}
+	}
+	return quoted + "\"";
+}
+
+}
+
 // Emits one entry point: its parameters, its OpEntryPoint, its execution
 // modes and its function. Everything stage-dependent is decided from
 // _entryPoint, which the caller points at the one being emitted. functionType
@@ -26,7 +47,7 @@ void Emitter::emitEntryPoint(Id functionType) {
 		std::vector<uint32_t> operands = {
 			static_cast<uint32_t>(model), _entryPointId
 		};
-		spirv::Builder::appendString(operands, _entryPoint->name);
+		spirv::Builder::appendString(operands, _entryPoint->apiName());
 		for (Id id: _interface) {
 			operands.push_back(id);
 		}
@@ -64,16 +85,17 @@ void Emitter::emitEntryPoint(Id functionType) {
 		// exactly three SpecId decorations and every LocalSizeId names the same
 		// three ids. Emitting a second set is not a validation error, which is
 		// why this has to be checked here and not by the suite alone.
-		if (_localSize[0] == InvalidId) {
+		const auto& required = _entryPoint->requiredThreads;
+		if (!required && _specLocalSize[0] == InvalidId) {
 			const Id x = _builder.emitDeclTyped(spirv::OpSpecConstant, _uintType,
 				{ _options.localSizeX });
 			const Id y = _builder.emitDeclTyped(spirv::OpSpecConstant, _uintType,
 				{ _options.localSizeY });
 			const Id z = _builder.emitDeclTyped(spirv::OpSpecConstant, _uintType,
 				{ _options.localSizeZ });
-			_localSize[0] = x;
-			_localSize[1] = y;
-			_localSize[2] = z;
+			_specLocalSize[0] = x;
+			_specLocalSize[1] = y;
+			_specLocalSize[2] = z;
 			_builder.emit(spirv::OpDecorate, { x,
 				static_cast<uint32_t>(spirv::Decoration::SpecId), 0u });
 			_builder.emit(spirv::OpDecorate, { y,
@@ -93,6 +115,11 @@ void Emitter::emitEntryPoint(Id functionType) {
 			}
 		}
 
+		// A required size (MSL 5.1.3) is literal, so that specialization constants 0 to 2 cannot change it.
+		for (size_t i = 0; i < 3; ++i) {
+			_localSize[i] = required ? constantU32((*required)[i]) : _specLocalSize[i];
+		}
+
 		// OpExecutionModeId, not OpExecutionMode: a mode whose extra operands
 		// are ids has its own instruction, and OpExecutionMode rejects id
 		// operands outright.
@@ -101,9 +128,15 @@ void Emitter::emitEntryPoint(Id functionType) {
 		// to the annotations, and an execution mode emitted from there lands
 		// in the wrong section and is ignored.
 		_builder.setSection(spirv::Section::ExecutionModes);
-		_builder.emit(spirv::OpExecutionModeId, { _entryPointId,
-			static_cast<uint32_t>(spirv::ExecutionMode::LocalSizeId),
-			_localSize[0], _localSize[1], _localSize[2] });
+		if (required) {
+			_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+				static_cast<uint32_t>(spirv::ExecutionMode::LocalSize),
+				(*required)[0], (*required)[1], (*required)[2] });
+		} else {
+			_builder.emit(spirv::OpExecutionModeId, { _entryPointId,
+				static_cast<uint32_t>(spirv::ExecutionMode::LocalSizeId),
+				_localSize[0], _localSize[1], _localSize[2] });
+		}
 	}
 
 	if (_entryPoint->stage == Stage::Fragment) {
@@ -421,14 +454,22 @@ std::string Emitter::run() {
 		emitEntryPoint(functionType);
 
 		document += "\t\t{\n";
-		document += "\t\t\t\"name\": \"" + _entryPoint->name + "\",\n";
+		document += "\t\t\t\"name\": " + jsonString(_entryPoint->apiName()) + ",\n";
 		document += std::string("\t\t\t\"stage\": \"")
 			+ (_entryPoint->stage == Stage::Kernel ? "compute"
 				: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
 			+ "\",\n";
-		document += "\t\t\t\"local_size\": [" + std::to_string(_options.localSizeX) + ", "
-			+ std::to_string(_options.localSizeY) + ", "
-			+ std::to_string(_options.localSizeZ) + "],\n";
+		if (_entryPoint->userAnnotation) {
+			document += "\t\t\t\"user_annotation\": " + jsonString(*_entryPoint->userAnnotation) + ",\n";
+		}
+		const std::array<uint32_t, 3> size = _entryPoint->requiredThreads.value_or(std::array<uint32_t, 3> {
+			_options.localSizeX, _options.localSizeY, _options.localSizeZ });
+		const std::string sizeJson = "[" + std::to_string(size[0]) + ", " + std::to_string(size[1]) + ", "
+			+ std::to_string(size[2]) + "],\n";
+		document += "\t\t\t\"local_size\": " + sizeJson;
+		if (_entryPoint->requiredThreads) {
+			document += "\t\t\t\"required_threads_per_threadgroup\": " + sizeJson;
+		}
 		if (_masksGridSize) {
 			document += "\t\t\t\"grid_size_spec_ids\": [" + std::to_string(kGridSizeSpecializationID) + ", "
 				+ std::to_string(kGridSizeSpecializationID + 1) + ", "

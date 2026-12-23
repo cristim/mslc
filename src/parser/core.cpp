@@ -271,7 +271,53 @@ TranslationUnit Parser::parse() {
 		}
 	}
 	resolveEntryInstantiations();
+	// A definition spelled like its prototype has replaced it and taken its annotation, so one left here would be lost.
+	for (const FunctionTemplate& declaration: _unit.entryTemplates) {
+		const bool lost = !declaration.hasBody && declaration.userAnnotation && std::any_of(_unit.entryTemplates.begin(),
+			_unit.entryTemplates.end(), [&](const FunctionTemplate& other) {
+				return other.hasBody && other.name == declaration.name && other.userAnnotation != declaration.userAnnotation;
+			});
+		if (lost) {
+			throw CompileError("the entry-point template \"" + declaration.name + "\" is declared with "
+				"[[user_annotation]] and its definition, which is not spelled the same way (parameter names included), "
+				"has no such annotation; put the same one on the definition");
+		}
+	}
+	checkHostNames();
 	return std::move(_unit);
+}
+
+// MSL 5.1.10: two functions cannot have one name, whether or not a stage is selected. Two written kernels of one
+// source name under two host names would be overloads, which are not lowered. An instantiation has only the name a
+// host sees, which may be the source name of a renamed function.
+void Parser::checkHostNames() const {
+	std::set<size_t> instantiations;
+	for (const PendingEntryInstantiation& pending: _pendingEntryInstantiations) {
+		instantiations.insert(pending.slotIndex);
+	}
+	// Two written functions without a host_name are left to the selection of entry points.
+	std::set<std::string> checked, renamed;
+	for (size_t i = 0; i < _unit.functions.size(); ++i) {
+		const FunctionDecl& function = _unit.functions[i];
+		if (function.hostName || instantiations.count(i)) {
+			checked.insert(function.apiName());
+		}
+		if (function.hostName) {
+			renamed.insert(function.name);
+		}
+	}
+	std::set<std::string> taken, declared;
+	for (size_t i = 0; i < _unit.functions.size(); ++i) {
+		const FunctionDecl& function = _unit.functions[i];
+		if (checked.count(function.apiName()) && !taken.insert(function.apiName()).second) {
+			throw CompileError("two entry points are named \"" + function.apiName()
+				+ "\"; entry points are identified by name, so the names must differ");
+		}
+		if (!instantiations.count(i) && renamed.count(function.name) && !declared.insert(function.name).second) {
+			throw CompileError("two entry points are declared as \"" + function.name
+				+ "\"; overloading a kernel, vertex or fragment function is not lowered");
+		}
+	}
 }
 
 void Parser::parseDeclaration() {

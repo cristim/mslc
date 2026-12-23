@@ -665,7 +665,28 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				throw CompileError("[[stencil]] takes no argument");
 			}
 			advance();
-			if (name == "user" || name == "depth") {
+			if (name == "host_name" || name == "user_annotation") {
+				identifier = parseAttributeString(name);
+			} else if (name == "required_threads_per_threadgroup") {
+				for (size_t i = 0; i < _threadgroupSize.size(); ++i) {
+					if (i != 0) {
+						expect(TokenKind::Comma, "between the three arguments of [[required_threads_per_threadgroup]]");
+					}
+					_threadgroupSize[i] = static_cast<uint32_t>(parseConstantIndex("attribute \"" + name + "\"", true));
+				}
+				argument = _threadgroupSize[0];
+			} else if (name == "max_total_threads_per_threadgroup" && _deferredMaxThreads) {
+				if (!_deferredMaxThreads->empty()) {
+					throw CompileError("attribute 'max_total_threads_per_threadgroup' cannot appear more than once on a declaration");
+				}
+				const size_t first = _position;
+				for (int depth = 0; !at(TokenKind::EndOfFile) && (depth > 0 || !at(TokenKind::RParen)); advance()) {
+					depth += at(TokenKind::LParen) ? 1 : at(TokenKind::RParen) ? -1 : 0;
+				}
+				_deferredMaxThreads->assign(_tokens.begin() + first, _tokens.begin() + _position);
+				_deferredMaxThreads->emplace_back();
+				argument = 1;
+			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
 						+ std::string(tokenKindName(kind())));
@@ -685,6 +706,71 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 	}
 
 	expect(TokenKind::RBracket, "to close an attribute list");
+}
+
+namespace {
+
+// What an OpEntryPoint literal and the reflection JSON can both hold (RFC 3629: no overlong form, surrogate or
+// code point past U+10FFFF).
+bool isUtf8WithoutNul(std::string_view text) {
+	for (size_t i = 0; i < text.size();) {
+		const auto lead = static_cast<unsigned char>(text[i]);
+		const size_t length = lead == 0 ? 0 : lead < 0x80 ? 1 : lead >= 0xC2 && lead <= 0xDF ? 2
+			: lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+		if (length == 0 || length > text.size() - i) {
+			return false;
+		}
+		for (size_t k = 1; k < length; ++k) {
+			if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) {
+				return false;
+			}
+		}
+		const auto second = length > 1 ? static_cast<unsigned char>(text[i + 1]) : 0;
+		if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) || (lead == 0xF0 && second < 0x90)
+			|| (lead == 0xF4 && second > 0x8F)) {
+			return false;
+		}
+		i += length;
+	}
+	return true;
+}
+
+}
+
+// Adjacent literals are one string ([lex.string]). The simple escapes are read as the characters they stand for;
+// a numeric one is refused, since a NUL or a stray byte would cut or corrupt the name a host looks up.
+std::string Parser::parseAttributeString(const std::string& attribute) {
+	if (!at(TokenKind::StringLiteral)) {
+		throw CompileError("[[" + attribute + "]] needs a string literal argument");
+	}
+	std::string value;
+	while (at(TokenKind::StringLiteral)) {
+		const std::string_view raw = advance().text;
+		const std::string_view inner = raw.substr(1, raw.size() - 2);
+		for (size_t i = 0; i < inner.size(); ++i) {
+			char c = inner[i];
+			if (c == '\\') {
+				const char escaped = i + 1 < inner.size() ? inner[++i] : '\0';
+				if (escaped == 'n') {
+					c = '\n';
+				} else if (escaped == 't') {
+					c = '\t';
+				} else if (escaped == '"' || escaped == '\'' || escaped == '\\' || escaped == '?') {
+					c = escaped;
+				} else {
+					throw CompileError("only the escapes \\\" \\' \\\\ \\? \\n and \\t are lowered in [[" + attribute + "]]");
+				}
+			}
+			value += c;
+		}
+	}
+	if (value.empty()) {
+		throw CompileError("[[" + attribute + "]] cannot be empty");
+	}
+	if (!isUtf8WithoutNul(value)) {
+		throw CompileError("[[" + attribute + "]] needs a string of UTF-8 with no NUL character");
+	}
+	return value;
 }
 
 // The argument of [[function_constant(...)]]. On a file-scope constant it is the constant's index, a constant
@@ -875,6 +961,26 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 	return true;
 }
 
+// The attribute's argument with the template's parameters bound, read as a further parameter's default would be.
+void Parser::checkMaxThreads(const FunctionTemplate& tmpl, const std::vector<TemplateArgument>& arguments) const {
+	FunctionTemplate extended = tmpl;
+	TemplateParameter size;
+	size.isType = false;
+	size.hasDefault = true;
+	size.defaultTokens = tmpl.maxThreads;
+	extended.parameters.push_back(std::move(size));
+	const std::string what = "max_total_threads_per_threadgroup of the entry-point template \"" + tmpl.name + "\"";
+	int64_t value = 0;
+	try {
+		value = templateDefault(extended, tmpl.parameters.size(), arguments).value;
+	} catch (const CompileError& error) {
+		throw CompileError(what + " needs a constant integer argument (" + error.what() + ")");
+	}
+	if (value < 1 || value > UINT32_MAX) {
+		throw CompileError("invalid value for " + what + ": " + std::to_string(value));
+	}
+}
+
 void Parser::resolveEntryInstantiations() {
 	for (auto& [name, typedefinition]: _functionTypedefs) {
 		functionTypedefSignature(typedefinition);
@@ -884,11 +990,6 @@ void Parser::resolveEntryInstantiations() {
 			const FunctionDecl& signature = functionTypedefSignature(_functionTypedefs.at(pending.functionTypedef));
 			pending.returnType = signature.returnType;
 			pending.parameters = signature.parameters;
-		}
-		for (size_t i = 0; i < _unit.functions.size(); ++i) {
-			if (i != pending.slotIndex && _unit.functions[i].name == pending.hostName) {
-				throw CompileError("two entry points are named \"" + pending.hostName + "\"; entry points are identified by name, so the names must differ");
-			}
 		}
 		FunctionDecl pendingSig { pending.stage, pending.returnType, {}, pending.parameters, nullptr, pending.line };
 		const FunctionTemplate* chosen = nullptr;
@@ -931,6 +1032,9 @@ void Parser::resolveEntryInstantiations() {
 				: "explicit instantiation of \"" + pending.spelled + "\"" + at
 					+ (sawStageMismatch ? " does not match the entry-point template's stage" : " does not match any entry-point template"));
 		}
+		if (!chosen->maxThreads.empty()) {
+			checkMaxThreads(*chosen, chosenArgs);
+		}
 		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
 			" of entry " + std::to_string(pending.slotIndex));
 		if (instantiated.lambdas) {
@@ -953,7 +1057,10 @@ void Parser::resolveEntryInstantiations() {
 					+ "\" at line " + std::to_string(pending.line) + " do not match the entry-point template");
 			}
 		}
-		instantiated.name = pending.hostName;
+		// MSL 5.1.11: without a host_name a specialization has the template's name, so only one can.
+		instantiated.name = pending.hostName.value_or(chosen->name);
+		// MSL 5.1.12: an instantiation inherits the template's annotation unless it has its own.
+		instantiated.userAnnotation = pending.userAnnotation ? pending.userAnnotation : chosen->userAnnotation;
 		_unit.functions[pending.slotIndex] = std::move(instantiated);
 	}
 }

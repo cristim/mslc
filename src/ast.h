@@ -2,6 +2,7 @@
 
 #include "lexer.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -767,6 +768,11 @@ struct FunctionTemplate {
 	// end-of-file token.
 	std::vector<Token> tokens;
 	bool hasBody = false;
+	// [[user_annotation("...")]] on an entry-point template, which its instantiations take.
+	std::optional<std::string> userAnnotation;
+	// The argument of an entry-point template's [[max_total_threads_per_threadgroup]], which may name a template
+	// parameter, so an instantiation evaluates it. Ends in an end-of-file token; empty without the attribute.
+	std::vector<Token> maxThreads;
 	// The header and declarator as one string: a prototype and its definition spell it alike.
 	std::string signature;
 	size_t line = 0;
@@ -912,6 +918,19 @@ struct FunctionDecl {
 
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
+
+	// [[host_name("...")]] on a kernel, vertex or fragment function written out. name stays the source name,
+	// which C++ lookup uses; an explicit instantiation is named by its host_name outright.
+	std::optional<std::string> hostName;
+
+	// [[user_annotation("...")]] on an entry point, for the reflection.
+	std::optional<std::string> userAnnotation;
+
+	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
+
+	// The name a host sees: the OpEntryPoint's and the reflection's.
+	const std::string& apiName() const { return hostName ? *hostName : name; }
 
 	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
 	// from this expression, read where the parameters are in scope.

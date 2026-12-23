@@ -2,6 +2,7 @@
 
 #include "ast.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <exception>
@@ -716,16 +717,19 @@ private:
 	struct PendingEntryInstantiation {
 		size_t slotIndex = 0, line = 0;
 		Stage stage = Stage::None;
-		std::string hostName, spelled;
+		std::optional<std::string> hostName;
+		std::string spelled;
 		std::set<std::string> candidateNames;
 		Type returnType;
 		std::vector<TemplateArgument> explicitArgs;
 		std::vector<Parameter> parameters;
 		std::string functionTypedef;
+		std::optional<std::string> userAnnotation;
 	};
 	std::set<std::string> _entryTemplateNames, _helperNames;
 	std::vector<PendingEntryInstantiation> _pendingEntryInstantiations;
 	void resolveEntryInstantiations();
+	void checkMaxThreads(const FunctionTemplate& tmpl, const std::vector<TemplateArgument>& arguments) const;
 	bool deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,
 		size_t given, const std::vector<Parameter>& got, std::vector<TemplateArgument>& arguments) const;
 	void skipBalanced(TokenKind open, TokenKind close);
@@ -736,6 +740,9 @@ private:
 	// they or the stage keyword after them name a stage, parses the whole declaration. False, with nothing
 	// consumed, for lists that belong to a helper.
 	bool tryParseAttributedEntryPoint();
+	// The [[...]] lists between a template header and an entry point, "[[user_annotation("x"), kernel]] void f",
+	// into declaration. The stage they or the keyword name; None, with nothing consumed, for a helper template.
+	Stage parseEntryTemplateAttributes(FunctionTemplate& declaration);
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded
 	// where the types are known.
 	void closeAngle(const char* what);
@@ -837,6 +844,15 @@ private:
 	// list the same way, so they share the scanner.
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
 		std::optional<uint32_t>, const std::string&)>& visit);
+	// Set while an entry-point template's lists are read: where parseAttributeList keeps the tokens of a
+	// max_total_threads_per_threadgroup argument instead of evaluating it.
+	std::vector<Token>* _deferredMaxThreads = nullptr;
+	// The three arguments of the last [[required_threads_per_threadgroup]] parseAttributeList read.
+	std::array<uint32_t, 3> _threadgroupSize {};
+	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
+	std::string parseAttributeString(const std::string& attribute);
+	// Refuses two entry points that a host or a host_name would not tell apart.
+	void checkHostNames() const;
 
 	// Statements
 	StatementPtr parseStatement();

@@ -46,7 +46,7 @@ typedef struct {
 
 	/* Workgroup size for a kernel entry point. Zero components fall back to
 	 * the MSL default of 1, matching thread_position_in_grid reaching one
-	 * invocation per thread. */
+	 * invocation per thread. A kernel with [[required_threads_per_threadgroup]] has its own size instead. */
 	uint32_t localSizeX;
 	uint32_t localSizeY;
 	uint32_t localSizeZ;

@@ -377,7 +377,13 @@ struct ModuleOptions {
 // vertex output with a fragment input by name and type when it builds the pipeline, whatever the fields'
 // positions, but each function is compiled on its own and gets its Locations from its own struct. A host
 // that builds the pipeline has to give a fragment input the Location its partner output has.
-// reflection_version stays 2 because bindings are additive: a consumer switches
+// An entry has "user_annotation": "..." when its function, instantiation or template has
+// [[user_annotation("...")]] (MSL 5.1.12), and no such field otherwise. An entry's "name" is the function's
+// [[host_name]] where it has one (MSL 5.1.10).
+// A kernel with [[required_threads_per_threadgroup]] (MSL 5.1.3) has that size in "local_size" and in
+// "required_threads_per_threadgroup": [x, y, z]. It is a literal LocalSize, so specialization constants 0 to 2 do
+// not change it. Metal fails pipeline creation when the descriptor's required size differs, which is the host's to do.
+// reflection_version stays 2 because bindings and entry fields are additive: a consumer switches
 // on "kind" and ignores kinds it does not know.
 //
 // Emits the module for every given entry point: one OpEntryPoint and one
