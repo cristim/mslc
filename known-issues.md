@@ -1668,8 +1668,7 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
-- `array<packed_float3,N>` (a `std`-style array of packed vectors anywhere; C arrays of packed vectors and bools as
-  buffer struct members are lowered), an array
+- An array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
