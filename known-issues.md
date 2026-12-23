@@ -1361,8 +1361,8 @@ below the template that rebinds a name, and a later overload found by argument-d
 - A deduced instance in a function template's signature (`T unbox(Box<T>)`, `Box<Box<T>>`, `Pair<A, int>`, `Box<T>
   make(T)`) works (slice 5e): the instance is a marker type while T is being deduced, and an argument that is an
   instance of the same class template gives T its argument (one T named twice must agree, also with a plain `T x`).
-  Refused: `Box<T>*` or an array of instances as a parameter; a constant parameter deduced through an instance
-  (`Vn<T, N>`, which Apple accepts); an instance that leaves an argument to its default while a parameter is still
+  Refused: `Box<T>*` or an array of instances as a parameter; a computed non-type expression in an instance
+  (`Vn<T, N + 1>`, whereas a bare non-type parameter `Vn<T, N>` is deduced, #583); an instance that leaves an argument to its default while a parameter is still
   to be deduced (`D<T>` for `D<T, U = int>`); an instance over a deduced parameter in a return type used as
   `make(x).field` (`f(x).field` is refused for every template). `f(Box<T>)` beside `f(T)` takes the first, as in
   C++.

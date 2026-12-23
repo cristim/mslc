@@ -206,8 +206,8 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				if (want.unbound && !want.valueParam.empty()) {
 					size_t slot = declaration.parameters.size();
 					for (size_t j = 0; j < declaration.parameters.size(); ++j) {
-						if (!declaration.parameters[j].isType
-							&& want.valueParam == templateMarker(declaration.parameters[j])) {
+						if (!declaration.parameters[j].isType && !declaration.parameters[j].name.empty()
+							&& want.valueParam == "<template " + declaration.parameters[j].name + ">") {
 							slot = j;
 							break;
 						}
@@ -215,13 +215,14 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 					if (slot == declaration.parameters.size()) {
 						return false;
 					}
-					if (!deduced[slot].unbound) {
+					if (known[slot] || !deduced[slot].unbound) {
 						if (deduced[slot].value != got.value) {
 							return false;
 						}
 					} else if (!fitsTemplateConstant(declaration.parameters[slot].kind, got.value)) {
 						return false;
 					} else {
+						known[slot] = true;
 						deduced[slot].value = got.value;
 						deduced[slot].unbound = false;
 					}
