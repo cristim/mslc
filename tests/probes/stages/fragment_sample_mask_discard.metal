@@ -1,7 +1,7 @@
 // EXPECT: valid
 // DISASM-ENTRY-STORES-PER-RETURN: f SampleMask
 // DISASM: BuiltIn SampleMask
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 #include <metal_stdlib>
 using namespace metal;
 struct O { uint m [[sample_mask]]; };

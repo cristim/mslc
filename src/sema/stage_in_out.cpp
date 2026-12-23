@@ -50,6 +50,10 @@ const StructDecl* Emitter::structValue(const Type& type) const {
 StageVariable Emitter::declareStageVariable(const Type& type,
 	spirv::StorageClassValue storageClass, const std::string& what) {
 
+	if (interpolantStruct(type.namedType)) {
+		throw CompileError(what + " is a " + typeName(type) + ", which is only valid as a member of a fragment "
+			"function's [[stage_in]] struct");
+	}
 	if (type.isPacked) {
 		throw CompileError(what + " is a " + typeName(type) + ", which Apple's compiler does not "
 			"allow across a stage boundary; use " + typeName(Type { type.scalar, type.vectorWidth }));
@@ -157,8 +161,11 @@ static std::optional<uint32_t> locnLocation(const std::string& name) {
 }
 
 // A stage field's type as the other stage sees it: a top-level const is not part of the interface, so a
-// const field pairs with a plain one.
+// const field pairs with a plain one, and an interpolant<T, P> pairs with a T.
 std::string stageFieldTypeName(Type type) {
+	if (const StructDecl* interpolant = interpolantStruct(type.namedType)) {
+		type = *interpolant->interpolant;
+	}
 	type.isConst = false;
 	return typeName(type);
 }
@@ -195,7 +202,8 @@ std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl) {
 			? locnLocation(*field.attributes.userName) : std::nullopt) {
 			locations.emplace_back(*named);
 		} else if (field.attributes.pointSize || field.attributes.clipDistance
-			|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+			|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex
+			|| field.attributes.sampleMask || field.attributes.fragmentInput) {
 			locations.emplace_back(std::nullopt);
 		} else {
 			while (claimed.count(next) != 0) {
@@ -224,6 +232,17 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 	bool hasLayer = false;
 	bool hasViewportIndex = false;
 
+	// The pairing of a vertex output with a fragment input is by name (see stageLocations), and the two functions
+	// are usually compiled apart, so the host that links them needs each one's names, types and Locations.
+	const auto placeAtLocation = [&](size_t index, Id variable) {
+		const StructField& field = decl.fields[index];
+		_builder.emit(spirv::OpDecorate, { variable,
+			static_cast<uint32_t>(spirv::Decoration::Location), *locations[index] });
+		addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
+			+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
+			+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
+	};
+
 	for (size_t index = 0; index < decl.fields.size(); ++index) {
 		const StructField& field = decl.fields[index];
 		const std::string what = "field \"" + field.name + "\" of \"" + decl.name + "\"";
@@ -238,13 +257,18 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 		if (field.attributes.stencil) {
 			throw CompileError(what + " has [[stencil]], which is only valid on a fragment output");
 		}
-		if (field.attributes.sampleMask) {
-			throw CompileError(isInput
-				? what + " has [[sample_mask]] on a fragment input, which mslc does not lower yet"
-				: what + " has [[sample_mask]], which is not valid on a vertex output");
+		const std::optional<ParameterAttributes::Builtin> builtin = field.attributes.sampleMask
+			? ParameterAttributes::Builtin::SampleMask : field.attributes.fragmentInput;
+		// MSL 5.2.3.3, Table 5.4: a vertex function's returned struct takes none of these.
+		if (builtin && !isInput) {
+			throw CompileError(what + " has [[" + builtinName(*builtin) + "]], which is not valid on a vertex output");
 		}
 		if (field.attributes.blendIndex) {
 			throw CompileError(what + " has [[index(n)]], which is only valid on a fragment output");
+		}
+		if (!field.attributes.functionConstant.empty() && !field.attributes.colorIndex) {
+			throw CompileError(what + " is gated by [[function_constant]], which is not lowered on a vertex output "
+				"or a fragment input");
 		}
 		if (field.attributes.colorIndex) {
 			if (!isInput) {
@@ -252,16 +276,55 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 					"fragment output's colour attachment");
 			}
 			if (field.attributes.position || field.attributes.pointSize || field.attributes.userName
-				|| field.attributes.attributeIndex || field.attributes.interpolation != Interpolation::None) {
+				|| field.attributes.attributeIndex || builtin || field.attributes.interpolation != Interpolation::None) {
 				throw CompileError(what + " is [[color(n)]], which cannot also carry another attribute");
 			}
 			variables.push_back(declareFramebufferFetch(field.type, *field.attributes.colorIndex, field.name, what));
 			continue;
 		}
 		const Interpolation interpolation = field.attributes.interpolation;
-		if (field.attributes.position && interpolation != Interpolation::None) {
+		if (builtin) {
+			const bool integer = *builtin != ParameterAttributes::Builtin::FrontFacing
+				&& *builtin != ParameterAttributes::Builtin::PointCoord;
+			if (field.attributes.position || field.attributes.pointSize || field.attributes.clipDistance
+				|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex
+				|| field.attributes.attributeIndex || field.attributes.userName
+				|| (field.attributes.sampleMask && field.attributes.fragmentInput)
+				|| (interpolation != Interpolation::None && !(integer && interpolation == Interpolation::Flat))) {
+				throw CompileError(what + " has [[" + builtinName(*builtin) + "]], which cannot also carry another attribute");
+			}
+			if (!field.attributes.functionConstant.empty()) {
+				throw CompileError(what + " has [[function_constant]] on a fragment input, which mslc does not lower yet");
+			}
+			variables.push_back(declareFragmentInput(field.type, *builtin, what));
+			continue;
+		}
+		// MSL 5.4: center_no_perspective is the one interpolation [[position]] takes. Nothing is decorated for it;
+		// FragCoord is the pixel centre only while the shader runs per pixel (known-issues.md).
+		if (field.attributes.position && interpolation != Interpolation::None
+			&& interpolation != Interpolation::CenterNoPerspective) {
 			throw CompileError(what + " is [[position]], which cannot also have an interpolation attribute");
 		}
+		// An interpolant is its input variable, which is not loaded here: each method interpolates it.
+		if (const StructDecl* interpolant = interpolantStruct(field.type.namedType);
+			interpolant && isInput && !field.type.isPointer && !field.type.arrayLength) {
+			if (interpolation != Interpolation::None) {
+				throw CompileError(what + " is an interpolant, which takes no sampling and interpolation attribute");
+			}
+			if (field.attributes.position || field.attributes.pointSize || field.attributes.clipDistance
+				|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+				throw CompileError(what + " is an interpolant, which cannot also be a builtin");
+			}
+			StageVariable variable = declareStageVariable(*interpolant->interpolant, storageClass, what);
+			placeAtLocation(index, variable.variable);
+			if (interpolant->noPerspective) {
+				decorateInterpolation(variable.variable, Interpolation::CenterNoPerspective);
+			}
+			variable.interpolantType = _types.valueStruct(interpolant->name);
+			variables.push_back(variable);
+			continue;
+		}
+
 		if (field.attributes.pointSize) {
 			if (isInput) {
 				throw CompileError(what + " has [[point_size]] on a fragment input, which mslc does not lower yet");
@@ -342,6 +405,9 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				throw CompileError("struct \"" + decl.name + "\" has more than one " + attribute + " field");
 			}
 			seen = true;
+			if (isInput && !_inputBuiltins.insert(layer ? spirv::BuiltIn::Layer : spirv::BuiltIn::ViewportIndex).second) {
+				throw CompileError(what + " repeats " + attribute + ", which a function takes once");
+			}
 			_types.requireCapability(layer ? spirv::Capability::ShaderLayer : spirv::Capability::ShaderViewportIndex);
 			const StageVariable variable = declareStageVariable(field.type, storageClass, what);
 			_builder.emit(spirv::OpDecorate, { variable.variable,
@@ -393,15 +459,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
 				static_cast<uint32_t>(spirv::BuiltIn::PointSize) });
 		} else {
-			_builder.emit(spirv::OpDecorate, { variable.variable,
-				static_cast<uint32_t>(spirv::Decoration::Location), *locations[index] });
-
-			// The pairing of a vertex output with a fragment input is by name (see stageLocations), and
-			// the two functions are usually compiled apart, so the host that links them needs each one's
-			// names, types and Locations.
-			addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
-				+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
-				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
+			placeAtLocation(index, variable.variable);
 
 			if (integral && interpolation != Interpolation::None && interpolation != Interpolation::Flat) {
 				throw CompileError(what + " is " + typeName(field.type) + ", which requires [[flat]]; "
@@ -464,6 +522,10 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 		if (field.attributes.sampleMask) {
 			throw CompileError(what + " has [[sample_mask]], which is not valid on a vertex input");
 		}
+		if (field.attributes.fragmentInput) {
+			throw CompileError(what + " has [[" + builtinName(*field.attributes.fragmentInput)
+				+ "]], which is not valid on a vertex input");
+		}
 		if (field.attributes.position) {
 			throw CompileError(what + " is [[position]], which a vertex function's [[stage_in]] "
 				"struct cannot carry");
@@ -514,12 +576,30 @@ std::vector<StageVariable> Emitter::declareVertexAttributes(const StructDecl& de
 			"vertex attribute " + what));
 		_builder.emit(spirv::OpDecorate, { variables.back().variable,
 			static_cast<uint32_t>(spirv::Decoration::Location), index });
+		std::string gate = gateJson(field.attributes.functionConstant);
+		// The host may have to make up this input, so it needs its component type.
+		if (!gate.empty()) {
+			gate += ", \"type\": \"" + stageFieldTypeName(field.type) + "\"";
+		}
 		addReflectionEntry("{ \"kind\": \"VertexInput\", \"metal_index\": "
-			+ std::to_string(index) + ", \"location\": " + std::to_string(index)
+			+ std::to_string(index) + ", \"location\": " + std::to_string(index) + gate
 			+ ", \"name\": \"" + field.name + "\" }");
 	}
 
 	return variables;
+}
+
+std::optional<uint32_t> fragmentColorIndex(const StructDecl& decl, const StructField& field) {
+	const auto isColor = [](const StructField& member) {
+		return !member.attributes.depthMode && !member.attributes.sampleMask && !member.attributes.stencil;
+	};
+	if (field.attributes.colorIndex || !isColor(field)) {
+		return field.attributes.colorIndex;
+	}
+	if (std::count_if(decl.fields.begin(), decl.fields.end(), isColor) == 1) {
+		return 0;
+	}
+	return std::nullopt;
 }
 
 std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& decl) {
@@ -536,6 +616,10 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 
 		if (field.attributes.invariant) {
 			throw CompileError(what + " has [[invariant]], which is only valid on a vertex output's [[position]] field");
+		}
+		if (field.attributes.fragmentInput) {
+			throw CompileError(what + " has [[" + builtinName(*field.attributes.fragmentInput)
+				+ "]], which is not valid on a fragment output");
 		}
 		if (field.attributes.stencil) {
 			// The stencil reference value, which Vulkan exports with SPV_EXT_shader_stencil_export.
@@ -645,12 +729,13 @@ std::vector<StageVariable> Emitter::declareFragmentOutputs(const StructDecl& dec
 			throw CompileError(what + " has [[render_target_array_index]] or [[viewport_array_index]], which is "
 				"only valid on a vertex output");
 		}
-		if (!field.attributes.colorIndex) {
+		const std::optional<uint32_t> color = fragmentColorIndex(decl, field);
+		if (!color) {
 			throw CompileError(what + " has no [[color(n)]], [[depth(mode)]], [[sample_mask]] or [[stencil]]; every field of a "
 				"fragment function's returned struct needs one");
 		}
 
-		const uint32_t index = *field.attributes.colorIndex;
+		const uint32_t index = *color;
 		if (index >= maxColorAttachments) {
 			throw CompileError(what + " is [[color(" + std::to_string(index) + ")]], and Apple's "
 				"compiler allows indices 0 to 7");

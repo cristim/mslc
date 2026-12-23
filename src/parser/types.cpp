@@ -107,6 +107,11 @@ std::optional<uint32_t> Parser::tryParseArrayLength() {
 	return length;
 }
 
+// A type of that name, which a source older than Metal 3.2 may declare, wins over the qualifier.
+bool Parser::atCoherentQualifier(size_t position) const {
+	return !_typeNamedCoherent && coherentQualifierAt(_tokens, position);
+}
+
 // One type qualifier or address space at the cursor, applied to the type. MSL
 // takes them on either side of the type name, so "In const in", "float const *p"
 // and "const In in" are the same declaration. Before a "*" they qualify the
@@ -122,6 +127,21 @@ bool Parser::parseQualifier(Type& type, bool afterPointer) {
 	if (text == "alignas" && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas is not valid between the qualifiers and the type, or on a parameter; write it "
 			"before the declaration or after the variable's name");
+	}
+
+	if (atCoherentQualifier(_position)) {
+		if (afterPointer) {
+			throw CompileError("a pointer may not be qualified with coherent after \"*\"; write it before the type");
+		}
+		advance();
+		// coherent(threadgroup) is the coherence a device pointer has without the word.
+		if (match(TokenKind::LParen)) {
+			type.coherent = advance().text == "device" || type.coherent;
+			expect(TokenKind::RParen, "to close coherent(");
+		} else {
+			type.coherent = true;
+		}
+		return true;
 	}
 
 	AddressSpace space;
@@ -326,6 +346,7 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	element.isConstexpr = qualifiers.isConstexpr;
 	element.isStatic = qualifiers.isStatic;
 	element.addressSpace = qualifiers.addressSpace;
+	element.coherent = qualifiers.coherent;
 	type = element;
 }
 
@@ -358,9 +379,9 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 		throw CompileError("atomic<T> with a template parameter as T is not supported yet; write the element type");
 	}
 	if (!plainScalar || (element.scalar != ScalarKind::Int && element.scalar != ScalarKind::UInt
-		&& element.scalar != ScalarKind::Float)) {
-		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t) and float; "
-			"atomic_bool, atomic_ulong and the other element types are not");
+		&& element.scalar != ScalarKind::Float && element.scalar != ScalarKind::Bool)) {
+		throw CompileError("atomic<T> is lowered for int, uint (and int32_t, uint32_t), bool and float; "
+			"atomic_ulong and the other element types are not");
 	}
 	if (!at(TokenKind::Greater)) {
 		throw CompileError("expected '>' to close the template argument of atomic");
@@ -372,6 +393,84 @@ void Parser::parseLibraryAtomic(Type& type, size_t nameTokens) {
 	type.isPacked = false;
 	type.namedType.clear();
 	type.isAtomic = true;
+}
+
+bool Parser::atInterpolant(size_t& nameTokens) const {
+	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+		return false;
+	}
+	// Through a namespace alias of metal: "namespace m = metal; m::interpolant<T, P>".
+	if (const size_t prefix = libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolant"
+		&& lookahead(prefix + 1).kind == TokenKind::Less) {
+		nameTokens = prefix + 1;
+		return true;
+	}
+	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
+	if (first.kind != TokenKind::Identifier || (first.text != "interpolant" && first.text != "metal")) {
+		return false;
+	}
+	// A local or a member of the enclosing struct named interpolant hides the library's, unless qualified.
+	if (kind() == TokenKind::Identifier && current().text == "interpolant" && lookahead().kind != TokenKind::ColonColon
+		&& (isLocal("interpolant") || memberHidesName("interpolant"))) {
+		return false;
+	}
+	const std::string name = peekResolved(nameTokens);
+	if (name != "metal::interpolant" && (name != "interpolant" || _declared.count("interpolant"))) {
+		return false;
+	}
+	return lookahead(nameTokens).kind == TokenKind::Less;
+}
+
+// interpolant<T, P>: the type is the name of its hidden struct (interpolantStruct).
+void Parser::parseInterpolant(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	expect(TokenKind::Less, "to open the template arguments of interpolant");
+	const Type value = parseType(false, false);
+	const bool plain = !value.isPointer && !value.isConst && !value.isConstexpr && !value.isStatic && !value.isVolatile
+		&& value.addressSpace == AddressSpace::None && !value.isAtomic && !value.isPacked && !value.isMatrix()
+		&& !value.arrayLength && value.resource == ResourceKind::None && value.namedType.empty() && value.enumName.empty();
+	if (!plain || (value.scalar != ScalarKind::Float && value.scalar != ScalarKind::Half) || value.vectorWidth > 4) {
+		throw CompileError("the T of interpolant<T, P> has to be written as float, half or a vector of 2 to 4 of them");
+	}
+	expect(TokenKind::Comma, "before the second template argument of interpolant");
+	const auto refuse = [] {
+		return CompileError("the P of interpolant<T, P> has to be interpolation::perspective or "
+			"interpolation::no_perspective");
+	};
+	// The library's, not a namespace or a type of the source's that has its name.
+	const auto requireLibrary = [&](const std::string& part) {
+		QualifiedName qualifier;
+		qualifier.parts.push_back(part);
+		const std::string nearer = namespaceOf(qualifier, 1, NamespaceLookup::Qualifier);
+		const bool otherNamespace = !nearer.empty() && nearer != kStdlibNamespace && nearer != "metal::interpolation";
+		if (otherNamespace || (part != kStdlibNamespace && _declared.count(part))) {
+			throw refuse();
+		}
+	};
+	// libraryPrefixTokens leaves the plain "metal::" to its callers.
+	const bool plainPrefix = kind() == TokenKind::Identifier && current().text == kStdlibNamespace
+		&& lookahead().kind == TokenKind::ColonColon;
+	if (const size_t prefix = plainPrefix ? 2 : libraryPrefixTokens(); prefix && lookahead(prefix).text == "interpolation") {
+		requireLibrary(std::string(current().text));
+		for (size_t i = 0; i < prefix; ++i) {
+			advance();
+		}
+	} else {
+		requireLibrary("interpolation");
+	}
+	if (kind() != TokenKind::Identifier || current().text != "interpolation") {
+		throw refuse();
+	}
+	advance();
+	expect(TokenKind::ColonColon, "after \"interpolation\"");
+	if (kind() != TokenKind::Identifier || (current().text != "perspective" && current().text != "no_perspective")) {
+		throw refuse();
+	}
+	const bool noPerspective = advance().text == "no_perspective";
+	closeAngle("to close the template arguments of interpolant");
+	type.namedType = interpolantName(Type { value.scalar, value.vectorWidth }, noPerspective);
 }
 
 bool Parser::atAsType(size_t& nameTokens) const {
@@ -424,25 +523,32 @@ ExpressionPtr Parser::parseAsType(size_t nameTokens) {
 	return call;
 }
 
+// vec<, packed_vec< and matrix<: the library's template spellings of the vector and matrix types.
 bool Parser::atLibraryVec(size_t& nameTokens) const {
-	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+	// Only a name followed by "<" is resolved: resolving every name here would throw for an overloaded function
+	// that is ambiguous until its arguments choose.
+	size_t last = at(TokenKind::ColonColon) ? 1 : 0;
+	while (lookahead(last).kind == TokenKind::Identifier && lookahead(last + 1).kind == TokenKind::ColonColon) {
+		last += 2;
+	}
+	const std::string written(lookahead(last).text);
+	if (lookahead(last).kind != TokenKind::Identifier || lookahead(last + 1).kind != TokenKind::Less
+		|| (written != "vec" && written != "packed_vec" && written != "matrix" && !findPixelFormat(written))) {
 		return false;
 	}
-	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
-	if (first.kind != TokenKind::Identifier || (first.text != "vec" && first.text != "metal")) {
-		return false;
-	}
-	// A local or a member of the enclosing struct named vec hides the library's, unless qualified.
-	if (kind() == TokenKind::Identifier && current().text == "vec" && lookahead().kind != TokenKind::ColonColon
-		&& (isLocal("vec") || memberHidesName("vec"))) {
+	// A local or a member of the enclosing struct of the name hides the library's, unless qualified.
+	if (last == 0 && (isLocal(written) || memberHidesName(written))) {
 		return false;
 	}
 	const std::string name = peekResolved(nameTokens);
-	if (name != "metal::vec" && (name != "vec" || _declared.count("vec"))) {
+	const std::string library = name.rfind("metal::", 0) == 0 ? name.substr(7) : name;
+	if ((library != written && !findPixelFormat(library))
+		|| (library == name && (_declared.count(name) || _classTemplates.count(name)))) {
 		return false;
 	}
 	return lookahead(nameTokens).kind == TokenKind::Less;
 }
+
 bool Parser::atTraitType(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
@@ -467,35 +573,50 @@ bool Parser::atTraitType(size_t& nameTokens) const {
 }
 
 
-// metal::vec<T, N> is the library's name for the vector of N T: vec<float, 4> is float4, so it is
-// read as that vector. The qualifiers read before it apply to the vector.
+// vec<T, N>, packed_vec<T, N> and matrix<T, C, R> are the library's names for the vector or matrix of T:
+// vec<float, 4> is float4 and matrix<half, 3, 2> is half3x2, so they are read as those types. The
+// qualifiers read before apply to the type.
 void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
+	const std::string spelling = peekResolved(nameTokens);
+	const std::string library = spelling.rfind("metal::", 0) == 0 ? spelling.substr(7) : spelling;
+	if (const PixelFormat* format = findPixelFormat(library)) {
+		parsePixelType(type, *format, nameTokens);
+		return;
+	}
+	const std::string written(lookahead(nameTokens - 1).text);
+	const bool matrix = written == "matrix";
+	const bool packed = written == "packed_vec";
+	const std::string form = written + (matrix ? "<T, C, R>" : "<T, N>");
+	const std::string arity = form + " takes " + (matrix ? "two or three" : "two") + " template arguments";
 	for (size_t i = 0; i < nameTokens; ++i) {
 		advance();
 	}
-	expect(TokenKind::Less, "to open the template arguments of vec");
+	expect(TokenKind::Less, "to open the template arguments of vec, packed_vec or matrix");
 	const Type element = parseType(false, false);
 	// A function template's signature is read to deduce its arguments with each type parameter left to
 	// deduce as a marker, "<T>": vec<T, N> is then the marker with the vector's width, which deduction
 	// takes apart.
 	const bool marker = element.namedType.size() > 2 && element.namedType.front() == '<'
 		&& element.namedType.back() == '>';
-	if (element.isPointer || element.isConst || element.isConstexpr || element.isStatic
-		|| element.addressSpace != AddressSpace::None || element.isAtomic || element.isPacked || element.isVector()
-		|| element.isMatrix() || element.arrayLength || element.resource != ResourceKind::None
-		|| (!element.namedType.empty() && !marker) || !element.enumName.empty()
-		|| (!marker && (element.scalar == ScalarKind::Void || element.scalar == ScalarKind::Double))) {
-		throw CompileError("vec<T, N> takes a scalar type, bool or one of the integer, half and float types, as T");
+	const bool plain = !element.isPointer && !element.isConst && !element.isConstexpr && !element.isStatic
+		&& element.addressSpace == AddressSpace::None && !element.isAtomic && !element.isPacked
+		&& !element.isVector() && !element.isMatrix() && !element.arrayLength
+		&& element.resource == ResourceKind::None && (element.namedType.empty() || marker) && element.enumName.empty();
+	if (matrix && (!plain || (!marker && element.scalar != ScalarKind::Float && element.scalar != ScalarKind::Half))) {
+		throw CompileError("matrix<T, C, R> takes a floating-point type, half or float, as T");
 	}
-	expect(TokenKind::Comma, "between the element type and the length of vec");
-	const size_t lengthAt = _position;
-	const ExpressionPtr length = parseAdditive();
-	const size_t lengthEnd = _position;
-	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
-		throw CompileError("this vec length is not lowered: a constant that is more than an arithmetic "
-			"expression needs parentheses");
+	if (packed && plain && !marker && element.scalar == ScalarKind::Bool) {
+		throw CompileError("packed_vec<bool, N> is not supported: a packed bool vector has no storage layout in mslc");
 	}
-	closeAngle("to close the template arguments of vec");
+	if (!plain || (!marker && (element.scalar == ScalarKind::Void || element.scalar == ScalarKind::Double))) {
+		throw CompileError(form + " takes a scalar type, " + (packed ? "" : "bool or ")
+			+ "one of the integer, half and float types, as T");
+	}
+	if (!at(TokenKind::Comma)) {
+		throw CompileError(arity);
+	}
+	advance();
+
 	const auto usesTemplateConstant = [&](const auto& self, const Expression& expr) -> bool {
 		if (expr.kind == ExpressionKind::Identifier && expr.name.rfind("<template ", 0) == 0
 			&& !_enumConstants.count(expr.name)) {
@@ -508,40 +629,113 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 		}
 		return false;
 	};
-	if (usesTemplateConstant(usesTemplateConstant, *length)) {
-		if (!_deducingSignature) {
-			throw CompileError("deducing the length N of vec<T, N> from an argument is not lowered; give the template "
-				"argument explicitly");
+	// One size: its value, or 0 with param set when it names a constant still to deduce.
+	std::string refused;
+	const auto readSize = [&](bool last, std::string& param) -> uint32_t {
+		const size_t lengthAt = _position;
+		const ExpressionPtr length = parseAdditive();
+		const size_t lengthEnd = _position;
+		const bool closes = at(TokenKind::Greater) || at(TokenKind::ShiftRight);
+		if (last && at(TokenKind::Comma)) {
+			throw CompileError(arity);
 		}
-		type.scalar = element.scalar;
-		type.namedType = element.namedType;
-		type.vectorWidth = 0;
-		// The constant's name alone is deduced from a vector's width. A length that computes with it, "(N)"
-		// included, deduces nothing ([temp.deduct.type]): it is kept as its spelling until the constant is known.
-		if (lengthEnd == lengthAt + 1) {
-			type.vectorWidthParam = length->name;
-			return;
+		// A matrix's columns may end the list: "int Rows = Cols".
+		if (last ? !closes : !closes && !at(TokenKind::Comma)) {
+			throw CompileError("this " + written + (matrix ? " size" : " length") + " is not lowered: a constant that is more than an arithmetic "
+				"expression needs parentheses");
 		}
-		for (size_t i = lengthAt; i < lengthEnd; ++i) {
-			type.vectorWidthParam += (i == lengthAt ? "" : " ") + std::string(_tokens[i].text);
+		if (last) {
+			closeAngle("to close the template arguments of vec, packed_vec or matrix");
+		} else if (!closes) {
+			advance();
 		}
-		return;
+		if (usesTemplateConstant(usesTemplateConstant, *length)) {
+			if (!_deducingSignature) {
+				throw CompileError(std::string(matrix ? "deducing a size of " : "deducing the length N of ") + form + " from an argument is not lowered; give the template "
+					"argument explicitly");
+			}
+			// The constant's name alone is deduced from a vector's or matrix's size. A size that computes with it,
+			// "(N)" included, deduces nothing ([temp.deduct.type]): it is kept as its spelling until it is known.
+			if (lengthEnd == lengthAt + 1) {
+				param = length->name;
+			} else {
+				for (size_t i = lengthAt; i < lengthEnd; ++i) {
+					param += (i == lengthAt ? "" : " ") + std::string(_tokens[i].text);
+				}
+			}
+			return 0;
+		}
+		const int64_t count = evaluateConstant(*length, false);
+		if (count >= 2 && count <= 4) {
+			return static_cast<uint32_t>(count);
+		}
+		refused = std::to_string(count);
+		return 0;
+	};
+	uint32_t columns = 0;
+	std::string columnsParam;
+	bool square = false;
+	if (matrix) {
+		columns = readSize(false, columnsParam);
+		if (!refused.empty()) {
+			throw CompileError("matrix<T, C, R> takes 2, 3 or 4 columns, not " + refused);
+		}
+		square = at(TokenKind::Greater) || at(TokenKind::ShiftRight);
+		if (square) {
+			closeAngle("to close the template arguments of matrix");
+		}
 	}
-	const int64_t count = evaluateConstant(*length, false);
-	if (count < 2 || count > 4) {
-		const std::string spelled = "vec<T, " + std::to_string(count) + ">";
+	std::string widthParam = square ? columnsParam : std::string();
+	const uint32_t width = square ? columns : readSize(true, widthParam);
+	if (!refused.empty()) {
+		if (matrix) {
+			throw CompileError("matrix<T, C, R> takes 2, 3 or 4 rows, not " + refused);
+		}
+		const std::string spelled = written + "<T, " + refused + ">";
 		// Apple has this vector as a type, so a template whose signature names it is a candidate there. It
 		// competes here under a type no argument has, and is refused when its body is read, if it is chosen.
-		if (_signatureOnly) {
+		if (_signatureOnly && !packed) {
 			type.namedType = "unlowered " + spelled;
 			type.vectorWidth = 0;
 			return;
 		}
-		throw CompileError(spelled + " is not lowered: Metal's vectors have 2, 3 or 4 components");
+		throw CompileError(spelled + " is not lowered: Metal's " + (packed ? "packed " : "")
+			+ "vectors have 2, 3 or 4 components");
 	}
 	type.scalar = element.scalar;
 	type.namedType = element.namedType;
-	type.vectorWidth = static_cast<uint32_t>(count);
+	type.vectorWidth = width;
+	type.vectorWidthParam = widthParam;
+	type.matrixColumns = columns;
+	type.matrixColumnsParam = columnsParam;
+	type.isPacked = packed;
+}
+
+// A pixel data type (MSL 2.7), read where metal::vec is: its name is that of the struct it is lowered as
+// (findPixelStruct), which every parser and the emitter find without declaring it.
+void Parser::parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	const std::string name = format.name;
+	expect(TokenKind::Less, "to open the template argument of a pixel data type");
+	const Type element = parseType(false, false);
+	closeAngle("to close the template argument of a pixel data type");
+	const uint32_t width = format.channels > 1 ? format.channels : 0;
+	const bool taken = (element.scalar == ScalarKind::Half && format.takesHalf)
+		|| (element.scalar == ScalarKind::Float && format.takesFloat);
+	if (!taken || element.vectorWidth != width || !element.vectorWidthParam.empty() || element.isPacked
+		|| element.isMatrix() || element.isPointer || element.arrayLength || element.isAtomic
+		|| !element.namedType.empty() || !element.enumName.empty() || element.addressSpace != AddressSpace::None
+		|| element.isConst || element.isVolatile) {
+		const std::string count = width ? std::to_string(width) : "";
+		std::string allowed = format.takesHalf ? "half" + count : "";
+		if (format.takesFloat) {
+			allowed += (allowed.empty() ? "float" : " or float") + count;
+		}
+		throw CompileError(name + "<T> takes " + allowed + " as T (MSL table 2.6)");
+	}
+	type.namedType = pixelTypeName(format, element.scalar);
 }
 
 Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
@@ -554,8 +748,18 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	// are the same declaration spelled two ways. Reading them as two fixed
 	// sequences took "const" as the whole prefix and then read "device" as a type
 	// name, so the parameter became "Vertex" and the list ended at the "*".
-	while (parseQualifier(type, false)) {
-	}
+	// Whether coherent is written here, rather than carried by an alias or a deduced template argument.
+	bool spelledCoherent = false;
+	const auto parseQualifiers = [&] {
+		for (;;) {
+			const bool coherentWord = atCoherentQualifier(_position);
+			if (!parseQualifier(type, false)) {
+				return;
+			}
+			spelledCoherent = spelledCoherent || coherentWord;
+		}
+	};
+	parseQualifiers();
 	const bool prefixQualified = type.isConst || type.addressSpace != AddressSpace::None;
 
 	// metal::sampler and metal::texture2d, which Apple takes as the unqualified names.
@@ -610,6 +814,11 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 			_position = typenameAt;
 			throw CompileError("\"typename\" has to be followed by a qualified name, as in typename Traits<T>::Component");
 		}
+		for (size_t i = 1; i < nameTokens; ++i) {
+			if (lookahead(i).text == "template" && lookahead(i - 1).kind == TokenKind::ColonColon) {
+				throw CompileError("a member template named through \"template\" is not lowered as a type");
+			}
+		}
 		Type member;
 		if (!resolveTypeName(name, member)) {
 			throw CompileError("\"" + name.substr(name.rfind("::") + 2) + "\" is not a type in the one "
@@ -644,8 +853,10 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		parseLibraryVec(type, vecTokens);
 	} else if (size_t atomicTokens = 0; atLibraryAtomic(atomicTokens)) {
 		parseLibraryAtomic(type, atomicTokens);
+	} else if (size_t interpolantTokens = 0; atInterpolant(interpolantTokens)) {
+		parseInterpolant(type, interpolantTokens);
 	} else if (!name.empty() && resolveTypeName(name, type)) {
-		if (type.isPointer && prefixQualified) {
+		if (type.isPointer && (prefixQualified || spelledCoherent)) {
 			throw CompileError("a const or an address space written before a pointer alias is not supported; "
 				"put it in the alias");
 		}
@@ -676,8 +887,7 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	const bool aliasPointer = type.isPointer;
 	const bool aliasArray = type.arrayLength && !type.isStdArray;
 	const bool constBefore = type.isConst;
-	while (parseQualifier(type, false)) {
-	}
+	parseQualifiers();
 	if (aliasPointer && type.isConst != constBefore) {
 		throw CompileError("a const written after a pointer alias is not supported; put it in the alias");
 	}
@@ -693,8 +903,24 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	if (type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		throw CompileError("an array of array<T, N> is not lowered");
 	}
-	if (auto length = tryParseArrayLength()) {
-		type.arrayLength = length;
+	// The "[" after auto opens the names of a structured binding.
+	if (!type.isAuto) {
+		if (auto length = tryParseArrayLength()) {
+			type.arrayLength = length;
+		}
+	}
+
+	if (spelledCoherent && type.resource != ResourceKind::None) {
+		throw CompileError("coherent does not apply to a texture or a sampler; a texture takes "
+			"memory_coherence_device as its third template argument");
+	}
+	// A trait's operand keeps it: coherent uint is a type of its own there.
+	if (type.coherent && !_traitOperand && type.addressSpace != AddressSpace::Device
+		&& type.resource == ResourceKind::None) {
+		if (spelledCoherent) {
+			throw CompileError("pointer to address space other than device may not be coherent-qualified");
+		}
+		type.coherent = false;
 	}
 
 	return type;
@@ -766,6 +992,7 @@ void Parser::parseResourceType(Type& type) {
 		Type alias;
 		if (!_enumTypes.count(component) && resolveTypeName(component, alias) && !alias.isVector() && !alias.isMatrix() && alias.namedType.empty()) {
 			alias.isConst = false;
+			alias.coherent = false;
 			component = typeName(alias);
 		} else if (!_enumTypes.count(component) && resolveTypeName(component, alias) && isDeductionMarker(alias)
 			&& !alias.isVector() && !alias.isMatrix() && !alias.isPointer && !alias.arrayLength) {
@@ -822,6 +1049,20 @@ void Parser::parseResourceType(Type& type) {
 			throw CompileError(name + " access::" + access + " is not lowered yet; mslc lowers "
 				"access::sample, which is the default, access::read, access::write and access::read_write");
 		}
+	}
+	// memory_coherence_threadgroup, the default, or memory_coherence_device.
+	if (match(TokenKind::Comma)) {
+		while (kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+			&& (current().text == "metal" || current().text == "memory_coherence")) {
+			advance();
+			advance();
+		}
+		const std::string coherence = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
+		if (coherence != "memory_coherence_threadgroup" && coherence != "memory_coherence_device") {
+			throw CompileError(name + " takes memory_coherence_threadgroup or memory_coherence_device, written "
+				"out, as its third template argument");
+		}
+		type.coherent = coherence == "memory_coherence_device";
 	}
 
 	closeAngle(("to close the sampled type of " + name).c_str());
