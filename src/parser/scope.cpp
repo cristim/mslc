@@ -211,14 +211,9 @@ bool Parser::objectHidesTag(const std::string& name) const {
 bool Parser::conflictsWithUsing(const std::string& own, const std::vector<std::string_view>& ownKinds,
 	const std::string& target, const FunctionDecl* function, bool wideTagExemption) const {
 	const auto named = [&](const std::string& name, const auto& visit) {
-		for (const std::vector<FunctionDecl>* list : {&_unit.helpers, &_unit.functions}) {
-			for (const FunctionDecl& decl : *list) {
-				if (decl.name == name && visit(decl)) {
-					return true;
-				}
-			}
-		}
-		return false;
+		const auto matches = [&](const FunctionDecl& decl) { return decl.name == name && visit(decl); };
+		return std::any_of(_unit.helpers.begin(), _unit.helpers.end(), matches)
+			|| std::any_of(_unit.functions.begin(), _unit.functions.end(), matches);
 	};
 	const auto sameAsTarget = [&](const FunctionDecl& candidate) {
 		return named(target, [&](const FunctionDecl& decl) { return sameParameterTypes(candidate, decl); });
