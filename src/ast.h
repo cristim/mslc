@@ -283,6 +283,10 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// "T (&a)[N]": lowered as the pointer "T *a" (type says so), with N kept here for a call to check. A template's
+	// signature read to deduce N has the constant's marker instead.
+	uint32_t referencedLength = 0;
+	std::string referencedLengthParam;
 	// "= value" on a helper's parameter, read where it is declared; a call that leaves the parameter out
 	// takes a copy of it. A function template's signature read to deduce has the flag and no value.
 	bool hasDefault = false;
@@ -295,7 +299,14 @@ struct Parameter {
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
-		return isReference && !type.isConst && type.resource == ResourceKind::None;
+		return isReference && !type.isConst && type.resource == ResourceKind::None && !isMemoryArrayReference();
+	}
+
+	// "device array<T, N>& r" or the threadgroup one: the callee reaches the caller's array where it is, with no
+	// copy in or out. A constant one is passed by value, as any constant reference.
+	bool isMemoryArrayReference() const {
+		return isReference && !type.isPointer && type.isStdArray && type.arrayLength
+			&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Threadgroup);
 	}
 };
 

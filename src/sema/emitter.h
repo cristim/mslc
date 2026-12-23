@@ -630,6 +630,9 @@ uint32_t descriptorSet() const {
 	void emitLocalArray(const VariableDeclaration& declaration, const Type& type, bool storageOnly);
 	void declareThreadgroupLocal(const VariableDeclaration& declaration, const Type& type, Id typeId);
 	Id arrayTypeOf(const Type& type);
+	Id laidOutArrayType(const Type& type);
+	Id deviceArrayArgument(const Expression& argument, const Parameter& parameter, const std::string& function,
+		size_t position);
 	struct ArrayLeaves {
 		// The value of one element given its list entry, or its zero fill for none.
 		std::function<Id(const Type& element, const Expression* entry)> element;
@@ -862,6 +865,8 @@ uint32_t descriptorSet() const {
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// The length "T (&a)[N]" would bind: none for a + n or &a[i], whose binding is the array stepped into.
+		uint32_t arrayElements() const { return binding && !offsetPointer ? binding->arrayElements() : 0; }
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer

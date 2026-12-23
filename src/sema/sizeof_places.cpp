@@ -1171,7 +1171,12 @@ Id Emitter::constantReferenceArgument(const Expression& argument, const Paramete
 	} else {
 		requireEnumValue("", argument, what);
 	}
-	const Id value = prepared != InvalidId ? prepared : emitExpression(argument);
+	Id value = prepared != InvalidId ? prepared : emitExpression(argument);
+	// An array<T, N> read out of a buffer has the buffer's layout too, and is copied into the value's.
+	if (const std::optional<Type> written = placeType(argument);
+		written && parameter.type.isStdArray && sameArrayType(parameter.type, *written)) {
+		value = convertImplicit(value, declaredTypeOf(parameter.type));
+	}
 	// A struct read out of a buffer has the buffer's layout, which the by-value conversion maps.
 	const bool structValue = !parameter.type.namedType.empty() && !parameter.type.isPointer;
 	if ((!structValue && _builder.typeOf(value) != declaredTypeOf(parameter.type))

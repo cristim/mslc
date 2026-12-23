@@ -300,6 +300,24 @@ struct Binding {
 	std::string pointerOffset;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
+	// The N of a buffer parameter written "T (&a)[N]".
+	uint32_t referencedLength = 0;
+	// A reference to an array<T, N> in device or constant memory: the address of the array, laid out.
+	bool isBufferArrayReference() const {
+		return isAddress && isPointer && storageClass == spirv::StorageClass::PhysicalStorageBuffer
+			&& pointeeMsl.isStdArray && pointeeMsl.arrayLength && !pointeeMsl.isPointer;
+	}
+	// A helper's pointer parameter, bound like the caller's array but a pointer all the same.
+	bool pointerParameter = false;
+	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter or an array's length. 0 for
+	// a pointer, for metal::array, which is a class, and for a kernel's [[threadgroup(n)]] argument.
+	uint32_t arrayElements() const {
+		if (referencedLength) {
+			return referencedLength;
+		}
+		const uint32_t length = pointeeMsl.arrayLength.value_or(0);
+		return pointerParameter || !pointerBase.empty() || pointeeMsl.isStdArray || length == UINT32_MAX ? 0 : length;
+	}
 	// The bias(b) of a constexpr sampler, added to each sample that takes its level from derivatives.
 	float samplerBias = 0.0f;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
