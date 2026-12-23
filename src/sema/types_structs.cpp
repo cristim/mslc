@@ -3,6 +3,10 @@
 namespace mslc {
 
 uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
+	// A laid-out packed vector is as aligned as one component.
+	if (const auto shape = packedShape(type)) {
+		return std::max<uint32_t>(1, scalarBitWidth(shape->first) / 8);
+	}
 	const uint32_t bits = bitWidth(type);
 	if (bits == 0 && storageClassOf(type)) {
 		// A pointer held in a buffer, as a struct's pointer member is: 8 bytes.
@@ -230,9 +234,9 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			throw CompileError("struct \"" + decl->name + "\" contains itself (\"" + field.name + "\")");
 		}
 
-		if (field.type.arrayLength && (field.type.isPacked || field.type.scalar == ScalarKind::Bool)) {
-			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name + "\" is an array of "
-				+ (field.type.isPacked ? "a packed vector" : "bool") + ", which mslc does not lay out yet");
+		if (field.type.arrayLength && field.type.scalar == ScalarKind::Bool) {
+			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name
+				+ "\" is an array of bool, which mslc does not lay out yet");
 		}
 		if (field.type.arrayLength && field.type.isPointer) {
 			throw CompileError("the array member \"" + field.name + "\" of \"" + decl->name
