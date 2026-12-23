@@ -287,9 +287,13 @@ target's natural alignment. It is undefined in the source: Apple aligns the addr
 Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer (`(threadgroup float*)shmem`
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
-a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), and the named casts
-`reinterpret_cast<device T*>(p)` and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
+a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to
+anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
 from a float; so does mslc.
+
+A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
+atomic function only, over `&place` or a device pointer expression. Kept in a local, passed to a helper or indexed
+(`((device atomic_uint*)p)[i]`), which Apple accepts, it is refused.
 
 ## Assignment sequencing follows C++17
 
@@ -934,6 +938,14 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## Device reference parameters of helpers: what is not lowered
+
+A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
+variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
+a reference to `bool`, to a packed or atomic type, to an array (`device float (&a)[4]`), `threadgroup T &`, a
+conditional of two device lvalues as the argument, a function template deducing T from a device argument, and
+`device` qualified member functions.
+
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
 A `constant T &c` or `const constant T &c` helper parameter is read-only memory, so it is passed as the
@@ -941,8 +953,7 @@ value. Its argument has to be a place in constant memory (a constant buffer para
 of one, a file-scope constant, a constant reference parameter of the caller) of exactly T, with no
 conversion; anything else is a diagnostic (Apple refuses a thread or device argument, a literal and a
 converted value too). Not lowered, each a loud refusal: a conditional of two constant lvalues as the argument
-(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `device T &`
-parameter (still "does not take yet"), a `constant T &&`, and taking `&c` of the parameter. Overload ranking
+(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `constant T &&`, and taking `&c` of the parameter. Overload ranking
 treats it as an exact match that binds only a constant-space place; the same call with a by-value overload is
 ambiguous, as in Apple. The argument is read once at the call, not bound, so a value read through two
 aliasing constant references is the same value (nothing can write constant memory).
@@ -1973,7 +1984,7 @@ and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform
 and `is_uniform_v` are not lowered.
 
 `<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
-`<metal_simdgroup>` and `<metal_uniform>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_simdgroup>`, `<metal_uniform>`, `<metal_limits>` and `<metal_type_traits>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
 `<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
@@ -2084,9 +2095,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
-  parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
-  is known and in range, and `constant vec<T, N + 1>&` works).
+  `array<vec<T, N>, K>` parameters and `matrix<T, C, R>`.
 - A parameter that is a reference to an array has limits of its own: see "References to arrays as parameters".
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
