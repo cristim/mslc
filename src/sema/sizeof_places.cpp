@@ -149,6 +149,19 @@ bool Emitter::inDeviceSpace(const Expression& place) {
 	return binding != _bindings.end() && binding->second.pointeeMsl.addressSpace == AddressSpace::Device;
 }
 
+// The same for threadgroup memory: a threadgroup variable or array, or what a threadgroup pointer reaches.
+bool Emitter::inThreadgroupSpace(const Expression& place) {
+	if (isComputedValue(place)) { return false; }
+	const Expression& root = storeRoot(place);
+	if (const Type* pointer = pointerMemberType(root)) {
+		return pointer->addressSpace == AddressSpace::Threadgroup;
+	}
+	if (root.kind != ExpressionKind::Identifier || root.fileScope) { return false; }
+	const auto binding = _bindings.find(root.name);
+	return binding != _bindings.end() && (binding->second.storageClass == spirv::StorageClass::Workgroup
+		|| binding->second.pointeeMsl.addressSpace == AddressSpace::Threadgroup);
+}
+
 // The type a name, an element or a member has, as the source spelled it; a buffer pointer counts as an
 // array. Nothing for an expression that is not one of these.
 std::optional<Type> Emitter::placeType(const Expression& place) {
