@@ -1,4 +1,4 @@
-// EXPECT: error packed or unaligned array member
+// EXPECT: error one packed leaves unaligned
 // A local device reference to an unaligned array<T, N> member of a __attribute__((packed)) struct is refused.
 #include <metal_stdlib>
 using namespace metal;
