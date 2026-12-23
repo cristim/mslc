@@ -443,7 +443,7 @@ std::vector<TemplateArgument> Parser::parseTemplateArguments(const std::string& 
 	std::vector<TemplateArgument> arguments;
 	if (!at(TokenKind::Greater) && !at(TokenKind::ShiftRight)) {
 		do {
-			arguments.push_back(parseTemplateArgument(true));
+			arguments.push_back(parseTemplateArgument(true, true));
 		} while (match(TokenKind::Comma));
 	}
 	closeAngle(("to close the template arguments of \"" + owner + "\"").c_str());
@@ -692,7 +692,9 @@ std::pair<std::string, std::string> Parser::instanceName(const TemplateText& dec
 	std::string key;
 	for (size_t i = 0; i < arguments.size(); ++i) {
 		const TemplateArgument& argument = arguments[i];
-		std::string text = argument.isType ? typeName(argument.type) : std::to_string(argument.value);
+		std::string text = argument.isType ? typeName(argument.type)
+			: (argument.unbound && !argument.valueParam.empty()) ? argument.valueParam
+			: std::to_string(argument.value);
 		for (size_t at = text.find("::"); at != std::string::npos; at = text.find("::", at + 1)) {
 			text.replace(at, 2, "$");
 		}
@@ -810,6 +812,10 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	bool dependent = false;
 	for (const TemplateArgument& argument: arguments) {
 		if (argument.unbound) {
+			if (_deducingSignature && !argument.valueParam.empty()) {
+				dependent = true;
+				continue;
+			}
 			throw DependentClassInstance("an instance of " + quoted + " that depends on a constant template parameter of a "
 				"function template is not lowered yet");
 		}

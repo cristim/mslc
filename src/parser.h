@@ -624,7 +624,8 @@ private:
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
 		const std::string& member = {});
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
-	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
+	// allowUnbound permits a bare non-type template parameter marker while deducing a signature.
+	TemplateArgument parseTemplateArgument(bool allowStdArray = false, bool allowUnbound = false);
 	// Refuses a template parameter pack on a template that does not take one.
 	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
