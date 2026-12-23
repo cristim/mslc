@@ -167,8 +167,10 @@ class Emitter {
 	std::set<Id> _packedAddresses;
 	// Addresses of a bool or a bool vector in a buffer, each with the bool type
 	// the access reads and writes. The address points at bytes, so what the
-	// address itself says would be taken for a uchar.
-	std::map<Id, Id> _boolAddresses;
+	// address itself says would be taken for a uchar. Also the addresses of the bytes
+	// of a member packed left unaligned (TypeTable::byteSlotFor), each with the member's type.
+	std::map<Id, Id> _byteAddresses;
+	std::set<Id> _unalignedBools;
 
 	Id _uintType = InvalidId;
 	Id _intType = InvalidId;
@@ -458,6 +460,11 @@ uint32_t descriptorSet() const {
 	Id valueTypeAt(Id address) const;
 	Id boolFromStorage(Id bytes, Id boolType);
 	Id boolToStorage(Id value);
+	// The bytes of an unaligned member as its scalar, and a scalar as those bytes.
+	Id scalarFromBytes(Id bytes, Id type);
+	Id scalarToBytes(Id value, Id slotType);
+	// Whether one of the two types is the byte storage of an unaligned scalar or vector member.
+	bool isByteStorage(Id type) const;
 	// The Aligned memory operand a buffer access has to carry, at the
 	// alignment the buffer's own layout guarantees.
 	std::vector<uint32_t> alignedOperands(Id pointer, Id pointeeType) const;
@@ -908,7 +915,7 @@ uint32_t descriptorSet() const {
 	uint64_t sizeofOperand(const Expression& operand);
 	uint64_t alignofOperand(const Expression& operand);
 	// "T::b" naming a member of the struct T, as in sizeof(T::b) and alignof(T::b); null for any other expression.
-	const StructField* qualifiedMember(const Expression& expression);
+	const StructField* qualifiedMember(const Expression& expression, const StructDecl** ownerOut = nullptr);
 	bool isAddressable(const Expression& operand);
 	bool namesUnsizedObject(const Expression& place);
 	std::optional<Type> loweredExpressionType(const Expression& expression);
@@ -916,7 +923,7 @@ uint32_t descriptorSet() const {
 	// Whether a lowered vector expression is written packed, for overload resolution; nothing where that cannot be told.
 	std::optional<bool> writtenPacking(const Expression& expression);
 	bool readWrittenPacking(Type& deduced, const Expression& initializer);
-	const StructField* typedMember(const Expression& member);
+	const StructField* typedMember(const Expression& member, const StructDecl** ownerOut = nullptr);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
 	uint64_t measuredOperand(const Expression& node);
 	bool isVectorPlace(const Expression& place);
@@ -1088,6 +1095,7 @@ uint32_t descriptorSet() const {
 	OverloadArgument classifyArgument(const Expression& argument);
 	bool isAtomicPlace(const OverloadArgument& argument);
 	bool hasConstMember(const Expression& expression);
+	bool hasPackedMember(const Expression& expression);
 	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
 	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
 		bool allowEmit = true);

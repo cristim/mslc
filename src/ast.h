@@ -231,8 +231,10 @@ struct TemplateArgument {
 	Type type;
 	int64_t value = 0;
 	// A constant that is not known, as when a template's signature is read to deduce the rest:
-	// its name is bound, and using it in the signature is an error.
+	// its name is bound, and using it in the signature is an error except in a deduced class instance.
 	bool unbound = false;
+	// "<template N>" when unbound names a single non-type template parameter of an enclosing function template.
+	std::string valueParam;
 };
 
 // The MSL spelling of a resource kind, such as "texture2d".
@@ -798,6 +800,8 @@ struct StructField {
 	uint32_t alternativeAlignment = 0;
 	// alignas on the anonymous union this member belongs to.
 	uint32_t unionAlignment = 0;
+	// __attribute__((packed)) on the field: it starts at the next byte, or at its own alignas when it has one.
+	bool isPacked = false;
 };
 
 // How the storage of a pixel data type (MSL 2.7, table 2.6) encodes its channels (8.7).
@@ -857,8 +861,12 @@ struct StructDecl {
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
 	uint32_t unionCount = 0;
+	// Declared with the union keyword: every field is a member of its one union.
+	bool isUnion = false;
 	// alignas on the struct itself; 0 when none.
 	uint32_t alignment = 0;
+	// __attribute__((packed)) on the struct: every field is placed as a packed field is.
+	bool isPacked = false;
 	// The class template this is an instance of and the arguments it was made with; empty for a plain
 	// struct. A function template's parameter "Box<T>" deduces T from these.
 	std::string classTemplate;

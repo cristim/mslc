@@ -160,6 +160,29 @@ bool Emitter::hasConstMember(const Expression& expression) {
 	return false;
 }
 
+bool Emitter::hasPackedMember(const Expression& expression) {
+	for (const Expression* node = &expression; node; node = node->left.get()) {
+		if (node->kind == ExpressionKind::Member) {
+			if (const StructDecl* parent = structOf(*node->left)) {
+				if (parent->isPacked) {
+					return true;
+				}
+				std::string name;
+				const size_t field = fieldIndexOf(*parent, node->memberName, name);
+				if (field < parent->fields.size() && parent->fields[field].isPacked) {
+					return true;
+				}
+			}
+			continue;
+		}
+		if (node->kind == ExpressionKind::Index && !indexOperatorOwner(*node)) {
+			continue;
+		}
+		break;
+	}
+	return false;
+}
+
 std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool allowEmit) {
 	switch (expression.kind) {
 		case ExpressionKind::Comma: return prvalueConstness(*expression.right, allowEmit);
@@ -1112,6 +1135,11 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
 			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
+	if (_types.isAllBytesStruct(referred)
+		|| (_byteAddresses.count(address) > 0 && !_types.hasStorageForm(referred))) {
+		throw CompileError(what + " is a packed or unaligned member; passing it as a device reference "
+			"is not lowered yet");
+	}
 	// A buffer's own address has a pointer type without the parameter's decorations.
 	const Id wanted = _types.pointer(spirv::StorageClass::PhysicalStorageBuffer, deviceReferentType(parameter.type));
 	return _builder.typeOf(address) == wanted ? address : _builder.emitTyped(spirv::OpBitcast, wanted, { address });
@@ -1983,6 +2011,10 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 			|| binding->second.storageClass != spirv::StorageClass::PhysicalStorageBuffer) {
 			return nullptr;
 		}
+		if (binding->second.allBytesStruct
+			|| (_byteAddresses.count(binding->second.id) > 0 && !_types.hasStorageForm(valueTypeAt(binding->second.id)))) {
+			return nullptr;
+		}
 		// A name of its own has to be a reference; a buffer or pointer is a pointer already.
 		if (place.kind == ExpressionKind::Identifier && (binding->second.elementPointer || binding->second.isBuffer
 				|| (!binding->second.isAddress && binding->second.bufferPointeeType == InvalidId))) {
@@ -1996,7 +2028,7 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 	std::optional<Type> type = placeType(place);
 	// An element of a buffer pointer's element, as in s.p[i].m, has the type the pointer names.
 	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isMatrix()
-		|| type->resource != ResourceKind::None
+		|| type->resource != ResourceKind::None || hasPackedMember(place)
 		|| (type->namedType.empty() ? type->scalar == ScalarKind::Bool : !_unit.findStruct(type->namedType))) {
 		return nullptr;
 	}
@@ -2320,6 +2352,14 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			if (!isBufferElement(element)) {
 				const Binding* member = placeAddressRoot(expression);
 				if (!member) {
+					const Expression& elementRoot = storeRoot(element);
+					const Binding* rootBinding = elementRoot.kind == ExpressionKind::Identifier && !elementRoot.fileScope
+						? findBinding(elementRoot) : nullptr;
+					const bool unalignedRoot = rootBinding && (rootBinding->allBytesStruct
+						|| (_byteAddresses.count(rootBinding->id) > 0 && !_types.hasStorageForm(valueTypeAt(rootBinding->id))));
+					if (hasPackedMember(element) || unalignedRoot) {
+						throw CompileError(what + " is & of a packed member; &b[i].m is not lowered yet");
+					}
 					throw CompileError(what + " is & of something whose address is not lowered: a member or an "
 						"element in device or constant memory that is not packed, bool, atomic or an array is");
 				}

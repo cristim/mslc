@@ -1,5 +1,6 @@
-// EXPECT: error is not an integer constant
-// Refs #341: slice 5e: N deduced from Vn<T, N> is not lowered (Apple accepts it).
+// EXPECT: valid
+// DISASM: OpStore
+// Refs #341, #583: bare N is deduced from Vn<T, N>, matching Apple.
 #include <metal_stdlib>
 using namespace metal;
 template <typename T, int N> struct Vn { T v[N]; };
