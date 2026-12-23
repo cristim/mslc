@@ -433,21 +433,6 @@ std::vector<const FunctionDecl*> selectEntryPoints(const TranslationUnit& unit, 
 	}
 
 	if (!found.empty()) {
-		// Two entry points of one module cannot share a name: Vulkan's validation
-		// rule is that entry points are identified by name within an execution
-		// model, and a module with two of the same is rejected with "Entry points
-		// cannot share the same name and ExecutionMode". This is reachable now
-		// that a module may carry several kernels, since a header holding a
-		// kernel and included twice declares it twice.
-		std::set<std::string> names;
-		for (const FunctionDecl* function: found) {
-			if (!names.insert(function->apiName()).second) {
-				throw CompileError("two entry points are named \"" + function->apiName()
-					+ "\"; a module may have several kernels, but entry points are "
-					"identified by name within one execution model, so the names must differ");
-			}
-		}
-
 		// A kernel's workgroup size is OpExecutionModeId LocalSizeId over three
 		// spec constants at SpecId 0, 1, 2, and indium writes constantID 0, 1, 2
 		// once per pipeline against the module it was handed, so there is one
