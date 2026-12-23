@@ -80,7 +80,7 @@ typedef float4x4 simd_float4x4;
 	constexpr const char* kStdlibSubHeaders[] = {"<metal_texture>", "<metal_math>", "<metal_common>",
 		"<metal_geometric>", "<metal_integer>", "<metal_relational>", "<metal_graphics>", "<metal_types>", "<metal_atomic>", "<metal_pack>",
 		"<metal_array>", "<metal_numeric>", "<metal_simdgroup_matrix>", "<metal_config>", "<metal_compute>", "<metal_simdgroup>", "<metal_uniform>",
-		"<metal_interpolate>"};
+		"<metal_limits>", "<metal_type_traits>", "<metal_interpolate>"};
 
 }
 

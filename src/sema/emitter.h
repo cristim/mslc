@@ -333,6 +333,7 @@ public:
 		_builder(builder), _unit(unit), _entryPoints(entryPoints),
 		_options(options), _types(types) {
 		for (const FunctionTemplate& declaration: unit.templates) {
+			_templateIndex.emplace(&declaration, _templateIndex.size());
 			_templatesByName[declaration.name].push_back(&declaration);
 			if (!declaration.memberOf.empty()) {
 				_memberTemplateNames.insert(declaration.name.substr(declaration.name.rfind("::") + 2));
@@ -675,6 +676,8 @@ uint32_t descriptorSet() const {
 	struct OperatorCall {
 		ExpressionPtr call;
 		ExpressionPtr postfixInt;
+		// Arguments the call owns itself; the others belong to the expression it stands for.
+		std::set<const Expression*> own;
 		~OperatorCall();
 	};
 	std::map<const Expression*, std::unique_ptr<OperatorCall>> _operatorCalls;
@@ -744,6 +747,10 @@ uint32_t descriptorSet() const {
 	std::vector<std::string> namesOfCall(const Expression& call, std::set<std::string>* adlOnly = nullptr);
 	const StructDecl* adlStructOf(const Expression& argument);
 	bool inConstantSpace(const Expression& place);
+	bool inDeviceSpace(const Expression& place);
+	Id deviceReferentType(const Type& type);
+	Id deviceReferenceArgument(const Expression& argument, const Parameter& parameter, const std::string& callee,
+		size_t position);
 	std::optional<Type> placeType(const Expression& place);
 	void checkReferenceReturned(const Expression& returned, std::vector<const Expression*>& calls);
 	std::optional<Type> sizeofPlaceType(const Expression& place);
@@ -782,6 +789,7 @@ uint32_t descriptorSet() const {
 		size_t rootOrder = 0;
 	};
 	std::map<std::string, std::vector<const FunctionTemplate*>> _templatesByName;
+	std::map<const FunctionTemplate*, size_t> _templateIndex;
 	std::map<std::string, std::unique_ptr<TemplateInstance>> _instances;
 	std::map<const FunctionDecl*, TemplateInstance*> _instanceOf;
 	std::map<std::string, std::unique_ptr<FunctionDecl>> _patterns;
@@ -803,6 +811,8 @@ uint32_t descriptorSet() const {
 		size_t given, const std::vector<OverloadArgument>& arguments, std::vector<TemplateArgument>& deduced);
 	TemplateInstance& templateInstance(const FunctionTemplate& declaration, std::vector<TemplateArgument> arguments);
 	void commitInstance(TemplateInstance& instance);
+	// Adds the closures of an instance's lambdas to the unit and registers their operator().
+	void adoptLambdas(TemplateInstance& instance);
 	bool isInstance(const FunctionDecl* function) const { return function && _instanceOf.count(function) != 0; }
 	bool callsDependentTemplate(const Expression& call);
 	bool deducedResultIsFundamental(const Expression& call);
@@ -861,10 +871,14 @@ uint32_t descriptorSet() const {
 		// A place in the constant address space (a constant buffer, a file-scope constant, or a
 		// constant reference parameter of this function): the only thing a constant reference binds.
 		bool inConstant = false;
+		// A place in device memory: the only thing a device reference binds.
+		bool inDevice = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
 		bool offsetPointer = false;
+		// The length "T (&a)[N]" would bind: none for a + n or &a[i], whose binding is the array stepped into.
+		uint32_t arrayElements() const { return binding && !offsetPointer ? binding->arrayElements() : 0; }
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
@@ -933,6 +947,26 @@ uint32_t descriptorSet() const {
 	Id resourcePointee(const Type& type, bool atomic = false);
 	Id emitTextureAtomic(const Expression& call, const Binding& texture);
 	void emitHelper(const HelperFunction& helper);
+	// What tells a variable from another of its name: an entry point's buffer has no id, only its member of the
+	// block, and a thread pointer only the names it is rewritten into.
+	using VariableKey = std::tuple<Id, uint32_t, bool, std::string, const void*>;
+	static VariableKey variableKey(const Binding& binding) {
+		return { binding.id, binding.memberIndex, binding.isBuffer, binding.pointerBase, binding.resourceFields.get() };
+	}
+	// The function a lambda was last created in and the variables its hidden captures named there.
+	struct LambdaHome {
+		const FunctionDecl* function = nullptr;
+		std::map<std::string, VariableKey> captured;
+	};
+	std::map<std::string, LambdaHome> _lambdaHomes;
+	// Types a lambda's captures, at the initialiser that creates it; nothing for any other expression.
+	void resolveLambdas(const Expression* expression);
+	void resolveLambda(const Expression& list);
+	Id emitLambda(const Expression& list);
+	// The arguments a call of a lambda passes for its hidden captures.
+	std::vector<ExpressionPtr> hiddenArguments(const StructDecl& closure, size_t line);
+	void bindCaptures(const FunctionDecl& definition);
+	bool hasHiddenCaptures(const std::string& structName) const;
 	void emitHelperReturn(const Statement& statement);
 	void emitVoidReturnValue(const Expression& expression, const std::string& quoted);
 	bool emitVoidCall(const Expression& call, const std::string* returnedBy);
@@ -941,6 +975,7 @@ uint32_t descriptorSet() const {
 	const Type& returnTypeOf(const FunctionDecl& function) const;
 	void deduceReturnType(HelperFunction& helper);
 	Type deducedTypeOf(const Expression& returned, Id value, const std::string& quoted);
+	Type deducedShapeOf(const Expression& returned, Id value, const std::string& quoted);
 	void flushDeferredFunctions();
 	Id emitRoundHalfAway(Id value, Id type, uint32_t bits);
 	Id emitSignExact(Id value, Id type, uint32_t bits);
@@ -950,6 +985,7 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);

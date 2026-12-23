@@ -101,6 +101,7 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		const Binding* local = root.kind == ExpressionKind::Identifier && !root.fileScope
 			? findResourceBinding(root.name) : nullptr;
 		argument.inConstant = inConstantSpace(expression);
+		argument.inDevice = inDeviceSpace(expression);
 		argument.inThread = local && !local->isBuffer && local->bufferPointeeType == InvalidId
 			&& local->storageClass == spirv::StorageClass::Function && !argument.inConstant;
 		argument.changeable = argument.inThread && !local->readOnly && !hasConstMember(expression);
@@ -356,7 +357,37 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		const Binding* binding = argument.kind == OverloadArgument::Kind::Resource ? argument.binding : nullptr;
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
+	if (parameter.isDeviceReference()) {
+		// It binds a device place of exactly its type; a non-const one cannot bind a const place.
+		if (argument.kind != OverloadArgument::Kind::Variable || !argument.inDevice
+			|| isVectorComponent(*argument.expression)) {
+			return none;
+		}
+		const Id to = declaredTypeOf(type);
+		const Id from = _builder.typeOf(argument.value);
+		const std::string* named = !type.namedType.empty() ? _types.structNameOf(from, nullptr) : nullptr;
+		if (!type.isConst && readOnlyRoot(storeRoot(*argument.expression))) {
+			return none;
+		}
+		return (from == to || (named && *named == type.namedType))
+			&& type.enumName == (argument.tag ? *argument.tag : std::string())
+			? exact(type.isConst ? 1 : 0) : none;
+	}
 	if (type.isPointer || type.arrayLength) {
+		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
+			return none;
+		}
+		if (argument.kind == OverloadArgument::Kind::Array && argument.binding->pointeeMsl.isStdArray) {
+			// array<T, N> is a class: it binds a parameter of its own type and decays to no pointer.
+			const bool inThread = argument.binding->storageClass != spirv::StorageClass::Workgroup;
+			const bool readOnly = argument.binding->readOnly;
+			if (type.isPointer || !sameArrayType(type, argument.binding->pointeeMsl)
+				|| (parameter.isReference && (!inThread || type.addressSpace != AddressSpace::Thread))
+				|| (parameter.isMutableReference() && readOnly)) {
+				return none;
+			}
+			return exact(!parameter.isReference ? -1 : type.isConst && !readOnly ? 1 : 0);
+		}
 		const bool buffer = argument.buffer();
 		if (buffer) {
 			if (!type.isPointer || type.arrayLength || !type.innerArrayLengths.empty()
@@ -365,7 +396,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			}
 			const Type& given = argument.binding->pointeeMsl;
 			const bool canWrite = type.addressSpace == AddressSpace::Device && !type.isConst;
-			return given.isAtomic != type.isAtomic || given.enumName != type.enumName
+			return given.isAtomic != type.isAtomic || given.enumName != type.enumName || given.isPacked != type.isPacked
 				|| (argument.binding->elementPointer
 					? argument.binding->pointeeType != bufferParamTypes(type).first
 					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
@@ -492,7 +523,8 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
-		&& fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
+		&& fit.element.isPacked == fit.wanted.isPacked && fit.element.namedType == fit.wanted.namedType
+		&& fit.shape == fit.wantedShape;
 	return fit;
 }
 
@@ -639,6 +671,15 @@ void Emitter::flushDeferredFunctions() {
 // packed_float3); an enum, an array, a pointer or a resource is refused rather than deduced as something
 // close to it.
 Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::string& quoted) {
+	Type deduced = deducedShapeOf(returned, value, quoted);
+	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
+		deduced.isPacked = true;
+	}
+	return deduced;
+}
+
+// The same without the packing, which only the expression as written tells.
+Type Emitter::deducedShapeOf(const Expression& returned, Id value, const std::string& quoted) {
 	const Id type = _builder.typeOf(value);
 	const std::string refused = quoted + " is declared auto, and mslc does not deduce its return type from ";
 	if (const auto tag = enumOf(returned); tag && !tag->empty()) {
@@ -658,9 +699,6 @@ Type Emitter::deducedTypeOf(const Expression& returned, Id value, const std::str
 		deduced.namedType = *name;
 	} else {
 		throw CompileError(refused + "a value of this type (an array, a pointer or a resource)");
-	}
-	if (const std::optional<Type> written = loweredExpressionType(returned); written && written->isPacked) {
-		deduced.isPacked = true;
 	}
 	return deduced;
 }
@@ -800,6 +838,39 @@ bool Emitter::isConstReferenceByPointer(const FunctionDecl& function, size_t ind
 	return false;
 }
 
+// The type a "device T &" parameter's address points at: T as a buffer holds it.
+Id Emitter::deviceReferentType(const Type& type) {
+	Type pointer = type;
+	pointer.isPointer = true;
+	return bufferParamTypes(pointer).first;
+}
+
+// The address a "device T &" parameter takes: the argument has to be a place in device memory of exactly T.
+Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter& parameter,
+	const std::string& callee, size_t position) {
+	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + callee + "\"";
+	if ((argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
+		&& argument.kind != ExpressionKind::Member) || !inDeviceSpace(argument) || isVectorComponent(argument)) {
+		throw CompileError(what + " has to be a variable, an element or a member in device memory, which "
+			"parameter \"" + parameter.name + "\" is a reference to");
+	}
+	rejectPlaceThroughConditional(argument, "binding a reference to");
+	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
+		throw CompileError(what + " is const, and parameter \"" + parameter.name
+			+ "\" is a reference that can change it");
+	}
+	const Id address = emitPlaceAddress(argument);
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
+		|| valueTypeAt(address) != deviceReferentType(parameter.type)) {
+		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
+			+ typeName(parameter.type) + "; a conversion would make a temporary");
+	}
+	// A buffer's own address has a pointer type without the parameter's decorations.
+	const Id wanted = _types.pointer(spirv::StorageClass::PhysicalStorageBuffer, deviceReferentType(parameter.type));
+	return _builder.typeOf(address) == wanted ? address : _builder.emitTyped(spirv::OpBitcast, wanted, { address });
+}
+
 // The variable of this function that an argument names whole, which is passed itself; otherwise InvalidId.
 Id Emitter::wholeVariable(const Expression& argument, Id type) {
 	const Binding* binding = argument.kind == ExpressionKind::Identifier ? findBinding(argument) : nullptr;
@@ -854,6 +925,9 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				const Id element = bufferParamTypes(parameter.type).first;
 				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 					_types.isBool(element) ? _types.boolStorage(element) : element));
+			} else if (parameter.isDeviceReference()) {
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
+					deviceReferentType(parameter.type)));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function,
@@ -1091,6 +1165,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			}
 			return convertImplicit(value, helper.parameterTypes[first + i]);
 		}
+		if (parameter.isDeviceReference()) {
+			const Id address = deviceReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1);
+			if (parameter.type.enumName.empty()) {
+				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(address));
+			}
+			return address;
+		}
 		if (parameter.isMutableReference()) {
 			const Id ref = referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts);
 			// An enum-typed parameter is an exact match for an enum argument, which beats the
@@ -1111,7 +1192,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			argumentOperands[i] = stdlibArgumentOperand(valueType);
 			return variable;
 		}
-		const Id value = !prepared.empty() ? prepared[i]
+		// Overload resolution reads an array for a parameter by value only: a reference sees what the other arguments did.
+		const bool evaluated = !prepared.empty() && prepared[i] != InvalidId
+			&& !(parameter.isReference && parameter.type.isStdArray);
+		const Id value = evaluated ? prepared[i]
 			: named ? emitNamed(*call.arguments[i]) : emitExpression(*call.arguments[i]);
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
@@ -1329,6 +1413,8 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
+	// Here, since an auto result is deduced only once the callee has been emitted.
+	written.calledType = returnTypeOf(definition);
 	for (const auto& [place, temporary]: copyOuts) {
 		const Id type = valueTypeAt(place);
 		_builder.emit(spirv::OpStore, { place, loadFrom(temporary, type) });
@@ -1496,6 +1582,13 @@ Id Emitter::pointerValueOf(const Binding& binding) {
 	}
 	return _builder.emitTyped(spirv::OpLoad,
 		_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, binding.pointeeType), { binding.id });
+}
+
+// What a refusal adds when the two types differ in packing alone.
+static std::string packingNote(const Type& given, const Type& wanted) {
+	const bool alone = given.isPacked != wanted.isPacked && given.scalar == wanted.scalar
+		&& given.vectorWidth == wanted.vectorWidth;
+	return alone ? "; a packed vector and an unpacked one are different types, so declare both with the same one" : "";
 }
 
 // A device or constant pointer argument is a pointer to one element the
@@ -1676,12 +1769,13 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	// wrong thing, so only a difference in const qualification is allowed.
 	const Type& given = root->pointeeMsl;
 	if (given.isAtomic != parameter.type.isAtomic || given.enumName != parameter.type.enumName
+		|| given.isPacked != parameter.type.isPacked
 		|| (root->elementPointer
 			? root->pointeeType != bufferParamTypes(parameter.type).first
 			: root->bufferPointeeType != bufferParamTypes(parameter.type).second)) {
 		throw CompileError(what + " is a buffer of " + typeName(given) + ", and parameter \""
 			+ parameter.name + "\" points at " + typeName(parameter.type)
-			+ ", which is not the same element type");
+			+ ", which is not the same element type" + packingNote(given, parameter.type));
 	}
 	// A constant-space pointer can never write, so a read-only buffer binds it;
 	// only a device pointer that is not const could change a const buffer.
@@ -1777,6 +1871,25 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			+ definition.name + "\"";
 		const Expression& argument = *call.arguments[i];
 
+		// "T (&a)[N]" binds an array of N elements and nothing else: a buffer declared so, or an array.
+		if (parameter.referencedLength) {
+			const Binding* named = findBinding(argument);
+			if (!named || named->arrayElements() != parameter.referencedLength) {
+				if (named && named->pointeeMsl.isStdArray) {
+					throw CompileError(what + " is a metal::array, a class, which parameter \"" + parameter.name
+						+ "\", a reference to a built-in array, does not bind");
+				}
+				const std::optional<Type> type = argument.kind == ExpressionKind::Index
+					|| argument.kind == ExpressionKind::Member ? sizeofExpressionType(argument) : std::nullopt;
+				if (type && !type->isStdArray && type->arrayLength == parameter.referencedLength) {
+					throw CompileError(what + " is a row of an array or an array member, which parameter \""
+						+ parameter.name + "\", a reference to an array, does not bind yet; name a whole array");
+				}
+				throw CompileError(what + " is not an array of " + std::to_string(parameter.referencedLength)
+					+ " elements, and parameter \"" + parameter.name + "\" is a reference to one");
+			}
+		}
+
 		// A device or constant pointer takes a whole buffer: an entry point's
 		// own buffer parameter, or the pointer parameter of the calling helper.
 		if (parameter.type.addressSpace == AddressSpace::Device
@@ -1790,6 +1903,27 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
 		const Binding* binding = findBinding(argument);
+		// array<T, N> is a class: unlike T[N] it converts to no pointer.
+		std::optional<Type> given;
+		if (binding) {
+			given = binding->pointeeMsl;
+		} else if (argument.kind == ExpressionKind::Index || argument.kind == ExpressionKind::Member) {
+			given = sizeofExpressionType(argument);
+		}
+		if (given && given->isStdArray && given->arrayLength) {
+			Parameter instead;
+			instead.type = *given;
+			instead.type.addressSpace = AddressSpace::Thread;
+			instead.type.isConst = parameter.type.isConst || (binding && binding->readOnly);
+			instead.isReference = true;
+			throw CompileError(what + " is a metal::array, a class, which converts to no pointer: "
+				+ (threadgroup ? std::string("pass a built-in threadgroup array")
+					// A member or an element may be const, or in another address space, than any one reference says.
+					: binding && binding->storageClass == spirv::StorageClass::Function
+						? "give parameter \"" + parameter.name + "\" the type \"" + parameterSignature(instead)
+							+ "\", or pass a built-in array"
+						: "pass a built-in array"));
+		}
 		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength
 			|| binding->storageClass != storage || binding->isAddress) {
 			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array "
@@ -1816,7 +1950,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 				return name;
 			};
 			throw CompileError(what + " is an array of " + spelled(element, shape) + ", and parameter \""
-				+ parameter.name + "\" points at " + spelled(wanted, wantedShape));
+				+ parameter.name + "\" points at " + spelled(wanted, wantedShape)
+				+ packingNote(element, wanted));
 		}
 		if (binding->readOnly && !parameter.type.isConst) {
 			throw CompileError(what + " is const, and parameter \"" + parameter.name
@@ -2342,7 +2477,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		std::vector<AccessStep> steps;
 		accessChain(argument, rootName, steps);
 		passed.push_back({ &root, root.name, argument.kind != ExpressionKind::Identifier
-			|| (bound && bound->isAddress), std::move(steps) });
+			|| (bound && (bound->isAddress || bound->isElement)), std::move(steps) });
 	};
 	if (first && receiver && definition.parameters[0].isMutableReference()) {
 		consider(*receiver);
@@ -2675,10 +2810,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 
 	for (size_t i = 0; i < passed.size(); ++i) {
 		for (size_t j = i + 1; j < passed.size(); ++j) {
-			const bool sameRoot = passed[i].root == passed[j].root
-				&& passed[i].rootExpr->fileScope == passed[j].rootExpr->fileScope;
 			const Binding* bi = findBinding(*passed[i].rootExpr);
 			const Binding* bj = findBinding(*passed[j].rootExpr);
+			const bool sameBinding = bi && bj && bi->id != InvalidId
+				&& bi->storageClass == spirv::StorageClass::Function
+				&& bj->storageClass == spirv::StorageClass::Function
+				&& bi->id == bj->id;
+			const bool sameRoot = (passed[i].root == passed[j].root
+				&& passed[i].rootExpr->fileScope == passed[j].rootExpr->fileScope) || sameBinding;
 			const bool viaAddress = (passed[i].temporary || passed[j].temporary)
 				&& ((bi && bi->isAddress) || (bj && bj->isAddress));
 			const bool apart = sameRoot && !viaAddress && disjoint(passed[i].steps, passed[j].steps);

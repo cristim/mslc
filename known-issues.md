@@ -278,9 +278,13 @@ target's natural alignment. It is undefined in the source: Apple aligns the addr
 Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer (`(threadgroup float*)shmem`
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
-a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), and the named casts
-`reinterpret_cast<device T*>(p)` and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
+a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to
+anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
 from a float; so does mslc.
+
+A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
+atomic function only, over `&place` or a device pointer expression. Kept in a local, passed to a helper or indexed
+(`((device atomic_uint*)p)[i]`), which Apple accepts, it is refused.
 
 ## Assignment sequencing follows C++17
 
@@ -941,6 +945,14 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## Device reference parameters of helpers: what is not lowered
+
+A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
+variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
+a reference to `bool`, to a packed or atomic type, to an array (`device float (&a)[4]`), `threadgroup T &`, a
+conditional of two device lvalues as the argument, a function template deducing T from a device argument, and
+`device` qualified member functions.
+
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
 A `constant T &c` or `const constant T &c` helper parameter is read-only memory, so it is passed as the
@@ -948,8 +960,7 @@ value. Its argument has to be a place in constant memory (a constant buffer para
 of one, a file-scope constant, a constant reference parameter of the caller) of exactly T, with no
 conversion; anything else is a diagnostic (Apple refuses a thread or device argument, a literal and a
 converted value too). Not lowered, each a loud refusal: a conditional of two constant lvalues as the argument
-(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `device T &`
-parameter (still "does not take yet"), a `constant T &&`, and taking `&c` of the parameter. Overload ranking
+(`c ? a : b`; Apple takes it as an lvalue), `constant T *` or `constant T *&` parameters, a `constant T &&`, and taking `&c` of the parameter. Overload ranking
 treats it as an exact match that binds only a constant-space place; the same call with a by-value overload is
 ambiguous, as in Apple. The argument is read once at the call, not bound, so a value read through two
 aliasing constant references is the same value (nothing can write constant memory).
@@ -1265,12 +1276,15 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   (it reads as a swizzle), and an unqualified call whose argument is such a call and whose name a function in
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
-- Approximated: a `packed_float3` argument deduces `T = float3` (Apple deduces `packed_float3`). The two
-  differ only in storage layout, so the instance computes the same values; mslc cannot tell them apart
-  anywhere else either.
+- Approximated: a value whose type is not read from the declarations deduces the unpacked vector, so `sizeof(T)`
+  there can be 16 where Apple's is 12 and a pointer overload of the unpacked vector wins: a shift (`<<`, `>>`, `<<=`),
+  a braced sum (`p + packed_uint3{1, 2, 3}`), and standard library math built-ins (`normalize`, `max`, `min`,
+  `clamp`, `abs`, `select`) on packed vectors. A helper call, once lowered, has its callee's return type, also
+  inside operators, swizzles and conditionals (and built-ins no longer reject packed call results, though they
+  deduce unpacked).
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
-- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`, trailing return
-  types, default function arguments, enum-typed non-type parameters.
+- Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
+  default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
   is accepted for a plain helper and for an instance, where Apple reports an undeclared identifier. This is
   older than templates (the file-scope constants a function sees are not limited to the ones above it).
@@ -1657,6 +1671,16 @@ Apple accepts, and mslc refuses (each is a loud error):
   elements of a braced list); `typedef array<float,3> v3; v3 m[2];`; `array<float,3> a{...}` and `b(a)`
   (brace and paren initialisation of a declaration); the chained assignment `b = a = c`.
 
+Also refused: as an argument of an overloaded function, an `array<T, N>` that is a struct member, an element of an array
+of arrays, a function result, a braced temporary or a file-scope constant ("no matching function"), and one beside an
+overload taking `bool`. A local or a parameter of the calling function works; copy the others to a local first.
+
+`array<T, N>` is a class, so no pointer parameter takes it, as in C++ (`T[N]` converts to `T *`, `array<T, N>` does
+not): take it as `thread array<T, N> &`, or pass a built-in array. `&a[0]` of an `array<T, N>` as a pointer argument is
+not lowered. An array of a packed vector and a pointer to the unpacked one, and the reverse, are refused too (#578).
+Still accepted where C++ converts nothing: an array of an enum reaches a `thread int *`, a `threadgroup atomic_uint`
+array reaches a `threadgroup uint *`, and a `thread uint3 &` binds a `packed_uint3` variable or element.
+
 Accepted though Apple rejects or reports them differently: an unqualified `array<float,3>` without
 `using namespace metal`, `metal::array` without the include, `volatile array<...>`, and a file's own
 `struct array` or `constant int array` beside `using namespace metal` (Apple reports the name ambiguous).
@@ -1700,7 +1724,10 @@ body. Tests: `tests/probes/helpers/helper_auto_return_*`.
 
 Apple accepts, and mslc refuses (each a loud error):
 
-- `auto&`, `const auto&`, `auto*`, `decltype(auto)` and a trailing return type (`auto f() -> T`).
+- `auto&`, `const auto&`, `auto*` and `decltype(auto)`.
+- A member function declared `auto` with no trailing return type.
+- A trailing return type that is a reference, `decltype((x))` included. `-> decltype(e)` takes the type of the
+  value `e` gives, so `e` is refused where a deduced return would be (an enum, an array, a pointer, a resource).
 - A deduced return of an enum value (Apple deduces the enum), an array, a pointer or a resource.
 - A member of the result of a call whose auto return type is not known before the call is emitted: a function
   template, an overloaded name, or a helper with a thread or threadgroup pointer parameter (`f(a).x` there; one
@@ -1715,6 +1742,39 @@ Apple accepts, and mslc refuses (each a loud error):
 
 - `template float f<float>(int);` (a signature that matches no instance of `f`) is accepted and ignored; Apple
   rejects it. Only the name is checked, and nothing is emitted, so the result is harmless.
+
+## Lambdas
+
+A lambda is a struct of its own with an `operator()`; one in a function template has a type and a body per
+instance. A generic lambda's `operator()` is a member template, read once per set of argument types; its capture
+default takes every enclosing local its body names, also one the body shadows with its own declaration. A capture by
+copy is a field. A capture by reference, and a captured buffer pointer, texture or sampler, is a parameter of
+`operator()` that each call passes. Tests: `tests/probes/lambdas/`, `tests/diffcheck/kernel/lambdas.metal` and
+`lambdas_templates.metal`.
+
+Apple accepts, and mslc refuses (each a loud error):
+
+- A lambda with such a parameter called anywhere but in the function that created it: passed to a function
+  template, called from another lambda, or returned. Passing one to a template needs the template's instance and
+  every call of it to take the same parameters.
+- Such a lambda called where a captured name is another variable.
+- A pointer that is not const captured by copy, an init-capture of a pointer, texture or sampler, and a captured
+  thread or threadgroup pointer, array, atomic or threadgroup variable.
+- A constant that is not an integer, such as a `const` enum, used without capturing it.
+- A reference into device memory captured by reference, `this`, an init-capture by reference.
+- `constexpr` or `noexcept`, a lambda at program scope (Apple declares one there and cannot
+  call it) or in a template's default argument, and conversion to a function pointer.
+- A lambda in a function template's parameter default or a constructor template's initialiser list.
+- A file-scope sampler named in a generic lambda, or in a lambda in a function template: pass it as an argument
+  or capture a local one.
+- Apple accepts, and gives the value shown: a `device auto &` parameter given `o[1]` (5 after `x += 1`), an
+  `auto... xs` pack with a fold (6 for `1u, 2u, 3u`) and a lambda in a default argument (8 for `h(4u)`).
+- `decltype(x) y` for anything but a local or parameter declared with a value type, and `sizeof` of a lambda's
+  call that gives a 3-component vector.
+- Two captured members of one mutable lambda passed by reference to a lambda inside it ("may overlap").
+
+The body of a generic lambda that is never called is not checked, as for an unused template: mslc accepts an
+undeclared name there that Apple rejects.
 
 ## `typedef decltype(...)` is lowered only for an entry-point template (#481)
 
@@ -1931,7 +1991,7 @@ and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform
 and `is_uniform_v` are not lowered.
 
 `<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
-`<metal_simdgroup>`, `<metal_uniform>` and `<metal_interpolate>` read as `<metal_stdlib>`. Apple also accepts
+`<metal_simdgroup>`, `<metal_uniform>`, `<metal_limits>`, `<metal_type_traits>` and `<metal_interpolate>` read as `<metal_stdlib>`. Apple also accepts
 `<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
@@ -2038,18 +2098,11 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` and `const thread vec<T, N> (&a)[K]` parameters, `matrix<T, C, R>`, and a `device vec<T, N>&`
-  parameter (a helper takes no device reference; with a length expression the parameter is refused once the length
-  is known and in range, and `constant vec<T, N + 1>&` works).
-- A reference to an array as a parameter (`T (&a)[2]`) is not lowered. In a function template it is ranked as the
-  pointer `T a[2]` is, so a function beside the template is chosen where Apple chooses it (the template takes no
-  `int`; it ties with a function taking the array as a pointer, and the function wins the tie). Where the template is
-  chosen the call is refused, as is a referenced array whose length is a template parameter to deduce (`(&a)[K]`);
-  Apple accepts both. The ranking ignores the array's length, so an array of 3 given to `(&a)[2]` is a refusal where
-  Apple finds the template not viable. Outside a template the syntax is not read at all ("expected a parameter name").
+  `array<vec<T, N>, K>` parameters and `matrix<T, C, R>`.
+- A parameter that is a reference to an array has limits of its own: see "References to arrays as parameters".
 - Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
   `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc does not know a value argument was packed (see the `packed_float3` approximation above) and deduces `float3`.
+  mslc takes the argument's packing for a plain `T` only and deduces `float3` here.
   The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
   accepted, where Apple finds no match.
 
@@ -2239,6 +2292,38 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 ## A sample offset that is computed
 
 A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+
+## References to arrays as parameters (#570)
+
+`T (&a)[N]` (MSL 2.12.1.3 writes `const T (&a)[N]`; C++17 [dcl.ref]) is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a
+call checks that the argument is an array of N elements (a pointer, a pointer parameter and a `metal::array` are
+not), and functions that differ only in N overload. An entry point
+takes it in `device` and `constant` memory, with the attribute after the name, `T (&a [[buffer(0)]])[N]` (Apple refuses
+it after the length); a helper also takes it in `thread` and `threadgroup` memory, with more than one dimension there.
+A function template deduces a `[N]` written as a constant's name alone. Refused:
+
+- arrays of more than one dimension in `device` or `constant` memory, and a `threadgroup` reference on an entry point;
+- references to arrays of pointers, references, textures, samplers or `array<T, N>`, `(&a)[]`, `T (*a)[N]`, and an
+  attribute inside a helper's `(&a ...)`;
+- what the pointer form refuses as an argument: a `constant` array of the file to a `constant` parameter, an array
+  member of a struct, `&a[0]`, and a kernel's `[[threadgroup(n)]]` argument;
+- a row of a two-dimensional array or an array member of a struct as the argument;
+- a length that names a template parameter other than alone in the only dimension: `(&b)[N + 1]` with N taken from
+  another parameter, `(&m)[N][M]` and `(&m)[2][N]` with a deduced length;
+- `template <typename T, int N>` over a two-dimensional array, `template <typename T, int N> f(thread T (&)[N])`
+  beside `template <typename T> f(thread T &)`, and `(&)[N]` beside a template taking `(&)[3]`.
+
+A template chosen by overload ranking for an array of another length is refused at the call, where Apple finds it not
+viable.
+
+`enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500).
+`__attribute__((aligned(N)))` on an enumeration works.
+
+## A braced list that reads its own variable is refused (#582)
+
+A local's braced list of more than one value (nested lists and designators counted) that names the variable, as
+`P p = {x, p.a + 1u};` does, even inside `sizeof`: assign that element after the declaration. C++ reads the value
+just stored; mslc stores the variable whole, after every element.
 
 ## Vertex and instance ids and bases (#530)
 
