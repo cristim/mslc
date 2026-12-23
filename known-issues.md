@@ -934,8 +934,16 @@ in Apple and 1 in mslc: the receiver is passed by value, so it is not the object
 A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
 variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
 a reference to `bool`, to a packed or atomic type, to an array (`device float (&a)[4]`), `threadgroup T &`, a
-conditional of two device lvalues as the argument, a function template deducing T from a device argument, and
-`device` qualified member functions.
+conditional of two device lvalues as the argument, and a function template deducing T from a device argument.
+
+## Member functions in an address space
+
+`device`, `constant` and `thread` member functions and references returned in any of these spaces are lowered,
+and so is a `threadgroup` `operator[]` that returns a reference. Apple accepts, and mslc refuses (each a loud
+error): any other `threadgroup` member function; writing through a reference a helper or a named member function
+returns (`s.at(1) = 2`; `operator[]` can be written through); passing such a result to a `device T &` parameter;
+binding a reference local to the result of a `const` `operator[]` of a device object; and `->` on a device
+pointer to call a member function (`(*p).f()` works).
 
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
