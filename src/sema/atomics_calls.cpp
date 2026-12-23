@@ -116,8 +116,10 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 	if (threadgroup) {
 		throw CompileError(function + " takes a cast of a threadgroup place of the atomic's own type only");
 	}
-	return _builder.emitTyped(spirv::OpBitcast,
-		_types.pointer(wanted, _types.scalar(target.scalar)), { address });
+	// Through the integer address: NVIDIA's compiler crashes on an OpBitcast between these two pointer types.
+	const Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { address });
+	return _builder.emitTyped(spirv::OpConvertUToPtr,
+		_types.pointer(wanted, _types.scalar(target.scalar)), { integer });
 }
 
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
