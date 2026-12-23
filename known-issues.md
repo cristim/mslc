@@ -940,9 +940,13 @@ atomic or array place outside an atomic function's argument, and of a place in `
 
 A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
 variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
-a reference to `bool`, to a packed type, to an array (`device float (&a)[4]`) or to an `atomic_float` member of a struct, `threadgroup T &`, a
+a reference to an array (`device float (&a)[4]`) or to an `atomic_float` member of a struct, `threadgroup T &`, a
 conditional of two device lvalues as the argument, and a function template deducing a `const` T from a `const`
 device argument of a `device T &` parameter, or deducing T from a device argument of a `T &` parameter.
+
+`bool` and packed vector references are lowered (`tests/diffcheck/kernel/device_reference_bool_and_packed.metal`,
+`device_reference_bool_vector.metal`): a `bool` is read and written as its byte, a packed vector with its own
+alignment, and a packed place does not bind a reference to the unpacked vector, or the other way round.
 
 ## Member functions in an address space
 
