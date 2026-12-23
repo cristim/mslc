@@ -694,7 +694,7 @@ size_t packSizeFor(const FunctionTemplate& declaration, size_t given, size_t arg
 }
 
 std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& declaration, size_t count,
-	const std::vector<FunctionTemplate>& templates) {
+	const std::deque<FunctionTemplate>& templates) {
 	if (count > kMaxPackSize) {
 		throw CompileError("a parameter pack of more than " + std::to_string(kMaxPackSize) + " elements is not "
 			"lowered");
