@@ -1135,7 +1135,7 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
 			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
-	if (_types.isAllBytesStruct(referred)
+	if (_types.isAllBytesStruct(referred) || _unalignedBools.count(address) > 0
 		|| (_byteAddresses.count(address) > 0 && !_types.hasStorageForm(referred))) {
 		throw CompileError(what + " is a packed or unaligned member; passing it as a device reference "
 			"is not lowered yet");
