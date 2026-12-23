@@ -2,11 +2,7 @@
 // The still-accepted side of #259's checks: an enum store/read through a buffer
 // element, a correct argument and brace initializer in every form the issue
 // touches, a correct return value in every form Task 5 checks, and an
-// anonymous enum's enumerator passing an argument and a brace leaf of its own
-// typedef'd type. mslc can not tell an untagged enumerator from the target
-// enum's own, so it lets "<anonymous>" through everywhere; that includes into
-// an unrelated enum like Mode, a known over-accept this probe deliberately
-// does not pin.
+// typedef'd unnamed enum's enumerator passing an argument and a brace leaf of its own type.
 enum Mode { A, B, X };
 struct S { Mode m; int n; };
 typedef enum { TA, TB } Anon;
@@ -52,10 +48,7 @@ kernel void enum_element_argument_and_brace_accepted(device Mode *bm [[buffer(0)
 	Mode r2 = retConditional(c, m);
 	Mode r3 = retCast();
 
-	// the anonymous enumerator passes an argument and a brace leaf of its own
-	// (typedef'd) Anon type, via the same "<anonymous>" pass-through that also
-	// lets it cross into Mode (deliberately not exercised here; see the file
-	// header).
+	// an enumerator of a typedef'd unnamed enum, at its own type
 	ma(TB);
 	Anon anonBrace = {TB};
 

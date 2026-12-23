@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 // "using metal::discard_fragment;" in a function body, then the bare call discards.
 #include <metal_stdlib>
 fragment float4 using_declaration_of_discard_fragment_in_block(float4 position [[position]])

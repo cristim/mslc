@@ -164,6 +164,7 @@ FoldedConstant Emitter::foldInitializer(const Type& type, const Expression& init
 			+ "\" is not a struct this source declares");
 	}
 
+	requireNoConstantConstructor(type);
 	foldStructInitializer(folded, *decl, initializer);
 	return folded;
 }

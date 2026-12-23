@@ -165,6 +165,11 @@ public:
 	bool finalize(std::vector<uint8_t>& out) const;
 	void finalizeLibrary(std::vector<uint8_t>& out) const;
 
+	// Rewrites every load and store of buffer and threadgroup memory, and every texel access, with
+	// the Vulkan memory model's operands for device coherence; deviceScope is the id of a constant 1.
+	// Returns false on an access it does not know how to mark.
+	bool makeDeviceCoherent(Id deviceScope);
+
 	bool hasEntryPoint() const {
 		const auto entryPoints = _sections.find(Section::EntryPoints);
 		return entryPoints != _sections.end() && !entryPoints->second.empty();

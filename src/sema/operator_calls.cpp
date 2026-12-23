@@ -106,6 +106,11 @@ static std::string unaryName(UnaryOperator op) {
 // is built once per expression and borrows the operands, so everything that reads a call (overloads, receivers,
 // reference arguments) reads this. Null when no operand is a struct.
 const Expression* Emitter::operatorCall(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Call) {
+		if (const Expression* member = arrowMemberCall(expression)) {
+			return member;
+		}
+	}
 	// The function's name, and the operand after the object, if any.
 	std::string name;
 	Expression* second = nullptr;
@@ -129,7 +134,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (expression.compoundOperator && *overloadableSpelling(*expression.compoundOperator)) {
 				name = std::string("operator") + overloadableSpelling(*expression.compoundOperator) + "=";
 				second = expression.right.get();
-			} else if (!expression.compoundOperator) {
+			} else if (!expression.compoundOperator && !expression.initialises) {
 				name = "operator=";
 				second = expression.right.get();
 			}
@@ -282,7 +287,7 @@ bool Emitter::secondMayProduceStruct(const Expression& expression) {
 				}
 				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
 					std::vector<TemplateArgument> arguments;
-					const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+					const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 						: templatePattern(*declaration, expression.left->templateArguments, arguments);
 					if (pattern && pattern->returnType.isAuto) {
 						return true;

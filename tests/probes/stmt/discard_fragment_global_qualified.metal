@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-MATCH: OpKill
+// DISASM-MATCH: OpDemoteToHelperInvocation
 #include <metal_stdlib>
 using namespace metal;
 fragment float4 discard_fragment_global_qualified()
