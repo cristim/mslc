@@ -304,13 +304,18 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 	for (size_t i = 0; i < a.parameters.size(); ++i) {
 		const Type& x = a.parameters[i].type;
 		const Type& y = b.parameters[i].type;
+		// array<T, N> is a class, and its length part of it.
+		if (x.isStdArray != y.isStdArray || (x.isStdArray && x.arrayLength != y.arrayLength)) {
+			return false;
+		}
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
 		// reference, it and the address space are.
-		const bool pointerX = x.isPointer || x.arrayLength.has_value();
-		const bool pointerY = y.isPointer || y.arrayLength.has_value();
+		const bool pointerX = x.isPointer || (x.arrayLength && !x.isStdArray);
+		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
+			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
 			|| x.innerArrayLengths != y.innerArrayLengths) {
 			return false;
 		}
@@ -331,7 +336,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 
 std::string parameterSignature(const Parameter& parameter) {
 	Type type = parameter.type;
-	const bool pointer = type.isPointer || type.arrayLength.has_value();
+	const bool arrayClass = type.isStdArray && type.arrayLength && !type.isPointer;
+	const bool pointer = !arrayClass && (type.isPointer || type.arrayLength.has_value());
 	if (pointer) {
 		type.arrayLength.reset();
 		type.isPointer = true;
@@ -342,9 +348,32 @@ std::string parameterSignature(const Parameter& parameter) {
 	if (!type.enumName.empty()) {
 		type.namedType = type.enumName;
 	}
-	std::string name = typeName(type);
+	const bool arrayReference = parameter.referencedLength || !parameter.referencedLengthParam.empty();
+	if (arrayReference) {
+		type.isPointer = false;
+	}
+	std::string name;
+	if (arrayClass) {
+		Type element = type;
+		element.arrayLength.reset();
+		element.innerArrayLengths.clear();
+		element.isConst = false;
+		name = typeName(element);
+		for (auto length = type.innerArrayLengths.rbegin(); length != type.innerArrayLengths.rend(); ++length) {
+			name = "array<" + name + ", " + std::to_string(*length) + ">";
+		}
+		name = (type.isConst ? "const array<" : "array<") + name + ", " + std::to_string(*type.arrayLength) + ">";
+	} else {
+		name = typeName(type);
+	}
 	if ((pointer || parameter.isReference) && type.addressSpace != AddressSpace::None) {
 		name = std::string(addressSpaceName(type.addressSpace)) + " " + name;
+	}
+	if (arrayReference) {
+		// The deduced length is the constant's marker, "<template N>".
+		const std::string& marker = parameter.referencedLengthParam;
+		return name + " (&)[" + (marker.empty() ? std::to_string(parameter.referencedLength)
+			: marker.substr(10, marker.size() - 11)) + "]";
 	}
 	return parameter.isReference ? name + "&" : name;
 }
