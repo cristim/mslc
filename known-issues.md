@@ -2294,6 +2294,12 @@ viable.
 `enum alignas(N)` stays refused: Apple rejects it ("'alignas' attribute cannot be applied to an enumeration", #500).
 `__attribute__((aligned(N)))` on an enumeration works.
 
+## A braced list that reads its own variable is refused (#582)
+
+A local's braced list of more than one value (nested lists and designators counted) that names the variable, as
+`P p = {x, p.a + 1u};` does, even inside `sizeof`: assign that element after the declaration. C++ reads the value
+just stored; mslc stores the variable whole, after every element.
+
 ## Vertex and instance ids and bases (#530)
 
 MSL 5.2.3.1 wants `[[vertex_id]]` and `[[base_vertex]]` of one type, and `[[instance_id]]` and `[[base_instance]]`
