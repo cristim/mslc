@@ -292,12 +292,20 @@ static void requireNoGatedAttributes(const StructDecl* decl) {
 	}
 }
 
+// A buffer holds no interpolant: it names an input of one fragment function.
+static void rejectInterpolantInMemory(const TranslationUnit& unit, const std::string& name) {
+	if (unit.holdsInterpolant(name)) {
+		throw CompileError("struct \"" + name + "\" is or holds an interpolant, which has no memory layout");
+	}
+}
+
 // A struct as the element of an array of it: the same members with their
 // offsets, and no Block decoration. Vulkan requires a struct nested inside a
 // Block to be laid out, and rejects a Block-decorated struct inside an array, so
 // this is a third form between the value struct and the buffer's block.
 Id TypeTable::arrayElementStruct(const std::string& name) {
 	requireNoGatedAttributes(_unit.findStruct(name));
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _elementStructs.find(name);
 	if (cached != _elementStructs.end()) {
 		return cached->second;
@@ -322,6 +330,14 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 	return id;
 }
 
+// A constructor can leave a member unset, which would read as the first input, and a copy by one would assign it.
+static void rejectConstructorOverInterpolant(const TranslationUnit& unit, const StructDecl& decl) {
+	if (decl.hasConstructors && unit.holdsInterpolant(decl.name)) {
+		throw CompileError("struct \"" + decl.name + "\" holds an interpolant and declares a constructor, which mslc "
+			"does not lower: copy the [[stage_in]] interpolant into a struct without one");
+	}
+}
+
 Id TypeTable::valueStruct(const std::string& name) {
 	const auto cached = _valueStructs.find(name);
 	if (cached != _valueStructs.end()) {
@@ -335,6 +351,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 		return InvalidId;
 	}
 	requireNoResourceMembers(*decl);
+	rejectConstructorOverInterpolant(_unit, *decl);
 	if (decl->unionCount != 0) {
 		throw CompileError("struct \"" + name + "\" has an anonymous union, so it has no value form: it is lowered only where it is read and "
 			"written in a buffer, member by member, and a copy, a local, an argument, a return or a member of another "
@@ -378,6 +395,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 
 Id TypeTable::namedStruct(const std::string& name) {
 	requireNoGatedAttributes(_unit.findStruct(name));
+	rejectInterpolantInMemory(_unit, name);
 	const auto cached = _structs.find(name);
 	if (cached != _structs.end()) {
 		return cached->second;

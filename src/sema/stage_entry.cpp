@@ -208,6 +208,12 @@ void Emitter::loadStageInputs() {
 	const StructDecl* decl = structValue(_stageIn->type);
 	std::vector<uint32_t> fields;
 	for (const StageVariable& input: _stageInputs) {
+		if (input.interpolantType != InvalidId) {
+			// The handle holds the input's place in _stageInputs, which the methods compare.
+			fields.push_back(_builder.emitDeclTyped(spirv::OpConstantComposite, input.interpolantType,
+				{ constantU32(static_cast<uint32_t>(fields.size())) }));
+			continue;
+		}
 		const Id value = readStageVariable(input);
 		// One StageVariable per field, in the struct's order.
 		const bool position = decl->fields[fields.size()].attributes.position;

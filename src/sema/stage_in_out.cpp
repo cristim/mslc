@@ -50,6 +50,10 @@ const StructDecl* Emitter::structValue(const Type& type) const {
 StageVariable Emitter::declareStageVariable(const Type& type,
 	spirv::StorageClassValue storageClass, const std::string& what) {
 
+	if (interpolantStruct(type.namedType)) {
+		throw CompileError(what + " is a " + typeName(type) + ", which is only valid as a member of a fragment "
+			"function's [[stage_in]] struct");
+	}
 	if (type.isPacked) {
 		throw CompileError(what + " is a " + typeName(type) + ", which Apple's compiler does not "
 			"allow across a stage boundary; use " + typeName(Type { type.scalar, type.vectorWidth }));
@@ -157,8 +161,11 @@ static std::optional<uint32_t> locnLocation(const std::string& name) {
 }
 
 // A stage field's type as the other stage sees it: a top-level const is not part of the interface, so a
-// const field pairs with a plain one.
+// const field pairs with a plain one, and an interpolant<T, P> pairs with a T.
 std::string stageFieldTypeName(Type type) {
+	if (const StructDecl* interpolant = interpolantStruct(type.namedType)) {
+		type = *interpolant->interpolant;
+	}
 	type.isConst = false;
 	return typeName(type);
 }
@@ -225,6 +232,17 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 	bool hasLayer = false;
 	bool hasViewportIndex = false;
 
+	// The pairing of a vertex output with a fragment input is by name (see stageLocations), and the two functions
+	// are usually compiled apart, so the host that links them needs each one's names, types and Locations.
+	const auto placeAtLocation = [&](size_t index, Id variable) {
+		const StructField& field = decl.fields[index];
+		_builder.emit(spirv::OpDecorate, { variable,
+			static_cast<uint32_t>(spirv::Decoration::Location), *locations[index] });
+		addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
+			+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
+			+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
+	};
+
 	for (size_t index = 0; index < decl.fields.size(); ++index) {
 		const StructField& field = decl.fields[index];
 		const std::string what = "field \"" + field.name + "\" of \"" + decl.name + "\"";
@@ -287,6 +305,26 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 			&& interpolation != Interpolation::CenterNoPerspective) {
 			throw CompileError(what + " is [[position]], which cannot also have an interpolation attribute");
 		}
+		// An interpolant is its input variable, which is not loaded here: each method interpolates it.
+		if (const StructDecl* interpolant = interpolantStruct(field.type.namedType);
+			interpolant && isInput && !field.type.isPointer && !field.type.arrayLength) {
+			if (interpolation != Interpolation::None) {
+				throw CompileError(what + " is an interpolant, which takes no sampling and interpolation attribute");
+			}
+			if (field.attributes.position || field.attributes.pointSize || field.attributes.clipDistance
+				|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex) {
+				throw CompileError(what + " is an interpolant, which cannot also be a builtin");
+			}
+			StageVariable variable = declareStageVariable(*interpolant->interpolant, storageClass, what);
+			placeAtLocation(index, variable.variable);
+			if (interpolant->noPerspective) {
+				decorateInterpolation(variable.variable, Interpolation::CenterNoPerspective);
+			}
+			variable.interpolantType = _types.valueStruct(interpolant->name);
+			variables.push_back(variable);
+			continue;
+		}
+
 		if (field.attributes.pointSize) {
 			if (isInput) {
 				throw CompileError(what + " has [[point_size]] on a fragment input, which mslc does not lower yet");
@@ -421,15 +459,7 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 				static_cast<uint32_t>(spirv::Decoration::BuiltIn),
 				static_cast<uint32_t>(spirv::BuiltIn::PointSize) });
 		} else {
-			_builder.emit(spirv::OpDecorate, { variable.variable,
-				static_cast<uint32_t>(spirv::Decoration::Location), *locations[index] });
-
-			// The pairing of a vertex output with a fragment input is by name (see stageLocations), and
-			// the two functions are usually compiled apart, so the host that links them needs each one's
-			// names, types and Locations.
-			addReflectionEntry(std::string("{ \"kind\": \"") + (isInput ? "StageInput" : "StageOutput")
-				+ "\", \"location\": " + std::to_string(*locations[index]) + ", \"name\": \""
-				+ field.attributes.userName.value_or(field.name) + "\", \"type\": \"" + stageFieldTypeName(field.type) + "\" }");
+			placeAtLocation(index, variable.variable);
 
 			if (integral && interpolation != Interpolation::None && interpolation != Interpolation::Flat) {
 				throw CompileError(what + " is " + typeName(field.type) + ", which requires [[flat]]; "

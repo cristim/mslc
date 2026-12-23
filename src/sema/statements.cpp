@@ -425,6 +425,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		return;
 	}
 	requireStorable(left);
+	if (const StructDecl* target = structOf(left); target && _unit.holdsInterpolant(target->name)) {
+		throw CompileError("an interpolant, or a struct that holds one, cannot be assigned; initialise a new local");
+	}
 	if (!compound) {
 		rejectImplicitMemberCopyAssignment(left);
 	}
