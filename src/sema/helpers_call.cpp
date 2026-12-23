@@ -605,6 +605,8 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
 		&& fit.element.isPacked == fit.wanted.isPacked && fit.element.isAtomic == fit.wanted.isAtomic
+		// atomic_bool and atomic_uint share a storage type and are still different types.
+		&& (!fit.wanted.isAtomic || fit.element.scalar == fit.wanted.scalar)
 		&& fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
 	return fit;
 }
@@ -988,11 +990,9 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		addressOf.unaryOperator = UnaryOperator::AddressOf;
 		addressOf.line = argument.line;
 		addressOf.left = cloneExpression(argument);
-		bool isSigned = false;
-		bool isFloat = false;
-		address = atomicAddress(addressOf, parameter.type.isConst ? "atomic_load_explicit" : callee, isSigned, &isFloat);
-		if ((parameter.type.scalar == ScalarKind::Int) != isSigned
-			|| (parameter.type.scalar == ScalarKind::Float) != isFloat) {
+		ScalarKind held = ScalarKind::UInt;
+		address = atomicAddress(addressOf, parameter.type.isConst ? "atomic_load_explicit" : callee, held);
+		if (parameter.type.scalar != held) {
 			throw CompileError(what + " is not the atomic type of parameter \"" + parameter.name + "\"");
 		}
 	} else if (address == InvalidId) {

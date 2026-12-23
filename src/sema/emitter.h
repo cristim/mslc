@@ -387,7 +387,10 @@ private:
 	void emitEntryPoint(spirv::Id functionType);
 	Id constantU32(uint32_t value);
 	// MakeAvailable and MakeVisible, which an acquire-release barrier of a device-coherent module carries.
-	uint32_t availabilitySemantics() const { return _unit.deviceCoherence ? 0x2000 | 0x4000 : 0; }
+	uint32_t availabilitySemantics(uint32_t order = 0x8) const {
+		// MakeAvailable goes with a release (0x4) or acquire-release (0x8) order, MakeVisible with an acquire (0x2) one.
+		return !_unit.deviceCoherence ? 0 : (order & (0x4 | 0x8) ? 0x2000u : 0u) | (order & (0x2 | 0x8) ? 0x4000u : 0u);
+	}
 	Id constantU64(uint64_t value);
 // indium splits descriptor sets by stage: set 0 from the vertex function,
 // set 1 from the fragment function. A kernel has one set.
@@ -1120,8 +1123,12 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
-	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
-	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held);
+	// held is the scalar the atomic holds: Int, UInt, Float or Bool.
+	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);
+	Id atomicToBits(Id value);
+	Id atomicFromBits(Id bits, Id type);
+	Id atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
 	Id emitSimdCall(const Expression& expression, const std::string& name);
@@ -1129,6 +1136,8 @@ uint32_t descriptorSet() const {
 	Id subgroupBuiltin(spirv::BuiltInValue builtin);
 	void appendSubgroupBuiltins();
 	void requireDemoteToHelper();
+	Id helperInvocationInput();
+	Id atomicSemantics(uint32_t order, const Expression* flags, const std::string& function);
 	Id emitAtomicCompareExchange(const Expression& expression);
 	Id emitSelectCall(const Expression& expression);
 	Id emitAllAnyCall(const Expression& expression, const std::string& name);

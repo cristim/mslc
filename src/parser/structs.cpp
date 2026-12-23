@@ -369,6 +369,11 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
 		}
+		// MSL 2.6 states no size for atomic_bool, and a struct's layout is what a host reads.
+		if (field.type.isAtomic && field.type.scalar == ScalarKind::Bool && !field.type.isPointer) {
+			throw CompileError("the atomic_bool member \"" + field.name + "\" of \"" + decl.name
+				+ "\" is not lowered: atomic_bool is lowered as a threadgroup variable or array only");
+		}
 		if (field.alignment) {
 			checkMinimumAlignment(field.alignment, alignofType(field.type, _unit), "the member \"" + field.name + "\"");
 		}
