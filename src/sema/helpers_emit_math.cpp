@@ -34,9 +34,9 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
-		if (parameter.type.isPointer
+		if (parameter.isDeviceReference() || (parameter.type.isPointer
 			&& (parameter.type.addressSpace == AddressSpace::Device
-				|| parameter.type.addressSpace == AddressSpace::Constant)) {
+				|| parameter.type.addressSpace == AddressSpace::Constant))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}
@@ -110,6 +110,23 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
 			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
 			_bindings[parameter.name].referencedLength = parameter.referencedLength;
+			continue;
+		}
+
+		if (parameter.isDeviceReference()) {
+			// The address of the caller's place, read and written where it is, as a local reference is.
+			Binding bound;
+			bound.id = values[i];
+			bound.isPointer = true;
+			bound.pointeeType = deviceReferentType(parameter.type);
+			bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+			bound.pointeeMsl = parameter.type;
+			bound.pointeeMsl.isConst = false;
+			bound.structType = parameter.type.namedType.empty()
+				? nullptr : _unit.findStruct(parameter.type.namedType);
+			bound.readOnly = parameter.type.isConst;
+			bound.isAddress = true;
+			_bindings[parameter.name] = bound;
 			continue;
 		}
 
@@ -347,10 +364,25 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 		throw CompileError(quoted + " returns a non-const reference, which cannot bind to a vector element "
 			"(Apple rejects it)");
 	}
-	const std::optional<Type> type = place && !isTemporaryPart(returned) ? placeType(returned) : std::nullopt;
+	std::optional<Type> type = place && !isTemporaryPart(returned) ? placeType(returned) : std::nullopt;
+	// p[i] on a device or constant pointer.
+	if (!type && returned.kind == ExpressionKind::Index && returned.left->kind == ExpressionKind::Identifier
+		&& pointerForm(*returned.left)) {
+		type = pointerRoot(*returned.left)->pointeeMsl;
+	}
 	if (!type) {
 		throw CompileError(quoted + " returns a reference, which has to be bound to a variable, an element or a "
 			"member");
+	}
+	// Apple converts no address space: the place has to be in the one the reference names.
+	const AddressSpace space = _helper->referenceSpace;
+	const bool there = space == AddressSpace::Device ? inDeviceSpace(returned)
+		: space == AddressSpace::Constant ? inConstantSpace(returned)
+		: space == AddressSpace::Threadgroup ? inThreadgroupSpace(returned)
+		: !inDeviceSpace(returned) && !inConstantSpace(returned) && !inThreadgroupSpace(returned);
+	if (!there) {
+		throw CompileError(quoted + " returns a reference to " + std::string(addressSpaceName(space))
+			+ " memory, which cannot be bound to a place in another address space");
 	}
 	const auto bare = [](Type t) {
 		t.isConst = false;
