@@ -471,24 +471,28 @@ StatementPtr Parser::parseStatement() {
 			|| stdArrayType
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
-			|| atKeyword("threadgroup") || atKeyword("thread") || atElaboratedStructLocal();
+			|| atKeyword("threadgroup") || atKeyword("thread") || atKeyword("decltype") || atElaboratedStructLocal();
 
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (!attributed.empty() && (!looksLikeType || castExpressionAhead())) {
+		if (!attributed.empty() && (!looksLikeType || (!atKeyword("decltype") && castExpressionAhead()))) {
 			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to a statement "
 				"or an expression");
 		}
-		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
+		if (looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
 			// Falls through to the expression statement below.
 		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
-			declaration.type = parseType(true, true, &base);
+			if (atKeyword("decltype")) {
+				declaration.type = base = parseDecltypeLocal();
+			} else {
+				declaration.type = parseType(true, true, &base);
+			}
 			// "float __attribute__((aligned(16))) a, b;": between the type and the names it is on each of them.
 			leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 			_localIndependent = typeTokensIndependent(typeFrom);
@@ -543,6 +547,7 @@ StatementPtr Parser::parseStatement() {
 				declaration.initializer = parseAssignment();
 				checkVariableAlignment(declaration);
 				recordObjectType(declaration.name, declaration.type, declaration.declaredAlignment());
+				_blocks.back().references.insert(declaration.name);
 				statement->declaration = std::move(declaration);
 				expect(TokenKind::Semicolon, "after a reference declaration");
 				return statement;
@@ -672,6 +677,39 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 
 // What later constant expressions and sizeof read of a local. One whose array length waits for lowering has no
 // length here, so it is left out and a sizeof of it waits too; a constexpr one is folded here and cannot wait.
+// "decltype(name) x": the declared type of a local or a parameter. A reference is refused, since the new name
+// would be one too.
+Type Parser::parseDecltypeLocal() {
+	advance();
+	expect(TokenKind::LParen, "after decltype");
+	if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::RParen) {
+		throw CompileError("decltype of anything but the name of a local or a parameter is not lowered as a type");
+	}
+	const std::string name(advance().text);
+	advance();
+	for (auto scope = _blocks.rbegin(); scope != _blocks.rend(); ++scope) {
+		if (!scope->names.count(name)) {
+			continue;
+		}
+		const auto found = scope->objectTypes.find(name);
+		if (found == scope->objectTypes.end() || scope->references.count(name)) {
+			break;
+		}
+		Type type = found->second;
+		if (type.isPointer || type.arrayLength
+			|| (type.addressSpace != AddressSpace::None && type.addressSpace != AddressSpace::Thread)) {
+			break;
+		}
+		type.isConst = type.isConst || type.isConstexpr;
+		type.isConstexpr = false;
+		type.isStatic = false;
+		type.addressSpace = AddressSpace::None;
+		return type;
+	}
+	throw CompileError("decltype(" + name + ") is lowered only for a local or a parameter declared with a value "
+		"type, not for a reference, a pointer, an array or a name declared with auto");
+}
+
 void Parser::recordLocalDeclaration(const VariableDeclaration& declaration) {
 	if (declaration.deferredLengths.empty()) {
 		recordConstant(declaration, true);
