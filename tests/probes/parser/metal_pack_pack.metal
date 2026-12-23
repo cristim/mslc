@@ -6,9 +6,12 @@
 // DISASM: OpConvertFToU %v4uint
 // DISASM: OpConvertFToS %v2int
 // DISASM: OpShiftLeftLogical %v4uint
+// DISASM: OpLogicalAnd %v4bool
+// DISASM: OpLogicalAnd %v2bool
 // DISASM-NOT: PackUnorm4x8
 // The pack functions of <metal_pack> (MSL specification 6.15.2), written as the conversions of 8.7.1.2
 // (clamp, round to nearest even, NaN to 0) and 8.7.7 (sRGB), not with GLSL.std.450's Pack instructions.
+// The OpLogicalAnd is the tie test of roundProduct, which rounds the exact product and not the float one.
 #include <metal_stdlib>
 using namespace metal;
 kernel void k(device const float4* in [[buffer(0)]], device uint* out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
