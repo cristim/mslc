@@ -2449,7 +2449,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		std::vector<AccessStep> steps;
 		accessChain(argument, rootName, steps);
 		passed.push_back({ &root, root.name, argument.kind != ExpressionKind::Identifier
-			|| (bound && bound->isAddress), std::move(steps) });
+			|| (bound && (bound->isAddress || bound->isElement)), std::move(steps) });
 	};
 	if (first && receiver && definition.parameters[0].isMutableReference()) {
 		consider(*receiver);
@@ -2782,10 +2782,14 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 
 	for (size_t i = 0; i < passed.size(); ++i) {
 		for (size_t j = i + 1; j < passed.size(); ++j) {
-			const bool sameRoot = passed[i].root == passed[j].root
-				&& passed[i].rootExpr->fileScope == passed[j].rootExpr->fileScope;
 			const Binding* bi = findBinding(*passed[i].rootExpr);
 			const Binding* bj = findBinding(*passed[j].rootExpr);
+			const bool sameBinding = bi && bj && bi->id != InvalidId
+				&& bi->storageClass == spirv::StorageClass::Function
+				&& bj->storageClass == spirv::StorageClass::Function
+				&& bi->id == bj->id;
+			const bool sameRoot = (passed[i].root == passed[j].root
+				&& passed[i].rootExpr->fileScope == passed[j].rootExpr->fileScope) || sameBinding;
 			const bool viaAddress = (passed[i].temporary || passed[j].temporary)
 				&& ((bi && bi->isAddress) || (bj && bj->isAddress));
 			const bool apart = sameRoot && !viaAddress && disjoint(passed[i].steps, passed[j].steps);
