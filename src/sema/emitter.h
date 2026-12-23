@@ -32,6 +32,9 @@ class Emitter {
 	std::map<const Expression*, Binding> _castRoots;
 	std::map<const Expression*, const Expression*> _arrowIndexed;
 	const Expression* vectorArrowAsIndex(const Expression& expression);
+	const Expression& decayed(const Expression& expression);
+	std::map<const Expression*, const Expression*> _decayed;
+	const Expression* arrowMemberCall(const Expression& call);
 	// Thread and threadgroup pointer locals (array_pointers.cpp): how many are declared, and the rewritten
 	// expressions that replace each use of one.
 	struct ArrayPointerValue {
@@ -718,6 +721,9 @@ uint32_t descriptorSet() const {
 	const Expression* bindIndexOperatorPlace(const Expression& place, IndexPlace which);
 	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
+	struct InlineFrame;
+	Id emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition, const Expression& receiver,
+		const std::vector<Id>& prepared);
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 		std::vector<Id>& prepared, bool discard = false);
