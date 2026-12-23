@@ -2,8 +2,8 @@
 //
 // Apple rejects discard_fragment() in a vertex function, with this note:
 //   note: function 'air.discard_fragment' is not allowed within a vertex function
-// A vertex function has no fragment to drop, and OpKill there would kill an
-// invocation in a stage that has none.
+// A vertex function has no fragment to drop, and SPIR-V allows demotion only
+// in a fragment shader.
 #include <metal_stdlib>
 using namespace metal;
 struct Out { float4 p [[position]]; };

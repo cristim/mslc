@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 // M::discard_fragment() is the library's discard_fragment.
 #include <metal_stdlib>
 namespace M = metal;

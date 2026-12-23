@@ -35,7 +35,7 @@ void requireArrayElementMatch(const Type& expected, const Expression& expression
 // no store reaches. Vulkan has no way to index a constant composite by a run-time index,
 // so the alternative is a Function copy at every use; one module-scope variable is read
 // in place by a kernel and a helper alike, and indexing it is one access chain.
-void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size_t position) {
+void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size_t visibleFrom) {
 	const Type& type = declaration.type;
 	if (type.isPointer || type.isAtomic || type.resource != ResourceKind::None) {
 		throw CompileError("a file-scope array of pointers, atomics or resources is not lowered yet");
@@ -45,6 +45,8 @@ void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size
 		throw CompileError("array initializer must be an initializer list");
 	}
 	requireArrayElementMatch(type, *declaration.initializer);
+	// An element left out of the list is zero, which skips a default constructor as a list would.
+	requireNoConstantConstructor(type);
 
 	ArrayLeaves leaves;
 	leaves.element = [&](const Type& leaf, const Expression* entry) {
@@ -71,7 +73,7 @@ void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size
 
 	FileScopeArray array;
 	array.name = declaration.name;
-	array.position = position;
+	array.visibleFrom = visibleFrom;
 	array.type = _builder.typeOf(initial);
 	array.msl = type;
 	array.variable = _builder.emitDeclTyped(spirv::OpVariable,
@@ -85,7 +87,7 @@ void Emitter::declareFileScopeArray(const VariableDeclaration& declaration, size
 void Emitter::bindFileScopeArrays(size_t declaredBefore) {
 	_fileScopeBound.clear();
 	for (const FileScopeArray& array: _fileScopeArrays) {
-		if (array.position >= declaredBefore) {
+		if (array.visibleFrom > declaredBefore) {
 			continue;
 		}
 		Binding binding;
@@ -162,6 +164,9 @@ static bool hasIndex(const Expression& left) {
 }
 
 Id Emitter::emitExpression(const Expression& expression) {
+	if (expression.constantValue) {
+		return emitExpression(*expression.constantValue);
+	}
 	if (const Expression* lowered = lowerArrayPointers(expression)) {
 		return emitExpression(*lowered);
 	}
@@ -281,7 +286,7 @@ Id Emitter::emitExpression(const Expression& expression) {
 // a[i++]++ or a[k]++ names one place for the read and the store.
 Id Emitter::emitStep(const Expression& expression, bool wantValue) {
 	if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {
-		throw CompileError("++ and -- do not apply to the enum " + *stepped
+		throw CompileError("++ and -- do not apply to " + (isUnnamedEnum(*stepped) ? "an unnamed enum" : "the enum " + *stepped)
 			+ "; Apple does not convert an integer back to it");
 	}
 	// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below

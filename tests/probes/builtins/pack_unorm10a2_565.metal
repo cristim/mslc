@@ -1,6 +1,9 @@
 // EXPECT: valid
-// The fields differ in width (10, 10, 10, 2 and 5, 6, 5), so each is shifted and masked on its own; a 565
-// pack is a ushort.
+// The fields differ in width (10, 10, 10, 2 and 5, 6, 5), so each has its own scale and shift; a 565
+// pack is a ushort. The OpLogicalAnd is the tie test of the exact product's rounding, which Apple's GPU does for
+// 10a2 and not for 565.
+// DISASM: OpLogicalAnd %v4bool
+// DISASM-NOT: OpLogicalAnd %v3bool
 // DISASM: OpShiftLeftLogical
 // DISASM: OpUConvert %ushort
 // DISASM-MATCH: OpCompositeConstruct %v4float
