@@ -1136,6 +1136,11 @@ Emitter::HelperFunction* Emitter::referenceFunction(const Expression& call) {
 	if (name.empty() || name.find("operator") != std::string::npos || _overloads.count(name)) {
 		return nullptr;
 	}
+	// A template of the same name may be the one Apple calls.
+	if (call.left->kind == ExpressionKind::Identifier ? _unit.functionTemplates.count(name) > 0
+			: !memberTemplatesOf(structOf(*call.left->left)->name, call.left->memberName).empty()) {
+		return nullptr;
+	}
 	const auto found = _helpers.find(name);
 	if (found == _helpers.end()) {
 		return nullptr;
@@ -1184,6 +1189,7 @@ Id Emitter::emitReferenceCallAddress(const Expression& call, HelperFunction& hel
 
 	// The object and the arguments, evaluated in the caller.
 	Id thisAddress = InvalidId;
+	bool elementReceiver = false;
 	const AddressSpace objectSpace = member ? definition.parameters[0].type.addressSpace : AddressSpace::None;
 	if (member) {
 		const Expression& receiver = *call.left->left;
@@ -1201,6 +1207,8 @@ Id Emitter::emitReferenceCallAddress(const Expression& call, HelperFunction& hel
 		thisAddress = objectSpace == AddressSpace::Device
 			? deviceReferenceArgument(receiver, definition.parameters[0], definition.name, 0, InvalidId)
 			: emitPlaceAddress(receiver);
+		const Binding* named = receiver.kind == ExpressionKind::Identifier ? findBinding(receiver) : nullptr;
+		elementReceiver = !named || named->isAddress || named->isElement;
 	}
 	std::vector<Id> values(definition.parameters.size(), InvalidId);
 	for (size_t i = first; i < definition.parameters.size(); ++i) {
@@ -1268,6 +1276,7 @@ Id Emitter::emitReferenceCallAddress(const Expression& call, HelperFunction& hel
 		if (objectSpace == AddressSpace::Thread) {
 			bindLocal(definition.parameters[0].name, thisAddress, declaredTypeOf(definition.parameters[0].type),
 				definition.parameters[0].type);
+			_bindings[definition.parameters[0].name].isElement = elementReceiver;
 		} else {
 			bindPlace(definition.parameters[0], thisAddress);
 		}

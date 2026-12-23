@@ -33,9 +33,11 @@ kernel void reference_return_writes(
     Quad t = { { 1, 2, 3, 4 } };
     t.slot(i & 3) = in[i + 160];
     t.slot((i + 1) & 3) += 5;
+    Quad u[2] = { { { 1, 1, 1, 1 } }, { { 2, 2, 2, 2 } } };
+    u[i & 1].slot(2) = in[i + 192];
     int y = in[i];
     same(y) += 7;
     One o = { in[i] };
     self(o) = One{ in[i + 1] };
-    out[224 + i] = t.v[0] + 3 * t.v[1] + 5 * t.v[2] + 7 * t.v[3] + y + 11 * o.v;
+    out[224 + i] = t.v[0] + 3 * t.v[1] + 5 * t.v[2] + 7 * t.v[3] + y + 11 * o.v + 13 * u[i & 1].v[2] + 17 * u[1 - (i & 1)].v[2];
 }
