@@ -544,7 +544,7 @@ Id Emitter::emitSpecConstantExpression(const Expression& expression, const std::
 		}
 		case ExpressionKind::Unary: {
 			if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-				throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+				throw CompileError("unary operator does not accept a value of scoped enum " + scoped + withoutCast(scoped));
 			}
 			const Id operand = emitSpecConstantExpression(*expression.left, constant);
 			switch (expression.unaryOperator) {

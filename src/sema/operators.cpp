@@ -11,7 +11,7 @@ Id Emitter::emitUnary(const Expression& expression) {
 			"function takes the address of an element");
 	}
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + withoutCast(scoped));
 	}
 	if (isStep(expression.unaryOperator)) {
 		return emitStep(expression, true);

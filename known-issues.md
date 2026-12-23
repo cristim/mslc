@@ -256,17 +256,35 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
 `quad_shuffle_up/down`, `quad_shuffle_rotate_up/down`, `quad_shuffle_and_fill_up/down`, `quad_broadcast_first`,
 `quad_is_first`, `quad_all`, `quad_any`, `quad_ballot`, `quad_active_threads_mask`, `quad_sum`, `quad_product`,
 `quad_min`, `quad_max`, `quad_and`, `quad_or`, `quad_xor` and the four `quad_prefix_*` forms lower, and `quad_broadcast`
-and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features they need:
+and `quad_shuffle_xor` take a lane that is not a literal. In a branch that only some threads of the quad take, the scans
+skip the others, on Apple too. The exception there is `quad_prefix_exclusive_sum` of a float that the kernel already
+called with the same value before the branch: Apple gives the sign of zero of that first call, over the whole quad
+(measured in a macOS 26 virtual machine; an int scan is not affected). mslc scans the active threads.
+
+The Vulkan features they need:
 
 - Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
   shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are in
-  the interface of each entry point that reaches a read of them. A modulo has to be a power of two, as Apple's
-  is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
+  the interface of each entry point that reaches a read of them. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
+  (6.10.2, 6.10.3), after its conversion to `ushort`. Only a scalar constant is checked: a value known only at run time,
+  an element of a constant array, a component of a constant vector, a `constexpr` function call and a member of a
+  `const` struct are not, and have to be one of them.
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
 - `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
   sum, as on Apple (`quad_ops.metal` compares signed zeros).
 - `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
+
+The quad functions take `long` and `ulong` too (6.10.3); the simdgroup ones do not (6.10.2). A 64-bit operand of a group
+instruction needs `shaderSubgroupExtendedTypes`, which a host would have to enable, so a shuffle, broadcast or swap
+moves the two 32-bit halves separately (a literal lane included, without the Quad instructions), and `quad_sum`,
+`quad_product`, `quad_min`, `quad_max` and the bit reductions combine the four shuffled lanes over the active ones, as
+the scans do. They need `shaderInt64` and `GroupNonUniformShuffle`, and Ballot for the reductions and scans.
+`tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU:
+the Metal 4.0 compiler refuses `quad_shuffle` of a `ulong`, although the specification (4.1, 6.10.3) allows it.
+
+The quad base, `lane & ~3`, is 0 in a subgroup of four lanes (lavapipe on some hosts), so no value test there can show a
+wrong one; the probe `quad_shuffle_quad_base` pins it.
 
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
 values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
@@ -423,13 +441,22 @@ for an unordered float equality with the memory unchanged; that is not copied.
 `atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
 Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
 disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
-emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+emit nothing. A scope held in a variable is refused; flags in a variable are taken as described below. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
-version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
-memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
-three.
+version). A `constant memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused;
+Apple takes the first.
+
+`mem_flags` is a scoped enum with `|`, so it can be held in a constant, a local, a parameter or a member. A constant is
+folded. Vulkan takes constant memory semantics, so for a value held at run time a barrier, a fence or an atomic orders
+every memory `mem_flags` can name (buffers, threadgroup memory and textures), and a `threadgroup_barrier` without a
+scope argument has Device scope: stronger than asked, never weaker. Casts between `mem_flags` and another type are
+refused, since the specification gives the flags no values. For the same reason nothing an entry point takes or returns holds a `mem_flags` (buffers,
+threadgroup pointers, stage inputs and outputs, member pointers included), nor does the pointee of a pointer cast.
+
+Still refused with `mem_flags`: `auto f = ...`, a non-type template parameter of the type, deducing a type
+parameter from one, choosing among overloads by it, `|=` (write `f = f | g`), `&` and `~`.
 
 ## Missing math builtins found by the 2026-11-30 sweep
 
@@ -2295,8 +2322,20 @@ omitted `mem_flags` orders is open.
 
 Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
 `relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
-Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
-`mem_flags` held in a variable or written as a cast.
+Metal 4.1 may accept more (a Mac probe is open).
+
+`threadgroup_barrier` and `simdgroup_barrier` take the Metal 4.1 forms of 6.10.1, `(flags, order)` and
+`(flags, order, scope)`, at any `-std`. The execution scope is the function's own and the memory scope is the argument;
+`memory_order_seq_cst`, the default, is AcquireRelease; `memory_order_relaxed`, `mem_none` and `thread_scope_thread`
+leave an execution barrier with no memory semantics. Without a scope argument a `threadgroup_barrier` over device or
+texture memory keeps its Device memory scope, wider than the specification's default of `thread_scope_threadgroup`.
+An order or scope that is not an enumerator written at the call is refused. The specification names no invalid order
+for a barrier, so all five are taken; whether Apple does is not measured.
+
+`simdgroup_barrier` is also lowered in a fragment function (6.10), as a Subgroup `OpControlBarrier` that orders buffers
+and textures only: a fragment has no threadgroup memory, and `thread_scope_threadgroup` is refused there. The host
+needs subgroup operations in the fragment stage. `threadgroup_barrier` outside a kernel stays refused, and so is
+`simdgroup_barrier` in a vertex function.
 
 mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
 and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,

@@ -248,6 +248,9 @@ FoldedConstant Emitter::foldExpression(const Expression& expression) {
 			if (expression.kind == ExpressionKind::Call) {
 				break;
 			}
+			if (expression.constructType) {
+				requireMemFlagsCast(expression);
+			}
 			// (Mode)1, Mode(1) and static_cast<Mode>(1): the value converts to the
 			// enum's integer type, whatever enum or integer it was.
 			if (expression.constructType && !expression.constructType->enumName.empty()
@@ -646,7 +649,7 @@ FoldedConstant foldScalarBinary(BinaryOperator op, FoldedConstant left, FoldedCo
 
 FoldedConstant Emitter::foldUnary(const Expression& expression) {
 	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + withoutCast(scoped));
 	}
 	const FoldedConstant operand = foldExpression(*expression.left);
 

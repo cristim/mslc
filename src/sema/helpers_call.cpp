@@ -1810,6 +1810,7 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 		return &known->second;
 	}
 	const Type& target = *cast.constructType;
+	requireNoMemFlags(target, "the pointee of a pointer cast");
 	if (target.isAtomic || (target.scalar == ScalarKind::Bool && target.namedType.empty())
 		|| (!target.namedType.empty() && !_unit.findStruct(target.namedType))
 		|| target.isMatrix()) {

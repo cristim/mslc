@@ -391,6 +391,24 @@ static std::optional<uint32_t> memoryOrder(const Expression& order, bool shadowe
 	return std::nullopt;
 }
 
+// The SPIR-V scope a thread_scope enumerator names (MSL 6.16.2).
+static constexpr uint32_t kDeviceScope = 1;
+static constexpr uint32_t kWorkgroupScope = 2;
+static constexpr uint32_t kSubgroupScope = 3;
+static constexpr uint32_t kInvocationScope = 4;
+
+static std::optional<uint32_t> threadScope(const Expression& scope, bool shadowed) {
+	if (shadowed) {
+		return std::nullopt;
+	}
+	const std::string name = enumeratorOf(scope, "thread_scope");
+	if (name == "thread_scope_thread") return kInvocationScope;
+	if (name == "thread_scope_simdgroup") return kSubgroupScope;
+	if (name == "thread_scope_threadgroup") return kWorkgroupScope;
+	if (name == "thread_scope_device") return kDeviceScope;
+	return std::nullopt;
+}
+
 // The order of an atomic function's argument, which has to be relaxed or one of allowed: acquire is an
 // operation of a load and release of a store (MSL 6.16.1, Table 6.26), the fetch functions take relaxed only
 // (6.16.4.5), and Vulkan has no SequentiallyConsistent.
@@ -409,18 +427,21 @@ static uint32_t atomicOrder(const Expression& order, bool shadowed, const std::s
 		? "; memory_order_seq_cst is refused because Vulkan disallows SequentiallyConsistent semantics" : ""));
 }
 
-// An order over the memory the mem_flags name (MSL 6.16.4, Metal 4.1). Without mem_flags the order covers all
-// the memory the thread wrote (6.16.1.2): buffers, threadgroup memory and textures. A relaxed operation, or
-// flags that name no memory, order nothing.
-Id Emitter::atomicSemantics(uint32_t order, const Expression* flags, const std::string& function) {
-	uint32_t memory = 0;
-	if (flags) {
-		bool crossesWorkgroup = false;
-		collectMemFlags(*flags, function, memory, crossesWorkgroup);
-	} else {
-		memory = 64 | 256 | 2048;  // UniformMemory, WorkgroupMemory, ImageMemory
-	}
+// An order over memory (MSL 6.16.4, Metal 4.1). A relaxed operation, or flags that name no memory, order nothing.
+Id Emitter::atomicSemantics(uint32_t order, uint32_t memory) {
 	return constantU32(order == kRelaxed || memory == 0 ? 0 : order | memory | availabilitySemantics(order));
+}
+
+// The memory an atomic function's mem_flags name. Without them the order covers all the memory the thread wrote
+// (6.16.1.2): buffers, threadgroup memory and textures.
+uint32_t Emitter::atomicMemory(const Expression* flags, const std::string& function) {
+	if (!flags) {
+		return 64 | 256 | 2048;  // UniformMemory, WorkgroupMemory, ImageMemory
+	}
+	uint32_t memory = 0;
+	bool crossesWorkgroup = false;
+	memoryFlags(*flags, function, memory, crossesWorkgroup);
+	return memory;
 }
 
 Id Emitter::emitAtomicCall(const Expression& expression) {
@@ -467,8 +488,8 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 			"threadgroup one has exchange, compare_exchange_weak, fetch_add and fetch_sub");
 	}
 	const Id scope = constantU32(inWorkgroup ? 2 : 1);
-	const Id semantics = atomicSemantics(ordering, count > expected ? expression.arguments.back().get() : nullptr,
-		name);
+	const Expression* flags = count > expected ? expression.arguments.back().get() : nullptr;
+	const Id semantics = atomicSemantics(ordering, atomicMemory(flags, name));
 
 	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
 	// atomic feature; only the add does (atomicFloatOperation). An atomic_bool is already a uint.
@@ -643,8 +664,9 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	const Id comparator = bits(emitExpression(*expected));
 	const Id scope = constantU32(inWorkgroup ? 2 : 1);
 	const Expression* flags = expression.arguments.size() == 6 ? expression.arguments.back().get() : nullptr;
-	const Id equal = atomicSemantics(onSuccess, flags, name);
-	const Id unequal = atomicSemantics(onFailure, flags, name);
+	const uint32_t memory = atomicMemory(flags, name);
+	const Id equal = atomicSemantics(onSuccess, memory);
+	const Id unequal = atomicSemantics(onFailure, memory);
 	const Id old = _builder.emitTyped(spirv::OpAtomicCompareExchange, type,
 		{ address, scope, equal, unequal, desired, comparator });
 	_builder.emit(spirv::OpStore, { found->id,
@@ -652,69 +674,101 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	return _builder.emitTyped(spirv::OpIEqual, _boolType, { old, comparator });
 }
 
-// The mem_flags a barrier names, as the SPIR-V memory semantics they select, and
-// the widest scope among them. Metal's mem_flags is an enum class, so only the
-// qualified spelling joined with | is a flag set.
-void collectMemFlags(const Expression& flags, const std::string& function,
+// A cast makes a mem_flags only from a mem_flags, and nothing else from one: their integer values are not Apple's.
+void Emitter::requireMemFlagsCast(const Expression& cast) {
+	if (cast.arguments.size() == 1
+		&& (cast.constructType->enumName == kMemFlagsType) != (scopedEnumOf(*cast.arguments.front()) == kMemFlagsType)) {
+		throw CompileError("a cast between mem_flags and another type is not lowered: the specification gives "
+			"mem_flags no integer values");
+	}
+}
+
+// The SPIR-V memory semantics a mem_flags argument selects, and whether they reach past the threadgroup. A constant
+// is read. Vulkan takes constant semantics only, so for a value held at run time the barrier orders every memory
+// mem_flags can name: it then orders at least what the flags ask for (MSL 6.10.1, Table 6.13).
+// mem_threadgroup_imageblock and mem_object_data name memory that only tile and mesh stages have.
+void Emitter::memoryFlags(const Expression& flags, const std::string& function,
 	uint32_t& semantics, bool& crossesWorkgroup) {
-	if (flags.kind == ExpressionKind::Binary && flags.binaryOperator == BinaryOperator::BitOr) {
-		collectMemFlags(*flags.left, function, semantics, crossesWorkgroup);
-		collectMemFlags(*flags.right, function, semantics, crossesWorkgroup);
-		return;
-	}
-	const std::string prefix = flags.name.rfind("metal::mem_flags::", 0) == 0
-		? "metal::mem_flags::" : "mem_flags::";
-	if (flags.kind != ExpressionKind::Identifier || flags.name.rfind(prefix, 0) != 0) {
+	if (scopedEnumOf(flags) != kMemFlagsType) {
 		throw CompileError(function + " takes mem_flags::mem_none, mem_device, mem_threadgroup or "
-			"mem_texture, joined with |, written inline at the call: a mem_flags(...) cast or a variable "
-			"holding the flags is not lowered");
+			"mem_texture, joined with |, or a variable of type mem_flags");
 	}
-	const std::string flag = flags.name.substr(prefix.size());
-	if (flag == "mem_none") {
-		return;
-	}
-	if (flag == "mem_device") {
-		semantics |= 64;  // UniformMemory, which includes buffers
-		crossesWorkgroup = true;
-	} else if (flag == "mem_threadgroup") {
-		semantics |= 256;  // WorkgroupMemory
-	} else if (flag == "mem_device_and_threadgroup") {
-		semantics |= 64 | 256;
-		crossesWorkgroup = true;
-	} else if (flag == "mem_texture") {
-		semantics |= 2048;  // ImageMemory
-		crossesWorkgroup = true;
-	} else if (flag == "mem_threadgroup_imageblock" || flag == "mem_object_data") {
-		// Apple accepts both in any function; the memory they name (tile and object payload)
-		// exists only in tile and mesh-pipeline stages, so a kernel has nothing to order.
+	uint32_t bits = kMemDevice | kMemThreadgroup | kMemTexture;
+	if (canFoldExpression(flags, std::string())) {
+		bits = static_cast<uint32_t>(foldExpression(flags).integer);
 	} else {
-		throw CompileError(function + " does not lower mem_flags::" + flag + "; mem_none, mem_device, "
-			"mem_threadgroup, mem_device_and_threadgroup, mem_texture, mem_threadgroup_imageblock and "
-			"mem_object_data are the flags mslc supports");
+		emitExpression(flags);  // for its side effects
 	}
+	if (bits & kMemDevice) {
+		semantics |= 64;  // UniformMemory, which includes buffers
+	}
+	if (bits & kMemThreadgroup) {
+		semantics |= 256;  // WorkgroupMemory
+	}
+	if (bits & kMemTexture) {
+		semantics |= 2048;  // ImageMemory
+	}
+	crossesWorkgroup = (bits & (kMemDevice | kMemTexture)) != 0;
 }
 
 void Emitter::emitBarrierCall(const Expression& expression) {
 	const std::string name = builtinCalleeName(expression.left->name);
-	if (expression.arguments.size() != 1) {
-		throw CompileError(name + " takes one argument: the mem_flags to order");
-	}
 	const bool isMatrix = name == kSimdgroupMatrixBarrier;
+	// (flags) and, from Metal 4.1, (flags, order = memory_order_seq_cst, scope) (MSL 6.10.1).
+	const size_t count = expression.arguments.size();
+	if (count < 1 || count > 3) {
+		throw CompileError(name + " takes the mem_flags, and optionally a memory_order and then a thread_scope");
+	}
 	// SPIR-V has a control barrier in compute only, so a matrix load or store in a vertex or fragment function
 	// is not ordered against the other invocations; Apple compiles it there.
 	if (isMatrix && (_entryPoint->stage == Stage::Vertex || _entryPoint->stage == Stage::Fragment)) {
 		return;
 	}
-	if (_entryPoint->stage != Stage::Kernel) {
-		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported "
-			"in a kernel function; Vulkan allows a control barrier only in compute shaders");
+	const bool isSimd = name == "simdgroup_barrier";
+	// MSL 6.10 names kernel and fragment functions. A fragment shader has a subgroup but no workgroup, so Vulkan
+	// takes a control barrier of Subgroup execution scope there and no other.
+	const bool fragment = _entryPoint->stage == Stage::Fragment;
+	if (_entryPoint->stage != Stage::Kernel && !(isSimd && fragment)) {
+		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported in "
+			+ (isSimd ? "a kernel or fragment function" : "a kernel function; Vulkan has no Workgroup execution scope "
+				"outside compute shaders"));
 	}
 
 	uint32_t semantics = 0;
 	bool crossesWorkgroup = false;
-	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
-	if (semantics != 0) {
-		semantics |= 8 | availabilitySemantics();  // AcquireRelease
+	memoryFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
+	uint32_t order = kSequentiallyConsistent;
+	if (count >= 2) {
+		const Expression& named = *expression.arguments[1];
+		const std::optional<uint32_t> given = memoryOrder(named, _constants.count(named.name) > 0);
+		if (!given) {
+			throw CompileError(name + " takes a memory_order enumerator as its order");
+		}
+		order = *given;
+	}
+	std::optional<uint32_t> scope;
+	if (count == 3) {
+		const Expression& named = *expression.arguments[2];
+		scope = threadScope(named, _constants.count(named.name) > 0);
+		if (!scope) {
+			throw CompileError(name + " takes a thread_scope enumerator as its scope");
+		}
+	}
+	if (fragment) {
+		if (scope == kWorkgroupScope) {
+			throw CompileError(name + " takes no thread_scope_threadgroup in a fragment function, which has no "
+				"threadgroup");
+		}
+		semantics &= ~256u;  // there is no threadgroup memory to order
+	}
+	// SPIR-V takes an ordering and a storage class together or neither: a relaxed barrier, one over no memory and
+	// one seen by its own thread only (Invocation scope) are execution barriers alone. Vulkan has no
+	// SequentiallyConsistent, so seq_cst is AcquireRelease, as for a fence.
+	if (order == kRelaxed || semantics == 0 || scope == kInvocationScope) {
+		semantics = 0;
+	} else {
+		const uint32_t ordering = order == kSequentiallyConsistent ? kAcquireRelease : order;
+		semantics |= ordering | availabilitySemantics(ordering);
 	}
 	if (isMatrix) {
 		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
@@ -737,9 +791,11 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 		return;
 	}
 
-	const bool isSimd = name == "simdgroup_barrier";
-	const uint32_t executionScope = isSimd ? 3 : 2;  // Subgroup : Workgroup
-	const uint32_t memoryScope = isSimd ? 3 : (crossesWorkgroup ? 1 : 2);  // Device : Workgroup
+	const uint32_t executionScope = isSimd ? kSubgroupScope : kWorkgroupScope;
+	// Without a scope argument the specification's default is the function's own group; a threadgroup_barrier
+	// over device or texture memory has always been given Device here, which is wider and so also correct.
+	const uint32_t memoryScope = scope ? *scope
+		: isSimd ? kSubgroupScope : crossesWorkgroup ? kDeviceScope : kWorkgroupScope;
 	_builder.emit(spirv::OpControlBarrier, { constantU32(executionScope), constantU32(memoryScope),
 		constantU32(semantics) });
 }
@@ -759,22 +815,20 @@ void Emitter::emitFenceCall(const Expression& expression) {
 	if (!order) {
 		throw CompileError("atomic_thread_fence takes a memory_order enumerator as its order");
 	}
-	uint32_t scope = 1;  // Device
-	bool singleThread = false;
+	uint32_t scope = kDeviceScope;
 	if (count == 3) {
-		const std::string name = enumeratorOf(*expression.arguments[2], "thread_scope");
-		if (name == "thread_scope_thread") singleThread = true;
-		else if (name == "thread_scope_simdgroup") scope = 3;  // Subgroup
-		else if (name == "thread_scope_threadgroup") scope = 2;  // Workgroup
-		else if (name != "thread_scope_device") {
+		const Expression& given = *expression.arguments[2];
+		const std::optional<uint32_t> given_scope = threadScope(given, _constants.count(given.name) > 0);
+		if (!given_scope) {
 			throw CompileError("atomic_thread_fence takes a thread_scope enumerator as its scope");
 		}
+		scope = *given_scope;
 	}
 	uint32_t semantics = 0;
 	bool crossesWorkgroup = false;
-	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
+	memoryFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
 	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
-	if (semantics != 0 && *order != kRelaxed && !singleThread) {
+	if (semantics != 0 && *order != kRelaxed && scope != kInvocationScope) {
 		const uint32_t ordering = *order == kSequentiallyConsistent ? kAcquireRelease : *order;
 		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope),
 			constantU32(semantics | ordering | availabilitySemantics(ordering)) });
