@@ -105,6 +105,9 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		argument.inThread = local && !local->isBuffer && local->bufferPointeeType == InvalidId
 			&& local->storageClass == spirv::StorageClass::Function && !argument.inConstant;
 		argument.changeable = argument.inThread && !local->readOnly && !hasConstMember(expression);
+		argument.inThreadgroup = inThreadgroupSpace(expression);
+		argument.writable = (argument.inDevice || argument.inThreadgroup) && !readOnlyRoot(root)
+			&& !hasConstMember(expression);
 	}
 	return argument;
 }
@@ -279,6 +282,9 @@ Emitter::OverloadArgument Emitter::classifyReceiver(const Expression& receiver, 
 			combined.kind = OverloadArgument::Kind::Variable;
 			if (a.inConstant && b.inConstant) {
 				combined.inConstant = true;
+			} else if (a.inDevice && b.inDevice) {
+				combined.inDevice = true;
+				combined.writable = a.writable && b.writable;
 			} else if (a.inThread && b.inThread) {
 				combined.inThread = true;
 				combined.changeable = a.changeable && b.changeable;
@@ -316,6 +322,11 @@ Emitter::ConversionCost Emitter::receiverCost(const OverloadArgument& object, bo
 	const AddressSpace space = parameter.type.addressSpace;
 	if (space == AddressSpace::Constant) {
 		return object.kind == OverloadArgument::Kind::Variable && object.inConstant
+			? ConversionCost { kExact, parameter.type.isConst ? 1 : 0 } : none;
+	}
+	if (space == AddressSpace::Device || space == AddressSpace::Threadgroup) {
+		const bool there = space == AddressSpace::Device ? object.inDevice : object.inThreadgroup;
+		return object.kind == OverloadArgument::Kind::Variable && there && (parameter.type.isConst || object.writable)
 			? ConversionCost { kExact, parameter.type.isConst ? 1 : 0 } : none;
 	}
 	if (space != AddressSpace::Thread && space != AddressSpace::None) {
@@ -847,7 +858,7 @@ Id Emitter::deviceReferentType(const Type& type) {
 
 // The address a "device T &" parameter takes: the argument has to be a place in device memory of exactly T.
 Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter& parameter,
-	const std::string& callee, size_t position) {
+	const std::string& callee, size_t position, Id preAddress) {
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + callee + "\"";
 	if ((argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 		&& argument.kind != ExpressionKind::Member) || !inDeviceSpace(argument) || isVectorComponent(argument)) {
@@ -859,10 +870,14 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a reference that can change it");
 	}
-	const Id address = emitPlaceAddress(argument);
+	const Id address = preAddress != InvalidId ? preAddress : emitPlaceAddress(argument);
 	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	// A buffer bound by reference is the Block form of its struct, laid out like the element form.
+	const Id referred = storage ? valueTypeAt(address) : InvalidId;
+	const std::string* named = referred != InvalidId && !parameter.type.namedType.empty()
+		? _types.structNameOf(referred, nullptr) : nullptr;
 	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
-		|| valueTypeAt(address) != deviceReferentType(parameter.type)) {
+		|| (referred != deviceReferentType(parameter.type) && !(named && *named == parameter.type.namedType))) {
 		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
 			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
@@ -1218,10 +1233,14 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	};
 	if (first && !validMemberReceiver(definition, *receiver)) {
-		throw CompileError(definition.parameters[0].type.addressSpace == AddressSpace::Constant
+		const AddressSpace space = definition.parameters[0].type.addressSpace;
+		throw CompileError(space == AddressSpace::Constant
 			? "the member function \"" + definition.name + "\" is marked constant, and the object is not in the constant address space"
+			: space != AddressSpace::Thread
+			? "the member function \"" + definition.name + "\" is marked " + addressSpaceName(space)
+				+ ", and the object is not in that address space"
 			: "the member function \"" + definition.name + "\" is called on an object in device, constant or threadgroup memory, "
-				"which Apple rejects (mark it constant, or copy the object to a local first)");
+				"which Apple rejects (mark it for that address space, or copy the object to a local first)");
 	}
 	// C++17 sequences the RHS of = and op= before the LHS (receiver or first parameter), for every receiver kind.
 	std::optional<Id> assignRhs;
@@ -1229,7 +1248,24 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		assignRhs = evaluateArgument(0);
 	}
 	if (first) {
-		if (definition.parameters[0].isMutableReference()) {
+		if (definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
+			throw CompileError("the member function \"" + definition.name + "\" is marked threadgroup, which is only lowered "
+				"as a subscript on the object itself");
+		}
+		if (definition.parameters[0].isDeviceReference()) {
+			// "this" is the address of the object in device memory.
+			const Expression* place = receiver;
+			while (place->kind == ExpressionKind::Comma) {
+				if (_pendingObject == InvalidId) {
+					emitExpression(*place->left);
+				}
+				place = place->right.get();
+			}
+			const Id preAddress = std::exchange(_pendingAddress, InvalidId);
+			_pendingObject = InvalidId;
+			operands.push_back(deviceReferenceArgument(*place, definition.parameters[0], definition.name, 0,
+				preAddress));
+		} else if (definition.parameters[0].isMutableReference()) {
 			// A non-const member function writes the object it is called on, so "this" is a reference
 			// parameter: the receiver goes the way a non-const reference argument does (the variable's own
 			// pointer, or a temporary copied back after the call).
