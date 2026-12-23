@@ -277,7 +277,7 @@ Id Emitter::emitExpression(const Expression& expression) {
 // a[i++]++ or a[k]++ names one place for the read and the store.
 Id Emitter::emitStep(const Expression& expression, bool wantValue) {
 	if (const auto stepped = enumOf(*expression.left); stepped && !stepped->empty()) {
-		throw CompileError("++ and -- do not apply to the enum " + *stepped
+		throw CompileError("++ and -- do not apply to " + (isUnnamedEnum(*stepped) ? "an unnamed enum" : "the enum " + *stepped)
 			+ "; Apple does not convert an integer back to it");
 	}
 	// C++17 removed ++ on a bool and never had --, and Apple refuses both; the compound path below

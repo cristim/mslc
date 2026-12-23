@@ -862,13 +862,9 @@ against the previous build changed only those probes.
 
 ## An anonymous enum's enumerator converts to a named enum (#261)
 
-`typedef enum { TA, TB } Anon; constant Mode km = TB;` (and the same through an
-argument, a brace leaf, a conditional or a return) compiles. Apple rejects it:
-"cannot initialize a variable of type 'const constant Mode' with an rvalue of
-type 'Anon'". `requireEnumValue` lets `"<anonymous>"` through at every target,
-because mslc cannot tell an untagged enumerator from the target enum's own one;
-closing it needs anonymous-enum identity tracking, which does not exist.
-Pinned by `tests/probes/types/enum_element_argument_and_brace_accepted.metal`.
+`enum { TA, TB }; constant Mode km = TB;` (and the same through an argument, a brace leaf or a return)
+compiles. Apple rejects it. `requireEnumValue` lets the enumerator of an enum with no name through at every
+target. An unnamed enum that a typedef names has that name, and is refused like any other (#560).
 
 A file-scope enum constant initialised with a conditional
 (`constant Mode km = c ? MA : MB;`) is also refused as "not a value that can be
@@ -1095,7 +1091,8 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
   name instead of modelling the cut-off.
 - Argument-dependent lookup adds the same-named functions of the namespace of each struct or enum
   argument, found from the argument's type when it is a name, a member, an element, a call result,
-  a comma or a conditional whose arms agree (#306; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
+  a comma or a conditional whose arms agree (#306), and for a class template instance those of its type arguments
+  too (#561; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
   the pointee of a pointer argument (`g(&s)`; passing `&x` to a helper is refused on its own, so
   nothing valid is lost today), and a friend function defined in a struct (not parsed). The
   enclosing namespace of an inline one, and the inline members of a namespace, are followed. A

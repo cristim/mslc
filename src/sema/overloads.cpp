@@ -55,7 +55,7 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 				throw CompileError("an unqualified call has a conditional expression as an argument, whose "
 					"namespace argument-dependent lookup would search; that is not lowered yet");
 			}
-			type = tag && *tag != "<anonymous>" ? *tag : std::string();
+			type = tag ? *tag : std::string();
 		}
 		if (type.empty()) {
 			continue;
@@ -63,12 +63,28 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 		// A type of the file scope associates the file scope: its f is found from inside a namespace too.
 		// A namespace that is inline associates its enclosing one, and a namespace its inline members.
 		// A member of a struct associates the namespace around the struct, not the struct's own functions.
-		std::string around = type;
-		do {
-			const size_t scope = around.substr(0, around.find('<')).rfind("::");
-			around = scope == std::string::npos ? std::string() : around.substr(0, scope);
-		} while (_unit.findStruct(around));
-		std::vector<std::string> spaces { around };
+		// A class template specialization adds what the types of its type arguments associate, and theirs in turn
+		// ([basic.lookup.argdep]/2). Value arguments add nothing, and neither does a fundamental type.
+		std::vector<std::string> entities { type };
+		std::vector<std::string> spaces;
+		for (size_t k = 0; k < entities.size(); ++k) {
+			if (const StructDecl* made = _unit.findStruct(entities[k])) {
+				for (const TemplateArgument& templateArgument: made->classArguments) {
+					// Only a struct carries a name here: an enum as a template argument is refused.
+					const std::string& named = templateArgument.type.namedType;
+					if (templateArgument.isType && !named.empty()
+						&& std::find(entities.begin(), entities.end(), named) == entities.end()) {
+						entities.push_back(named);
+					}
+				}
+			}
+			std::string around = entities[k];
+			do {
+				const size_t scope = around.substr(0, around.find('<')).rfind("::");
+				around = scope == std::string::npos ? std::string() : around.substr(0, scope);
+			} while (_unit.findStruct(around));
+			if (std::find(spaces.begin(), spaces.end(), around) == spaces.end()) spaces.push_back(around);
+		}
 		for (size_t k = 0; k < spaces.size(); ++k) {
 			const std::string current = spaces[k];
 			const auto add = [&](const std::string& space) {
@@ -428,7 +444,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const std::vector<Parameter>* list: lists) {
 		for (const Parameter& parameter: *list) {
 			enumParameter = enumParameter || !parameter.type.enumName.empty();
-			if (parameter.type.enumName == "<anonymous>") {
+			if (isUnnamedEnum(parameter.type.enumName)) {
 				throw CompileError("an overload of \"" + name + "\" takes a parameter of an anonymous enum, "
 					"which cannot be told from another anonymous enum here; that is not lowered yet");
 			}
@@ -464,7 +480,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		// Whether an argument is an enum decides its rank, and enumOf only knows what it can see.
 		argument.tag = enumOf(*argument.expression);
-		if (enumParameter && (!argument.tag || *argument.tag == "<anonymous>")) {
+		if (enumParameter && (!argument.tag || isUnnamedEnum(*argument.tag))) {
 			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
 				+ "\" is not known to be a particular enum, and an overload takes an enum; that is not "
 				"lowered yet");
