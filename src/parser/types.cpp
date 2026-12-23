@@ -297,12 +297,12 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	const bool holdsResources = _structBody != nullptr || _resourceArrayParameter;
 	Type element = parseType(holdsResources, false);
 	if (element.isPointer || element.isConst || element.isConstexpr || element.isStatic
-		|| element.addressSpace != AddressSpace::None || element.isAtomic || element.isPacked
+		|| element.addressSpace != AddressSpace::None || element.isAtomic
 		|| (element.resource != ResourceKind::None && !holdsResources) || !element.enumName.empty()
 		|| (element.resource != ResourceKind::None && element.arrayLength && !_structBody)
 		|| (element.arrayLength && !element.isStdArray)) {
 		throw CompileError("array<T, N> with an element that is a pointer, a reference, const, an atomic, a "
-			"packed vector, a resource, an enum or in an address space is not lowered");
+			"resource, an enum or in an address space is not lowered");
 	}
 	expect(TokenKind::Comma, "between the element type and the length of array");
 	const ExpressionPtr length = parseAdditive();
