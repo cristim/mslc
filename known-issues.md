@@ -971,13 +971,29 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## The address of a member or element
+
+`&s.m`, `&s.a[i]`, `&p->m` and `&r` of a device or constant reference are pointer values when the place is in
+device or constant memory. Apple accepts, and mslc refuses (each a loud error): the address of a packed, `bool`,
+atomic or array place outside an atomic function's argument, and of a place in `thread` or `threadgroup` memory
+(`&s.b` of a local struct).
+
 ## Device reference parameters of helpers: what is not lowered
 
 A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
 variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
-a reference to `bool`, to a packed or atomic type, to an array (`device float (&a)[4]`), `threadgroup T &`, a
-conditional of two device lvalues as the argument, a function template deducing T from a device argument, and
-`device` qualified member functions.
+a reference to `bool`, to a packed type, to an array (`device float (&a)[4]`) or to an `atomic_float` member of a struct, `threadgroup T &`, a
+conditional of two device lvalues as the argument, and a function template deducing a `const` T from a `const`
+device argument of a `device T &` parameter, or deducing T from a device argument of a `T &` parameter.
+
+## Member functions in an address space
+
+`device`, `constant` and `thread` member functions and references returned in any of these spaces are lowered,
+and so is a `threadgroup` `operator[]` that returns a reference. Apple accepts, and mslc refuses (each a loud
+error): any other `threadgroup` member function; writing through a reference a helper or a named member function
+returns (`s.at(1) = 2`; `operator[]` can be written through); passing such a result to a `device T &` parameter;
+binding a reference local to the result of a `const` `operator[]` of a device object; and `->` on a device
+pointer to call a member function (`(*p).f()` works).
 
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
@@ -1684,13 +1700,13 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
-- `array<bool,N>` and `array<packed_float3,N>` as a member of a struct that lives in a buffer (the existing
-  array-member layout limit; a struct used only as a local value with one compiles), an array
+- `array<packed_float3,N>` (a `std`-style array of packed vectors anywhere; C arrays of packed vectors and bools as
+  buffer struct members are lowered), an array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
-- A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
-  "& of something that is not a whole buffer or one of its elements". Stores to an element or a column
+- A reference to a matrix column (`device float4 &c = o[i][1];`) is not lowered; a pointer to one
+  (`&o[i][1]` in device memory) is. Stores to an element or a column
   of a buffer, struct-member or threadgroup matrix (`o[i][1][2] = x`, `o[i][3] = v`, `.xy`, compound, `++`) are lowered.
 - `alignof(array<...>)`; `f().size()`, `f().back()` and the other member calls on anything but a declared
   object (the parser folds only a declared name, element or member); `array<A,2> n = {a, b}` (arrays as
