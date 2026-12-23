@@ -572,6 +572,9 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 				elementIndex = step.index;
 				continue;
 			}
+			if (step.isDereference && current.isStdArray) {
+				throw CompileError(notAPointer(rootName));
+			}
 			// An element of an array member: one more step of the same chain, in
 			// whichever storage class the struct lives.
 			if (inMember && current.arrayLength) {
@@ -612,13 +615,17 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 		}
 
 		// "p->m" on a pointer parameter bound to a local array names element zero.
-		if (!fromBuffer && !inMember && current.arrayLength && isLocalStorage(binding.storageClass)) {
-			if (!step.isArrow) {
-				throw CompileError("\"" + rootName + "\" is an array, so \"." + step.memberName
-					+ "\" needs an element: index it, as " + rootName + "[i]." + step.memberName);
-			}
+		if (!fromBuffer && !inMember && current.arrayLength && !current.isStdArray
+			&& isLocalStorage(binding.storageClass) && step.isArrow) {
 			operands.push_back(constantU32(0));
 			current.arrayLength.reset();
+		}
+		if (current.arrayLength) {
+			if (step.isArrow) {
+				throw CompileError(notAPointer(rootName));
+			}
+			throw CompileError("\"" + rootName + "\" is an array, so \"." + step.memberName
+				+ "\" needs an element: index it, as " + rootName + "[i]." + step.memberName);
 		}
 
 		const StructDecl* decl = current.namedType.empty()

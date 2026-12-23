@@ -504,7 +504,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		if (!target || !target->isStdArray || !target->arrayLength || target->isPointer) {
 			throw CompileError("assigning a braced list is lowered to an array<T, N> only");
 		}
-		value = emitInitListValue(*target, right);
+		Type valueType = *target;
+		valueType.addressSpace = AddressSpace::None;
+		value = emitInitListValue(valueType, right);
 	} else {
 		value = earlyValue != InvalidId ? earlyValue : emitExpression(right);
 	}

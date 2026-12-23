@@ -362,8 +362,13 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		&& argument.kind == OverloadArgument::Kind::Variable) {
 		const std::optional<Type> written = placeType(*argument.expression);
 		const bool constant = type.addressSpace == AddressSpace::Constant;
-		return written && sameArrayType(type, *written) && !argument.inThread && argument.inConstant == constant
-			? exact(type.isConst ? 1 : 0) : none;
+		const bool readOnly = !constant && (readOnlyRoot(storeRoot(*argument.expression))
+			|| (written && written->isConst));
+		if (!written || !sameArrayType(type, *written) || argument.inThread || argument.inConstant != constant
+			|| (!constant && !type.isConst && readOnly)) {
+			return none;
+		}
+		return exact(!constant && type.isConst && !readOnly ? 1 : 0);
 	}
 	if (type.isPointer || type.arrayLength) {
 		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {

@@ -1,6 +1,10 @@
 // EXPECT: valid
 // Member access through a buffer array<T, N> reference: nested structs, vector components, array members, 2D arrays.
 // DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_1[_0-9]* %uint_1[_0-9]*
+// DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_0[_0-9]* %uint_2[_0-9]* %uint_0[_0-9]*
+// DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_v3float %[0-9]+ %int_0[_0-9]* %uint_3[_0-9]*
+// DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_0[_0-9]* %uint_4[_0-9]* %int_1[_0-9]*
+// DISASM-MATCH: OpAccessChain %_ptr_PhysicalStorageBuffer_uint %[0-9]+ %int_1[_0-9]* %int_0[_0-9]* %uint_1[_0-9]*
 #include <metal_stdlib>
 using namespace metal;
 struct Inner { uint a; uint b; };
