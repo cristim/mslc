@@ -1126,7 +1126,9 @@ uint32_t descriptorSet() const {
 	Id emitClassify(const std::string& name, const std::vector<Id>& values, Id type);
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
-	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	std::string atomicBoolMember(const std::string& name, int depth = 0) const;
+	void rejectAtomicBoolValue(const Type& type) const;
+	Id atomicMemberAddress(const Expression& element, const std::string& function, ScalarKind& held);
 	Id atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held);
 	// held is the scalar the atomic holds: Int, UInt, Float or Bool.
 	Id atomicAddress(const Expression& argument, const std::string& function, ScalarKind& held);

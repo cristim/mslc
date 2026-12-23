@@ -256,7 +256,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: components > 1
 			? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		// A device or constant pointer member holds a buffer's GPU address. To a scalar or a vector it is
 		// the pointer a pointer parameter is: to the { T runtime_array[] } of its pointee.
 		if (field.type.isPointer && !structPointer) {
@@ -371,7 +371,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 		Id fieldType = !field.type.namedType.empty() ? valueStruct(field.type.namedType)
 			: field.type.isMatrix() ? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: field.type.vectorWidth > 1 ? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		if (fieldType == InvalidId) {
 			throw CompileError("undeclared type \"" + field.type.namedType + "\"");
 		}

@@ -166,7 +166,7 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 				element = arrayElementStruct(field.namedType);
 			} else if (field.isPacked) {
 				element = packedStorage(field.scalar, field.vectorWidth);
-			} else if (field.scalar == ScalarKind::Bool) {
+			} else if (field.storageScalar() == ScalarKind::Bool) {
 				element = boolStorage(element);
 			}
 			for (size_t dimension = lengths.size(); dimension-- > 0;) {
@@ -177,7 +177,7 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 			types[i] = arrayElementStruct(field.namedType);
 		} else if (field.isPacked) {
 			types[i] = packedStorage(field.scalar, field.vectorWidth);
-		} else if (field.scalar == ScalarKind::Bool && !field.isPointer && field.namedType.empty()) {
+		} else if (field.storageScalar() == ScalarKind::Bool && !field.isPointer && field.namedType.empty()) {
 			types[i] = boolStorage(types[i]);
 		}
 	}

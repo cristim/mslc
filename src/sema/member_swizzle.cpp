@@ -664,7 +664,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		if (decl->fields[field].unionId != 0) {
 			const Type& member = decl->fields[field].type;
 			if (member.arrayLength || member.isPointer || member.isPacked || member.isMatrix() || !member.namedType.empty()
-				|| member.scalar == ScalarKind::Bool) {
+				|| member.storageScalar() == ScalarKind::Bool) {
 				throw CompileError("the union member \"" + step.memberName + "\" of \"" + declName + "\" is not a "
 					"scalar or a vector, which is all a union member can be here");
 			}

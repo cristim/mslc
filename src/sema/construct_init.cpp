@@ -67,6 +67,7 @@ Id Emitter::emitConstruct(const Expression& expression) {
 
 	const Type& target = *expression.constructType;
 	const std::string spelled = typeName(target);
+	rejectAtomicBoolValue(target);
 	if (!target.isPointer && _unit.holdsInterpolant(target.namedType)) {
 		throw CompileError(spelled + " is or holds an interpolant, which is only made as a copy of a [[stage_in]] one");
 	}
@@ -665,6 +666,7 @@ Id Emitter::emitDefaultMembers(const StructDecl& decl, const Type& type, const s
 }
 
 Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
+	rejectAtomicBoolValue(target);
 	if (target.addressSpace != AddressSpace::None) {
 		throw CompileError("a local in the " + std::string(addressSpaceName(target.addressSpace))
 			+ " address space is not lowered yet; every local mslc declares is thread-private");
