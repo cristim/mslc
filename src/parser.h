@@ -140,6 +140,9 @@ class Parser {
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
 	std::map<std::string, TagAlignment> _tagAlignments;
+	// Whether each tag was declared with "union": a later declaration of it has to use the same keyword.
+	std::map<std::string, bool> _tagIsUnion;
+	void noteTagKind(const std::string& tag, bool isUnion);
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
 	std::map<std::string, EnumConstant> _enumConstants;
@@ -256,6 +259,8 @@ class Parser {
 		std::set<std::string> injected;
 	};
 	std::vector<BlockScope> _blocks;
+	// How many structs and unions blocks have declared: each gets a key no other has.
+	uint32_t _localTags = 0;
 
 	// Levels of brackets, blocks and unbraced bodies the parser is inside, one
 	// per recursive call. Each structured construct the emitter writes (an if, a
@@ -324,20 +329,27 @@ private:
 
 	// Top-level declarations
 	void parseDeclaration();
-	StructDecl parseStructDeclaration();
+	// "struct" or "union", which declare a tag the same way.
+	bool atTagKeyword() const { return atKeyword("struct") || atKeyword("union"); }
+	StructDecl parseStructDeclaration(bool isUnion);
 	class LocalScope;
 	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
 	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion = false);
 	bool atAnonymousAggregate() const;
+	void parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
-	void finishStructFunctions(StructDecl& decl);
+	// The member functions are declared at "order" when given, and where the struct ends otherwise.
+	void finishStructFunctions(StructDecl& decl, std::optional<size_t> order = std::nullopt);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).
 	bool atStructMemberType() const;
 	// "struct S s", "struct S *p" or "struct S &r" ahead: an elaborated struct type that starts a declaration.
 	bool atElaboratedStructLocal();
+	// "struct L {", "struct {" or "struct L;" ahead in a block, which declares a struct or union of the block.
+	bool atLocalTagDeclaration() const;
+	std::optional<Type> parseLocalTag();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
 	// "static constant T k = v;" in a body, from the first declarator on: the file-scope constant "Struct::k",
@@ -651,6 +663,8 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	std::string parseTypedefDeclarator(Type& target);
+	void rejectBracketsBeforeName(const Type& type) const;
 	// Gives the typedefs that waited for this struct tag their type, now that the struct is defined.
 	void resolvePendingTypedefs(const std::string& tag);
 	void declareAlias(const std::string& spelled, const Type& target);
@@ -1016,7 +1030,6 @@ private:
 	void appendStatement(std::vector<StatementPtr>& out);
 	SamplerState parseSamplerOptions(TokenKind closing);
 	bool parseAddressSpace(AddressSpace& space);
-	std::optional<uint32_t> tryParseArrayLength();
 	// "[N]", "[N][M]" or "[]" after a declarator's name, set on the type; true for "[]".
 	bool parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting = nullptr);
 	// The omitted outermost length of "T a[] = {...}", taken from the list.
@@ -1106,6 +1119,8 @@ private:
 	ExpressionPtr parseAssignment();
 	ExpressionPtr parseConditional();
 	ExpressionPtr parseCast();
+	bool atCompoundLiteral() const;
+	ExpressionPtr parseCompoundLiteral();
 	ExpressionPtr parseNamedCast();
 	ExpressionPtr parsePointerCast();
 	ExpressionPtr parseReinterpretCast();

@@ -265,10 +265,13 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// bound apart. A nested struct of them or of pointers has no value form, so it takes its laid-out one.
 		const StructDecl* held = nested && (argumentBuffer || nestedInArgumentBuffer(_unit, *decl))
 			? _unit.findStruct(field.type.namedType) : nullptr;
+		// A union has no value form: a field of one is its laid-out form from the start.
+		const StructDecl* member = nested ? _unit.findStruct(field.type.namedType) : nullptr;
 		Id valueType = structPointer || (field.type.resource != ResourceKind::None && !field.type.isPointer)
 			? scalar(ScalarKind::ULong)
 			: held && structHolds(_unit, *held, kHoldsDescriptors | kHoldsPointers)
 			? arrayElementStruct(field.type.namedType)
+			: (member && hasUnion(*member)) ? arrayElementStruct(field.type.namedType)
 			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
@@ -353,6 +356,13 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 	return id;
 }
 
+bool TypeTable::hasUnion(const StructDecl& decl) const {
+	return decl.unionCount != 0 || std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const StructDecl* inner = field.type.namedType.empty() ? nullptr : _unit.findStruct(field.type.namedType);
+		return inner && hasUnion(*inner);
+	});
+}
+
 // A constructor can leave a member unset, which would read as the first input, and a copy by one would assign it.
 static void rejectConstructorOverInterpolant(const TranslationUnit& unit, const StructDecl& decl) {
 	if (decl.hasConstructors && unit.holdsInterpolant(decl.name)) {
@@ -376,9 +386,10 @@ Id TypeTable::valueStruct(const std::string& name) {
 	requireNoResourceMembers(*decl);
 	rejectConstructorOverInterpolant(_unit, *decl);
 	if (decl->unionCount != 0) {
-		throw CompileError("struct \"" + name + "\" has an anonymous union, so it has no value form: it is lowered only where it is read and "
-			"written in a buffer, member by member, and a copy, a local, an argument, a return or a member of another "
-			"struct (or an array of it) is not");
+		throw CompileError((decl->isUnion ? "union \"" + name + "\"" : "struct \"" + name + "\" has an anonymous union, so it")
+			+ " has no value form: it is lowered only where it is read and "
+			"written in a buffer, member by member (also as a field of a struct there), and a copy, a local, an argument "
+			"or a return is not");
 	}
 	_valueStructs.emplace(name, InvalidId);
 	std::vector<Id> fieldTypes;
