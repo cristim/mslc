@@ -609,7 +609,7 @@ bool traitHolds(const std::string& trait, const std::vector<Type>& operands, con
 	// floating point or integral and arithmetic.
 	const bool constVector = numeric && type.isConst && type.vectorWidth != 0;
 	const ScalarKind kind = type.scalar;
-	const bool floating = kind == ScalarKind::Half || kind == ScalarKind::Float;
+	const bool floating = kind == ScalarKind::Half || kind == ScalarKind::Float || kind == ScalarKind::BFloat;
 	const bool unsignedKind = kind == ScalarKind::Bool || kind == ScalarKind::UChar || kind == ScalarKind::UShort
 		|| kind == ScalarKind::UInt || kind == ScalarKind::ULong;
 	if (trait == "is_floating_point") {

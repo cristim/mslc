@@ -502,6 +502,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 			// MSL numeric suffixes
 			bool isUnsigned = false;
 			bool isHalf = false;
+			bool isBFloat = false;
 			size_t longCount = 0;
 			bool suffixValid = true;
 			if (i < size && !isFloat && isIntegerSuffixChar(source[i])) {
@@ -531,6 +532,11 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 					isFloat = true;
 					isHalf = suffix == 'h' || suffix == 'H';
 					++i;
+				} else if ((suffix == 'b' || suffix == 'B') && i + 1 < size && (source[i + 1] == 'f' || source[i + 1] == 'F')) {
+					// MSL 2.1's bf, and C++23's bf16 that __BFLT16_MAX__ is spelled with.
+					isFloat = true;
+					isBFloat = true;
+					i += source.substr(i + 2, 2) == "16" ? 4 : 2;
 				}
 			}
 
@@ -542,6 +548,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 			token.integerLongCount = longCount;
 			token.integerSuffixInvalid = !suffixValid;
 			token.floatIsHalf = isHalf;
+			token.floatIsBFloat = isBFloat;
 			place(token);
 
 			if (isFloat) {

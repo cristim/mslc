@@ -108,6 +108,9 @@ Id Emitter::valueTypeAt(Id address) const {
 // true when its byte is not zero. Apple leaves a byte other than 0 or 1
 // undefined; a nonzero byte is true here.
 Id Emitter::boolFromStorage(Id bytes, Id boolType) {
+	if (_types.isBFloat(boolType)) {
+		return bfloatFromBits(bytes);
+	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	if (width == 1) {
 		return convert(bytes, _builder.typeOf(bytes), boolType);
@@ -128,6 +131,9 @@ Id Emitter::boolFromStorage(Id bytes, Id boolType) {
 // for false, never the bool's own bits.
 Id Emitter::boolToStorage(Id value) {
 	const Id boolType = _builder.typeOf(value);
+	if (_types.isBFloat(boolType)) {
+		return bfloatBits(value);
+	}
 	const uint32_t width = _types.vectorWidth(boolType);
 	const Id byteType = _types.scalar(ScalarKind::UChar);
 	if (width == 1) {
@@ -293,7 +299,7 @@ Id Emitter::convertStruct(Id value, const TypeTable::StructForm& from,
 			member = convertArray(member, from.declared[i], to.declared[i]);
 		} else if (from.declared[i] != to.declared[i] && _types.structForm(from.declared[i], memberForm)) {
 			member = convert(member, from.declared[i], to.declared[i]);
-		} else if (from.declared[i] != to.declared[i] && _types.isBool(from.value[i])) {
+		} else if (from.declared[i] != to.declared[i] && _types.hasStorageForm(from.value[i])) {
 			// A bool member is bytes in the laid-out form and a bool in the value
 			// form, whichever way the copy goes.
 			member = from.declared[i] == from.value[i]
@@ -339,6 +345,10 @@ void Emitter::refusePixel(Id type) {
 Id Emitter::convert(Id value, Id fromType, Id toType) {
 	if (fromType == toType) {
 		return value;
+	}
+
+	if (_types.isBFloat(fromType) || _types.isBFloat(toType)) {
+		return convertBFloat(value, fromType, toType);
 	}
 
 	// An array of one layout as the same array of another (a stride differs between a buffer's
@@ -517,7 +527,7 @@ Id Emitter::convertImplicit(Id value, Id toType) {
 		return convertImplicit(pixelLoad(value, *from), toType);
 	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
-		&& _types.bitWidth(fromType) != 0) {
+		&& (_types.bitWidth(fromType) != 0 || _types.isBFloat(fromType))) {
 		return broadcast(value, toType);
 	}
 
@@ -533,6 +543,9 @@ Id Emitter::convertImplicit(Id value, Id toType) {
 // A condition, !, && and || take a numeric scalar and compare it with zero, as
 // C++ does. A vector is no condition: Apple rejects one.
 Id Emitter::asCondition(Id value) {
+	if (_types.isBFloat(_builder.typeOf(value))) {
+		value = bfloatToFloat(value);
+	}
 	const Id type = _builder.typeOf(value);
 	if (type == _boolType) {
 		return value;

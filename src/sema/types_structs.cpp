@@ -3,6 +3,9 @@
 namespace mslc {
 
 uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
+	if (isBFloat(type)) {
+		return 2;
+	}
 	const uint32_t bits = bitWidth(type);
 	if (bits == 0 && storageClassOf(type)) {
 		// A pointer held in a buffer, as a struct's pointer member is: 8 bytes.
@@ -48,7 +51,7 @@ uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
 Id TypeTable::zero(Id type) {
 	// OpConstant is a scalar form; OpConstantNull zeroes every component and
 	// member of a vector, matrix or struct.
-	if (isAggregate(type)) {
+	if (isAggregate(type) || isBFloat(type)) {
 		return _builder.emitDeclTyped(spirv::OpConstantNull, type, { });
 	}
 

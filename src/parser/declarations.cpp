@@ -577,6 +577,9 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		if (type.arrayLength || deduceLength) {
 			throw CompileError(what + " is an array, and mslc lowers scalar and vector function constants only");
 		}
+		if (type.scalar == ScalarKind::BFloat) {
+			throw CompileError("a function constant of bfloat is not lowered");
+		}
 		if (type.isPointer || type.isPacked || type.isMatrix() || !type.namedType.empty()
 			|| !type.enumName.empty() || type.resource != ResourceKind::None || type.isAtomic
 			|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Double) {

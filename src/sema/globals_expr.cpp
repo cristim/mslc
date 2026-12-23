@@ -189,6 +189,10 @@ Id Emitter::emitExpression(const Expression& expression) {
 		}
 
 		case ExpressionKind::FloatLiteral: {
+			if (expression.floatIsBFloat) {
+				return bfloatFromBits(_builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::UShort),
+					{ bfloatBitsOf(expression.floatValue) }));
+			}
 			if (expression.floatIsHalf) {
 				return _builder.emitDeclTyped(spirv::OpConstant, _types.scalar(ScalarKind::Half),
 					{ halfBitsOf(expression.floatValue) });

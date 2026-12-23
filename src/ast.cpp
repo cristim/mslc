@@ -19,6 +19,7 @@ const char* scalarKindName(ScalarKind kind) {
 		case ScalarKind::Half: return "half";
 		case ScalarKind::Float: return "float";
 		case ScalarKind::Double: return "double";
+		case ScalarKind::BFloat: return "bfloat";
 	}
 
 	return "unknown";
@@ -199,7 +200,8 @@ uint32_t scalarBitWidth(ScalarKind kind) {
 		case ScalarKind::UChar: return 8;
 		case ScalarKind::Short:
 		case ScalarKind::UShort:
-		case ScalarKind::Half: return 16;
+		case ScalarKind::Half:
+		case ScalarKind::BFloat: return 16;
 		case ScalarKind::Int:
 		case ScalarKind::UInt:
 		case ScalarKind::Float: return 32;
@@ -323,6 +325,7 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->floatValue = expression.floatValue;
 	copy->enumName = expression.enumName;
 	copy->floatIsHalf = expression.floatIsHalf;
+	copy->floatIsBFloat = expression.floatIsBFloat;
 	copy->boolValue = expression.boolValue;
 	copy->isSizeof = expression.isSizeof;
 	copy->isWritten = expression.isWritten;

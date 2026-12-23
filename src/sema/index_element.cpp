@@ -690,7 +690,7 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 					+ std::to_string(expression.arguments.size()));
 			}
 			const bool packed = pointed->pointeeMsl.isPacked;
-			const bool bytes = _types.isBool(pointed->pointeeType);
+			const bool bytes = _types.hasStorageForm(pointed->pointeeType);
 			const Id stepped = elementStep(pointerValueOf(*pointed), *expression.arguments[0],
 				packed ? _types.packedStorage(pointed->pointeeMsl.scalar, pointed->pointeeMsl.vectorWidth)
 					: bytes ? _types.boolStorage(pointed->pointeeType)
@@ -766,7 +766,7 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 		}
 
 		const bool packed = binding.pointeeMsl.isPacked;
-		const bool bytes = _types.isBool(binding.pointeeType);
+		const bool bytes = _types.hasStorageForm(binding.pointeeType);
 		const Id resultType = _types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 			packed ? _types.packedStorage(binding.pointeeMsl.scalar, binding.pointeeMsl.vectorWidth)
 				: bytes ? _types.boolStorage(binding.pointeeType)

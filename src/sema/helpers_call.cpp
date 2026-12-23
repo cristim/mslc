@@ -585,7 +585,8 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return none;
 	}
 	if (_types.vectorWidth(to) > 1) {
-		return _types.scalarKindOf(_types.componentOf(to)) ? ConversionCost { kSplat, -1 } : none;
+		const std::optional<ScalarKind> lane = _types.scalarKindOf(_types.componentOf(to));
+		return lane && !isRefusedBFloatConversion(*fromKind, *lane) ? ConversionCost { kSplat, -1 } : none;
 	}
 	const std::optional<ScalarKind> toKind = _types.scalarKindOf(to);
 	if (!toKind) {
@@ -596,6 +597,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
 	const std::string& enumTag) const {
+	if (isRefusedBFloatConversion(fromKind, toKind)) {
+		return {};
+	}
 	// [conv.prom] 3, [over.ics.rank] 4.2: a fixed underlying type, then what that type promotes to.
 	if (_unit.fixedEnums.count(enumTag)) {
 		const ScalarKind promoted = fromKind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(fromKind);
@@ -1148,6 +1152,11 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				// The parameter is a pointer to one element, so p[i] is a byte step
 				// from the argument's element 0 or n. A bool element is its stored bytes, as
 				// the argument's pointer is (pointerValueOf maps them back).
+				if (parameter.type.scalar == ScalarKind::BFloat && parameter.type.namedType.empty()) {
+					// The buffer holds ushorts, which a pointer to the value type cannot point at.
+					throw CompileError("a bfloat pointer parameter of a helper function (\"" + parameter.name
+						+ "\") is not lowered yet");
+				}
 				const Id element = bufferParamTypes(parameter.type).first;
 				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 					_types.isBool(element) ? _types.boolStorage(element) : element));
@@ -2015,11 +2024,12 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 	}
 	const Type& target = *cast.constructType;
 	requireNoMemFlags(target, "the pointee of a pointer cast");
-	if (target.isAtomic || (target.scalar == ScalarKind::Bool && target.namedType.empty())
+	if (target.isAtomic || ((target.scalar == ScalarKind::Bool || target.scalar == ScalarKind::BFloat)
+			&& target.namedType.empty())
 		|| (!target.namedType.empty() && !_unit.findStruct(target.namedType))
 		|| target.isMatrix()) {
 		throw CompileError("a cast to " + typeName(target) + " is not lowered: its pointee is an atomic, "
-			"a bool, a matrix or not a struct, scalar or vector");
+			"a bool, a bfloat, a matrix or not a struct, scalar or vector");
 	}
 	return &_castRoots.emplace(&cast, pointeeBinding(target)).first->second;
 }
@@ -2385,7 +2395,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 // further when there is one.
 Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, bool negate) {
 	const bool packed = root.pointeeMsl.isPacked;
-	const bool bytes = _types.isBool(root.pointeeType);
+	const bool bytes = _types.hasStorageForm(root.pointeeType);
 	const Id pointee = packed
 		? _types.packedStorage(root.pointeeMsl.scalar, root.pointeeMsl.vectorWidth)
 		: bytes ? _types.boolStorage(root.pointeeType) : root.pointeeType;
@@ -3501,6 +3511,9 @@ void Emitter::declarePointerLocal(const VariableDeclaration& declaration, const 
 	}
 	if (type.storageScalar() == ScalarKind::Bool && type.namedType.empty()) {
 		throw CompileError("a bool pointer local (\"" + declaration.name + "\") is not lowered yet");
+	}
+	if (type.scalar == ScalarKind::BFloat && type.namedType.empty()) {
+		throw CompileError("a bfloat pointer local (\"" + declaration.name + "\") is not lowered yet");
 	}
 	const Id pointee = bufferParamTypes(type).first;
 	const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
