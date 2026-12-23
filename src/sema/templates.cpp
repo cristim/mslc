@@ -14,7 +14,7 @@ bool isTemplateMarker(const Type& type) {
 // The argument as a name that tells instances apart.
 std::string templateArgumentName(const TemplateArgument& argument) {
 	if (argument.unbound) {
-		return "?";
+		return argument.valueParam.empty() ? "?" : argument.valueParam;
 	}
 	if (!argument.isType) {
 		return std::to_string(argument.value);
@@ -206,7 +206,29 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				return false;
 			}
 			if (!want.isType) {
-				if (want.value != got.value) {
+				if (want.unbound && !want.valueParam.empty()) {
+					size_t slot = declaration.parameters.size();
+					for (size_t j = 0; j < declaration.parameters.size(); ++j) {
+						if (!declaration.parameters[j].isType
+							&& want.valueParam == templateMarker(declaration.parameters[j])) {
+							slot = j;
+							break;
+						}
+					}
+					if (slot == declaration.parameters.size()) {
+						return false;
+					}
+					if (!deduced[slot].unbound) {
+						if (deduced[slot].value != got.value) {
+							return false;
+						}
+					} else if (!fitsTemplateConstant(declaration.parameters[slot].kind, got.value)) {
+						return false;
+					} else {
+						deduced[slot].value = got.value;
+						deduced[slot].unbound = false;
+					}
+				} else if (want.unbound || want.value != got.value) {
 					return false;
 				}
 			} else if (want.type.isVector() && !pattern.dependentInstances.count(want.type.namedType)) {

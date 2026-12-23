@@ -434,6 +434,12 @@ TemplateArgument Parser::parseTemplateArgument() {
 		throw CompileError("this template argument is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
+	if (_deducingSignature && value->kind == ExpressionKind::Identifier && !value->fileScope
+		&& value->name.rfind("<template ", 0) == 0 && !_enumConstants.count(value->name)) {
+		argument.unbound = true;
+		argument.valueParam = value->name;
+		return argument;
+	}
 	argument.value = value->kind == ExpressionKind::BoolLiteral ? (value->boolValue ? 1 : 0)
 		: evaluateConstant(*value, false);
 	return argument;

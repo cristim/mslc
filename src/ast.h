@@ -196,8 +196,10 @@ struct TemplateArgument {
 	Type type;
 	int64_t value = 0;
 	// A constant that is not known, as when a template's signature is read to deduce the rest:
-	// its name is bound, and using it in the signature is an error.
+	// its name is bound, and using it in the signature is an error except in a deduced class instance.
 	bool unbound = false;
+	// "<template N>" when unbound names a single non-type template parameter of an enclosing function template.
+	std::string valueParam;
 };
 
 // The MSL spelling of a resource kind, such as "texture2d".
