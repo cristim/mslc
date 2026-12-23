@@ -579,7 +579,10 @@ void Parser::makeSeeds() {
 		~Refresh() {
 			if (parser._unit.structs.size() > structsFrom && std::uncaught_exceptions() == 0) {
 				for (size_t i = from; i < parser._unit.templates.size(); ++i) {
-					parser._seedMemberTemplates.push_back(i);
+					// A generic lambda's template keeps the names where it is written.
+					if (!parser._unit.templates[i].lambda) {
+						parser._seedMemberTemplates.push_back(i);
+					}
 				}
 				const std::shared_ptr<const void> names = parser.captureNames();
 				for (const size_t index: parser._seedMemberTemplates) {
@@ -932,7 +935,12 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 	// class template's parameters as the instance bound them.
 	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
 		FunctionTemplate& member = _unit.templates[i];
-		if (member.memberOf == instance) {
+		// A generic lambda in a member function is declared where that function is.
+		if (member.lambda && !member.instanceStamped) {
+			member.instanceStamped = true;
+			member.order = member.bodyOrder = instanceOrder;
+			member.globalsBefore = definition.globalsBefore;
+		} else if (member.memberOf == instance) {
 			member.order = member.bodyOrder = instanceOrder;
 			member.globalsBefore = definition.globalsBefore;
 			member.ownerTemplate = chosen;
