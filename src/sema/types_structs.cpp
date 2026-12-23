@@ -3,6 +3,13 @@
 namespace mslc {
 
 uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
+	if (isBFloat(type)) {
+		return 2;
+	}
+	if (isBFloatVector(type)) {
+		const uint32_t width = vectorWidth(type);
+		return (packed ? packedVectorLayoutFor(2, width) : vectorLayoutFor(2, width)).alignment;
+	}
 	const uint32_t bits = bitWidth(type);
 	if (bits == 0 && storageClassOf(type)) {
 		// A pointer held in a buffer, as a struct's pointer member is: 8 bytes.
@@ -48,7 +55,7 @@ uint32_t TypeTable::alignmentOf(Id type, bool packed) const {
 Id TypeTable::zero(Id type) {
 	// OpConstant is a scalar form; OpConstantNull zeroes every component and
 	// member of a vector, matrix or struct.
-	if (isAggregate(type)) {
+	if (isAggregate(type) || isBFloat(type)) {
 		return _builder.emitDeclTyped(spirv::OpConstantNull, type, { });
 	}
 
@@ -220,7 +227,11 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		return false;
 	}
 
-	requireNoResourceMembers(*decl);
+	// Only an argument buffer parameter's own memory holds its handles (bufferParamTypes refuses other pointers).
+	const bool argumentBuffer = isArgumentBufferStruct(_unit, *decl);
+	if (!argumentBuffer) {
+		requireNoResourceMembers(*decl);
+	}
 	const StorageLayout placed = storageLayoutFor(*decl);
 
 	for (size_t index = 0; index < placed.members.size(); ++index) {
@@ -243,23 +254,29 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// points at itself or at another that points back needs no recursive SPIR-V type.
 		const bool structPointer = field.type.isPointer && !field.type.namedType.empty();
 		const StructDecl* pointee = structPointer ? _unit.findStruct(field.type.namedType) : nullptr;
-		if (pointee && isArgumentBufferStruct(*pointee)) {
+		if (pointee && isArgumentBufferStruct(_unit, *pointee)) {
 			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name + "\") to the argument "
 				"buffer \"" + pointee->name + "\" (textures, samplers or [[id]] members) is not lowered");
 		}
 
 		const uint32_t components = field.type.vectorWidth > 1 ? field.type.vectorWidth : 1;
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
-		// A union has no value form: a field of one is its laid-out form from the start.
+		// A texture or sampler in an argument buffer's memory is 8 bytes that are never read: its descriptor is
+		// bound apart. A nested struct of them, of pointers, or of a union has no value form, so it takes its
+		// laid-out one.
 		const StructDecl* inner = nested ? _unit.findStruct(field.type.namedType) : nullptr;
-		Id valueType = structPointer ? scalar(ScalarKind::ULong)
-			: (inner && hasUnion(*inner)) ? arrayElementStruct(field.type.namedType)
+		const bool laidOutMember = inner && (hasUnion(*inner)
+			|| ((argumentBuffer || nestedInArgumentBuffer(_unit, *decl))
+				&& structHolds(_unit, *inner, kHoldsDescriptors | kHoldsPointers)));
+		Id valueType = structPointer || (field.type.resource != ResourceKind::None && !field.type.isPointer)
+			? scalar(ScalarKind::ULong)
+			: laidOutMember ? arrayElementStruct(field.type.namedType)
 			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: components > 1
 			? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		// A device or constant pointer member holds a buffer's GPU address. To a scalar or a vector it is
 		// the pointer a pointer parameter is: to the { T runtime_array[] } of its pointee.
 		if (field.type.isPointer && !structPointer) {
@@ -340,7 +357,7 @@ Id TypeTable::arrayElementStruct(const std::string& name) {
 
 bool TypeTable::hasUnion(const StructDecl& decl) const {
 	return decl.unionCount != 0 || std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
-		const StructDecl* inner = field.type.namedType.empty() ? nullptr : _unit.findStruct(field.type.namedType);
+		const StructDecl* inner = field.type.isPointer || field.type.namedType.empty() ? nullptr : _unit.findStruct(field.type.namedType);
 		return inner && hasUnion(*inner);
 	});
 }
@@ -382,7 +399,7 @@ Id TypeTable::valueStruct(const std::string& name) {
 		Id fieldType = !field.type.namedType.empty() ? valueStruct(field.type.namedType)
 			: field.type.isMatrix() ? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)
 			: field.type.vectorWidth > 1 ? vector(field.type.scalar, field.type.vectorWidth)
-			: scalar(field.type.scalar);
+			: scalar(field.type.storageScalar());
 		if (fieldType == InvalidId) {
 			throw CompileError("undeclared type \"" + field.type.namedType + "\"");
 		}

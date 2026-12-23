@@ -195,7 +195,11 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		}
 		if (texture.pointeeMsl.isStorageTexture()) {
 			// OpImageQueryLevels needs a sampled image; the storage view is one level.
-			return constantU32(1);
+			if (!_options.storageMipCounts) {
+				return constantU32(1);
+			}
+			// MSL 6.13.1 and 6.13.2: a 1D texture has no mipmaps and answers 0, so it takes no count.
+			return isOneDimensional(kind) ? constantU32(0) : emitStorageMipCount(texture);
 		}
 		if (!_imageQueryDeclared) {
 			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
@@ -331,6 +335,19 @@ Id Emitter::appendLayers(Id coordinate, ResourceKind kind, const std::vector<Exp
 		_types.vector(ScalarKind::UInt, _types.vectorWidth(_builder.typeOf(coordinate)) + 1), { coordinate, layerFace });
 }
 
+
+// The offset of a Metal 4.1 integer-coordinate form, which may be computed: it is added to the coordinate, so no
+// Vulkan limit on a constant offset applies. A literal one outside -8 to 7 is refused.
+Id Emitter::texelOffset(const Expression& expression, uint32_t width, const std::string& callName) {
+	Id offset = constantOffset(expression, width);
+	if (offset == InvalidId) {
+		offset = emitExpression(expression);
+		if (_builder.typeOf(offset) != _types.vector(ScalarKind::Int, width)) {
+			throw CompileError("the offset of " + callName + " has to be an int" + std::to_string(width));
+		}
+	}
+	return offset;
+}
 
 // A texel offset that is a compile-time constant int vector, as the OpConstantComposite ConstOffset takes,
 // or InvalidId for any other expression and for a constant outside -8 to 7, the range Vulkan guarantees and

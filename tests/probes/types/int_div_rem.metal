@@ -1,8 +1,10 @@
 // EXPECT: valid
 // MSL's % truncates like C, so a signed remainder takes the dividend's sign
-// (OpSRem); OpSMod takes the divisor's.
+// (a - b * (a / b), as Vulkan leaves OpSRem undefined for a negative operand).
 // DISASM: OpSDiv
-// DISASM: OpSRem
+// DISASM: OpIMul
+// DISASM: OpISub
+// DISASM-NOT: OpSRem
 // DISASM-NOT: OpSMod
 kernel void int_div_rem(device const int* in [[buffer(0)]],
                         device int* out [[buffer(1)]],

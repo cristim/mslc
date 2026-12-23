@@ -19,6 +19,7 @@ const char* scalarKindName(ScalarKind kind) {
 		case ScalarKind::Half: return "half";
 		case ScalarKind::Float: return "float";
 		case ScalarKind::Double: return "double";
+		case ScalarKind::BFloat: return "bfloat";
 	}
 
 	return "unknown";
@@ -199,7 +200,8 @@ uint32_t scalarBitWidth(ScalarKind kind) {
 		case ScalarKind::UChar: return 8;
 		case ScalarKind::Short:
 		case ScalarKind::UShort:
-		case ScalarKind::Half: return 16;
+		case ScalarKind::Half:
+		case ScalarKind::BFloat: return 16;
 		case ScalarKind::Int:
 		case ScalarKind::UInt:
 		case ScalarKind::Float: return 32;
@@ -323,8 +325,10 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->floatValue = expression.floatValue;
 	copy->enumName = expression.enumName;
 	copy->floatIsHalf = expression.floatIsHalf;
+	copy->floatIsBFloat = expression.floatIsBFloat;
 	copy->boolValue = expression.boolValue;
 	copy->isSizeof = expression.isSizeof;
+	copy->isWritten = expression.isWritten;
 	copy->isAlignof = expression.isAlignof;
 	copy->name = expression.name;
 	copy->memberName = expression.memberName;
@@ -382,14 +386,16 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		}
 		// An array parameter is a pointer to its element whatever its length, and a const
 		// on a parameter passed by value is not part of the signature; on a pointer or a
-		// reference, it and the address space are.
-		const bool pointerX = x.isPointer || (x.arrayLength && !x.isStdArray);
-		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray);
+		// reference, it and the address space are. An array<T, N> of textures or samplers is
+		// a value of its own, and its length is part of the signature.
+		const bool pointerX = x.isPointer || (x.arrayLength && !x.isStdArray && x.resource == ResourceKind::None);
+		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray && y.resource == ResourceKind::None);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
 			|| a.parameters[i].atomicReference != b.parameters[i].atomicReference
 			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
-			|| x.innerArrayLengths != y.innerArrayLengths) {
+			|| x.innerArrayLengths != y.innerArrayLengths
+			|| (x.resource != ResourceKind::None && x.arrayLength != y.arrayLength)) {
 			return false;
 		}
 		if ((pointerX || referenceX) && (x.isConst != y.isConst || x.addressSpace != y.addressSpace)) {
@@ -409,8 +415,10 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 
 std::string parameterSignature(const Parameter& parameter) {
 	Type type = parameter.type;
-	const bool arrayClass = type.isStdArray && type.arrayLength && !type.isPointer;
-	const bool pointer = !arrayClass && (type.isPointer || type.arrayLength.has_value());
+	// An array of textures or samplers is not a pointer to one, and its length tells overloads apart.
+	const bool resourceArray = type.resource != ResourceKind::None && type.arrayLength.has_value();
+	const bool arrayClass = !resourceArray && type.isStdArray && type.arrayLength && !type.isPointer;
+	const bool pointer = !resourceArray && !arrayClass && (type.isPointer || type.arrayLength.has_value());
 	if (pointer) {
 		type.arrayLength.reset();
 		type.isPointer = true;
@@ -426,7 +434,12 @@ std::string parameterSignature(const Parameter& parameter) {
 		type.isPointer = false;
 	}
 	std::string name;
-	if (arrayClass) {
+	if (resourceArray) {
+		const uint32_t length = *type.arrayLength;
+		type.arrayLength.reset();
+		type.isStdArray = false;
+		name = "array<" + typeName(type) + ", " + std::to_string(length) + ">";
+	} else if (arrayClass) {
 		Type element = type;
 		element.arrayLength.reset();
 		element.innerArrayLengths.clear();

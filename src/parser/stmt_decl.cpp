@@ -732,12 +732,20 @@ bool Parser::castExpressionAhead() {
 }
 
 // The name of a declarator, with any parentheses around it consumed.
+// The expression paths read "nullptr" as the literal, so nothing can be declared by that name.
+void Parser::rejectKeywordName(const std::string& name) {
+	if (name == "nullptr") {
+		throw CompileError("\"nullptr\" is a keyword and cannot be declared");
+	}
+}
+
 std::string Parser::parseDeclaratorName() {
 	size_t open = 0;
 	while (match(TokenKind::LParen)) {
 		++open;
 	}
 	const std::string name(advance().text);
+	rejectKeywordName(name);
 	for (; open > 0; --open) {
 		expect(TokenKind::RParen, "to close the parenthesised declarator");
 	}

@@ -10,7 +10,7 @@ struct Z {
 	static uint n(thread Z &a) { a.y += 1u; return a.y; }
 	static uint one(thread uint &a) { a += 1u; return a; }
 	uint bump() { y += 1u; return y; }
-	thread uint &operator[](uint i) {
+	thread uint &operator[](uint i) thread {
 		if (i == 0u) { x = n(*this); }
 		if (i == 1u) { thread Z &r = *this; x = n(r); x += one(this->y); uint t = one(x); x += t; }
 		if (i == 2u) { x += bump(); }

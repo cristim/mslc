@@ -53,6 +53,8 @@ enum class ScalarKind {
 	Half,
 	Float,
 	Double,
+	// Held in SPIR-V as a struct of one ushort, so no path takes it for an integer (sema/bfloat.cpp).
+	BFloat,
 };
 
 // The texture and sampler types an entry point can take. A texture's component
@@ -76,6 +78,12 @@ enum class TextureAccess { Sample, Write, Read, ReadWrite };
 
 // The MSL spelling of an access qualifier, such as "read_write".
 const char* textureAccessName(TextureAccess access);
+
+// metal::mem_flags and the bit each of its memories has here (see seedStdlibEnums).
+constexpr char kMemFlagsType[] = "metal::mem_flags";
+constexpr uint32_t kMemDevice = 1;
+constexpr uint32_t kMemThreadgroup = 2;
+constexpr uint32_t kMemTexture = 4;
 
 struct Type {
 	// Scalar base. For a named type, a pointer, or an array, the base is the
@@ -107,6 +115,8 @@ struct Type {
 	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
 	bool isAtomic = false;
+	// SPIR-V has no atomic on OpTypeBool, so an atomic_bool is stored as a uint (4 bytes, as Metal lays it out).
+	ScalarKind storageScalar() const { return isAtomic && scalar == ScalarKind::Bool ? ScalarKind::UInt : scalar; }
 
 	// Set for an unscoped enum, to its tag: the type is stored as its underlying
 	// integer, but Apple does not convert an integer or another enum to it.
@@ -433,10 +443,13 @@ struct Expression {
 	mutable std::optional<std::string> enumResult;
 	// Written with an `h` suffix: the literal is a half, not a float.
 	bool floatIsHalf = false;
+	bool floatIsBFloat = false;
 	bool boolValue = false;
 	// IntLiteral: a ulong that sizeof gave, so a constant expression knows its value is
 	// unsigned and does not let it wrap as a signed one would.
 	bool isSizeof = false;
+	// IntLiteral: written as a number, not the value of a named constant or template parameter.
+	bool isWritten = false;
 	// Sizeof: the node asks for the alignment of its operand's type, not its size.
 	bool isAlignof = false;
 
@@ -1089,7 +1102,6 @@ struct FunctionDecl {
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }
-
 	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
 	std::string expansionError;
 
@@ -1106,7 +1118,6 @@ struct FunctionDecl {
 
 // A constructor that a copy of its own struct calls: S(const thread S&) and the like.
 bool isCopyConstructor(const FunctionDecl& function);
-
 // Refuses two parameters of one kind at one slot.
 void checkUniqueResourceSlots(const FunctionDecl& decl);
 

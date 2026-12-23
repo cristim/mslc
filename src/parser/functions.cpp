@@ -85,7 +85,12 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	const bool helper = !helperName.empty();
 
 	skipStandardAttributes(AttributeTarget::Declaration);
-	param.type = parseType(true);
+	{
+		const bool enclosing = _resourceArrayParameter;
+		struct Restore { bool& flag; bool value; ~Restore() { flag = value; } } restore { _resourceArrayParameter, enclosing };
+		_resourceArrayParameter = true;
+		param.type = parseType(true);
+	}
 	rejectBracketsBeforeName(param.type);
 
 	if (param.type.isStatic || param.type.isConstexpr) {
@@ -136,6 +141,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	if (!unnamed) {
 		param.name = std::string(advance().text);
+		rejectKeywordName(param.name);
 		declareLocal(param.name);
 		skipStandardAttributes(AttributeTarget::Declaration, true);
 	}
@@ -245,13 +251,15 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		return param;
 	}
 
-	if (param.type.isStdArray) {
+	if (param.type.isStdArray && param.type.resource == ResourceKind::None) {
 		throw CompileError("parameter \"" + param.name + "\" is an array<T, N> of an entry point, which is not "
 			"lowered; put the array in a struct, which a buffer holds");
 	}
 
+	// array<T, N> of textures or samplers is the one array a parameter takes, by value.
 	if (param.type.resource != ResourceKind::None
-		&& (param.type.isPointer || param.type.arrayLength
+		&& (param.type.isPointer || (param.type.arrayLength && !param.type.isStdArray)
+			|| (param.type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket)
 			|| (param.type.addressSpace != AddressSpace::None && param.type.addressSpace != AddressSpace::Thread))) {
 		throw CompileError("parameter \"" + param.name + "\" is a pointer to or an array of "
 			+ typeName(param.type) + " or has an address space other than thread, which is not lowered "
@@ -259,7 +267,7 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 	}
 
 	// A named "float4[4] v", also through an alias, would be bound as one element and indexed by component.
-	if (!unnamed && param.type.arrayLength) {
+	if (!unnamed && param.type.arrayLength && param.type.resource == ResourceKind::None) {
 		throw CompileError("parameter \"" + param.name + "\" of an entry point has an array type, which is not "
 			"lowered; write a pointer to the element");
 	}
@@ -335,8 +343,9 @@ void Parser::checkHelperParameterAttributes(const Parameter& param, const std::s
 		const bool fits = name == "buffer" ? place && !resource
 				&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Constant)
 			: name == "threadgroup" ? place && !resource && type.addressSpace == AddressSpace::Threadgroup
-			: name == "texture" ? type.isTexture() && !type.isPointer && !type.arrayLength
-			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer && !type.arrayLength
+			: name == "texture" ? type.isTexture() && !type.isPointer && (!type.arrayLength || type.isStdArray)
+			: name == "sampler" ? type.resource == ResourceKind::Sampler && !type.isPointer
+				&& (!type.arrayLength || type.isStdArray)
 			: name == "position" ? !place && !resource && type.namedType.empty() && type.scalar == ScalarKind::Float
 				&& type.vectorWidth == 4 && !type.isMatrix() && !type.arrayLength
 			: name == "vertex_id" || name == "instance_id" || name == "base_vertex" || name == "base_instance"
@@ -1143,6 +1152,7 @@ void Parser::parseEntryParameterList(std::vector<Parameter>& out, const std::str
 	expect(TokenKind::RParen, "to close a parameter list");
 }
 
+
 bool fitsNonTypeTemplateConstant(ScalarKind kind, int64_t value) {
 	if (kind == ScalarKind::Bool) { return value == 0 || value == 1; }
 	int64_t low = 0, high = 0;
@@ -1181,15 +1191,23 @@ void checkUniqueResourceSlots(const FunctionDecl& decl) {
 			{ "sampler", parameter.attributes.samplerIndex },
 		};
 		for (const auto& [kindName, index]: taken) {
-			if (index && !slots.emplace(kindName, *index).second) {
-				std::string spelled;
-				if (const auto* fixed = std::get_if<uint32_t>(&*index)) {
-					spelled = std::to_string(*fixed);
-				} else {
-					const auto& from = std::get<FunctionConstantIndex>(*index);
-					spelled = from.constant + (from.offset > 0 ? " + " + std::to_string(from.offset)
-						: from.offset < 0 ? " - " + std::to_string(-from.offset) : "");
+			if (!index) {
+				continue;
+			}
+			if (const auto* fixed = std::get_if<uint32_t>(&*index)) {
+				// An array of textures or samplers takes one index for each element. Past 128 none is valid.
+				const uint32_t length = parameter.type.resource == ResourceKind::None
+					? 1u : std::min(parameter.type.arrayLength.value_or(1), 128u);
+				for (uint32_t element = 0; element < length; ++element) {
+					if (!slots.emplace(kindName, *fixed + element).second) {
+						throw CompileError("the " + std::string(kindName) + " index " + std::to_string(*fixed + element)
+							+ " is used by more than one parameter of \"" + decl.name + "\"");
+					}
 				}
+			} else if (!slots.emplace(kindName, *index).second) {
+				const auto& from = std::get<FunctionConstantIndex>(*index);
+				const std::string spelled = from.constant + (from.offset > 0 ? " + " + std::to_string(from.offset)
+					: from.offset < 0 ? " - " + std::to_string(-from.offset) : "");
 				throw CompileError("the " + std::string(kindName) + " index " + spelled
 					+ " is used by more than one parameter of \"" + decl.name + "\"");
 			}

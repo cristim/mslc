@@ -331,6 +331,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	const auto commonKind = [](ScalarKind left, ScalarKind right) {
 		const bool leftFloat = isFloatKind(left);
 		const bool rightFloat = isFloatKind(right);
+		if (left == ScalarKind::BFloat || right == ScalarKind::BFloat) {
+			return left == ScalarKind::Float || right == ScalarKind::Float ? ScalarKind::Float : ScalarKind::BFloat;
+		}
 		if (leftFloat || rightFloat) {
 			return leftFloat && rightFloat ? (left == ScalarKind::Float || right == ScalarKind::Float
 				? ScalarKind::Float : ScalarKind::Half) : leftFloat ? left : right;
@@ -352,7 +355,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		if (left.isScalar() != right.isScalar()) {
 			const Type& scalar = left.isScalar() ? left : right;
 			const Type& vector = left.isScalar() ? right : left;
+			// No float or half converts to the element of a bfloat vector.
 			return vector.scalar == ScalarKind::Bool || (isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar))
+				|| (vector.scalar == ScalarKind::BFloat && scalar.scalar != ScalarKind::BFloat && isFloatKind(scalar.scalar))
 				? std::nullopt : std::optional<Type>(vector);
 		}
 		if (left.scalar != right.scalar || left.scalar == ScalarKind::Bool || left.vectorWidth != right.vectorWidth) {
@@ -537,7 +542,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral: return scalarOf(expression.intKind);
-		case ExpressionKind::FloatLiteral: return scalarOf(expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
+		case ExpressionKind::FloatLiteral: return scalarOf(expression.floatIsBFloat ? ScalarKind::BFloat
+			: expression.floatIsHalf ? ScalarKind::Half : ScalarKind::Float);
 		case ExpressionKind::BoolLiteral: return scalarOf(ScalarKind::Bool);
 		case ExpressionKind::Sizeof: return scalarOf(ScalarKind::ULong);
 		case ExpressionKind::Construct:
@@ -704,15 +710,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return yes;
 			}
 			// A pointer beside a null pointer constant, a literal 0 or nullptr, is that pointer.
-			const auto null = [](const Expression& arm) {
-				return arm.kind == ExpressionKind::Identifier ? arm.name == "nullptr"
-					: arm.kind == ExpressionKind::IntLiteral && arm.intValue == 0 && !arm.isSizeof && arm.enumName.empty()
-						&& promotedKind(arm.intKind) == arm.intKind;
-			};
-			if (yes && yes->isPointer && !yes->arrayLength && null(*expression.arguments[1])) {
+			if (yes && yes->isPointer && !yes->arrayLength && isNullPointerConstant(*expression.arguments[1])) {
 				return yes;
 			}
-			if (no && no->isPointer && !no->arrayLength && null(*expression.arguments[0])) {
+			if (no && no->isPointer && !no->arrayLength && isNullPointerConstant(*expression.arguments[0])) {
 				return no;
 			}
 			if (yes && no && !yes->isPointer && !no->isPointer && !yes->arrayLength && !no->arrayLength
@@ -854,6 +855,14 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 							|| args[2].vectorWidth != out.vectorWidth))) {
 						return std::nullopt;
 					}
+					out.isConst = false;
+					out.addressSpace = AddressSpace::None;
+					return out;
+				}
+				if (args.size() == 1 && !args[0].isVector() && args[0].scalar == ScalarKind::BFloat
+					&& isBFloatToFloatBuiltin(builtin->name)) {
+					Type out = args[0];
+					out.scalar = ScalarKind::Float;
 					out.isConst = false;
 					out.addressSpace = AddressSpace::None;
 					return out;
