@@ -374,10 +374,25 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 		throw CompileError(quoted + " returns a non-const reference, which cannot bind to a vector element "
 			"(Apple rejects it)");
 	}
-	const std::optional<Type> type = place && !isTemporaryPart(returned) ? placeType(returned) : std::nullopt;
+	std::optional<Type> type = place && !isTemporaryPart(returned) ? placeType(returned) : std::nullopt;
+	// p[i] on a device or constant pointer.
+	if (!type && returned.kind == ExpressionKind::Index && returned.left->kind == ExpressionKind::Identifier
+		&& pointerForm(*returned.left)) {
+		type = pointerRoot(*returned.left)->pointeeMsl;
+	}
 	if (!type) {
 		throw CompileError(quoted + " returns a reference, which has to be bound to a variable, an element or a "
 			"member");
+	}
+	// Apple converts no address space: the place has to be in the one the reference names.
+	const AddressSpace space = _helper->referenceSpace;
+	const bool there = space == AddressSpace::Device ? inDeviceSpace(returned)
+		: space == AddressSpace::Constant ? inConstantSpace(returned)
+		: space == AddressSpace::Threadgroup ? inThreadgroupSpace(returned)
+		: !inDeviceSpace(returned) && !inConstantSpace(returned) && !inThreadgroupSpace(returned);
+	if (!there) {
+		throw CompileError(quoted + " returns a reference to " + std::string(addressSpaceName(space))
+			+ " memory, which cannot be bound to a place in another address space");
 	}
 	const auto bare = [](Type t) {
 		t.isConst = false;
