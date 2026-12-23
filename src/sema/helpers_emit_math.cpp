@@ -57,6 +57,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			|| (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
+			|| (parameter.isMemoryArrayReference() && parameter.type.addressSpace == AddressSpace::Device)
 			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()
 				|| isConstReferenceByPointer(definition, i)))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
@@ -185,6 +186,28 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			}
 			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
 			_bindings[parameter.name].referencedLength = parameter.referencedLength;
+			continue;
+		}
+
+		if (parameter.isMemoryArrayReference() && parameter.type.addressSpace == AddressSpace::Threadgroup) {
+			bindLocal(parameter.name, values[i], arrayTypeOf(parameter.type), parameter.type,
+				spirv::StorageClass::Workgroup);
+			_bindings[parameter.name].readOnly = parameter.type.isConst;
+			continue;
+		}
+
+		if (parameter.isMemoryArrayReference()) {
+			Binding bound;
+			bound.id = values[i];
+			bound.isPointer = true;
+			bound.pointeeType = laidOutArrayType(parameter.type);
+			bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+			bound.pointeeMsl = parameter.type;
+			bound.structType = parameter.type.namedType.empty()
+				? nullptr : _unit.findStruct(parameter.type.namedType);
+			bound.readOnly = parameter.type.isConst;
+			bound.isAddress = true;
+			_bindings[parameter.name] = bound;
 			continue;
 		}
 
