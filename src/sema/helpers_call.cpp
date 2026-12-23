@@ -866,6 +866,12 @@ Id Emitter::deviceReferentType(const Type& type) {
 Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& callee, size_t position, Id preAddress) {
 	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + callee + "\"";
+	// f(pick(p, i)): the place the returned reference names.
+	if (preAddress == InvalidId && throughReferenceCall(argument)) {
+		if (const Expression* bound = bindIndexOperatorPlace(argument, IndexPlace::Required)) {
+			return deviceReferenceArgument(*bound, parameter, callee, position, InvalidId);
+		}
+	}
 	if ((argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
 		&& argument.kind != ExpressionKind::Member) || !inDeviceSpace(argument) || isVectorComponent(argument)) {
 		throw CompileError(what + " has to be a variable, an element or a member in device memory, which "

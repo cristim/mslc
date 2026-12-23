@@ -704,6 +704,9 @@ uint32_t descriptorSet() const {
 	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
 	struct InlineFrame;
+	HelperFunction* referenceFunction(const Expression& call);
+	bool throughReferenceCall(const Expression& place);
+	Id emitReferenceCallAddress(const Expression& call, HelperFunction& helper, Type& referenced);
 	Id emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition, const Expression& receiver,
 		const std::vector<Id>& prepared);
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);

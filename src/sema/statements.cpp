@@ -316,7 +316,7 @@ void Emitter::requireStorable(const Expression& target) {
 		|| root.kind == ExpressionKind::BoolLiteral) {
 		throw CompileError("cannot assign to a literal or an enumerator constant");
 	}
-	if (isTemporaryPart(target) && !throughIndexOperator(target)) {
+	if (isTemporaryPart(target) && !throughIndexOperator(target) && !throughReferenceCall(target)) {
 		throw CompileError("expression is not assignable");
 	}
 	rejectPlaceThroughConditional(target, "assigning to");
@@ -428,7 +428,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
-	if (left.kind == ExpressionKind::InitList || left.kind == ExpressionKind::Call) {
+	if (left.kind == ExpressionKind::InitList || (left.kind == ExpressionKind::Call && !referenceFunction(left))) {
 		const StructDecl* target = structOf(left);
 		if (!target) {
 			throw CompileError("expression is not assignable");
