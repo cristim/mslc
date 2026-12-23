@@ -295,11 +295,11 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	// A texture or sampler element is an argument buffer member (array<texture2d<float>, N>), so only a struct body takes one.
 	Type element = parseType(_structBody != nullptr, false);
 	if (element.isPointer || element.isConst || element.isConstexpr || element.isStatic
-		|| element.addressSpace != AddressSpace::None || element.isAtomic || element.isPacked
+		|| element.addressSpace != AddressSpace::None || element.isAtomic
 		|| (element.resource != ResourceKind::None && !_structBody) || !element.enumName.empty()
 		|| (element.arrayLength && !element.isStdArray)) {
 		throw CompileError("array<T, N> with an element that is a pointer, a reference, const, an atomic, a "
-			"packed vector, a resource, an enum or in an address space is not lowered");
+			"resource, an enum or in an address space is not lowered");
 	}
 	expect(TokenKind::Comma, "between the element type and the length of array");
 	const ExpressionPtr length = parseAdditive();
