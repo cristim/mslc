@@ -262,13 +262,17 @@ TranslationUnit Parser::parse() {
 	}
 	if (!_unit.templates.empty() || !_unit.entryTemplates.empty() || !_unit.specializations.empty()) {
 		const auto file = std::make_shared<const std::vector<Token>>(_tokens);
-		for (FunctionTemplate& declaration: _unit.templates) {
-			declaration.file = file;
-			declaration.seeds = _seedList;
-		}
-		for (FunctionTemplate& declaration: _unit.entryTemplates) {
-			declaration.file = file;
-			declaration.seeds = _seedList;
+		for (std::deque<FunctionTemplate>* list: { &_unit.templates, &_unit.entryTemplates }) {
+			for (FunctionTemplate& declaration: *list) {
+				declaration.file = file;
+				declaration.seeds = _seedList;
+				for (const TemplateParameter& parameter: declaration.parameters) {
+					if (parameter.defaultFrom) {
+						parameter.defaultFrom->file = file;
+						parameter.defaultFrom->seeds = _seedList;
+					}
+				}
+			}
 		}
 		for (ExplicitSpecialization& specialization: _unit.specializations) {
 			specialization.declaration.file = file;
@@ -959,6 +963,31 @@ static void rejectParameterNames(const Expression& expression, const std::vector
 	}
 }
 
+size_t closingAngle(const std::vector<Token>& tokens, size_t less) {
+	int angles = 1;
+	int parentheses = 0;
+	size_t close = less + 1;
+	for (; close < tokens.size() && angles > 0; ++close) {
+		const TokenKind token = tokens[close].kind;
+		if (token == TokenKind::LParen) {
+			++parentheses;
+		} else if (token == TokenKind::RParen && --parentheses < 0) {
+			break;
+		} else if (token == TokenKind::EndOfFile) {
+			break;
+		} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
+			// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
+			break;
+		} else if (parentheses == 0) {
+			angles += token == TokenKind::Less ? 1 : 0;
+			angles -= token == TokenKind::Greater ? 1 : 0;
+			angles -= token == TokenKind::ShiftRight ? 2 : 0;
+		}
+	}
+	// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
+	return angles == 0 ? close - 1 : 0;
+}
+
 // "= value" after a helper's parameter. It is read here, where the declaration's names are in scope, and a call
 // that leaves the parameter out copies it. A function template's signature read to deduce its parameters has T
 // unbound, so the value is skipped and only the flag is kept.
@@ -968,9 +997,16 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 	if (parameter.type.isPointer || parameter.type.arrayLength || parameter.type.resource != ResourceKind::None
 		|| parameter.isMutableReference()) {
 		throw CompileError("a default argument on the pointer, array, texture, sampler or non-const reference "
-			"parameter \"" + parameter.name + "\" of " + quoted + " is not lowered");
+			+ (parameter.name.empty() ? std::string("type of an unnamed parameter")
+				: "parameter \"" + parameter.name + "\"") + " of " + quoted + " is not lowered");
 	}
 	parameter.hasDefault = true;
+	// Refused where a call takes it, so it is kept as a name for that call to find.
+	if (!_skipDefaults && isRefusedDefault(current().text)) {
+		const size_t line = current().line;
+		parameter.defaultValue = std::shared_ptr<const Expression>(makeIdentifier(std::string(advance().text), line));
+		return;
+	}
 	if (!_skipDefaults) {
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		rejectParameterNames(*parameter.defaultValue, parameters, quoted);
@@ -986,29 +1022,8 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
 			--depth;
 		} else if (at(TokenKind::Less) && previous == TokenKind::Identifier) {
-			int angles = 1;
-			int parentheses = 0;
-			size_t close = _position + 1;
-			for (; close < _tokens.size() && angles > 0; ++close) {
-				const TokenKind token = _tokens[close].kind;
-				if (token == TokenKind::LParen) {
-					++parentheses;
-				} else if (token == TokenKind::RParen && --parentheses < 0) {
-					break;
-				} else if (token == TokenKind::EndOfFile) {
-					break;
-				} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
-					// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
-					break;
-				} else if (parentheses == 0) {
-					angles += token == TokenKind::Less ? 1 : 0;
-					angles -= token == TokenKind::Greater ? 1 : 0;
-					angles -= token == TokenKind::ShiftRight ? 2 : 0;
-				}
-			}
-			// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
-			if (angles == 0) {
-				_position = close - 1;
+			if (const size_t close = closingAngle(_tokens, _position)) {
+				_position = close;
 			}
 		}
 		previous = kind();

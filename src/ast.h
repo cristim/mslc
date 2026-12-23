@@ -206,6 +206,12 @@ inline bool isUnnamedEnum(const std::string& tag) {
 	return at != std::string::npos && tag.find("::", at) == std::string::npos;
 }
 
+// The one token a default argument that is not carried over to another declaration is replaced by: this
+// prefix, which no source can spell, then the error that using the default gives.
+inline bool isRefusedDefault(std::string_view text) {
+	return text.substr(0, 2) == "#!";
+}
+
 struct TemplateArgument {
 	bool isType = true;
 	Type type;
@@ -822,6 +828,7 @@ struct StructDecl {
 // The struct behind the interpolant type of this name (as interpolantName spells it), or null for any other name.
 const StructDecl* interpolantStruct(const std::string& name);
 std::string interpolantName(const Type& value, bool noPerspective);
+struct FunctionTemplate;
 
 // A template parameter: a type, or an integer constant of the given type.
 struct TemplateParameter {
@@ -833,6 +840,9 @@ struct TemplateParameter {
 	// The tokens after "=" (ending in an end-of-file token), or none when it has no default.
 	bool hasDefault = false;
 	std::vector<Token> defaultTokens;
+	// A function template's default given on another declaration than the kept one: that declaration, where
+	// it is read, with the names it had there. defaultTokens is then empty.
+	std::shared_ptr<FunctionTemplate> defaultFrom;
 };
 
 struct ClassTemplate;
@@ -867,8 +877,18 @@ struct FunctionTemplate {
 	// The argument of an entry-point template's [[max_total_threads_per_threadgroup]], which may name a template
 	// parameter, so an instantiation evaluates it. Ends in an end-of-file token; empty without the attribute.
 	std::vector<Token> maxThreads;
-	// The header and declarator as one string: a prototype and its definition spell it alike.
+	// The header and declarator as one string, without what a redeclaration may change: the names, the default
+	// arguments, inline and a top-level const. Two declarations with the same one are one template; C++ takes
+	// some more pairs for one.
 	std::string signature;
+	// Where each function parameter of tokens is, for a default argument of another declaration to be put
+	// there: the index of the "=" of its own, or zero, and of the "," or ")" after it.
+	struct ParameterSpan {
+		std::string name;
+		size_t assign = 0;
+		size_t end = 0;
+	};
+	std::vector<ParameterSpan> parameterSpans;
 	size_t line = 0;
 	// Where the template is first declared, which is where a call can first use it, and where its
 	// body is: they differ when a prototype comes first. The instances take the second, and

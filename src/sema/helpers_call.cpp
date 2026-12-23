@@ -1159,6 +1159,9 @@ ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const Functi
 			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
 				+ "\", whose default argument is not known here");
 		}
+		if (isRefusedDefault(missing.defaultValue->name)) {
+			throw CompileError(missing.defaultValue->name.substr(2));
+		}
 		const CallerOrderGuard orderGuard(_callerOrderOverride, missing.defaultOrder);
 		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
 		foldDefaultSizeof(*completed->arguments.back(), missing, definition, parameterIndex);

@@ -421,6 +421,9 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
 	const std::vector<TemplateArgument>& bound) {
 	const TemplateParameter& parameter = declaration.parameters.at(index);
+	if (parameter.defaultFrom) {
+		return templateDefault(*parameter.defaultFrom, index, bound);
+	}
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
 	Parser parser(parameter.defaultTokens);

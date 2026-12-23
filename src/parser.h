@@ -519,7 +519,6 @@ private:
 	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
 	void refuseBarePointers(size_t first, const std::set<std::string>& typeParameters);
-	std::string signatureText(size_t from, size_t to);
 	std::string readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
 		std::pair<size_t, size_t>* explicitArguments = nullptr);
 	void parseExplicitSpecialization(size_t headerStart);

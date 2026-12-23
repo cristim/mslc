@@ -127,7 +127,8 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 
 	// A prototype and an unused parameter may leave the name out.
 	const bool unnamed = (helper || allowUnnamed)
-		&& (at(TokenKind::Comma) || at(TokenKind::RParen) || (allowUnnamed && at(TokenKind::LBracket)));
+		&& (at(TokenKind::Comma) || at(TokenKind::RParen) || (helper && at(TokenKind::Assign))
+			|| (allowUnnamed && at(TokenKind::LBracket)));
 	if (!unnamed && kind() != TokenKind::Identifier) {
 		throw CompileError("expected a parameter name, found " + std::string(tokenKindName(kind())));
 	}
