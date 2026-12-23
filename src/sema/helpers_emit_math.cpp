@@ -163,6 +163,16 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			bound.id = values[i];
 			bound.isPointer = true;
 			bound.pointeeType = deviceReferentType(parameter.type);
+			// The place of a bool holds its byte, and loads and stores through it convert.
+			Type pointer = parameter.type;
+			pointer.isPointer = true;
+			if (const Id element = bufferParamTypes(pointer).first; _types.isBool(element)) {
+				_boolAddresses[values[i]] = element;
+			}
+			// Loads and stores through a packed place carry its own alignment.
+			if (parameter.type.isPacked) {
+				_packedAddresses.insert(values[i]);
+			}
 			bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
 			bound.pointeeMsl = parameter.type;
 			bound.pointeeMsl.isConst = false;
