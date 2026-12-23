@@ -705,6 +705,9 @@ Id Emitter::emitCall(const Expression& expression) {
 		return emitMatrixCall(expression, name);
 	}
 
+	if (name == "interleave" || name == "deinterleave") {
+		return emitInterleaveBuiltin(name, expression.arguments);
+	}
 	if (const FieldPackBuiltin* pack = findFieldPackBuiltin(name)) {
 		return emitFieldPackBuiltin(*pack, expression.arguments);
 	}
