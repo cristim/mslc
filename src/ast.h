@@ -2,6 +2,7 @@
 
 #include "lexer.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -9,6 +10,9 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <tuple>
+#include <variant>
 #include <vector>
 
 namespace mslc {
@@ -89,10 +93,12 @@ struct Type {
 	uint32_t vectorWidth = 0;
 	// "<template N>" when parsing vec<T, N> in a function template signature for deduction, or the
 	// spelling of a length that computes with such a constant ("N + 1"), which deduces nothing.
+	// matrix<T, C, R> keeps R here and C in matrixColumnsParam, the same way.
 	std::string vectorWidthParam;
 
 	// 0 unless this is a matrix, which MSL spells floatCxR: C columns of R rows.
 	uint32_t matrixColumns = 0;
+	std::string matrixColumnsParam;
 
 	// Set for packed_float3 and the other packed_<scalar><2-4> vectors. Its value
 	// is the same vector as the unpacked spelling's; only the storage layout
@@ -123,6 +129,9 @@ struct Type {
 	// Written volatile. Nothing but the type traits and template arguments reads it (it changes no
 	// code), and they refuse it, since is_same<volatile int, int> is false.
 	bool isVolatile = false;
+
+	// A device pointer or reference, or a texture, that is coherent across the device.
+	bool coherent = false;
 
 	// Written as auto: the scalar, vector and name above are not known until
 	// semantic analysis deduces them from the initialiser. Only a local has one.
@@ -167,8 +176,10 @@ struct Type {
 
 	bool isScalar() const { return vectorWidth == 0 && vectorWidthParam.empty(); }
 	bool isVector() const { return vectorWidth > 1 || !vectorWidthParam.empty(); }
-	bool widthNotDeduced() const { return !vectorWidthParam.empty() && vectorWidthParam.rfind("<template ", 0) != 0; }
-	bool isMatrix() const { return matrixColumns > 0; }
+	bool hasSizeParam() const { return !vectorWidthParam.empty() || !matrixColumnsParam.empty(); }
+	bool widthNotDeduced() const { return computedSize(vectorWidthParam) || computedSize(matrixColumnsParam); }
+	static bool computedSize(const std::string& param) { return !param.empty() && param.rfind("<template ", 0) != 0; }
+	bool isMatrix() const { return matrixColumns > 0 || !matrixColumnsParam.empty(); }
 	// A vec<T, N> of a length Metal has no vector for, in a template instance's signature (parseLibraryVec).
 	bool isUnloweredVector() const { return namedType.rfind("unlowered vec<", 0) == 0; }
 	bool isTexture() const {
@@ -197,6 +208,20 @@ struct Type {
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
 
+// An unnamed enumeration's tag: the scope it is declared in, which argument-dependent lookup searches, and a
+// number that tells it from another one there. Not a name the source can spell.
+inline constexpr const char* kUnnamedEnum = "<anonymous@";
+inline bool isUnnamedEnum(const std::string& tag) {
+	const size_t at = tag.rfind(kUnnamedEnum);
+	return at != std::string::npos && tag.find("::", at) == std::string::npos;
+}
+
+// The one token a default argument that is not carried over to another declaration is replaced by: this
+// prefix, which no source can spell, then the error that using the default gives.
+inline bool isRefusedDefault(std::string_view text) {
+	return text.substr(0, 2) == "#!";
+}
+
 struct TemplateArgument {
 	bool isType = true;
 	Type type;
@@ -223,18 +248,35 @@ std::string typeName(const Type& type);
 // The keyword an address space is written with, for diagnostics.
 const char* addressSpaceName(AddressSpace space);
 
+// A [[buffer]], [[texture]] or [[sampler]] index given by a function constant: the constant's value plus
+// offset, which only the host that specialises the function knows.
+struct FunctionConstantIndex {
+	std::string constant;
+	int64_t offset = 0;
+
+	bool operator==(const FunctionConstantIndex& other) const {
+		return constant == other.constant && offset == other.offset;
+	}
+	bool operator<(const FunctionConstantIndex& other) const {
+		return std::tie(constant, offset) < std::tie(other.constant, other.offset);
+	}
+};
+
+// A resource's Metal index: written in the source, or a function constant's.
+using ResourceIndex = std::variant<uint32_t, FunctionConstantIndex>;
+
 // Parameter attributes. MSL attaches these with [[...]] and they carry all the
 // binding information, so they are modelled explicitly rather than discarded.
 struct ParameterAttributes {
 	// [[buffer(n)]]
-	std::optional<uint32_t> bufferIndex;
+	std::optional<ResourceIndex> bufferIndex;
 
 	// [[threadgroup(n)]]: a kernel's threadgroup memory argument
 	std::optional<uint32_t> threadgroupIndex;
 
 	// [[texture(n)]] and [[sampler(n)]]
-	std::optional<uint32_t> textureIndex;
-	std::optional<uint32_t> samplerIndex;
+	std::optional<ResourceIndex> textureIndex;
+	std::optional<ResourceIndex> samplerIndex;
 
 	// [[function_constant(c)]]: the program-scope constant c says whether the argument is there. It is
 	// declared either way; a gated argument may share its index with another argument (see parseFunctionDeclaration).
@@ -261,6 +303,9 @@ struct ParameterAttributes {
 		SampleID,
 		PrimitiveID,
 		SampleMask,
+		PointCoord,
+		RenderTargetArrayIndex,
+		ViewportArrayIndex,
 		ThreadIndexInSimdgroup,
 		SimdgroupIndexInThreadgroup,
 		ThreadsPerSimdgroup,
@@ -270,8 +315,12 @@ struct ParameterAttributes {
 		QuadgroupsPerThreadgroup,
 		DispatchQuadgroupsPerThreadgroup,
 		DispatchSimdgroupsPerThreadgroup,
+		ThreadsPerGrid,
+		DispatchThreadsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
+	// The builtin was written as thread_execution_width, for a diagnostic to name it so.
+	bool executionWidthAlias = false;
 
 	// [[stage_in]]
 	bool stageIn = false;
@@ -304,6 +353,10 @@ struct Parameter {
 	size_t defaultOrder = 0;
 	// Parameter names and types at the declaration that supplied this default, for unevaluated sizeof.
 	std::shared_ptr<const std::vector<std::pair<std::string, Type>>> defaultParameters;
+
+	// What reflection calls it: a member of a struct of resources, named by its dotted path, goes by its own name
+	// as it does in Apple's reflection.
+	std::string reflectedName() const { return name.substr(name.rfind('.') + 1); }
 
 	// A helper parameter that names the caller's variable, as opposed to a copy
 	// of it. A reference to const cannot change it, so it is passed as a copy.
@@ -364,6 +417,8 @@ enum class UnaryOperator {
 	AddressOf,
 };
 
+struct FunctionDecl;
+
 struct Expression {
 	ExpressionKind kind;
 
@@ -372,9 +427,16 @@ struct Expression {
 	// The type the literal has: int, uint, long or ulong, by C's rules for its
 	// spelling and value. A long that did not fit holds the wrapped bits.
 	ScalarKind intKind = ScalarKind::Int;
+	// A char or short literal (a negative enumerator or template constant; no spelling makes one) holds its
+	// value sign-extended in intValue.
+	bool isNarrowSigned() const { return intKind == ScalarKind::Char || intKind == ScalarKind::Short; }
 	double floatValue = 0.0;
 	// An enumerator: the tag of the enum it belongs to, on the literal it became.
 	std::string enumName;
+	// A Call's enum as the chosen function returns it (Emitter::enumDeducedByCall), and the function being
+	// emitted when it was read: a resolution emits the arguments, so nested calls must not repeat it. Not copied.
+	mutable const FunctionDecl* enumResultIn = nullptr;
+	mutable std::optional<std::string> enumResult;
 	// Written with an `h` suffix: the literal is a half, not a float.
 	bool floatIsHalf = false;
 	bool boolValue = false;
@@ -444,6 +506,15 @@ struct Expression {
 	// template parameter), whose type is that struct whatever its arguments are.
 	bool namesConcreteStruct = false;
 
+	// Call: constructs a constructType by one of its constructors.
+	bool constructorCall = false;
+	// Call: the constructor call was written with braces, which forbid narrowing; after "=" they also
+	// forbid an explicit constructor.
+	bool listInit = false;
+	bool copyListInit = false;
+	// Assign: a member initialiser, which initialises the member and runs no operator=.
+	bool initialises = false;
+
 	// InitList
 	std::vector<InitializerElement> elements;
 
@@ -463,6 +534,10 @@ struct Expression {
 	std::optional<Type> constructType;
 	// Of a call: the return type of the function it was last lowered to, unset for a built-in. The sizeof walk reads it.
 	mutable std::optional<Type> calledType;
+
+	// The value of an expression with a constexpr call, as a literal: what constant folding reads. The
+	// expression itself is still what runs.
+	std::shared_ptr<const Expression> constantValue;
 
 	// Line the expression started on, for diagnostics.
 	size_t line = 0;
@@ -547,6 +622,13 @@ struct VariableDeclaration {
 	// T& name = lvalue; : a name for the place the initialiser denotes.
 	bool isReference = false;
 
+	// "auto [a, b] = e;": the names, in order. "name" is then the list as written, "[a, b]", which no source name
+	// spells, and isReference says the list followed "&" or "&&" (isForwarding).
+	std::vector<std::string> bindings;
+	bool isForwarding = false;
+	// A static data member of a struct: a file-scope constant named "Struct::member".
+	bool isStaticMember = false;
+
 	// A sampler local: the state its options spell.
 	std::optional<SamplerState> sampler;
 
@@ -564,6 +646,10 @@ struct VariableDeclaration {
 	// A local array whose length waits for the size of an expression: one entry per dimension, outermost first,
 	// null where the length folded in the parser. The type holds 1 for a waiting length until lowering folds it.
 	std::vector<ExpressionPtr> deferredLengths;
+
+	// The object a constructor builds: its members not named here are default-initialised. The named ones are
+	// left for the initialiser list, which assigns them next.
+	std::optional<std::set<std::string>> listedMembers;
 };
 
 struct Statement {
@@ -639,6 +725,12 @@ struct FieldAttributes {
 	// location n.
 	std::optional<uint32_t> attributeIndex;
 
+	// [[buffer(n)]], [[texture(n)]] and [[sampler(n)]]: where a member of a struct of resources that an entry point
+	// takes by value is bound (MSL 2.12.2, 5.2.1).
+	std::optional<uint32_t> bufferIndex;
+	std::optional<uint32_t> textureIndex;
+	std::optional<uint32_t> samplerIndex;
+
 	// [[flat]], [[center_no_perspective]] and the rest: how a stage-crossing
 	// field is interpolated. None when the field names no qualifier.
 	Interpolation interpolation = Interpolation::None;
@@ -652,6 +744,8 @@ struct FieldAttributes {
 	std::string functionConstant;
 	std::optional<DepthMode> depthMode;
 	bool sampleMask = false;
+	// [[front_facing]], [[sample_id]], [[primitive_id]] or [[point_coord]] on a fragment input field.
+	std::optional<ParameterAttributes::Builtin> fragmentInput;
 	// [[stencil]]: a fragment output's stencil reference value.
 	bool stencil = false;
 
@@ -691,6 +785,27 @@ struct StructField {
 	uint32_t unionAlignment = 0;
 };
 
+// How the storage of a pixel data type (MSL 2.7, table 2.6) encodes its channels (8.7).
+enum class PixelEncoding { Unorm, Snorm, Srgb, Rgb10a2, Rg11b10f, Rgb9e5 };
+
+struct PixelFormat {
+	const char* name;
+	PixelEncoding encoding;
+	uint32_t channels;
+	// The width of one channel in storage; 0 where the channels share a uint.
+	uint32_t bits;
+	// The ALU types table 2.6 allows.
+	bool takesHalf, takesFloat;
+};
+
+struct StructDecl;
+const PixelFormat* findPixelFormat(std::string_view name);
+// The struct a pixel type such as "rgba8unorm<half4>" is lowered as: one member holding the stored bits, so
+// that layouts, copies, pointers and arrays are a struct's. Null for any other name.
+const StructDecl* findPixelStruct(const std::string& name);
+// "rgba8unorm<half4>".
+std::string pixelTypeName(const PixelFormat& format, ScalarKind alu);
+
 // What a lambda captures, in the order of the elements of the initialiser that creates it.
 struct LambdaCapture {
 	std::string name;
@@ -713,11 +828,16 @@ struct LambdaInfo {
 };
 
 struct StructDecl {
+	// Set for a pixel data type, with the scalar of its ALU type (half or float).
+	const PixelFormat* pixel = nullptr;
+	ScalarKind pixelScalar = ScalarKind::Void;
 	// Set for the type of a lambda, whose fields and hidden parameters sema adds.
 	std::shared_ptr<LambdaInfo> lambda;
 	bool hasConstructors = false;
 	// Its default constructor is "= default", has an empty body or is only declared: default construction runs nothing.
 	bool trivialDefault = false;
+	// Two default constructors: one with nothing to do, and one all of whose parameters have defaults.
+	bool ambiguousDefault = false;
 	std::string name;
 	// The fields are flat: an anonymous union's members are the struct's own, laid out over one another (StructField).
 	std::vector<StructField> fields;
@@ -728,16 +848,30 @@ struct StructDecl {
 	// struct. A function template's parameter "Box<T>" deduces T from these.
 	std::string classTemplate;
 	std::vector<TemplateArgument> classArguments;
+	// Set for interpolant<T, P> (MSL 2.18), which is a struct of one hidden uint naming a stage_in input: T, and
+	// whether P is interpolation::no_perspective.
+	std::optional<Type> interpolant;
+	bool noPerspective = false;
 };
+
+// The struct behind the interpolant type of this name (as interpolantName spells it), or null for any other name.
+const StructDecl* interpolantStruct(const std::string& name);
+std::string interpolantName(const Type& value, bool noPerspective);
+struct FunctionTemplate;
 
 // A template parameter: a type, or an integer constant of the given type.
 struct TemplateParameter {
 	std::string name;
 	bool isType = true;
 	ScalarKind kind = ScalarKind::Int; // the type of a non-type parameter
+	// "typename... Ts" or "int... Is", which only the last parameter of a function template is.
+	bool isPack = false;
 	// The tokens after "=" (ending in an end-of-file token), or none when it has no default.
 	bool hasDefault = false;
 	std::vector<Token> defaultTokens;
+	// A function template's default given on another declaration than the kept one: that declaration, where
+	// it is read, with the names it had there. defaultTokens is then empty.
+	std::shared_ptr<FunctionTemplate> defaultFrom;
 };
 
 struct ClassTemplate;
@@ -756,6 +890,9 @@ struct ClassInstanceSeed {
 	size_t notBefore = 0;
 };
 
+struct StructMember;
+using StructMembers = std::map<std::string, StructMember>;
+
 // A function template, kept as tokens and the parser's name state where it was declared, so
 // that each instantiation re-parses it with its arguments bound (see instantiateTemplate).
 struct FunctionTemplate {
@@ -767,8 +904,23 @@ struct FunctionTemplate {
 	// end-of-file token.
 	std::vector<Token> tokens;
 	bool hasBody = false;
-	// The header and declarator as one string: a prototype and its definition spell it alike.
+	// [[user_annotation("...")]] on an entry-point template, which its instantiations take.
+	std::optional<std::string> userAnnotation;
+	// The argument of an entry-point template's [[max_total_threads_per_threadgroup]], which may name a template
+	// parameter, so an instantiation evaluates it. Ends in an end-of-file token; empty without the attribute.
+	std::vector<Token> maxThreads;
+	// The header and declarator as one string, without what a redeclaration may change: the names, the default
+	// arguments, inline and a top-level const. Two declarations with the same one are one template; C++ takes
+	// some more pairs for one.
 	std::string signature;
+	// Where each function parameter of tokens is, for a default argument of another declaration to be put
+	// there: the index of the "=" of its own, or zero, and of the "," or ")" after it.
+	struct ParameterSpan {
+		std::string name;
+		size_t assign = 0;
+		size_t end = 0;
+	};
+	std::vector<ParameterSpan> parameterSpans;
 	size_t line = 0;
 	// Where the template is first declared, which is where a call can first use it, and where its
 	// body is: they differ when a prototype comes first. The instances take the second, and
@@ -783,6 +935,8 @@ struct FunctionTemplate {
 	mutable std::shared_ptr<const void> names;
 	// The instances the file was parsed with, which the name state rebuilt at endAt has to make too.
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> seeds;
+	// The copies of the file's functions for constant evaluation, shared by the parsers that read it again.
+	std::shared_ptr<std::vector<std::shared_ptr<const struct FunctionDecl>>> functionCopies;
 
 	// A member function template of a struct: its name (the struct's), the fields and member functions
 	// the struct has (a bare name in the body means this.field or this.f(...)), and, for a member of a
@@ -793,12 +947,18 @@ struct FunctionTemplate {
 	bool staticMember = false;
 	bool constructorMember = false;
 	std::vector<std::string> memberFieldOrder;
-	std::set<std::string> memberFields;
+	std::map<std::string, Type> memberFields;
 	std::map<std::string, bool> memberFunctions;
 	std::shared_ptr<const ClassTemplate> ownerTemplate;
 	std::vector<TemplateArgument> ownerArguments;
 	// Holds the spelling the tokens of an instance's name point into.
 	std::shared_ptr<const void> spellings;
+	// With a parameter pack: the function parameter that is its pack, by position, when there is one. A call
+	// is resolved against an expansion of the template for one pack size, which names the template it is of.
+	std::optional<size_t> packAt;
+	const FunctionTemplate* packOrigin = nullptr;
+	// The member constants and types of every struct the file makes, which "T::name" in an instance reads.
+	std::shared_ptr<StructMembers> members;
 	// Set for a generic lambda's operator(), a member template of its closure: its captures, and the block
 	// scopes it is written in, which an instance is read in.
 	std::shared_ptr<LambdaInfo> lambda;
@@ -882,8 +1042,9 @@ struct FunctionDecl {
 	Type returnType;
 	std::string name;
 	std::vector<Parameter> parameters;
-	// Null for a prototype, which declares a helper function and defines nothing.
-	StatementPtr body;
+	// Null for a prototype, which declares a helper function and defines nothing. Shared so that the parser of a
+	// template's instance can evaluate a constexpr function.
+	std::shared_ptr<Statement> body;
 	size_t line = 0;
 
 	// How many of the unit's globals the source declares above this function: the
@@ -903,6 +1064,13 @@ struct FunctionDecl {
 	// translation unit, so a Linkage object keeps it local instead of exporting it.
 	bool isLocal = false;
 
+	// A constructor lowered to a helper that returns the object, and how it was declared.
+	bool isConstructor = false;
+	bool isExplicit = false;
+	bool isDeleted = false;
+	// Declared constexpr: a call with constant arguments is a constant expression.
+	bool isConstexpr = false;
+
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.
 	// A use as a place is refused.
@@ -912,6 +1080,22 @@ struct FunctionDecl {
 
 	// [[early_fragment_tests]] on a fragment function: the depth and stencil tests run before the shader.
 	bool earlyFragmentTests = false;
+
+	// [[host_name("...")]] on a kernel, vertex or fragment function written out. name stays the source name,
+	// which C++ lookup uses; an explicit instantiation is named by its host_name outright.
+	std::optional<std::string> hostName;
+
+	// [[user_annotation("...")]] on an entry point, for the reflection.
+	std::optional<std::string> userAnnotation;
+
+	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
+
+	// The name a host sees: the OpEntryPoint's and the reflection's.
+	const std::string& apiName() const { return hostName ? *hostName : name; }
+
+	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
+	std::string expansionError;
 
 	// The operand of a "-> decltype(...)" trailing return type: the return type stays auto, and sema takes it
 	// from this expression, read where the parameters are in scope.
@@ -923,6 +1107,12 @@ struct FunctionDecl {
 	// A function that is not an entry point.
 	bool isHelper() const { return stage == Stage::None; }
 };
+
+// A constructor that a copy of its own struct calls: S(const thread S&) and the like.
+bool isCopyConstructor(const FunctionDecl& function);
+
+// Refuses two parameters of one kind at one slot.
+void checkUniqueResourceSlots(const FunctionDecl& decl);
 
 // A template instance is read by a parser of its own, so the closure types of its lambdas and their operator()
 // reach the unit through the instance: the emitter adds them when it commits the instance.
@@ -957,9 +1147,17 @@ struct TranslationUnit {
 	// A deque: the operator() of a lambda in a template instance is added while the emitter holds others.
 	std::deque<FunctionDecl> helpers;
 
+	// The source spells device coherence, so the module uses the Vulkan memory model.
+	bool deviceCoherence = false;
+
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.
 	std::set<std::string> scopedEnums;
+	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
+	std::set<std::string> fixedEnums;
+
+	// Whether the file names a packed vector type anywhere. Without one no value is packed.
+	bool namesPackedType = false;
 
 	// Qualified names of the function templates the file declares.
 	std::set<std::string> functionTemplates;
@@ -987,9 +1185,13 @@ struct TranslationUnit {
 	// MSL entry points, keyed by function name.
 	const FunctionDecl* findFunction(const std::string& name) const;
 	const StructDecl* findStruct(const std::string& name) const;
+	// Whether a value of the named struct is or contains an interpolant.
+	bool holdsInterpolant(const std::string& name, int depth = 0) const;
 	// Whether default construction of a struct with constructors runs nothing, in it and in its members: its
 	// storage needs no constructor call, and S() and S{} are its zero value.
 	bool defaultConstructsTrivially(const StructDecl& decl) const;
+	// Whether default-initialising an object of this type runs a constructor somewhere inside it.
+	bool runsConstructor(const Type& type) const;
 	// Whether both functions are members of instances of one class template, which call each other in any order.
 	bool sameClassTemplate(const std::string& caller, const std::string& callee) const;
 };

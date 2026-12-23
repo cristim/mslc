@@ -257,6 +257,13 @@ TypeLayout layoutOf(const Type& type, const TranslationUnit& unit, unsigned dept
 
 }
 
+void requireSizeGiven(const Type& type, const TranslationUnit& unit) {
+	if (!type.isPointer && unit.holdsInterpolant(type.namedType)) {
+		throw CompileError("sizeof and alignof of " + typeName(type) + " are not lowered: it is or holds an "
+			"interpolant, which has no specified size");
+	}
+}
+
 uint64_t alignofType(const Type& type, const TranslationUnit& unit) {
 	return layoutOf(type, unit, 0).alignment;
 }
