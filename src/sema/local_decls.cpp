@@ -283,6 +283,9 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		}
 		case ExpressionKind::Call: {
 			const Type* returnedType = nullptr;
+			if (const auto deduced = enumDeducedByCall(expression)) {
+				return deduced;
+			}
 			if (expression.left->kind == ExpressionKind::Identifier) {
 				returnedType = returningType(expression, [](const Type& type) {
 					return type.isPointer || type.arrayLength ? std::string("*") : type.enumName;
@@ -377,6 +380,54 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 		default:
 			return std::nullopt;
 	}
+}
+
+// A template's pattern does not say which enum its instance returns for an enum argument (a returned T, a
+// conditional_t of it), so the call is resolved, and what it emits dropped, to read the chosen function.
+// Nothing for a call that names no template or passes no enum.
+std::optional<std::string> Emitter::enumDeducedByCall(const Expression& call) {
+	// A file-scope initialiser is in no function, so it has no caller to resolve a call from.
+	const FunctionDecl* caller = _helper ? _helper : _entryPoint;
+	if (!caller) {
+		return std::nullopt;
+	}
+	if (call.enumResultIn == caller) {
+		return call.enumResult;
+	}
+	const auto keep = [&](std::optional<std::string> tag) {
+		call.enumResultIn = caller;
+		call.enumResult = tag;
+		return tag;
+	};
+	bool templated = false;
+	if (call.left->kind == ExpressionKind::Identifier) {
+		templated = !templatesCalled(call).empty();
+	} else if (call.left->kind == ExpressionKind::Member) {
+		const StructDecl* owner = structOf(*call.left->left);
+		templated = owner && !memberTemplatesOf(owner->name, call.left->memberName).empty();
+	}
+	if (!templated || std::none_of(call.arguments.begin(), call.arguments.end(), [&](const ExpressionPtr& argument) {
+			const auto tag = enumOf(*argument);
+			return tag && !tag->empty();
+		})) {
+		return keep(std::nullopt);
+	}
+	const Id savedPending = std::exchange(_pendingObject, InvalidId);
+	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+	const HelperFunction* chosen = nullptr;
+	discardLifted([&] {
+		const Expression* receiver = nullptr;
+		std::vector<Id> prepared;
+		chosen = findHelper(call, receiver, prepared);
+	});
+	_pendingObject = savedPending;
+	_pendingAddress = savedAddress;
+	if (!chosen) {
+		return keep(std::nullopt);
+	}
+	const Type& returned = returnTypeOf(*chosen->definition);
+	return keep(returned.isAuto || returned.isPointer || returned.arrayLength
+		? std::nullopt : std::optional<std::string>(returned.enumName));
 }
 
 std::string Emitter::scopedEnumOf(const Expression& expression) {

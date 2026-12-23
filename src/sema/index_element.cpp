@@ -839,7 +839,8 @@ std::optional<int64_t> literalIndex(const Expression& expression) {
 			if (expression.enumName == "metal::component") {
 				return std::nullopt;
 			}
-			return static_cast<int64_t>(std::min(expression.intValue, kBeyondAnyWidth));
+			return expression.isNarrowSigned() ? static_cast<int64_t>(expression.intValue)
+				: static_cast<int64_t>(std::min(expression.intValue, kBeyondAnyWidth));
 		case ExpressionKind::Unary: {
 			const auto operand = literalIndex(*expression.left);
 			if (!operand) {

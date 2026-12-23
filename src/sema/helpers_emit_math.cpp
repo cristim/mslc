@@ -348,6 +348,16 @@ void Emitter::emitHelperReturn(const Statement& statement) {
 	}
 	if (!returnTypeOf(*_helper).enumName.empty()) {
 		requireEnumValue(_helper->returnType.enumName, *statement.expression, "the value " + quoted + " returns");
+	} else {
+		// A scoped enum converts to no return type. (A call, a comma's last operand included, is left out:
+		// enumOf refuses some it cannot type.)
+		const Expression* returned = statement.expression.get();
+		while (returned->kind == ExpressionKind::Comma) {
+			returned = returned->right.get();
+		}
+		if (returned->kind != ExpressionKind::Call) {
+			requireEnumValue("", *returned, "the value " + quoted + " returns");
+		}
 	}
 	const bool braced = statement.expression->kind == ExpressionKind::InitList && !statement.expression->constructType;
 	if (braced && !_helper->returnType.enumName.empty()) {

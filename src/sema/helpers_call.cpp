@@ -352,7 +352,7 @@ Emitter::ConversionCost Emitter::receiverCost(const OverloadArgument& object, bo
 }
 
 // How an argument of one type reaches a parameter, per the ranks above. A vector, a matrix or a
-// struct converts to nothing else; an enum is an int that converts to no enum but its own.
+// struct converts to nothing else; no type converts to an enum, which takes its own only.
 Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument, const Parameter& parameter) {
 	const Type& type = parameter.type;
 	const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
@@ -469,10 +469,6 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return argument.kind == OverloadArgument::Kind::Variable && argument.inConstant && sameType
 			&& type.enumName == (argument.tag ? *argument.tag : std::string()) ? exact(1) : none;
 	}
-	if (enumArgument && from != _intType) {
-		throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
-			"lowered yet (it promotes to its own type)");
-	}
 	if (parameter.isMutableReference()) {
 		// A reference names its argument as it is: same type, a non-const local of this function.
 		return argument.changeable && from == to
@@ -501,7 +497,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	if (!fromKind) {
 		return none;
 	}
-	if (enumArgument && *argument.tag == "metal::component") {
+	// A scoped enum converts to nothing else, whatever its underlying type.
+	const std::string tag = argument.tag.value_or(std::string());
+	if (_unit.scopedEnums.count(tag)) {
 		return none;
 	}
 	if (_types.vectorWidth(to) > 1) {
@@ -511,12 +509,21 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	if (!toKind) {
 		return none;
 	}
-	return scalarConversionCost(*fromKind, *toKind, enumArgument);
+	return scalarConversionCost(*fromKind, *toKind, tag);
 }
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
-	bool enumArgument) const {
-	const bool promotes = enumArgument || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char
+	const std::string& enumTag) const {
+	// [conv.prom] 3, [over.ics.rank] 4.2: a fixed underlying type, then what that type promotes to.
+	if (_unit.fixedEnums.count(enumTag)) {
+		const ScalarKind promoted = fromKind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(fromKind);
+		return { toKind == fromKind ? kPromotion : toKind == promoted ? kWiderPromotion : kConversion, -1 };
+	}
+	if (!enumTag.empty() && fromKind != ScalarKind::Int) {
+		throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
+			"lowered yet (it promotes to its own type)");
+	}
+	const bool promotes = !enumTag.empty() || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char
 		|| fromKind == ScalarKind::UChar || fromKind == ScalarKind::Short || fromKind == ScalarKind::UShort;
 	return { promotes && toKind == ScalarKind::Int ? kPromotion : kConversion, -1 };
 }
