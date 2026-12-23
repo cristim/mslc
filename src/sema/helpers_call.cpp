@@ -2352,6 +2352,20 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			continue;  // emitHelperCall copies it in once the other arguments are evaluated.
 		}
 		const Binding* binding = findBinding(argument);
+		if (threadgroupArray) {
+			if (!binding || binding->storageClass != storage) {
+				throw CompileError(what + " has to name a threadgroup local array, since parameter \""
+					+ parameter.name + "\" is a threadgroup reference");
+			}
+			if (!sameArrayType(parameter.type, binding->pointeeMsl)) {
+				throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\"");
+			}
+			if (binding->readOnly && !parameter.type.isConst) {
+				throw CompileError(what + " is const, and parameter \"" + parameter.name + "\" can change it");
+			}
+			variables[first + i] = binding->id;
+			continue;
+		}
 		// array<T, N> is a class: unlike T[N] it converts to no pointer.
 		std::optional<Type> given;
 		if (binding) {
@@ -2372,20 +2386,6 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 						? "give parameter \"" + parameter.name + "\" the type \"" + parameterSignature(instead)
 							+ "\", or pass a built-in array"
 						: "pass a built-in array"));
-		}
-		if (threadgroupArray) {
-			if (!binding || binding->storageClass != storage) {
-				throw CompileError(what + " has to name a threadgroup local array, since parameter \""
-					+ parameter.name + "\" is a threadgroup reference");
-			}
-			if (!sameArrayType(parameter.type, binding->pointeeMsl)) {
-				throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\"");
-			}
-			if (binding->readOnly && !parameter.type.isConst) {
-				throw CompileError(what + " is const, and parameter \"" + parameter.name + "\" can change it");
-			}
-			variables[first + i] = binding->id;
-			continue;
 		}
 		std::optional<ArrayPointerValue> value;
 		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength || binding->isAddress) {
