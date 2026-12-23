@@ -160,6 +160,10 @@ Id Emitter::emitAsType(const Expression& call) {
 	requireEnumValue("", *call.arguments[0], "as_type<" + spelled + ">");
 	Id value = emitNonComponent(*call.arguments[0], "as_type<" + spelled + ">");
 	refusePixel(_builder.typeOf(value));
+	if (_types.isBFloatVector(_builder.typeOf(value))
+		|| (target.scalar == ScalarKind::BFloat && target.vectorWidth > 1)) {
+		throw CompileError("as_type of a bfloat vector is not lowered");
+	}
 	// A bfloat is read as the ushort it holds, and made from one below.
 	if (_types.isBFloat(_builder.typeOf(value))) {
 		value = bfloatBits(value);

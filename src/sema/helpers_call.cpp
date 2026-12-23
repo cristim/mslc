@@ -575,6 +575,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			&& !(parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread)
 			? exact(qualification) : none;
 	}
+	if (_types.isBFloatVector(from)) {
+		return none;
+	}
 	const std::optional<ScalarKind> fromKind = _types.scalarKindOf(from);
 	if (!fromKind) {
 		return none;

@@ -355,7 +355,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 		if (left.isScalar() != right.isScalar()) {
 			const Type& scalar = left.isScalar() ? left : right;
 			const Type& vector = left.isScalar() ? right : left;
+			// No float or half converts to the element of a bfloat vector.
 			return vector.scalar == ScalarKind::Bool || (isFloatKind(scalar.scalar) && !isFloatKind(vector.scalar))
+				|| (vector.scalar == ScalarKind::BFloat && scalar.scalar != ScalarKind::BFloat && isFloatKind(scalar.scalar))
 				? std::nullopt : std::optional<Type>(vector);
 		}
 		if (left.scalar != right.scalar || left.scalar == ScalarKind::Bool || left.vectorWidth != right.vectorWidth) {
@@ -849,6 +851,14 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 							|| args[2].vectorWidth != out.vectorWidth))) {
 						return std::nullopt;
 					}
+					out.isConst = false;
+					out.addressSpace = AddressSpace::None;
+					return out;
+				}
+				if (args.size() == 1 && !args[0].isVector() && args[0].scalar == ScalarKind::BFloat
+					&& isBFloatToFloatBuiltin(builtin->name)) {
+					Type out = args[0];
+					out.scalar = ScalarKind::Float;
 					out.isConst = false;
 					out.addressSpace = AddressSpace::None;
 					return out;

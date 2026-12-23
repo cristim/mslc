@@ -1321,6 +1321,10 @@ uint32_t descriptorSet() const {
 	Id broadcast(Id value, Id vectorType);
 
 	// bfloat.cpp
+	Id perLane(Id value, Id toType, const std::function<Id(Id)>& lane);
+	Id widenBFloat(Id value);
+	Id narrowBFloat(Id value);
+	Id shuffle(Id type, Id first, Id second, const std::vector<uint32_t>& lanes);
 	Id bfloatBits(Id value);
 	Id bfloatFromBits(Id bits);
 	Id bfloatToFloat(Id value);

@@ -69,11 +69,17 @@ Id TypeTable::vector(ScalarKind kind, uint32_t width) {
 		return cached->second;
 	}
 
-	if (kind == ScalarKind::BFloat) {
-		throw CompileError("bfloat vectors and matrices are not lowered yet");
-	}
 	const Id component = scalar(kind);
 
+	// OpTypeVector takes no struct, so a bfloatN is an array of N bfloats: OpCompositeExtract, OpCompositeConstruct,
+	// a lane access chain, OpPhi and a scalar OpSelect work on it as on a vector, and nothing else does.
+	if (kind == ScalarKind::BFloat) {
+		const Id length = _builder.emitDeclTyped(spirv::OpConstant, scalar(ScalarKind::UInt), { width });
+		const Id id = _builder.emitDecl(spirv::OpTypeArray, { component, length });
+		_vectors.emplace(key, id);
+		_widthOfVector.emplace(id, width);
+		return id;
+	}
 
 	// Declared at its true width. Metal pads a float3 to a vec4 register, but
 	// SPIR-V vectors may be 3 components, and Vulkan requires a builtin such as
@@ -93,6 +99,9 @@ Id TypeTable::matrix(ScalarKind kind, uint32_t columns, uint32_t rows) {
 		return cached->second;
 	}
 
+	if (kind == ScalarKind::BFloat) {
+		throw CompileError("bfloat matrices are not lowered yet");
+	}
 	const Id column = vector(kind, rows);
 	const Id id = _builder.emitDecl(spirv::OpTypeMatrix, { column, columns });
 	_matrices.emplace(key, id);
@@ -108,6 +117,10 @@ Id TypeTable::matrix(ScalarKind kind, uint32_t columns, uint32_t rows) {
 // An array of scalars has no such rule, and the access casts the element's
 // address back to a pointer to the vector.
 Id TypeTable::packedStorage(ScalarKind kind, uint32_t width) {
+	// A packed_bfloatN is its bits, as every bfloat in a buffer is: the value type has no layout.
+	if (kind == ScalarKind::BFloat) {
+		kind = ScalarKind::UShort;
+	}
 	const auto key = std::make_pair(static_cast<uint32_t>(kind), width);
 	const auto cached = _packedStorage.find(key);
 	if (cached != _packedStorage.end()) {
@@ -143,6 +156,9 @@ spirv::Id TypeTable::boolStorage(spirv::Id boolType) {
 	// A bfloat is held the same way, as its bits: the value struct has no layout either.
 	if (isBFloat(boolType)) {
 		return scalar(ScalarKind::UShort);
+	}
+	if (isBFloatVector(boolType)) {
+		return packedStorage(ScalarKind::UShort, vectorWidth(boolType));
 	}
 	if (!_storage8Declared) {
 		_builder.emit(spirv::OpCapability,
@@ -255,7 +271,8 @@ spirv::Id TypeTable::blockStructFor(spirv::Id elementType, bool packed) {
 				scalarBytes = (scalarBitWidth(static_cast<ScalarKind>(key.first)) + 7) / 8;
 				if (packed) {
 					storedType = packedStorage(static_cast<ScalarKind>(key.first), it->second);
-				} else if (static_cast<ScalarKind>(key.first) == ScalarKind::Bool) {
+				} else if (static_cast<ScalarKind>(key.first) == ScalarKind::Bool
+					|| static_cast<ScalarKind>(key.first) == ScalarKind::BFloat) {
 					storedType = boolStorage(elementType);
 				}
 			}
@@ -364,7 +381,7 @@ bool TypeTable::isFloat(spirv::Id type) const {
 	// scalar the vector was built from.
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
-			return isFloatKind(static_cast<ScalarKind>(key.first));
+			return isFloatKind(static_cast<ScalarKind>(key.first)) && static_cast<ScalarKind>(key.first) != ScalarKind::BFloat;
 		}
 	}
 
@@ -380,6 +397,16 @@ bool TypeTable::isBool(spirv::Id type) const {
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
 			return static_cast<ScalarKind>(key.first) == ScalarKind::Bool;
+		}
+	}
+
+	return false;
+}
+
+bool TypeTable::isBFloatVector(spirv::Id type) const {
+	for (const auto& [key, id]: _vectors) {
+		if (id == type) {
+			return static_cast<ScalarKind>(key.first) == ScalarKind::BFloat;
 		}
 	}
 
@@ -436,7 +463,9 @@ uint32_t TypeTable::bitWidth(spirv::Id type) const {
 	// one component at a time, so the component's width is what matters.
 	for (const auto& [key, id]: _vectors) {
 		if (id == type) {
-			return scalarBitWidth(static_cast<ScalarKind>(key.first));
+			// 0 as for a scalar bfloat: no numeric instruction takes either.
+			const auto kind = static_cast<ScalarKind>(key.first);
+			return kind == ScalarKind::BFloat ? 0 : scalarBitWidth(kind);
 		}
 	}
 
@@ -510,7 +539,7 @@ spirv::Id TypeTable::arrayOfLengthId(spirv::Id element, spirv::Id lengthId) {
 // stride, which SPIR-V needs on a buffer's array and forbids on a Workgroup
 // one, so the value form and this are two types.
 spirv::Id TypeTable::laidOutArray(spirv::Id element, uint32_t length, uint32_t stride) {
-	if (isBFloat(element)) {
+	if (holdsBFloat(element)) {
 		throw CompileError("a bfloat array in a struct in a buffer is not lowered yet");
 	}
 	const auto key = std::make_tuple(element, length, stride);

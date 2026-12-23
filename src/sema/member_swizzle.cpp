@@ -380,7 +380,8 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 			throw CompileError("\"->" + name + "\" needs a pointer on its left");
 		}
 		const Id address = pointerValueOf(*pointed);
-		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType) : address,
+		vector = loadFromBuffer(pointed->pointeeMsl.isPacked ? packedVectorAddress(address, pointed->pointeeType)
+			: _types.hasStorageForm(pointed->pointeeType) ? boolAddress(address, pointed->pointeeType) : address,
 			pointed->pointeeType);
 	} else {
 		vector = emitExpression(*expression.left);
@@ -397,10 +398,7 @@ Id Emitter::emitSwizzle(const Expression& expression) {
 			{ vector, indices[0] });
 	}
 
-	std::vector<uint32_t> operands = { vector, vector };
-	operands.insert(operands.end(), indices.begin(), indices.end());
-	return _builder.emitTyped(spirv::OpVectorShuffle,
-		_types.withWidth(type, static_cast<uint32_t>(indices.size())), operands);
+	return shuffle(_types.withWidth(type, static_cast<uint32_t>(indices.size())), vector, vector, indices);
 }
 
 // The array member s.field[i][j] names, when the base of this index chain is a
@@ -738,7 +736,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		if (!inBuffer) {
 			throw CompileError("a member of an anonymous union is lowered only in a buffer");
 		}
-		if (_types.isBFloat(outFieldType)) {
+		if (_types.holdsBFloat(outFieldType)) {
 			throw CompileError("a bfloat member of an anonymous union is not lowered yet");
 		}
 		// The union is a byte array; the member is read where it starts in it, through a pointer of its own type.

@@ -199,7 +199,14 @@ Id Emitter::emitConstruct(const Expression& expression) {
 	const Id fromType = _builder.typeOf(value);
 
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1) {
-		return broadcast(value, toType);
+		// A constructor converts what an initialiser would not: int3(b). No float or half splats into a bfloatN
+		// (Apple refuses bfloat3(f)).
+		if (_types.isBFloatVector(toType) && _types.isFloat(fromType)) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
+		}
+		return broadcast(_types.holdsBFloat(fromType) || _types.isBFloatVector(toType)
+			? castBFloat(value, fromType, _types.componentOf(toType)) : value, toType);
 	}
 
 	// float3(v4) and (float3)v4. Apple's compiler refuses a vector cast between
@@ -214,10 +221,10 @@ Id Emitter::emitConstruct(const Expression& expression) {
 	if (!expression.convertsOnly && _types.vectorWidth(fromType) == 4 && _types.vectorWidth(toType) == 3
 		&& fromComponent != InvalidId && fromComponent == _types.componentOf(toType)
 		&& !_types.isBool(fromType)) {
-		return _builder.emitTyped(spirv::OpVectorShuffle, toType, { value, value, 0, 1, 2 });
+		return shuffle(toType, value, value, { 0, 1, 2 });
 	}
 
-	if (_types.isBFloat(fromType) || _types.isBFloat(toType)) {
+	if (_types.holdsBFloat(fromType) || _types.holdsBFloat(toType)) {
 		return castBFloat(value, fromType, toType);
 	}
 
@@ -227,7 +234,8 @@ Id Emitter::emitConstruct(const Expression& expression) {
 // float4(v3, 1), float4(v2, v2), float3(f, v2): the pieces fill the components
 // in the order written. Apple's compiler converts a scalar piece but takes a
 // vector piece only of the target's own component type, and the widths have to
-// add up to the target's; mslc accepts the same and rejects the rest.
+// add up to the target's; mslc accepts the same and rejects the rest. A float or
+// half is no piece of a bfloatN: neither converts to bfloat implicitly (MSL 2.24).
 Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 	const std::string spelled = typeName(*expression.constructType);
 	const Id component = _types.componentOf(toType);
@@ -247,8 +255,16 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 				throw CompileError("a vector piece of " + spelled + " has to have its "
 					"component type; only a scalar piece is converted");
 			}
-			pieces.push_back(value);
-			components += _types.vectorWidth(type);
+			const uint32_t width = _types.vectorWidth(type);
+			// An array takes one constituent per element, so a bfloat vector piece goes in lane by lane.
+			if (_types.isBFloatVector(type)) {
+				for (uint32_t lane = 0; lane < width; ++lane) {
+					pieces.push_back(_builder.emitTyped(spirv::OpCompositeExtract, component, { value, lane }));
+				}
+			} else {
+				pieces.push_back(value);
+			}
+			components += width;
 			continue;
 		}
 
@@ -257,7 +273,13 @@ Id Emitter::emitConstructList(const Expression& expression, Id toType) {
 				"a matrix or a struct");
 		}
 
-		pieces.push_back(_types.isBFloat(type) ? castBFloat(value, type, component) : convert(value, type, component));
+		if (_types.isBFloat(component) && _types.isFloat(type)) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
+		}
+
+		pieces.push_back(_types.isBFloat(type) || _types.isBFloat(component)
+			? castBFloat(value, type, component) : convert(value, type, component));
 		components += 1;
 	}
 

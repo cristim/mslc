@@ -24,7 +24,7 @@ Id Emitter::emitUnary(const Expression& expression) {
 	const Id operand = pixelValue(emitExpression(*expression.left));
 	const Id type = _builder.typeOf(operand);
 
-	if (_types.isBFloat(type)) {
+	if (_types.holdsBFloat(type)) {
 		return emitBFloatUnary(expression.unaryOperator, operand);
 	}
 
@@ -303,7 +303,8 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 	if (trueWidth > 1 || falseWidth > 1) {
 		const Id vector = trueWidth > 1 ? trueType : falseType;
 		const Id scalar = trueWidth > 1 ? falseType : trueType;
-		if (_types.isFloat(scalar) && !_types.isFloat(vector)) {
+		// Beside a bfloat vector the broadcast refuses a float itself, with the reason.
+		if (_types.isFloat(scalar) && !_types.isFloat(vector) && !_types.isBFloatVector(vector)) {
 			throw CompileError("a floating-point scalar cannot be combined with an integer vector");
 		}
 		return vector;
@@ -477,7 +478,7 @@ Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
 	const Id leftType = _builder.typeOf(left);
 
 	if (op != BinaryOperator::LogicalAnd && op != BinaryOperator::LogicalOr
-		&& (_types.isBFloat(leftType) || _types.isBFloat(_builder.typeOf(right)))) {
+		&& (_types.holdsBFloat(leftType) || _types.holdsBFloat(_builder.typeOf(right)))) {
 		return emitBFloatOperation(op, left, right);
 	}
 
@@ -841,7 +842,7 @@ Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	const std::string spelled = std::string(binaryOperatorSpelling(op)) + "=";
 
 	// "b += i" stores a bfloat and "f += b" a float; "b += 1.0f" would narrow a float implicitly.
-	if (_types.isBFloat(targetType) || _types.isBFloat(valueType)) {
+	if (_types.holdsBFloat(targetType) || _types.holdsBFloat(valueType)) {
 		const Id result = emitBinaryOperation(op, current, value);
 		return convert(result, _builder.typeOf(result), targetType);
 	}
