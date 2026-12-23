@@ -779,9 +779,9 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		declareArrayPointerLocal(declaration, pointer);
 		return;
 	}
-	if (pointerForm(initializer)) {
+	if (const Expression& address = decayed(initializer); pointerForm(address)) {
 		// auto p = in + i: a pointer local of the pointer's own type.
-		const Binding* root = pointerRoot(initializer);
+		const Binding* root = pointerRoot(address);
 		Type pointer = root->pointeeMsl;
 		pointer.isPointer = true;
 		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;

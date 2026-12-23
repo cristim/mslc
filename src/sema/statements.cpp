@@ -354,6 +354,35 @@ const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
 	return &member;
 }
 
+// p->f(x) on a device or constant pointer to a struct is (*p).f(x): the object is the element p[0], not the
+// pointer. Kept like the above.
+const Expression* Emitter::arrowMemberCall(const Expression& call) {
+	const Expression& member = *call.left;
+	if (member.kind != ExpressionKind::Member || !member.isArrow || !structOf(*member.left)
+		|| !pointerForm(*member.left)) {
+		return nullptr;
+	}
+	const auto known = _arrowIndexed.find(&call);
+	if (known != _arrowIndexed.end()) {
+		return known->second;
+	}
+	_pointerTemps.push_back(std::move(*cloneExpression(call)));
+	Expression& copy = _pointerTemps.back();
+	copy.left->isArrow = false;
+	auto element = std::make_unique<Expression>();
+	element->kind = ExpressionKind::Index;
+	element->isDereference = true;
+	element->line = member.line;
+	element->left = std::move(copy.left->left);
+	auto zero = std::make_unique<Expression>();
+	zero->kind = ExpressionKind::IntLiteral;
+	zero->line = member.line;
+	element->arguments.push_back(std::move(zero));
+	copy.left->left = std::move(element);
+	_arrowIndexed[&call] = &copy;
+	return &copy;
+}
+
 void Emitter::rejectImplicitMemberCopyAssignment(const Expression& left) {
 	if (const auto arr = arrayExpressionType(left); arr && !arr->namedType.empty() && !arr->isPointer) {
 		std::string memberStruct;
