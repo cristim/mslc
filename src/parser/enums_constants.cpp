@@ -762,9 +762,16 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool i
 			if (!scope->names.count(operand.name)) {
 				continue;
 			}
+			// A dependent name is sized by sema, except a reference to an array, which sema sees as a pointer.
+			if (operand.templateDependent && !scope->arrayReferences.count(operand.name)) {
+				return std::nullopt;
+			}
 			const auto type = scope->objectTypes.find(operand.name);
 			return type == scope->objectTypes.end() ? std::nullopt : std::optional<Type>(type->second);
 		}
+	}
+	if (operand.templateDependent) {
+		return std::nullopt;
 	}
 	for (const VariableDeclaration& global: _unit.globals) {
 		if (global.name == operand.name) {
