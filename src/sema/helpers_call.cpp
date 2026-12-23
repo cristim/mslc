@@ -1502,7 +1502,8 @@ bool Emitter::pointerForm(const Expression& expression) {
 					&& binding->second.bufferPointeeType != InvalidId));
 	}
 	if (expression.kind == ExpressionKind::Construct && expression.isPointerCast) {
-		return expression.arguments.size() == 1;
+		// A cast to an atomic pointer is only an atomic function's argument.
+		return expression.arguments.size() == 1 && !expression.constructType->isAtomic;
 	}
 	if (expression.kind == ExpressionKind::Unary
 		&& expression.unaryOperator == UnaryOperator::AddressOf) {
@@ -1545,6 +1546,9 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 		return nullptr;
 	}
 	const Expression& root = storeRoot(place);
+	if (root.kind == ExpressionKind::Construct && root.isPointerCast && root.constructType->isAtomic) {
+		return nullptr;
+	}
 	if (root.kind == ExpressionKind::Identifier) {
 		const auto binding = root.fileScope ? _bindings.end() : _bindings.find(root.name);
 		if (binding == _bindings.end()
