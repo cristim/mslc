@@ -589,6 +589,9 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	size_t memberField = 0;
 	// Set for a member of an anonymous union: its byte offset in the union's byte array.
 	std::optional<uint64_t> unionOffset;
+	// The last member named is one packed left unaligned (StorageLayout::unaligned).
+	bool unaligned = binding.allBytesStruct;
+	bool ownerAllBytes = false;
 
 	// A helper's element pointer takes its first index as a byte-exact element
 	// step rather than an access-chain operand: Metal's element is wider than
@@ -673,7 +676,11 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 			}
 			unionOffset = _types.storageLayoutFor(*decl).inSlot[field];
 		}
-		operands.push_back(constantU32(static_cast<uint32_t>(_types.storageLayoutFor(*decl).memberOf[field])));
+		const StorageLayout layout = _types.storageLayoutFor(*decl);
+		operands.push_back(constantU32(static_cast<uint32_t>(layout.memberOf[field])));
+		// Inside the all-bytes form of a struct every member that needs an alignment is bytes.
+		ownerAllBytes = unaligned;
+		unaligned = unaligned ? _types.storageAlignmentOf(decl->fields[field].type) > 1 : layout.unaligned[field];
 		current = decl->fields[field].type;
 		inMember = true;
 		memberOwner = decl;
@@ -703,7 +710,8 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out
 		// struct is what the chain points at.
 		TypeTable::StructForm form;
-		if (!memberOwner || !_types.structForm(_types.namedStruct(memberOwner->name), form)) {
+		if (!memberOwner || !_types.structForm(ownerAllBytes ? _types.arrayElementStruct(memberOwner->name, true)
+				: _types.namedStruct(memberOwner->name), form)) {
 			throw CompileError("an array member in a buffer has no laid-out struct to take its type from");
 		}
 		outFieldType = form.declared[_types.storageLayoutFor(*memberOwner).memberOf[memberField]];
@@ -713,7 +721,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	} else if (!current.namedType.empty() && !current.isPointer && arrayInBuffer) {
 		// A struct in a buffer, a member of another or an element of an array member, is the laid-out
 		// form, as a buffer of that struct's element is.
-		outFieldType = _types.arrayElementStruct(current.namedType);
+		outFieldType = _types.arrayElementStruct(current.namedType, unaligned);
 	}
 
 	const spirv::StorageClassValue storageClass = fromBuffer
@@ -736,7 +744,8 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	// and has no buffer of its own, but its fields are laid out the same way.
 	const bool inBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	const bool packed = inBuffer && current.isPacked && !current.isPointer && !current.arrayLength;
-	const bool bytes = inBuffer && _types.hasStorageForm(outFieldType);
+	// An unaligned bfloat is not lowered: byteSlotFor below refuses it.
+	const bool bytes = inBuffer && _types.hasStorageForm(outFieldType) && !(unaligned && _types.holdsBFloat(outFieldType));
 	if (unionOffset) {
 		if (!inBuffer) {
 			throw CompileError("a member of an anonymous union is lowered only in a buffer");
@@ -748,13 +757,31 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		operands.push_back(constantU32(static_cast<uint32_t>(*unionOffset)));
 		const Id bytePointer = _builder.emitTyped(spirv::OpAccessChain,
 			_types.pointer(storageClass, _types.scalar(ScalarKind::UChar)), operands);
+		if (unaligned) {
+			const Id slot = _types.byteSlotFor(current, "the union member \"" + memberOwner->fields[memberField].name + "\"");
+			return boolAddress(_builder.emitTyped(spirv::OpBitcast, _types.pointer(storageClass, slot), { bytePointer }),
+				outFieldType);
+		}
 		return _builder.emitTyped(spirv::OpBitcast, _types.pointer(storageClass, outFieldType), { bytePointer });
+	}
+	if (inBuffer && unaligned && current.namedType.empty() && !bytes) {
+		if (current.arrayLength) {
+			throw CompileError("the array member \"" + memberOwner->fields[memberField].name + "\" is one packed leaves "
+				"unaligned, and is lowered element by element only");
+		}
+		// The member is bytes, which a load and a store put together and take apart (Emitter::convert).
+		const Id slot = _types.byteSlotFor(current, "the member \"" + memberOwner->fields[memberField].name + "\"");
+		return boolAddress(_builder.emitTyped(spirv::OpAccessChain, _types.pointer(storageClass, slot), operands), outFieldType);
 	}
 	const Id address = _builder.emitTyped(spirv::OpAccessChain,
 		_types.pointer(storageClass, packed
 			? _types.packedStorage(current.scalar, current.vectorWidth)
 			: bytes ? _types.boolStorage(outFieldType) : outFieldType), operands);
 
+	if (bytes && unaligned) {
+		// A bool vector is bytes already; packed only takes away the alignment its array claimed.
+		_unalignedBools.insert(address);
+	}
 	return packed ? packedVectorAddress(address, outFieldType)
 		: bytes ? boolAddress(address, outFieldType) : address;
 }

@@ -391,9 +391,12 @@ void Parser::parseDeclaration() {
 		// "struct Name;" declares a tag without defining it; a use of the type before a definition is not a type.
 		// An alignas or aligned on it has to be repeated on the definition (noteTagDeclaration).
 		const bool isUnion = advance().text == "union";
-		const StructHead head = parseStructHeadAlignment();
+		const StructHead head = parseStructHeadAlignment(true);
 		const std::string tag = qualify(std::string(advance().text));
 		noteTagKind(tag, isUnion);
+		if (head.packed) {
+			throw CompileError("packed on the declaration of \"" + tag + "\" without a body is not lowered; write it on the definition");
+		}
 		noteTagDeclaration(tag, head.requested, head.aligned, false);
 		declareForwardStruct(tag);
 		advance();

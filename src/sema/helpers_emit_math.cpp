@@ -198,7 +198,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			Type pointer = parameter.type;
 			pointer.isPointer = true;
 			if (const Id element = bufferParamTypes(pointer).first; _types.isBool(element)) {
-				_boolAddresses[values[i]] = element;
+				_byteAddresses[values[i]] = element;
 			}
 			// Loads and stores through a packed place carry its own alignment.
 			if (parameter.type.isPacked) {

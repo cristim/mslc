@@ -1025,10 +1025,12 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 
 	// The lanes of a bool or bfloat vector in a buffer are bytes or ushorts of an array, so the lane is
 	// that element's address, and a load or store through it still converts.
-	if (_boolAddresses.count(address) > 0) {
+	if (_byteAddresses.count(address) > 0) {
+		// An unaligned vector is an array of the bytes of each component.
+		const Id slot = _types.arrayElement(_types.pointeeOf(_builder.typeOf(address)));
 		return boolAddress(_builder.emitTyped(spirv::OpAccessChain,
-			_types.pointer(*storageClass,
-				_types.scalar(_types.isBFloatVector(vectorType) ? ScalarKind::UShort : ScalarKind::UChar)),
+			_types.pointer(*storageClass, slot != InvalidId ? slot
+				: _types.scalar(_types.isBFloatVector(vectorType) ? ScalarKind::UShort : ScalarKind::UChar)),
 			{ address, index.constant ? constantU32(*index.constant) : index.id }), component);
 	}
 
