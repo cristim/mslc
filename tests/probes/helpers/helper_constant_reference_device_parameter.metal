@@ -1,4 +1,5 @@
-// EXPECT: error is in the device address space
+// EXPECT: valid
+// A device reference parameter is lowered, unlike the other address spaces a reference is refused in.
 #include <metal_stdlib>
 using namespace metal;
 float read(device float &c) { return c; }
