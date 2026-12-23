@@ -221,8 +221,10 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 }
 
 // A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
-// Buffer entry in the reflection. An argument buffer whose memory the shader reads goes through here too.
-void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex) {
+// Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
+// own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
+void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
+	bool reflect) {
 	// A threadgroup pointer with no [[buffer]] is an argument of its own and was
 	// handled above; with [[buffer]] Apple rejects it, and so does the check below.
 	const AddressSpace space = parameter.type.addressSpace;
@@ -330,6 +332,9 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 	// "Illegal trailing comma before end of array", so a reflection a reader
 	// cannot parse is not a reflection. That is why the first binding is the
 	// one that carries no comma.
+	if (!reflect) {
+		return;
+	}
 	addReflectionEntry("{ \"kind\": \"Buffer\", "
 		+ metalIndexJson(bindingIndex)
 		+ ", \"descriptor\": { \"set\": " + std::to_string(descriptorSet())
