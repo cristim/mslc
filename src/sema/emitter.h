@@ -690,7 +690,8 @@ uint32_t descriptorSet() const {
 	const StructDecl* structValueOf(const Expression& operand);
 	std::optional<Type> commonIndexOperatorReturnType(const StructDecl& owner);
 	void prepareIndexReceiver(const Expression& receiver);
-	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced);
+	Id emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced,
+		bool reading = false);
 	bool throughIndexOperator(const Expression& place);
 	const FunctionDecl* indexOperatorPlace(const Expression& index);
 	// Which operator[] call bindIndexOperatorPlace inlines: any (a store needs the place and says why there is
@@ -745,9 +746,10 @@ uint32_t descriptorSet() const {
 	const StructDecl* adlStructOf(const Expression& argument);
 	bool inConstantSpace(const Expression& place);
 	bool inDeviceSpace(const Expression& place);
+	bool inThreadgroupSpace(const Expression& place);
 	Id deviceReferentType(const Type& type);
 	Id deviceReferenceArgument(const Expression& argument, const Parameter& parameter, const std::string& callee,
-		size_t position);
+		size_t position, Id preAddress = InvalidId);
 	std::optional<Type> placeType(const Expression& place);
 	void checkReferenceReturned(const Expression& returned, std::vector<const Expression*>& calls);
 	std::optional<Type> sizeofPlaceType(const Expression& place);
@@ -872,6 +874,9 @@ uint32_t descriptorSet() const {
 		bool inConstant = false;
 		// A place in device memory: the only thing a device reference binds.
 		bool inDevice = false;
+		// A place in threadgroup memory, and whether a device or threadgroup place may be written.
+		bool inThreadgroup = false;
+		bool writable = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
@@ -927,7 +932,11 @@ uint32_t descriptorSet() const {
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);
+	bool isBufferElement(const Expression& element);
 	const Binding* pointerRoot(const Expression& expression);
+	// What "&place" points at when the place is a member, element or reference in device or constant memory;
+	// null for any other operand.
+	const Binding* placeAddressRoot(const Expression& addressOf);
 	const Binding* castRoot(const Expression& cast);
 	Id pointerCastValue(const Expression& cast);
 	Id pointerValueOf(const Binding& binding);
@@ -1052,6 +1061,7 @@ uint32_t descriptorSet() const {
 	Id promotedTo(uint32_t components) const;
 	Id convert(Id value, Id fromType, Id toType);
 	Id convertArray(Id value, Id fromType, Id toType);
+	Id convertElement(Id value, Id fromType, Id toType);
 	Id convertStruct(Id value, const TypeTable::StructForm& from, const TypeTable::StructForm& to, Id toType);
 	Id composeStruct(Id type, const std::vector<uint32_t>& parts);
 	Id constantStruct(Id type, const std::vector<uint32_t>& parts);
