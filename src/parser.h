@@ -41,7 +41,7 @@ public:
 // the signature is read, so that a call can be ranked before an instance is committed to.
 // A CompileError says what in the template the subset does not lower.
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody);
+	const std::vector<TemplateArgument>& arguments, bool withBody, const std::string& lambdaTag = std::string());
 
 // The default of template parameter "index", read under the arguments bound before it.
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
@@ -165,6 +165,10 @@ class Parser {
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
+		// The parameters written "T (&a)[N]": their object type is the array, also where the name is template-dependent.
+		std::set<std::string> arrayReferences;
+		// The objects above that are references.
+		std::set<std::string> references;
 		// The alignas of each object declared with one, for alignof of its name.
 		std::map<std::string, uint32_t> objectAlignments;
 		std::vector<std::string> directives;
@@ -341,7 +345,8 @@ private:
 	void noteAutoConstruction(const std::string& name, size_t from);
 	// An instance of a class template, or of a member template of one, is read: its class names are not tracked.
 	bool _classMemberInstance = false;
-	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool);
+	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool,
+		const std::string&);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 		bool withBody);
@@ -669,6 +674,7 @@ private:
 	void recordConstant(const VariableDeclaration& declaration, bool local);
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
 	void recordLocalDeclaration(const VariableDeclaration& declaration);
+	Type parseDecltypeLocal();
 	std::optional<Type> declaredObjectType(const Expression& operand) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
@@ -743,6 +749,36 @@ private:
 	bool _inEnableIf = false;
 	bool _dependentCondition = false;
 	size_t _functionOrder = 0;
+
+	// "-> T" after the parameters of a function declared auto ([dcl.fct]/2).
+	void parseTrailingReturnType(FunctionDecl& decl, const std::string& quoted, bool allowStdArray, bool checkLowered = true);
+	// A lambda expression, at its "[": an instance of a struct of its own, whose call operator is a helper.
+	ExpressionPtr parseLambda();
+	// The lambda whose body is being read, the innermost one.
+	struct LambdaFrame {
+		size_t base = 0; // the index of the block that names its captures
+		char byDefault = 0; // '=', '&' or 0
+		LambdaInfo* info = nullptr;
+		std::vector<InitializerElement> values;
+		LambdaFrame* outer = nullptr;
+	};
+	// A name read in a lambda's body: captures it where the default allows, and gives the literal for a constant
+	// usable without capture, else null.
+	ExpressionPtr useInLambda(const std::string& name);
+	// A generic lambda's parameter list and body, after its "(": the operator() template of the closure.
+	FunctionTemplate readGenericLambda(const LambdaFrame& frame, const std::string& closure);
+	void addCapture(LambdaFrame& frame, const std::string& name, bool byReference, ExpressionPtr value);
+	size_t _lambdaCount = 0;
+	// An instance being read: what tells its lambdas from those of another, and the globals above its template.
+	std::string _lambdaTag;
+	size_t _instanceGlobals = 0;
+	bool _inInstanceBody = false;
+	// The order of the function whose body is being read, which a lambda in it takes.
+	size_t _bodyOrder = 0;
+	LambdaFrame* _lambdaFrame = nullptr;
+	// Inside a lambda's body: the members of the enclosing member function.
+	const std::set<std::string>* _lambdaMemberFields = nullptr;
+	std::map<std::string, bool> _lambdaMemberFunctions;
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
 	bool atFileScopeConstant();
@@ -789,6 +825,7 @@ private:
 	// helperName is set for a helper function's parameter, which has fewer forms
 	// than an entry point's: no attribute, no resource, no pointer or reference.
 	Parameter parseParameter(const std::string& helperName = std::string(), bool allowUnnamed = false);
+	Type parseReferencedArray(Parameter& param, bool helper);
 	ParameterAttributes parseParameterAttributes();
 	// The attributes on a parameter of a function that is not an entry point: read, checked against the
 	// parameter's type, and dropped.
