@@ -1,5 +1,28 @@
 # Known issues
 
+## Coherent device memory: what a host needs, and what is not lowered (cristim/mslc#563)
+
+- A source that spells `coherent` on a device pointer or `memory_coherence_device` on a texture compiles to a
+  module of the Vulkan memory model: the whole module is made device coherent, which is stronger than Metal asks
+  and slower. The host needs the `vulkanMemoryModel` and `vulkanMemoryModelDeviceScope` features (both
+  mandatory in Vulkan 1.3; indium enables the features a device reports).
+- No run on one GPU proves the decoration: a GPU may behave coherently without it, and passing a test there
+  says nothing about another. The probes check the module's text and `spirv-val` only, and `spirv-val` accepts
+  an access that lacks the flags.
+- A device-coherent `access::read` or `access::sample` texture has `read()` only. It is read with
+  `OpImageFetch`, which cannot be `MakeTexelVisible`; the fetch is `NonPrivateTexel`, so a barrier or
+  fence with `MakeVisible` orders it after a write. SPIR-V does not promise that it sees that write, because the
+  write goes through another descriptor; it has no stronger form of the fetch. `coherent` written on a texture is refused.
+- A library compile refuses coherence, since linked modules share one memory model and a library cannot know
+  its caller's.
+- Under the Vulkan memory model a data race is undefined behaviour to the driver's compiler, so a racy shader in
+  such a module may behave differently.
+- A pointer read through a plain pointer member of a coherent struct is treated as coherent when a plain local
+  reference is bound to what it points at, and is refused.
+- `coherent(threadgroup)` is accepted on a pointer of any address space. A source that names a type `coherent`
+  cannot also use the qualifier. Whether `is_floating_point_v<T>` and the other one-type predicates hold for a
+  `T` that carries `coherent` is not measured; mslc ignores the qualifier there.
+
 ## simdgroup_matrix: every thread holds the whole matrix, and what is not lowered (#477)
 
 **Status:** lowered 2026-12-15, with the limits below.
@@ -65,10 +88,8 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
 - `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
 - `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
   parameter, a named constant): the template-id is resolved from its tokens.
-- `simdgroup_load` and `simdgroup_store` on a kernel's `threadgroup T* [[threadgroup(n)]]` argument: a helper's
-  threadgroup pointer parameter takes a threadgroup local array only. A threadgroup local array works, whole:
-  `simdgroup_load(m, tg + 8, 32)` and `&tg[8]` are refused (an offset into a local array is not a pointer argument
-  for any function). `matrix_origin` reaches the same elements: `simdgroup_load(m, tg, 32, ulong2(8, 0))`.
+- `simdgroup_load` and `simdgroup_store` take a threadgroup local array or a `[[threadgroup(n)]]` argument, whole or
+  from an element (`tg + 8`, `&tg[8]`, #517). A threadgroup array of matrices is refused.
 - A matrix reached by a computed index, `simdgroup_load(m[i + 1], a)`: the argument would be evaluated twice to
   choose the overload. `m[i]`, `m[2]`, `s.m`, `s.more[i]` and `ss[1].more[i]` work; an element of an array of
   vectors does not bind a reference among overloads either.
@@ -77,8 +98,6 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
   across the two. A matrix argument that is a call of a template, `simdgroup_store(twice(m), o)`, hits the
   argument-dependent lookup refusal.
 - `using metal::simdgroup_matrix;` and then the unqualified template-id.
-- `simdgroup_float8x8 m{v};` (the braced diagonal) and `simdgroup_float8x8 n(m);` (a copy in parentheses): a braced
-  constructor call and a copy through a constructor are not lowered for any struct. `m(v)`, `n = m` and `m{}` work.
 - `simdgroup_load(m, a, 16, {8, 0})`: a braced list as an argument is not lowered. `ulong2(8, 0)` and `8` work.
 
 - An offset from a conditional pointer, `g((c ? w : r) + 1)`, where `g` is overloaded: Apple ranks it by the arms'
@@ -94,11 +113,65 @@ in threadgroup memory; a threadgroup scalar of any struct with a defaulted const
 way), `device simdgroup_float8x8*` as a buffer, and `m.__elements` (Apple's storage
 member is private). `alignof(simdgroup_float8x8)` is 4 here and 256 on Apple; `sizeof` agrees (256, half 128).
 
+## Constructors: what is not lowered (#558)
+
+A struct's constructors are one overload set, ranked as overloaded functions are. Refused with a diagnostic:
+
+- A copy constructor beside another constructor that does anything, and a deleted copy constructor: a copy does
+  not run a declared copy constructor everywhere yet (#559).
+- A braced list that has no type or variable name in front of it (`return {a, b};`, `f({a, b})`, `x = {a, b};`,
+  an array element or member `{a, b}`), and one with a nested bare list.
+- A delegating constructor template.
+- A member initialiser list of more than one value, or with a designator or an empty nested list, that names the
+  member being initialised or uses the whole object (`a{x, a[0] + 1u}`): assign that element in the constructor's body (#564).
+- `a{x}` copying an `array<T, N>`, `f{9u}` for an enum class, `a{x, 2u}` for a `K a[2]` by implicit conversion,
+  `b{a2, 3.0f}` for a `float3`, and `p()` on an aggregate (#564).
+- Not refused: a local `P p = {x, p.a};` still silently reads the old value of `p.a`.
+- `S<T>(..)` and `S<T>{..}` as a delegating initialiser in a class template; write `S(..)` or `S{..}`.
+- `sizeof(S(1u))` of a struct with several constructors; write `sizeof(S)`.
+- A delegating or other constructor call that would run in threadgroup memory: `threadgroup S s;` and an array of
+  it, where `S` or a member has a default constructor that runs. Master compiled `threadgroup B t;`, where only
+  a member of `B` has one, and ran nothing.
+- Default initialisation of a struct with a union beside a member that has such a constructor.
+- `S s{..}` of an aggregate whose only constructors are `= default` and `= delete`: a deleted one can be chosen
+  for the braces, which C++ does not do.
+- A file-scope constant or constant array of a struct that, or a member of which, has a constructor that does
+  anything, however the initialiser is written. Master filled a braced one member by member, which was right
+  only where the constructor did the same, as `S(uint x) : a(x) {}` does. It is refused even when the constant
+  is never used, which master compiled.
+- In a function template above the struct, `T b(x)`, `T b = {x}`, `T(x)` and `T()`: only `T b;` and `T b{}` run the
+  constructor there.
+- A copy, `S b(a)`, `S b{a}` or `S(a)`, of a struct a member of which declares a copy constructor; and one a
+  constructor template taking `U &` would win. Master compiled `H(V q) : v(q)` with a member of `V` declaring one,
+  and `H(thread const V &p) : v(p)` where `V` has `template <typename U> V(thread U &a)`.
+- A copy of a struct with a declared copy constructor from a conditional with one temporary arm and one that
+  is not. Master compiled it and ran the copy constructor for either arm.
+
+A return runs a declared copy constructor unless it names a temporary, or a local that every return in the
+local's scope names (C++17 permits both; clang++ copies some of those locals, as where an inner one hides the name).
+The return of an entry point runs none. Refused, of a struct with a declared copy constructor: returning a
+parameter passed by value (`Q id(Q x) { return x; }`, which master compiled, right only where the argument was a
+temporary), returning from an `auto` function, and returning, other than as above, a struct a member of which
+declares one.
+
+A variable initialised with `=` (also `auto`, in a for header, among several declarators and the variable of a
+range-based for) runs a declared copy constructor as C++ does. Of #559, these copies run no constructor and are
+refused where the source is not a temporary, for a struct that declares one or has a member that does:
+
+- an argument or a default argument passed by value;
+- an element or member of a braced list, `T a[2] = {x, x}` and `H h = {x}`, and a copy of a whole array;
+- a member initialiser of a member with no constructor of its own, and any copy of a struct a member of which
+  declares the constructor;
+- a conditional with one temporary arm.
+
+Master compiled these and ran nothing, so `uint f(T x)` called as `f(a)` is refused even where the constructor
+only copies. Still wrong, as on master: a constructor template taking `U &` is not run by `T b = a;`, an argument
+or a return.
+
+Accepted where Apple refuses: `S s = {};` with an `explicit` default constructor that has an empty body.
+
 ## Found while lowering simdgroup_matrix, not fixed (#477)
 
-- A member's constructor is not run when the enclosing struct is default-constructed:
-  `struct A { float x; A() { x = 5; } }; struct B { A a; }; B b;` leaves `b.a.x` zero, and so does `B b[2];`.
-  Apple gives 5. `B b = {};` and, where `B` itself declares constructors, `B()` and an array of `B` are refused.
 - `OpCapability Int64` is emitted twice by a kernel with a `ulong` loop variable or a helper with a `ulong`
   parameter. spirv-val accepts the duplicate.
 
@@ -203,16 +276,20 @@ votes and broadcasts under divergent control flow, where the scans and reduction
 compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
 undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
 
-`quad_is_helper_thread` and `simd_is_helper_thread` lower to the fragment stage's `HelperInvocation` input builtin (needing no subgroup
-capability) and constant `false` in vertex and kernel functions, matching Apple (`tests/diffcheck/graphics/quad_is_helper_thread.metal`, `simd_is_helper_thread.metal`,
-`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`). After `discard_fragment()`, Apple demotes the
-fragment to a helper thread so `quad_is_helper_thread()` returns `true` for it; `mslc` lowers `discard_fragment()`
-to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `OpIsHelperInvocationEXT`, so
-`quad_is_helper_thread()` (and `simd_is_helper_thread()`) after `discard_fragment()` in a quad does not match Apple.
+`quad_is_helper_thread` and `simd_is_helper_thread` lower to `OpIsHelperInvocationEXT` in a fragment function (needing no
+subgroup capability) and constant `false` in vertex and kernel functions, matching Apple
+(`tests/diffcheck/graphics/quad_is_helper_thread.metal`, `simd_is_helper_thread.metal`, `discard_fragment.metal`,
+`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`).
+
+`discard_fragment()` lowers to `OpDemoteToHelperInvocation`: the fragment runs on as a helper and its later stores and atomics
+have no effect. Vulkan leaves the value an atomic returns to a helper undefined, so a loop that only an atomic result can end
+(a compare-exchange retry loop) may not terminate if it runs after `discard_fragment()`; what Apple returns there is not measured.
+A loop whose only exit was the discard does not exit. A helper function that runs off its end after a discard returns
+zero.
 
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,
-`uint(simd_vote)`, `==` between votes), and a template parameter deduced from a vote is refused like any enum.
+`uint(simd_vote)`, `==` between votes).
 `thread auto& r = vote;` is refused as an auto reference to an enum.
 
 ## Texture atomics
@@ -250,16 +327,42 @@ A `thread` or `threadgroup` pointer local into a one-dimensional local array, a 
 `auto q = &local[2];`, `p = q`, `p += n`, `++p`, `p = c ? &a[0] : &a[5]`, `p != e`, `p - a`, `p[i]`, `*p`, `*p++`,
 `p->m`, `p->x = ...`) lowers as that array binding fixed at declaration plus an int offset variable
 (`tests/diffcheck/kernel/pointer_local_thread_array.metal`, `tests/diffcheck/kernel/pointer_local_threadgroup_array.metal`).
-Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a scalar or
-2D row, reassigning or selecting between two different local arrays, passing a thread/threadgroup pointer local to
-a helper, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
+A pointer to a whole variable (`&x`: scalar, vector, matrix or struct) is a local or a helper argument too, reached
+as `*p`, `p[0]` or `p->m`. A helper takes a thread or threadgroup pointer as the array or variable plus an int
+offset, and is emitted once per array length and threadgroup variable (#517). `&s.m` given to a `thread` pointer
+parameter is copied in and out, and refused where another argument reaches `s` or the member or `s` is const.
+A helper given an array itself cannot step its pointer parameter (given `&a[0]` it can).
+Among overloads, an atomic member passed to an atomic reference parameter (`f(c->n)`, `f(c->lanes[i])`) is
+refused.
+A `const thread T&` parameter beside one that can write a `thread T` is a pointer (#574), but a member or an element
+given to it is still copied, so it does not see a write made through the other parameter (`f(c.n, &c.n)` gives 1,
+C++ 2).
+Not lowered, though Apple accepts them: an uninitialised thread/threadgroup pointer local, a pointer to a member or
+2D row kept in a local, `&s.m` of a threadgroup struct as a helper argument, a thread pointer local given to a member
+function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
+selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
-a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated). The value of an assignment to a
+a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
+either has a side effect or a load that could fault, and selects between them otherwise. The value of an assignment to a
 thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
 in a condition, and mslc refuses it. Assign it in a statement of its own (#549).
 
-a `bool` pointee on a buffer pointer local, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
+## Pointer members of buffer structs (#519)
+
+A `device` or `constant` pointer member to a scalar, vector, matrix, struct or atomic is followed through the address
+held in memory: `s.p[i]`, `*s.p`, `n->next->value`, `s.p[i].m`, `(*s.p).m`, self-referential and mutually recursive
+structs. It is also a pointer value wherever a pointer local is: a pointer local's initialiser or new value, a helper's
+pointer argument, `d.p = s.p`, `&s.p[i]`, `s.p + n` and comparisons. A pointer to a struct is held as a `ulong` in the
+SPIR-V struct and converted where it is used; its layout and reflection are those of any pointer member.
+
+Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
+members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
+a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
+behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
+buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
+refused, and so is a buffer struct that nests one or holds an array of them. Values are checked by disassembly only, since
+diffcheck cannot put a buffer's address in memory.
 
 ## Casts to device and constant pointers (#483)
 
@@ -295,27 +398,32 @@ has a call of a program function, an atomic (free or a texture method), `++`, `-
 `*r++ += *r`, `base[bump(c)] = bump(c)`, `v[0].yz += (v--)->xw` and `r[... t.atomic_fetch_add ...] = t.atomic_fetch_add(...)`
 match Apple by value (`tests/diffcheck/kernel/pointer_local_order*.metal`, `tests/diffcheck/kernel/texture_atomic_assign_order.metal`).
 An assignment without such a side effect keeps its operand order, which nothing can observe. The value of an assignment to an element is read from the address the store used.
-## atomic_float needs VK_EXT_shader_atomic_float
+## Device atomic_float add needs VK_EXT_shader_atomic_float
 
 `device atomic_float*` lowers: load, store, exchange, compare_exchange_weak (on the float's bits, as Metal's
 memcpy comparison), `fetch_add` (`OpAtomicFAddEXT`, capability `AtomicFloat32AddEXT`, extension
 `SPV_EXT_shader_atomic_float_add`) and `fetch_sub` (the add of the negated value). A module that uses them
 needs `shaderBufferFloat32Atomics` and `shaderBufferFloat32AtomicAdd`; a consumer (indium) must enable the
-extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an `atomic_float` struct member or threadgroup variable (Metal 3 allows
-device memory only), and min, max, and, or and xor, which Apple does not declare for it.
+extension and those features, and diffcheck's vkhost enables them where the device has them. Refused: an
+`atomic_float` struct member, and min, max, and, or and xor, which Apple does not declare for it.
 
-`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
-the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
-against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
-compares every pair of special values with an Apple GPU).
+A `threadgroup atomic_float` (variable, array, `[[threadgroup(n)]]` argument, helper pointer or reference) is its
+bits in a uint, and `fetch_add` and `fetch_sub` (Metal 4.1, 6.16.4.5) are compare-exchange loops, so it needs no
+float atomic feature (#524). The loop compares bits, so it ends for a NaN too; which NaN a sum of NaNs holds is the
+device's. `atomic_load_explicit` and `atomic_store_explicit` on it are refused: 6.16.4.1 and 6.16.4.2 support
+`atomic_float` only in device memory. A Mac probe of whether Apple accepts them at `-std=metal4.1` is open.
+
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits, as C++ does: `+0` does not equal `-0`, and
+a NaN equals the same NaN. An Apple M2 on macOS 27 does this (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values). An earlier measurement on other Apple hardware or OS saw success reported
+for an unordered float equality with the memory unchanged; that is not copied.
 
 ## atomic_thread_fence (#494)
 
-`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` with AcquireRelease over the memory the flags
-name (Vulkan disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order
-nothing and emit nothing. Only `memory_order_relaxed` and `memory_order_seq_cst` exist in Metal 3.2; the Metal 4.1
-`memory_order_acquire`, `release` and `acq_rel` are refused, and so are flags and scopes held in a variable rather
-than named at the call. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+`atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
+Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
+disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
+emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
@@ -357,7 +465,7 @@ Still differing from Apple on half: `acosh` below 1 (mslc -inf, Apple NaN), and 
 (`emitIntegerBuiltin`); an Apple GPU diffcheck run agreed on integer edge inputs (0, INT_MIN/MAX, UINT_MAX) for 8/16/32-bit
 types. Not verified: float NaN and signed-zero operands of the 3-operand forms, and 64-bit `addsat`.
 
-`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/kernel/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared. On the Apple GPU a signed `extract_bits` with a literal zero width returned garbage in one run, against the spec's zero; mslc returns zero, so a diffcheck mismatch there is Apple's. `hadd`, `rhadd`, `mulhi` and `madhi` lower on every width too (`tests/diffcheck/kernel/mulhi_hadd*.metal` agree with an Apple GPU); a 64-bit `mulhi` is built from 32-bit extended multiplies. `rotate` and `madsat` lower on every width as well (`tests/diffcheck/kernel/rotate_madsat*.metal`, same Apple GPU agreement). `mul24`/`mad24` lower on 32-bit operands and on 8 and 16-bit scalars, which Apple promotes to int (the result is an int; `tests/diffcheck/kernel/mul24_mad24.metal` agrees with Apple). Narrow vectors have no overload on Apple and are refused, and 64-bit is ambiguous there too. Still refused: `interleave`/`deinterleave`.
+`popcount`, `clz`, `ctz` (64-bit too), `reverse_bits`, `extract_bits` and `insert_bits` lower on every width (`tests/diffcheck/kernel/bit_builtins*.metal` agree with an Apple GPU on edge inputs). Vulkan takes the underlying instructions on 32-bit operands only, so a narrow value is widened and a 64-bit one split into words or shifted and masked. `abs` of an unsigned integer is the identity. Out-of-range `extract_bits`/`insert_bits` fields (offset + width past the type) are undefined in Metal and were not compared. On the Apple GPU a signed `extract_bits` with a literal zero width returned garbage in one run, against the spec's zero; mslc returns zero, so a diffcheck mismatch there is Apple's. `hadd`, `rhadd`, `mulhi` and `madhi` lower on every width too (`tests/diffcheck/kernel/mulhi_hadd*.metal` agree with an Apple GPU); a 64-bit `mulhi` is built from 32-bit extended multiplies. `rotate` and `madsat` lower on every width as well (`tests/diffcheck/kernel/rotate_madsat*.metal`, same Apple GPU agreement). `mul24`/`mad24` lower on 32-bit operands and on 8 and 16-bit scalars, which Apple promotes to int (the result is an int; `tests/diffcheck/kernel/mul24_mad24.metal` agrees with Apple). Narrow vectors have no overload on Apple and are refused, and 64-bit is ambiguous there too. `interleave` and `deinterleave` lower for the three listed pairs (`tests/diffcheck/kernel/interleave_deinterleave.metal`, to be compared on an Apple GPU). `interleave` takes two values of one type and converts neither, so `interleave(x, 5)` or a `ushort` beside a `uchar` is refused, though C++ ranking would resolve a call where only one argument has a listed type. `using metal::interleave;` and `using metal::deinterleave;` are refused, because `src/stdlib_names.inc` is generated from headers that predate Metal 4.1. `__METAL_VERSION__` is 400, so a file's own function of either name is called instead of the builtin, with no ambiguity check.
 
 The new probes pin the instruction, not values. A `tools/diffcheck` run against the Apple GPU agreed to
 about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the precision of the defining formula, so another driver can show the same cancellation) is not accurate near zero (`sinh(0)` came back as
@@ -366,18 +474,29 @@ about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the
 `ilogb`, `divide` (also `fast::` and `precise::`), the alternative operator tokens (`not`, `and`, `or`, `xor`,
 `bitand`, `bitor`, `compl`, `not_eq`, `and_eq`, `or_eq`, `xor_eq`: `not(x)` is `!x`, not a function) and the unorm10a2
 and unorm565 pack and unpack functions now lower, each agreeing with an Apple GPU in `tests/diffcheck/kernel`
-(`ilogb`, `divide`, `pack_unorm10a2_565`). `ilogb` of a zero, a float denormal and a NaN is INT_MIN and of an
-infinity INT_MAX, as Apple has it. `divide` is an exact `OpFDiv` where Apple's is the fast quotient, which differs by
+(`ilogb`, `divide`, `pack_unorm10a2_565`). `ilogb` of a zero and a NaN is INT_MIN and of an
+infinity INT_MAX, and a float denormal has its true exponent, as `frexp` of one does its true parts (Apple M2,
+macOS 27; comparisons and arithmetic may still flush a denormal). `divide` is an exact `OpFDiv` where Apple's is the fast quotient, which differs by
 a unit in the last place and is undefined for an infinity or a huge operand, so diffcheck holds it to 3 ULP and the
 kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` functions multiply by 1 / max as Apple
-does, one ULP away from the correctly rounded quotient the other unpack functions give. `pack_*_to_snorm10a2` and
-`unpack_snorm10a2_*` are Metal 4 and stay refused.
+does, one ULP away from the correctly rounded quotient that most unpack functions give. `pack_*_to_snorm10a2` and
+`unpack_snorm10a2_*` (Metal 4) lower too, with the same component order and the most negative field value unpacking
+to -1. A NaN packs as the most negative value, -511 or -1 in the 2-bit field, as measured on an Apple GPU (from a
+buffer and from a constant table, in safe and fast math; the specification gives no rule for it), where
+`pack_float_to_snorm4x8`, `unorm4x8`, `snorm2x16` and `unorm10a2` give 0; the other packs were not measured with a
+NaN. Unpack multiplies by 1 / max, measured for `unpack_snorm10a2_to_float` (146 gives
+0x3e924924); the half result is converted from that float and agrees where measured (146 gives 0x3492, -500 gives
+0xbbd4), though every half would be the same with a division.
 
-Gaps left in these: the pack functions round the float product `f * max` before `roundeven`, where Apple rounds the
-exact product, so a value one ULP either side of a (k + 0.5) / max tie can land one step apart (unorm10a2: 1361 of 3069
-such values differ by one; the existing `pack_float_to_unorm4x8` and `unorm2x16` have the same mismatch). `constexpr int c =
+The pack functions round the exact product `f * max`, except `pack_float_to_unorm565`, which rounds the float product.
+Both are measured on Apple's GPU, for each function and field width, on inputs where the two differ (for a half they
+differ only in 16-bit fields). `pack_*_to_snorm10a2` rounds the float product: its NaN result (the most negative value of each field) is measured,
+its rounding near a tie is not. Stores to pixel data types round the exact product, measured for 2, 8, 10 and 16-bit fields.
+
+Gaps left in these: `constexpr int c =
 ilogb(8.0f)` and `constexpr float c = divide(..)` are accepted, where Apple rejects them as not constant expressions.
-`fast::ilogb`, `precise::ilogb` and `sizeof(pack_*(..))` are refused, though Apple accepts them. A helper named `divide`,
+`sizeof(pack_*(..))` is refused, though Apple accepts it. `fast::ilogb` and `precise::ilogb` lower like `ilogb`, converting a scalar to float as the other fast and
+precise functions do. A helper named `divide`,
 `ilogb` or one of the field-pack functions is refused only for a call that also matches the library overload.
 
 That call-time check is not Apple's overload ranking, which it does not model. It accepts silently where Apple reports an
@@ -385,7 +504,7 @@ ambiguous call: `uint divide(uint, uint)` called as `divide(1, 2)` and `uint ilo
 because the check ranks int to uint above int to float. It refuses loudly where Apple resolves to one overload: a helper
 `float divide(float, float)` called with half arguments, a template helper `T divide(T, T)`, `int ilogb(float)` called with
 half, `int ilogb(int)` called with a float, a template `ilogb`, a helper `uint unpack_unorm*(uint2)` called with a scalar
-`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`, and a helper named `ilogb` beside a `fast::ilogb` call.
+`7u`, a helper `uint pack_*(uint2)` called with a `float4` or `half3`.
 
 ## log10, exp10, tanpi, copysign and fdim are composed, and differ from Apple at the edges
 
@@ -447,6 +566,24 @@ as `ceil(grid size / threads per threadgroup)`. Vulkan only has the group count 
 dispatches more for a non-uniform grid. diffcheck dispatches
 the same group count on both sides, so it cannot catch this.
 
+## Kernel grid and threadgroup sizes under a non-uniform dispatch (#509)
+
+`[[threads_per_grid]]` is `NumWorkgroups` times the threadgroup size, lowered to the grid size instead when the module
+was built with `--mask-grid-size`, the kernel has grid size constants and the host set them. Without them (option off,
+or a barrier anywhere in the kernel or a helper function of the source) a grid that is not a multiple of the
+threadgroup size reads rounded up to whole threadgroups. indium refuses such a dispatch of a kernel without the
+constants; another host must do the same. `[[threads_per_threadgroup]]` is the dispatch size in every threadgroup, so
+it equals `[[dispatch_threads_per_threadgroup]]`; on Apple it is smaller in a partial threadgroup. diffcheck dispatches
+whole threadgroups, so no test compares either case with Apple.
+
+`[[grid_origin]]` and `[[grid_size]]` (MSL 5.2.3.6) read the region set with `setStageInRegion:`, with or without a
+stage input (darlinghq/indium#79). indium passes the region to its metallib translations through specialization
+constants; a module with its own reflection, as mslc's, has no field for them. The region is not passed to mslc's
+modules yet, so mslc rejects both attributes.
+
+`[[thread_execution_width]]` is accepted in a fragment function: MSL 5.2.3.6 calls it an alias of
+`[[threads_per_simdgroup]]`, but Table 5.5 lists only the latter for fragment functions. Not checked against Apple.
+
 ## [[sample_id]] needs the sampleRateShading feature and is not value-checked (#406)
 
 `[[sample_id]]` lowers to `BuiltIn SampleId`, which declares the `SampleRateShading` capability (the
@@ -455,6 +592,22 @@ device must enable the `sampleRateShading` feature when creating the device; a p
 function has the input then runs it per sample without `sampleShadingEnable`. diffcheck's graphics pairs do not cover
 multisampling, so the sample index itself has only been checked by Apple accepting and rejecting the
 same sources, not by produced values.
+
+## interpolant<T, P> needs the sampleRateShading feature (#556)
+
+The `interpolate_at_*` methods declare the `InterpolationFunction` capability, so the host must enable the
+`sampleRateShading` feature when it creates the Vulkan device. An interpolant is lowered as the number of its
+`[[stage_in]]` input: where several inputs share T and P, each method interpolates all of them and selects one.
+
+Refused: a T or P that a template parameter names, a braced offset (`interpolate_at_offset({0.25, 0.75})`), braces
+or a constructor call for an interpolant or a struct holding one, any use of a struct that holds one and declares a
+constructor, `sizeof` and `alignof` of either, assigning either, an uninitialised one, a const T, an interpolant
+that is itself the `[[stage_in]]` parameter, and either in a buffer. Apple (Metal 4.0) compiles all of these that
+were tried, which leaves out the first and the buffer; `interpolant<float4, interpolation::perspective>` has size 8
+and alignment 8 there. An interpolant returned from a function is accepted, as on Apple.
+`interpolate_at_offset` is not clamped to [0, 1). diffcheck's graphics pairs do not
+cover multisampling, so `interpolate_at_sample` and `interpolate_at_centroid` are only compared where they give
+the pixel centre.
 
 ## [[position]] when the fragment function runs per sample (#516)
 
@@ -485,7 +638,11 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
-- Only integer underlying types are taken, and only on a scoped enum; an unscoped enum still cannot name one.
+- Only integer underlying types are taken. An anonymous enum and an enum without a body cannot name one.
+- A negative enumerator of a scoped enum with an int or long underlying type, named `S::n`, is refused as a unary
+  operator on a scoped enum (char and short ones are not).
+- An `E*` or an array of `E` passed where overloads take the underlying type's pointer (`uint*`) is not told apart
+  from it; Apple rejects the call.
 
 ## if constexpr (#431)
 
@@ -518,12 +675,41 @@ Specializations are matched by exact arguments (explicit) or by concrete argumen
 refused, as is a default argument in an explicit specialization (spell every argument) or an alias template. An
 instance a function template names is made where that function template ends, so a specialization declared
 after it is refused ("declared after an instance of it was made"), where clang would still use it. A typedef,
-using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. A class template that calls a member function of a specialization, or recurses through one (`F<N-1>` with a terminating
-`template <> struct F<0>`), is wrongly refused with "F<0>::v is called before it is declared", because member functions are
-ordered by where their template is defined. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
+using or enum member of a struct is found by its bare name in the struct's fields, member functions and member function templates (their default template arguments too), but `typedef V Self;` naming a class template's own instance is refused. An alias template used as a qualifier (`A<float>::v()`, `X<half>::Inner::v()`)
 fails with "not a namespace", and `typename X<..>::Type b = ...;` or `typename X<..>::Type(...)` as a statement in a body
 does not parse. An alias template that names itself, or a chain of them, stops at a depth of 64. Non-type
 arguments are compared as written, not converted to the parameter's type (`V<float, -1>` is not `V<float, 4294967295u>`), and a specialization whose arguments are or contain `char` or `signed char` at any depth (`S<W<signed char>>`) is refused because mslc has one type for both.
+
+## Class template argument deduction: what is not lowered (#553)
+
+`P p(1u, 2u)`, `P p{...}`, `P p = P(...)` and `P(...)` as an expression deduce from the constructor of the primary
+template, or copy an instance. The parser types the arguments itself, and only literals, declared locals, parameters
+and file-scope variables, their struct members and array elements, conversions, constructor calls, and an operator
+between two operands of one type out of `int`, `uint`, `long`, `ulong`, `float`, `half` and plain vectors of those.
+Everything else (a function or method call, an `auto` local, a member of `this`, a swizzle, an enum or enumerator,
+`bool`, `char` or `short` arithmetic, mixed types, shifts, packed vectors, matrices) is refused with a request to
+write the arguments, as in `P<float>`. A constructor parameter deduces as `T`, `const T` or `thread const T &`;
+pointer, array, `vec<T, N>` and nested forms are refused, as are deduction guides, constructor templates, two
+constructors that both take the arguments, several declarators, a for-loop initialiser, a file-scope object, and
+`P(object)` inside an expression. Refused too is copying from a
+conditional with one temporary arm when the class has a copy constructor; the explicit `P<uint> p(b ? q : P<uint>(q))`
+is accepted and copies once too often. Empty parentheses after the name declare a function and are refused. An aggregate has no deduction in C++17. A constructor whose parameters all have
+defaults is not called with none (as for an explicit instance). `explicit` and the narrowing rule of braces are
+not checked.
+
+## Variable templates: what is not lowered (#553)
+
+A program-scope `template <...> constant T name = ...;` of a scalar or vector type, with type, integer and bool
+parameters and defaults, is lowered: each use is the initialiser read with the arguments bound and converted to the
+declared type, and an integer one folds to a constant. Refused: explicit and partial specializations, arrays,
+matrices, structs and enums, a function call in the initialiser (sema would see overloads declared after the
+template), and a use in a function template's signature that depends on its parameters. So a template that recurses
+on its argument does not end and stops at a depth of 64. The initialiser is checked only where the template is used.
+An instance is read once and each use writes its value out: a `float` made of literals by conversions and `+ - * /`
+is kept as the number, and any other value that grows past 4096 operations, as a chain of `half` or vector templates
+that each use the last twice does, is refused. An instance has no address of its own, and a vector initialiser of another element type is converted where Apple
+rejects the implicit conversion. A constant that ends in `>>` as an argument (`Buf<square<3>>`, `v<v<2>>`) is refused
+with a request for parentheses, which do not help; write `> >`.
 
 ## Vexing parse: unused function-looking declarations are rejected, `v(1.0)` calls are not modelled (#356)
 
@@ -699,6 +885,30 @@ compared with the output at either source. Like Apple, the last two skip a field
   (`float4 a [[color(0)]]; float4 b [[color(0), function_constant(c)]];`), which Apple accepts.
   That holds without `[[index(n)]]` too.
 
+## Function constant resource indices and gated vertex attributes: limits (#528)
+
+`[[buffer(c)]]`, `[[texture(c)]]` and `[[sampler(c)]]` are lowered when `c` is a scalar integer
+function constant, or an `int` or `uint` constant initialised as one plus or minus an integer literal
+(any number of steps). The reflection gives `metal_index_constant` in place of `metal_index`. A gated
+`[[attribute(n)]]` field is lowered in a vertex function's `[[stage_in]]` struct. What is not covered:
+
+- mslc refuses, although Apple accepts or may accept them: any other index expression (`a * 2`,
+  `a + b`, `[[buffer(a + 1)]]` written in the attribute, an alias `constant int b = a;`), a `long` or
+  `ulong` constant, `[[color(c)]]` and `[[raster_order_group(c)]]`, a gated field of a vertex output, a
+  fragment input or a struct laid out in a buffer.
+- A parameter with no index is refused when another parameter of its kind takes one from a function
+  constant. What index Apple gives it has not been measured.
+- `is_null_texture` on such a texture, and a write to a float or half colour texture at such an index,
+  are refused: the per-draw flag words are found by Metal index. A write through a helper function is
+  not sRGB-encoded, whatever the index, as before.
+- A clash between indices is refused only when both are the same constant plus the same offset. The
+  host has to detect the others, and an index out of range.
+- Two `[[stage_in]]` fields with one `[[attribute(n)]]` and exclusive gates are refused as a reused
+  attribute. So are gated plain members of a struct passed by value to a user function (MSL 5.8.1.6),
+  and gated `[[stage_in]]` fields of a kernel, where `[[stage_in]]` itself is not lowered.
+- No host resolves `metal_index_constant` yet, and nothing was run on a GPU. `tools/diffcheck` does not
+  read the field.
+
 ## half `fwidth` narrows each derivative to half before the sum (#173)
 
 `fwidth` on a `half`/`half2`/`half3`/`half4` argument widens the operand to
@@ -727,19 +937,19 @@ rejects), not miscompiles. `atomic_compare_exchange_strong_explicit` does not
 exist in Apple's toolchain and is rejected on purpose.
 
 Expected side (`&expected`): only the address of a plain local scalar of the
-atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`) is taken.
+atomic's own type (`uint` for `atomic_uint`, `int` for `atomic_int`, `float` for `atomic_float`, `bool` for
+`atomic_bool`) is taken.
 Not supported: `&e[1]` (array element), `&e.y` (a struct member; a vector
 element is an error in Apple too), a `thread` pointer local passed as the
 expected argument, a builtin parameter, `&*&e`, and a `memory_order(0)` style
-order spelled as anything but `memory_order_relaxed`.
+order (see "Atomic memory orders").
 
-Atomic side: only a device `atomic_uint`/`atomic_int` buffer pointer or element
+Atomic side: only a device `atomic_uint`/`atomic_int`/`atomic_float` buffer pointer or element
 (`&c[i]`, or the pointer itself), `&local` of a scalar threadgroup atomic, or an
-atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below).
-Not supported: atomic pointers received as helper parameters, a pointer to a
-member kept in a local, a `device atomic_uint&` reference, pointer arithmetic on the
-atomic pointer, threadgroup atomic arrays, `atomic<uint>`, and an alias
-declared with `using A = atomic_uint` (a `typedef` alias is supported).
+atomic member of a struct (`&c->n`, `&r.lanes[i]`, #429; see the entry below), a device atomic pointer
+parameter, local, reference or step, or an element of a threadgroup atomic array or pointer into one (#517).
+Not supported: `atomic<uint>`, and an alias declared with `using A = atomic_uint` (a `typedef` alias is
+supported).
 
 ## Atomic members of structs (#429)
 
@@ -747,9 +957,9 @@ An `atomic_uint` or `atomic_int` member (or an array of them) of a struct is a p
 laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
 device buffer or a threadgroup struct. Compared with Apple by value (diffcheck). Matching Apple, a plain read, write
 or compound assignment of the member is refused, and so is a copy of a struct that holds an atomic (a local, a
-by-value parameter or a return type): Apple deletes its default and copy constructors. Not lowered: a pointer to an
-atomic member kept in a local (pointer locals are refused), an atomic member of a `constant` struct (every function on it is refused, a load included), and `atomic_float` (needs a float-atomics extension) and a threadgroup
-`atomic_uint*` kernel argument, which `atomics.metal` of the shader corpus needs next.
+by-value parameter or a return type): Apple deletes its default and copy constructors. A pointer to a device
+struct's atomic member is also kept in a local or passed to a helper (#517). Not lowered: an atomic member of a
+`constant` struct (every function on it is refused, a load included) and an `atomic_float` member.
 
 ## Threadgroup memory arguments (#373)
 
@@ -763,9 +973,10 @@ length per dispatch needs a pipeline per length (or a cache keyed by it). `eleme
 a `float3` element steps 16; a `packed_float3` or `bool` element may take more or fewer bytes in the
 Vulkan driver, so a host that checks `maxComputeSharedMemorySize` should do it with some margin.
 
-A `threadgroup atomic_uint*` or `atomic_int*` argument is lowered: the pointer itself and `&p[i]` name an element.
-Refused, though Apple accepts it: a reference (`threadgroup T &`), a `void` pointee, passing
-the argument to a helper function, and pointer arithmetic on it (`p + 1`, `*(p + 1)`). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
+A `threadgroup atomic_uint*`, `atomic_int*` or `atomic_float*` argument is lowered: the pointer itself and `&p[i]` name an element.
+The argument, `&p[i]` or `p + n` is passed to a `threadgroup T *` helper parameter (#517). Refused, though Apple
+accepts it: a reference (`threadgroup T &`) kernel argument, a `void` pointee, and `*(p + n)` written on the
+argument itself (a pointer local takes it). Apple itself rejects a duplicate index, an index above 30, `[[buffer]]` together with
 `[[threadgroup]]`, an array-pointer pointee, and the argument in a vertex or fragment function.
 
 ## Implicit buffer indices are the lowest free index (#379)
@@ -788,13 +999,9 @@ against the previous build changed only those probes.
 
 ## An anonymous enum's enumerator converts to a named enum (#261)
 
-`typedef enum { TA, TB } Anon; constant Mode km = TB;` (and the same through an
-argument, a brace leaf, a conditional or a return) compiles. Apple rejects it:
-"cannot initialize a variable of type 'const constant Mode' with an rvalue of
-type 'Anon'". `requireEnumValue` lets `"<anonymous>"` through at every target,
-because mslc cannot tell an untagged enumerator from the target enum's own one;
-closing it needs anonymous-enum identity tracking, which does not exist.
-Pinned by `tests/probes/types/enum_element_argument_and_brace_accepted.metal`.
+`enum { TA, TB }; constant Mode km = TB;` (and the same through an argument, a brace leaf or a return)
+compiles. Apple rejects it. `requireEnumValue` lets the enumerator of an enum with no name through at every
+target. An unnamed enum that a typedef names has that name, and is refused like any other (#560).
 
 A file-scope enum constant initialised with a conditional
 (`constant Mode km = c ? MA : MB;`) is also refused as "not a value that can be
@@ -921,7 +1128,6 @@ through "this" and a class template instance. What is not lowered:
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
 - A receiver whose expression has a side effect is evaluated once when it is an element of a thread array
   (`a[j++].add(1.0f)`); otherwise it is refused, where Apple accepts it.
-- A non-const member function template (`template <typename T> T g(T)`) is still refused as "is not const".
 - A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
 - The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root
   through a pointer, or writes it, is refused).
@@ -1021,7 +1227,8 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
   name instead of modelling the cut-off.
 - Argument-dependent lookup adds the same-named functions of the namespace of each struct or enum
   argument, found from the argument's type when it is a name, a member, an element, a call result,
-  a comma or a conditional whose arms agree (#306; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
+  a comma or a conditional whose arms agree (#306), and for a class template instance those of its type arguments
+  too (#561; an assignment or a cast to a struct is not lowered as an argument at all, and `enumOf` has no case for an assignment). Not followed: the namespace of
   the pointee of a pointer argument (`g(&s)`; passing `&x` to a helper is refused on its own, so
   nothing valid is lost today), and a friend function defined in a struct (not parsed). The
   enclosing namespace of an inline one, and the inline members of a namespace, are followed. A
@@ -1169,7 +1376,7 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
 
 - `using T = S; T{1,2}`: an alias of a struct, scalar, vector, pointer (`using P = device float*;`) or array
   (`using A = float[4];`) works at file scope and in a function (it ends with its block). Still refused where Apple
-  accepts: an attribute (`using T [[maybe_unused]] = S;`), a function
+  accepts: a function
   alias that hides another declaration of its name, a `const` or address space written beside a pointer alias
   (`const P p`), a pointer or array of an array alias (`A x[2]`, `A*`), and an array alias as a struct member or a
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
@@ -1262,9 +1469,23 @@ measured with `xcrun metal` and `mslc` on the same source.
   parameter (`bool B = is_same<T, float>::value`) where the signature itself needs that constant
   (`enable_if_t<B, int> f(T)`), as it is then evaluated before the type is deduced. Elsewhere such a default is
   evaluated after deduction (#499).
-- Not diagnosed (mslc is more lenient than Apple, no wrong value): two templates of one name and signature
-  that differ only in their defaults, or a default repeated on a redeclaration (Apple: "template parameter
-  redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
+- A function template's prototype and definition are one template when they differ only in names, `class` or
+  `typename`, a top-level `const`, `inline` and the order of the qualifiers before a `*` or `&`. A default argument
+  that only a declaration gives is used by the definition. A template parameter default is read where it was written,
+  with the names it had there. A function parameter default is carried over when every identifier in it is a template
+  parameter of its own declaration (renamed), a keyword, or a built-in MSL scalar, vector or matrix type name that
+  nothing declared so far is also called (`T(1)`, `0u`, `float3(0.0f)`, `sizeof(T)`); any other is refused only where
+  a call has to use it ("... that is given on another declaration and names "h" is not lowered; write it on the
+  definition instead"). An unnamed parameter may have a default in any function but an entry point. Accepted where C++ rejects (no wrong
+  value): a function default first given by the definition, and a call above a later declaration that relies on the
+  default it adds. Refused as a redefinition where C++ has two templates: `namespace N { template <typename T> uint
+  f(T, S) {...} struct S; template <typename T> uint f(T, S) {...} }` with a `struct S` outside `N` too. Still taken
+  for two templates, so a call is ambiguous: another spelling of one type (`unsigned int` and `uint`, `metal::float4`
+  and `float4`, a typedef name), `T a[4]` and `T *a` or `T a[2 * 2]`, `static` or an attribute written on only one of
+  them, a name after `__restrict`, an integer parameter named like a builtin type (`int uint2`), and `const` in
+  another place in the return type.
+- Not diagnosed (mslc is more lenient than Apple, no wrong value): a default repeated on a redeclaration
+  (Apple: "template parameter redefines default argument"); an `enable_if<false>` or an undeclared trait in a template that is never
   instantiated, and an enable_if whose condition does not name a template parameter and is false
   (`enable_if_t<false, int>`, `is_same_v<float, int>`), which drops the template silently where Apple rejects
   it at the definition.
@@ -1304,7 +1525,14 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   `clamp`, `abs`, `select`) on packed vectors. A helper call, once lowered, has its callee's return type, also
   inside operators, swizzles and conditionals (and built-ins no longer reject packed call results, though they
   deduce unpacked).
-- Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
+- A trait of a type parameter inside `conditional_t` inside `enable_if_t` in a return type
+  (`enable_if_t<true, conditional_t<!is_enum_v<T>, T, int>>`) is refused for every `T`.
+- Deduction from an anonymous enum, from a pointer that is not a local array, and from a texture is refused.
+- A call used where its type is needed before its arguments are evaluated (an argument of another overloaded
+  call) is refused when the functions of that name write different return types, a template's `T` beside a
+  concrete type included.
+- Overload resolution refuses an unscoped enum whose underlying type is not int (a value past INT_MAX) when a
+  parameter is arithmetic.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
   default function arguments, enum-typed non-type parameters.
 - A constant used in a function body above its declaration (`float g() { return K; } constant float K = 5.0f;`)
@@ -1315,6 +1543,9 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   whose arguments do not (a local, a literal) is bound where the template is declared in Apple; when a
   function it could take is declared below the template, mslc refuses it. A local that has a dependent type
   (`T y = x; g(y)`) is treated as not dependent, so that case is refused too when such a function exists.
+- A struct declared below a function template cannot be named in it. Accepted anyway: a lower-case name that the
+  library's headers use too, also as an identifier only (`struct x`, `struct size`, `struct max`), once an instance is
+  given that struct. It then reads that struct.
 - An instance is an internal function: a `--compile-library` unit never exports or imports it (Apple makes it
   `linkonce_odr`), and an instance that calls a function the unit only declares is refused.
 - A helper reached only through an instance that names a file-scope sampler is not reserved that sampler (the
@@ -1342,9 +1573,11 @@ no value differed in those, but two shapes found by review differed and are now 
 below the template that rebinds a name, and a later overload found by argument-dependent lookup).
 
 - Refused, with a diagnostic naming the template and the arguments: partial and explicit specialisation,
-  `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
-  plain struct), overloaded constructors (also refused in a plain struct),
+  `class` and `union` templates, a base list, a forward declaration (also refused in a
+  plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
+- `sizeof`, `alignof` and an array length in a function template see an instance that only the call names (#548).
+  One of a class template with a constructor does not ("not a struct this source has declared"); Apple takes it.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that
   reads a function template's instance cannot declare a struct, so it asks for the instance and the file is
@@ -1354,10 +1587,11 @@ below the template that rebinds a name, and a later overload found by argument-d
   anywhere after it (a loud false refusal when it is unrelated); and a using declaration or directive after the
   class template in a scope it reads from, checked at the end of the file. Explicit instantiation of an entry point
   (`template [[host_name("kf")]] kernel void k<float>(...)`, vertex and fragment included) is lowered (#341);
-  omitting `[[host_name("...")]]` on an explicit entry-point instantiation, `[[host_name("...")]]` on a helper
-  or non-template entry point, conflicting parameter attributes on the instantiation, and a `host_name` that
-  collides with a helper function name remain refused (Apple accepts omitting `host_name` when unique, accepts
-  `host_name` sharing a name with a helper, and ignores conflicting attributes on named instantiation parameters).
+  without `[[host_name("...")]]` mslc gives the specialization the template's qualified name. MSL 5.1.11 says only
+  that specializations share a name; Apple's spelling for a template in a namespace is not measured.
+  `[[host_name("...")]]` on a helper, conflicting parameter attributes on the instantiation, and an instantiation
+  named like a helper function (with or without `host_name`) remain refused (Apple accepts a `host_name` shared with
+  a helper, and ignores conflicting attributes on named instantiation parameters).
 - A deduced instance in a function template's signature (`T unbox(Box<T>)`, `Box<Box<T>>`, `Pair<A, int>`, `Box<T>
   make(T)`) works (slice 5e): the instance is a marker type while T is being deduced, and an argument that is an
   instance of the same class template gives T its argument (one T named twice must agree, also with a plain `T x`).
@@ -1380,8 +1614,10 @@ below the template that rebinds a name, and a later overload found by argument-d
   refused. A late `using` that Apple would not let change the result (a same-namespace `using X::K;` below a
   template reading K, `using metal::precise::sqrt;`) is refused too: false refusals.
 - A name an instance reads (typedef, constant, struct, default argument) that is declared after the template is
-  refused ("is declared after the class template that uses it"): clang reads it from the definition, so using
-  the later one would change the value (a shadowing `N::K`) and Apple rejects the plain case.
+  refused ("is declared after the class template that uses it"), as is a static member function of a struct declared
+  after it: clang
+  reads it from the definition, so using the later one would change the value (a shadowing `N::K`) and Apple rejects
+  the plain case.
 - Nested instances keep the order of their own template (#383): a member of `In<T>` read while `Out<T>` is made
   binds what was declared above `In`, not above `Out`. A namespace the template names in a qualified call
   (`N::h(v)`) counts as a scope it reads from, so a using declaration or directive made in it below the template
@@ -1413,17 +1649,22 @@ and default arguments, non-type parameters, overload sets by arity, mutable refe
 members and templates, helpers, function template instances, namespaces, a call result or a conditional as the
 receiver, and `Box<T>` members: no value differed.
 
-- Refused, loudly: a member template beside a member function of the same name (Apple takes one overload set), a
-  static member template called through an object (`s.f(x)`; Apple takes it, call it as `S::f(x)`), a static and a
-  non-static member template of one name, `explicit`, `virtual` and `friend`, a non-const one (as every non-const
-  member), an explicit specialisation or instantiation, an out-of-line definition (refused where it is written), a
+- One that is not `const` takes the object by reference, as a member function does (#548), with the same limits
+  (above). It may return `thread C &`; the result is a copy, so a second call on it (`c.add(1).add(2)`) is refused.
+- A member function and a member template of one name are one overload set (#548). Refused: the two returning
+  different structs or enums, `auto` on either, a template-parameter return type (`T get(T)`) beside a plain
+  function returning anything, and a static function beside a template. The return types are compared for every
+  pair of the name, also where the number of arguments already decides, which C++ takes.
+- Refused, loudly: a static member template called through an object (`s.f(x)`; Apple takes it, call it as
+  `S::f(x)`), a static and a non-static member template of one name, `explicit`, `virtual` and `friend`, an explicit
+  specialisation or instantiation, an out-of-line definition (refused where it is written), a
   template parameter named like one of the class template's, a member template of an unnamed struct, and a call on
   an object in device, constant or threadgroup memory (Apple rejects that too).
 - The static and non-static member template check depends on declaration order (#341): a non-static member
   function declared after a static template of its name is accepted, and the reverse order is refused. Apple
   accepts both orders.
-- `template <typename U> U static f(U x)` (`static` after the return type) is refused with a misleading "is not const"
-  message, because only a leading `static` is read; Apple accepts it (#341).
+- `template <typename U> U static f(U x)` (`static` after the return type) is refused
+  because only a leading `static` is read; Apple accepts it (#341).
 - The result type of `v.f(x)` is known only once the arguments are deduced, so `v.f(x).field` is refused when the
   template returns its own parameter (it reads as a swizzle), as for a function template. A result that does not
   name a template parameter (`P f(U) const`) is a struct value as usual.
@@ -1622,7 +1863,31 @@ the declaration), assigned twice, or read before it is assigned; passing a struc
 assigned; assigning a member of a parameter's struct; passing a struct built from a helper's own texture
 parameters to another function; assigning a whole struct (`a = b;`); a struct that mixes texture or sampler
 pointers with other members; and a constant reference parameter of such a struct. A texture or sampler member
-that is not a pointer makes the struct an argument buffer (next section).
+that is not a pointer makes the struct an argument buffer when it is taken by reference (next section) and a
+struct of resources when it is taken by value (below).
+
+## Structs of resources passed by value (MSL 2.12.2, #510)
+
+A by-value parameter of an entry point or helper that is a struct, or nested struct, of device and constant
+pointers, textures and samplers is one parameter per member, in declaration order; at an entry point each has the
+member's `[[buffer]]`, `[[texture]]` or `[[sampler]]`. A call passing such a struct, or a struct in it, to a helper
+passes the members. Numbering, reflection and SPIR-V are those of the separate parameters; a member's reflected
+name is its own (`a`, not `s.a`), as in Apple's reflection (measured for buffers,
+textures and samplers), so two may share a name and `metal_index` tells them apart. Error messages use the dotted
+path. Tests: `tests/probes/struct_params/`, `tests/equivalence/struct_of_resources_*`.
+
+A helper is expanded only when it has one definition and can be rewritten. It is left as written, and passing it
+such a struct is an error, when: it is an operator; another function or template has its unqualified name; its body
+uses the struct as below; or any call in the unit, in a function nothing calls too, passes it something other than
+a by-value struct-of-resources parameter or a struct in one.
+
+Apple accepts, and mslc refuses (each a loud error): such a struct copied into a local, assigned, or bound to a
+reference; passed to a function template, a member function or a helper that takes a reference; declared as a local
+whose members are assigned; built by an expression that is passed on; a local that shadows the parameter's name; an
+attribute on the struct parameter itself; and, as a member, an array (of textures, samplers or pointers), a
+reference, a `threadgroup` pointer, `[[function_constant]]` or `[[id]]`. `[[buffer]]`, `[[texture]]` or
+`[[sampler]]` is refused in a struct that is laid out in memory or flattened as an argument buffer, also when the
+same struct is passed by value elsewhere. A struct with a direct `[[id]]` member is not expanded.
 
 ## Argument buffers (#450)
 
@@ -1634,7 +1899,8 @@ A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses ar
 specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
 
 Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
+buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+buffer struct), a pointer parameter (`constant S*`,
 Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
 C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
@@ -1660,6 +1926,38 @@ Apple accepts, and mslc refuses (each a loud error): reassigning a pointer, a po
 n other than 0, a pointer-returning helper whose body is more than one return statement or that takes a value that is
 not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
 
+## Static data members (#532)
+
+A `static constant` or `static constexpr constant` member with an initialiser in the class is the file-scope
+constant `S::k`, for class templates one per instance. `static constexpr T k` without `constant` is refused, as
+`constexpr T k` is at file scope. Valid source that is refused:
+
+- An initialiser that names a field of the struct where it is not evaluated, as in `sizeof(v)`.
+- A member that is not a constant, one without an initialiser, an out-of-class definition, and a member whose type
+  is the struct it is in.
+- `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast,
+  pointer arithmetic (`(s+1)->k`). Write `S::k`.
+- Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
+  is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
+- Through a template parameter `T` bound to a struct (#555), or a typedef or using of it, `T::k`, `typename
+  T::type`, a static `T::f()`, an enumerator `T::e` or `T::E::v`, and `T::I::f` through a member alias are found.
+  Refused though C++ takes it: overloaded static member functions (as `S::f`), a name that is both static and not,
+  `sizeof(T::field)` of a non-static field, a member enum used as a type (`T::Mode`), any `T::` name in the signature
+  of a template while `T` is deduced, an unused default argument that names a member `T` lacks, and a signature that
+  names through `T` a member it declares but mslc cannot use there (C++ keeps or drops the candidate; mslc stops).
+  Accepted though clang refuses it: `T::template f(a)` without an argument list, `T::h<3>(a)` without `template`,
+  and a member type named without `typename` (`T::b`, `S<T>::b`) in a body, in a parameter's type or as a template
+  argument (`is_same_v<S<T>::b, uint>`). In a signature, `sizeof`, `alignof` and a functional cast take that
+  spelling as C++ does: the candidate drops out (#565). So it does in an alias template's target and a class
+  template's default argument that the signature reads; an alias first used outside a signature, which clang
+  rejects, is accepted there. The braced `S<T>::b{x}` and the cast `(S<T>::b)x` stop with an error. An explicit
+  instantiation of a template whose signature should fail is accepted.
+  `S<T>::template I<U>` as a type is refused.
+  Where `S<T>` has no member `b` at all, mslc stops instead of dropping the candidate.
+
+`s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
+the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.
+
 ## `metal::array<T, N>` (#362)
 
 `array<T, N>` (also `metal::array`, and a `typedef` of it) is read by the parser as the array `T[N]` with
@@ -1680,6 +1978,10 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
+- A class template takes `array<T,N>` as a type argument, and a function template deduces T as that array from a
+  `B<T>` parameter (#548). Refused: `B<array<T,2>>` or `B<array<vec<float,N>,2>>` in a function template signature
+  with T or N to deduce, an array of
+  textures or samplers, and an explicit specialization or a default argument naming an array.
 - An array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
@@ -1856,18 +2158,33 @@ Apple accepts, and mslc refuses (each a loud error):
 
 Measured with `xcrun metal` 32023.922 and on an Apple M5 Pro GPU.
 
-## `[[render_target_array_index]]` and `[[viewport_array_index]]` as a fragment parameter
+## `[[render_target_array_index]]` and `[[viewport_array_index]]` values are not compared against Apple
 
-Both attributes lower on a struct field of a vertex output and of a fragment `[[stage_in]]` struct (#453): BuiltIn
-`Layer` or `ViewportIndex`, a scalar `uint` or `ushort`, no Location, `Flat` on the fragment input. The direct form,
-`uint l [[render_target_array_index]]` as a fragment parameter, is still refused with `unsupported attribute`;
-Apple accepts it. The diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are
-0; a nonzero layer is not compared against Apple.
-## `[[sample_mask]]` on a fragment `stage_in` struct field
+Both lower on a vertex output field, a fragment `[[stage_in]]` field and a fragment parameter (#453, #513). The
+diffcheck probe draws to a single-layer target, so the layer and viewport it reads back are 0.
 
-The parameter form, `uint m [[sample_mask]]`, lowers (#456) to BuiltIn `SampleMask`, read at element 0 of Vulkan's
-one-element array. A `[[sample_mask]]` field of a fragment `[[stage_in]]` struct is still refused ("not lowered
-yet"); Apple accepts it. The diffcheck probe draws to a single-sample target, so the mask it compares is 1.
+## `[[point_coord]]` and `[[sample_mask]]` values
+
+diffcheck draws triangle lists only, so `[[point_coord]]` has no value comparison (#513), and its draws are
+single-sample, so the `[[sample_mask]]` it compares is 1.
+
+## `[[position]]` is the sample's location when the shader runs per sample
+
+`[[position]]` lowers to a plain `FragCoord` load. A fragment function that runs per sample, through `[[sample_id]]`
+or an input with a `sample_*` attribute, gets the sample's location from Vulkan, while MSL 5.5 keeps `[[position]]`
+at the pixel centre, `center_no_perspective` included.
+
+## An unused built-in `[[stage_in]]` field still demands its device feature
+
+Every built-in field of a fragment `[[stage_in]]` struct gets an Input variable, read or not, so a
+`[[primitive_id]]`, `[[sample_id]]`, `[[render_target_array_index]]` or `[[viewport_array_index]]` field declares
+`Geometry`, `SampleRateShading`, `ShaderLayer` or `ShaderViewportIndex`, and the device must enable the feature.
+
+## A fragment-only built-in in a vertex function's returned struct is refused
+
+`[[front_facing]]`, `[[point_coord]]`, `[[primitive_id]]`, `[[sample_id]]` and `[[sample_mask]]` are absent from the
+vertex outputs of MSL Table 5.4, so a struct carrying one cannot also be the vertex return type. Apple's compiler
+has not been asked about this case.
 ## `short`, `ushort`, `char` and `uchar` vertex attributes
 
 An 8 or 16-bit integer `stage_in` attribute lowers (#457) as the 32-bit int or uint component Vulkan makes of the
@@ -1968,27 +2285,92 @@ Apple accepts, and mslc refuses (each a loud error):
 - A unit that declares operator functions reads the operands of every operator expression for a struct type, and an
   operand that is a call among overloads differing in return type is then refused where it was not.
 
-## Atomic memory order spelled as a cast
+## Atomic memory orders (#524)
 
-`memory_order` has one enumerator, so Apple accepts any constant that evaluates to it as the order
-argument of an `atomic_*_explicit` function. mslc accepts the enumerator spelled `memory_order_relaxed`,
-`metal::memory_order_relaxed`, `memory_order::memory_order_relaxed` and
-`metal::memory_order::memory_order_relaxed`, and rejects the rest, including `(memory_order)0`,
-`memory_order(0)` and a `constexpr memory_order` constant. Apple rejects a non-constant order, a plain `0`
-and `memory_order_seq_cst`, as mslc does. A local variable of type `memory_order` does not parse yet.
+The atomic functions take `relaxed`; a load also `acquire`, a store `release`, an exchange `acquire`, `release` or
+`acq_rel`, and compare_exchange_weak those three as its success order and `acquire` as its failure order (MSL
+6.16.1). An `acquire` failure order strengthens a weaker success order, which SPIR-V requires. The optional
+`mem_flags` argument (6.16.4) selects the memory the order covers; without it the order covers buffers,
+threadgroup memory and textures, and `mem_none` orders nothing. The specification states no default, so a Mac
+comparison of the emitted AIR's behaviour has nothing to check this against but 6.16.1.2. A Mac probe of what an
+omitted `mem_flags` orders is open.
+
+Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
+`relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
+Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
+`mem_flags` held in a variable or written as a cast.
+
+mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
+and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,
+which Apple accepts when it evaluates to an order the function takes. A local variable of type `memory_order`
+does not parse yet.
 
 A local variable that shadows the enumerator is not noticed: `uint memory_order_relaxed = 3;
 atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);` compiles in mslc and Apple rejects it. The order
 check compares the spelled name, and looks up only file-scope constants.
+
+The acquire, release, `mem_flags` and `atomic_thread_fence` forms of Metal 4.1 are accepted at any `-std`.
+
+These orders synchronise ordinary buffer data only as far as `threadgroup_barrier` does, since buffer accesses are
+not decorated Coherent. Publishing data between threadgroups needs `coherent(device)`.
+
+`using metal::memory_order_acquire;`, `_release` and `_acq_rel` are refused as "no member named", though Apple's
+library has them: `src/stdlib_names.inc` is generated from older headers (`scripts/gen_stdlib_names.py`), and the
+`stdlib/names` test keeps it equal to the generator's output, so it has to be regenerated from Metal 4.1 headers.
+
+## Standard attributes: where they are read, and what stays refused (#547)
+
+`[[maybe_unused]]` and `[[deprecated]]` (with or without a message) are read and dropped on variables, parameters,
+data members, functions, classes, enumerations, enumerators and type aliases; `[[nodiscard]]` on functions, classes and
+enumerations. No warning is given for a discarded result or a deprecated name. `[[likely]]`, `[[unlikely]]`,
+`[[unroll]]`, `[[unroll(N)]]` and `[[clang::loop_unroll(...)]]` are read and dropped ahead of a statement.
+
+Apple's compiler (Metal 4.0, macOS 26.7.3) compiles an unknown attribute (`[[foo]] uint x = 1;`); mslc refuses it,
+so that a misspelled `[[bufer(1)]]` is not dropped silently. The attributes of a function template that nothing
+instantiates are not read, so a misspelled one there goes unnoticed.
+
+Valid and refused here:
+
+- On a namespace (`namespace [[deprecated("m")]] n`): "expected a namespace name, found [".
+- After the name of a member function (`uint f [[maybe_unused]] () const`): "a member function is not lowered yet".
+- After the name of a function template: "an attribute in the declaration of function template ... is not lowered yet".
+- A trailing comma ahead of a function (`[[maybe_unused,]] uint h()`): "expected an attribute name in [[...]]".
+- A list, also an empty one, between a type and its name (`uint [[]] x`): "expected a variable name, found [" (a
+  parameter or a member says the same of its own name).
+- A hint ahead of a `case` label (`[[likely]] case 1:`): the label is not read after a list.
+- A trailing comma ahead of a constant or a typedef (`[[maybe_unused,]] constant uint c = 1;`): "expected an attribute name in [[...]]".
+- An empty list after a function's parameters (`uint h() [[]]`): "attributes on helper function ... are not lowered yet".
+- `[[gnu::...]]`, other `[[clang::...]]` and `[[no_unique_address]]`; whether Apple takes the last needs a Mac probe.
+
+A scoped enum in a struct body (`struct A { enum class [[maybe_unused]] E { e0 }; };`) is refused with or without the
+attribute. Accepted although C++17 refuses it: two Metal attributes without a comma (`[[buffer(0) function_constant(c)]]`),
+and a list between the specifiers of a function (`static [[maybe_unused]] inline`). Also accepted: a standard attribute after a parenthesised local
+(`uint (x) [[maybe_unused]] = 1;`), and a hint ahead of `typedef`, `using` or `static_assert`. Where C++17 forbids a standard
+attribute in type position (`uint [[maybe_unused]] x;`) mslc refuses without naming it.
 
 ## C++-spelled function attributes: what stays refused
 
 `[[kernel]]`, `[[vertex]]`, `[[fragment]]` (alone, in a list, repeated, in a namespace), `[[early_fragment_tests]]`
 (EarlyFragmentTests execution mode; with a `[[depth]]` output it is refused, as Apple does),
 `[[max_total_threads_per_threadgroup(n)]]` (validated, dropped: it has no SPIR-V effect) and `[[visible]]` /
-`[[stitchable]]` on helpers are lowered. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
-non-template function, `[[user_annotation("s")]]` and `[[required_threads_per_threadgroup(x,y,z)]]` (Apple takes
-both only at `-std=metal4.0`, and mslc has no language-version switch), a namespaced spelling such as
+`[[stitchable]]` on helpers are lowered. `[[host_name("s")]]` on a kernel, vertex or fragment
+function names its entry point and reflection entry (MSL 5.1.10). Entry points of one source name are lowered when
+their parameter types differ and so do their names (`host_name`, or the source name); two entry points of one name
+are refused, also when `--stage` selects only one of them, which refuses a vertex and a fragment function both
+called `main0`. That follows MSL 5.1.10, and Apple's compiler does the same. A host name of an explicit instantiation
+that equals the name of a helper function is refused too, where Apple accepts it. MSL 1.5.1 says that graphics and kernel functions cannot be overloaded; Apple's compiler (Metal 4.0)
+accepts overloads with host names across stages, in a namespace and with one overload that has none, and mslc does
+too. `volatile` tells two overloads apart on a pointer or reference, not on a parameter `T v[]`. A call of an entry
+point is refused. The name takes only the
+escapes `\"` `\'` `\\` `\?` `\n` `\t`. Still refused with a "not lowered" diagnostic: `[[host_name("s")]]` on a
+visible function. `[[user_annotation("s")]]` on an entry point, an entry-point template (stage in the list or as a
+keyword) or an explicit instantiation is the entry's `user_annotation` in the reflection (MSL 5.1.12). Two different annotations on
+one template, are refused.
+`[[required_threads_per_threadgroup(x,y,z)]]` on a kernel is a literal `LocalSize`, and the reflection has
+`required_threads_per_threadgroup` (MSL 5.1.3; Apple takes it only at `-std=metal4.0`, and mslc has no
+language-version switch, so it is always accepted). Metal fails pipeline creation when
+`requiredThreadsPerThreadgroup` differs; mslc cannot, so the host has to. It is refused on an entry-point template or instantiation, and the size is not checked against
+`[[max_total_threads_per_threadgroup]]`. Still refused: a namespaced spelling such as
 `[[metal::kernel]]` (Apple accepts it), `[[post_depth_coverage]]`, and `[[visible]]` / `[[stitchable]]` on an entry
 point. `[[max_total_threads_per_threadgroup(-1)]]` is accepted by Apple and refused here (the argument must be 0 to
 4294967295). The maximum is validated but not enforced against `--local-size`: a kernel with a maximum of 8 and
@@ -2010,7 +2392,7 @@ and `array<array<uniform<int>, 2>, 2> x = {{1, 2}, {3, 4}}` (Apple needs uniform
 and `is_uniform_v` are not lowered.
 
 `<metal_array>`, `<metal_numeric>`, `<metal_simdgroup_matrix>`, `<metal_config>`, `<metal_compute>`,
-`<metal_simdgroup>`, `<metal_uniform>`, `<metal_limits>` and `<metal_type_traits>` read as `<metal_stdlib>`. Apple also accepts `<metal_interpolate>`,
+`<metal_simdgroup>`, `<metal_uniform>`, `<metal_limits>`, `<metal_type_traits>` and `<metal_interpolate>` read as `<metal_stdlib>`. Apple also accepts
 `<metal_vertex_value>`, `<metal_pixel>`, `<metal_extended_vector>`, `<metal_quadgroup>`, `<metal_logging>`,
 `<metal_raytracing>`, `<metal_imageblocks>` and `<metal_tensor>`; mslc still refuses them with
 `cannot honour #include`, since the types they declare are not lowered and an include alone would hide that.
@@ -2033,19 +2415,30 @@ struct member function's `S&` and a local `float& b = a`. Apple rejects every on
 address space qualifier" (`thread float& x` is the valid spelling). About 150 probes spell references the C++ way, so
 fixing it is a probe rewrite of its own and is left to a separate change.
 
-## atomic<T> spellings, atomic_bool and 64-bit atomics
+## atomic<T> spellings, atomic_bool and 64-bit atomics (#524)
 
 `atomic<int>`, `atomic<uint>`, `atomic<int32_t>`, `atomic<uint32_t>` and `atomic<float>` (with or without `metal::`) are read as
 `atomic_int`, `atomic_uint` and `atomic_float`, and `threadgroup atomic_int c[4]` is lowered as a Workgroup array whose
 elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threadgroup_array_spellings.metal`). Still
-refused, with a diagnostic: `atomic_bool` and `atomic<bool>` (Apple accepts both; it would be a uint holding 0 or 1, with a
-bool conversion on every load, store and exchange), `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element
-type, and a two-dimensional threadgroup atomic array. `alignof(T)` is not lowered for any type.
+refused, with a diagnostic: `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element type, and a
+two-dimensional threadgroup atomic array.
 
-Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<bool>`, `atomic<long>`, `atomic<ulong>`,
+`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup variables, arrays, and helper pointers and
+references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a uint holding 0 or 1,
+since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
+could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
+`[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
+`sizeof`/`alignof`. Apple's compiler gives 4 for both, and `struct { char; atomic_bool; char; }` has size 12;
+lowering them is cristim/mslc#544.
+
+A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
+threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
+int offset.
+`alignof(T)` is not lowered for any type.
+
+Apple accepts and mslc refuses (each is a diagnostic, not a miscompile): `atomic<long>`, `atomic<ulong>`,
 `atomic<half>`, `atomic<uchar>`, `atomic<short>`, `atomic<uint2>`, `atomic<const uint>` and `atomic<enum type>`; `atomic<T>` with
-a template parameter as T (and `atomic<T>` inside any template); helper functions that take or return a device or
-threadgroup atomic pointer; a local pointer into a threadgroup atomic array (`p = &c[i]`); and `foo::atomic<uint>` where
+a template parameter as T (and `atomic<T>` inside any template); helper functions that return an atomic pointer; and `foo::atomic<uint>` where
 `foo` is a namespace alias of `metal`. The diagnostics for a local atomic carry no line and column yet.
 
 
@@ -2097,8 +2490,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   function that is not viable, beside a more general template (`T ext(T)`), beside a function that needs a conversion
   (`float4 ext(float4, int)` given a float), a template taking `thread vec<T, N>&` beside a const-reference function
   for a non-const lvalue, and explicit arguments (`ext<float, 4>(a)`).
-- Around such a template, also refused loudly where Apple accepts: a member template beside an exact member function
-  (`s.ext(a)`: a member function and a member template of one name are not one overload set in mslc); `sizeof` or
+- Around such a template, also refused loudly where Apple accepts: `sizeof` or
   `decltype` of the call (neither is lowered for a call whose type is not read from the declarations); a template
   whose body, not its signature, names the out-of-range vector, chosen as the only template. A pointer or a reference
   to the out-of-range vector as a parameter, in any address space, and a pointer to it as the return type, keep the
@@ -2117,13 +2509,26 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
 - Refused loudly where Apple accepts: `enable_if` over a constant still to deduce in the signature itself
   (`enable_if_t<(N > 2), float> f(vec<float, N>)`; an `enable_if` in a later template parameter's default works), a
   class template instance over such a constant (`Pair<T, N> mk(vec<T, N>)`, listed above for parameters),
-  `array<vec<T, N>, K>` parameters and `matrix<T, C, R>`.
+  `array<vec<T, N>, K>` parameters.
 - A parameter that is a reference to an array has limits of its own: see "References to arrays as parameters".
-- Accepted where Apple rejects (no wrong value): a packed vector (`packed_float3` read from a buffer) given to
-  `vec<T, N>`, `vec<float, N>` or `vec<T, 3>`. Apple finds no matching function, as a packed vector is not a `vec`;
-  mslc takes the argument's packing for a plain `T` only and deduces `float3` here.
-  The same holds for a non-deduced length: `f(vec<T, N>, vec<T, N + 1>)` given a `float2` and a `packed_float3` is
-  accepted, where Apple finds no match.
+- A packed argument deduces a packed `T`, and `vec<T, N>` does not take it, as on Apple. A value does not say whether
+  it is packed, so this is read from the expression, in a file that names a packed type. Where it cannot be told (an
+  `auto` local of a template's result whose argument is untyped) the call is refused if a template takes a packed type
+  or a plain `T`, or a packed function competes with another candidate; Apple accepts these. Against `vec<T, N>` or a
+  non-template alone such an argument is taken as a vector, which Apple may reject.
+- `array<T, N>` in a template whose `T` is deduced as a packed vector is refused, as `array<packed_float3, N>` can be.
+
+## `matrix<T, C, R>` and `packed_vec<T, n>` (#540)
+
+They are read as the types `floatCxR`, `halfCxR` and `packed_Tn`, and deduced as `vec<T, N>` is, so what the section
+above says of `vec<T, N>` holds for them, except:
+
+- A matrix size outside 2..4 is refused also in a signature (`matrix<T, N + 1, N>` of a 4x4), with no placeholder type.
+- `packed_vec<bool, n>`, which Apple compiles, is refused: a packed bool vector has no storage layout in mslc.
+- A partial specialization over them is refused, as over `vec<T, N>`.
+- `matrix<T, C>` is `matrix<T, C, C>`. The specification (2.3) lists three arguments; the source is the declaration
+  Apple's compiler prints in a diagnostic (`template <typename T, int Cols, int Rows = Cols, ...>`, metalfe-32023).
+- A `packed_vec<T, N + 1>` that comes to 5 in a signature (N = 4) is an error even when another overload is viable.
 
 ## alignas (#497, #500)
 
@@ -2244,12 +2649,11 @@ mslc is stricter than Apple, each with a loud error:
   or with an enum variable for an arm (`c ? e : e`, `c ? x : e`) is refused too; so are a shift of a vector and
   arithmetic on a bool vector.
 - `sizeof`/`alignof` of an `auto` local or `auto` reference whose initialiser may be a packed vector that is not typed
-  without evaluating it: refused, since the value does not say whether it is packed. That is `auto s = pi << 1;` with
-  `pi` a `packed_int3` (and `iv + (pi << 1)`, which Apple makes unpacked), a copy of such an auto, the result of a
-  member function (`m.get()`), of one of several overloads when one returns a packed vector (`over(1.0f)`), of one of
-  several templates when one returns `auto`, of a template passed such an argument (`same(pi << 1)`), of a template
-  named as a library function, a sum of braced lists (`packed_float3{...} + packed_float3{...}`), and a const
-  reference to a member of a member function's result (`m.get().p`).
+  without evaluating it: refused, since the value does not say whether it is packed, as is passing such an `auto` where
+  the packing chooses the function. That is `iv + (pi << 1)` with `pi` a `packed_int3` (Apple: unpacked), a copy of
+  such an auto, the result of one of several templates when one returns `auto`, of a template
+  named as a library function, and an operator whose left operand has no known type beside a packed right one
+  (`dot(p, q) * p`, `normalize(p) + q`).
 - Auto forms mslc refuses outright: `auto &&r = x;`, a `const thread auto &` bound to a value (`pk + pk`) and
   `thread auto *p = &x;` (Apple accepts the last two).
 - Accepted by mslc and refused by Apple, in values as well as in `sizeof`, older than this work: `t->a` on a struct
@@ -2310,7 +2714,150 @@ those orders have no Apple answer; mslc applies the rules for a struct to them.
 
 ## A sample offset that is computed
 
-A sample or sample_compare on a `texture2d` or `depth2d` with an `int2` offset that is not written as literals (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level, because Vulkan takes a constant offset only. The level is the one named by `level(...)` and level 0 for the derivative, bias and gradient forms, so on a texture with several levels, a sample that reads a coarser level is offset too far by the ratio of the sizes. A texture of one level, such as a shadow map, is exact. Other texture kinds still refuse a computed offset.
+A sample or sample_compare with an `int2` offset (`int3` on a `texture3d`) that is not a constant (a loop variable, a buffer value) moves the coordinate by the offset divided by the size of the level that is read, because Vulkan takes a constant offset only. Constant offsets (literals, `constant` or `constexpr` int vectors, `+ - *` of those) are `ConstOffset` and exact from -8 to 7. A constant outside that range that is not a literal keeps the computed path on a sample and the `Offset` operand on `gather`, though Vulkan does not guarantee it there; what Apple does out of range is not measured. A literal outside it is refused. An array's layer is never moved. A texture of one level, such as a shadow map, is exact. The level is the nearest one to `level(l)`, to the longer gradient of `gradient2d` or `gradient3d`, or, for implicit derivatives, to `OpImageQueryLod` (plus `bias`; such a sample takes explicit gradients of the unmoved coordinate, scaled by 2^bias), raised to `min_lod_clamp` and clamped to the image's levels. It can differ from the level sampled in these cases, and the offset is then off by the ratio of the sizes:
+
+- A linear mip filter blends two levels with different sizes; only the nearer one gets the right offset.
+- A sampler's `lod_clamp` is not applied to `level`, a gradient or `bias`, nor is a sampler's `mip_filter::none`, unless it is an embedded sampler named directly (one passed to a helper is not recognised).
+- A gradient's lod is the implementation's approximation, which anisotropic filtering lowers.
+- With a `bias` and an anisotropic sampler the scaled gradients also spread the taps by 2^bias, unlike an implicit sample.
+
+Members of an array of vectors, vector `&`, `<<` and `/`, and swizzles of a constant are not folded, so such an offset is treated as computed.
+
+## Vector function constants and derived float, half and vector constants: what the host and mslc lack (#515)
+
+A vector function constant is reflected with a type such as `float4`, `component_spec_ids` (one SpecId per
+component, `spec_id` being the first) and one `defined_spec_id`. The host fills scalars only, so darling-metal
+reports a function that reads a vector one as unusable until it sets each listed SpecId from the component.
+
+A float, half or vector constant derived from function constants is computed at run time, once at the start of
+each function that reads it, so it cannot gate or size an array. Its initialiser takes operators, conversions,
+constructors and `as_type`, not calls. In it an integer division or remainder by zero divides by one instead
+(an ordinary run-time division is not guarded, and `INT_MIN / -1` is not here either), and a run-time index
+outside a file-scope array or matrix reads its last element or column.
+A scalar `bool`, `int` or `uint` derived constant stays an `OpSpecConstantOp` and is still refused when its
+initialiser reads a float or a vector (`constant bool b = f > 1.0;`), which Metal accepts. Also refused: binding a
+function constant or a constant derived from one to a `constant T &` parameter, and packed vector function
+constants and derived constants, `constant int i = is_function_constant_defined(c);` (only a bool, float, half or
+vector holds it), and binding a constant to a local reference (`constant int& r = n;`). Function constants as
+binding indices and gates on `[[stage_in]]` members are not lowered. A gate on a parameter of a helper or function
+template is accepted and dropped, like that parameter's other attributes, whatever constant it names. A computed
+constant's values were not compared with Apple's GPU: the diffcheck hosts set no function constants.
+
+## Structured bindings (#537): what is not lowered
+
+`auto [a, b] = e;` and its `const`, `&`, `&&` and address-space forms take apart a struct, a C array, a
+vector (by component) or a `metal::array` (into its one member, the C array), in a block, in the init statement
+of `if`, `switch` and `for`, and in a range-based `for`. A copy of a C array that is const or in constant memory has
+const elements, as in C++; Apple refuses the copy of one in constant memory (`auto [a, b] = kTable`, measured). A reference form names an address space, as measured on
+Apple; `thread auto&& [a, b] = p` refers to `p`, there too. A plain reference
+local (`auto& r = p`) is still accepted without one.
+
+Refused:
+
+- A matrix or scalar source (Apple refuses a matrix, measured), and tuple-like types of the program.
+- A reference to the components of a vector lvalue.
+- A struct with an anonymous union, or with a pointer, texture or sampler member.
+- By reference, an array in device or constant memory (a member or an element) that is not a one-dimensional array
+  of scalars, vectors or matrices. A by-value binding of the same struct is taken.
+- A binding at program scope, a `static` or `constexpr` one, and a braced list as the source.
+- `auto&` to a temporary.
+- A C array that is a member of a temporary, by value (`auto [a, b] = make().arr;`): put the temporary in a local.
+- A range-based for over a binding whose source's type the declarations do not give (the result of a call,
+  or in a template a member of a parameter of dependent type, as for any range there).
+- A reference binding to what a call returns by reference (a function, a method, an `operator[]` returning a
+  const reference): mslc reads a returned reference as a value and has no address for it. A mutable
+  `operator[]` that mslc can inline is bound to the referred object. Apple accepts `const thread auto&` on such a
+  call and aliases it (measured).
+- A reference binding to `c ? p : q`, `(p, q)` or `(p = q)`; Apple binds the chosen operand of `c ? p : q`
+  (measured).
+- An array binding is passed to a helper's pointer parameter no more than the member it names is, and a
+  `metal::array` member bound through device or constant memory is not passed whole to a helper.
+- `alignas` on a binding is accepted and not checked against the type's alignment.
+- `decltype` of a binding is not lowered (Apple: `const uint` for a `const auto` one, measured).
+
+## Parameter packs: what is not lowered (#552)
+
+A function template takes one pack, its last template parameter, of types or of integers or bools, and at most one
+function parameter pack, its last parameter. A pack is expanded in a call's or construction's arguments, a braced
+list, a template argument list, the parameter list and the four parenthesised folds; `sizeof...` is its size.
+
+Refused: packs of class templates, alias templates, member templates and entry-point templates; a pack that is not
+last (so no two packs, and no expansion of packs of different lengths); an explicit specialization of a function
+template with a pack; any other expansion (a lambda capture, a base list, an array bound written as
+`T (&... a)[N]`); a fold whose operand has an operator outside parentheses, a cast followed by a unary operator
+included; declaring the function pack's name in a `for`, `if` or `switch` header; more than 256 elements. Template
+instantiation stops at depth 64, so a recursion over a longer pack is refused.
+
+Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
+(`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
+template with a pack, a `<` opens an argument list only after the name of a template; after the name of a parameter,
+of the function or a constant one of the template, it compares. Where the name can also be a value (a local, a
+file-scope variable or an enumerator has it, or it is a member or in another scope than `metal`), a list with a comma
+is refused if `...` follows in the statement, as in `g(s.m<1, 2>(xs)...)`; `s.template m<1, 2>(xs)...` is taken.
+Parentheses right after such a `>` are read as a call's, so `N::f<uint>(xs + ...)`, which C++ refuses, is refused. So
+is `count < 2u || lim > (xs + ...)` where a value and a template are both named `count`; `((xs + ...))` is taken.
+
+Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
+fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
+`f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.
+
+## Pixel data types (MSL 2.7, #568)
+
+`r8unorm<T>` to `rgb9e5<T>` are lowered as structs of their stored bits, so they have table 2.6's size and
+alignment, sit in buffers, threadgroup and thread memory and structs, and copy bit for bit. As Apple has it
+(measured on its GPU), wherever a value of the ALU type T is expected a pixel data type converts to T, a value
+that converts to T converts to the pixel data type (also in `P(v)`, `{v}` and between two formats of one T),
+`P()` and `{}` are zero bits, and two of one kind compare to one `bool`.
+
+Refused, as by Apple: compound assignment, components (`.x`, `.r`, swizzles, `[]`), `p == v` with the value of
+T on the right, another vector type, a list of components, an entry point's vertex output and a file-scope
+constant of a pixel data type.
+
+Accepted though Apple refuses it as ambiguous: `v == p` with a scalar `v` on the left of a one-channel type,
+`1.0h == r8unorm<half>(v)`.
+
+Refused though Apple compiles them: any T outside table 2.6 (`r8unorm<int>`, `r8unorm<half2>`,
+`rgba8unorm<float>`, `r16unorm<half>`, `rgba16unorm<half4>`, `rgb10a2<float3>`, `rg11b10f<float4>` and so on)
+and deducing T from a `device rgba8unorm<T> *` parameter. An overloaded function does not count a value of T as
+fitting a parameter of a pixel data type: `f(P)` beside `f(int)` is refused for a `half4`, where `f(P(v))` works.
+
+The values of loads and stores match Apple's for the inputs measured. A colour stored to `srgba8unorm` follows the
+formula of 8.7.7, and Apple's may be one step off it near a tie (0.00499245 is 15.54 steps: Apple stores 15, mslc
+16); 8.7.7 allows an error below one step. `srgba8unorm` decodes through a table of
+multiples of 1/4095, as measured for all 256 bytes. `==` between two pixel data types compares the stored bits, so
+snorm8 -128 and -127 are not equal, as on Apple. A load of an rg11b10f NaN keeps the field's mantissa bits in the float, where Apple gives
+0x7fc00000.
+
+## Constant evaluation of constexpr functions (#533)
+
+Where the language needs a constant (an array length, a template argument, a case label, an enumerator,
+`static_assert`, `if constexpr`, the initialiser of a constexpr variable or a program-scope constant, and a const
+integer local that one of these reads), a call of a constexpr function is evaluated by an interpreter of its body
+(`src/parser/constexpr_expr.cpp` and its neighbours), with the arithmetic of constant folding. Every other call runs,
+so a recursive function called there, also in a const local that no constant reads, is refused.
+It takes bool, integer, enum, half and float values. Refused where a constant is needed, though Apple accepts them:
+
+- vectors, matrices, arrays, structs, pointers and references in a body, as a parameter or as the result, and member
+  functions that are called on an object;
+- builtin functions (`min`, `max`, `clamp`, `abs`, `as_type` and the rest) and `sizeof` of an expression in a body,
+  also in the arm of a conditional that is not taken;
+- a function template whose arguments are deduced (write them: `f<int>(x)`), also next to a plain function of the
+  name; one with an explicit specialization; and one called from the constant expressions that a template's own
+  instance reads;
+- an unqualified call with an enum argument when a namespace declares another function of the name;
+- among overloads, a call that none of them matches exactly, and a function whose parameters or arguments are also
+  those of a standard library function visible beside it;
+- a declaration in a switch body outside a block of its own;
+- evaluation past 4194304 steps in the file, 512 active calls or 4000 nested levels.
+
+A constexpr local or a program-scope constant with one of these forms (not one past a limit, which is an error) is
+left to lowering, which runs the call in a local as before and refuses it at file scope. A folded constexpr local is
+emitted as the constant, not as a call, so a float in it is rounded as constant folding rounds it, not as the device
+would. A constexpr local whose call divides by zero, overflows, shifts out of range, narrows in braces or reaches a
+function that is not constexpr is now an error.
+
+A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
+constant expression is accepted when it is only called at run time.
 
 ## References to arrays as parameters (#570)
 

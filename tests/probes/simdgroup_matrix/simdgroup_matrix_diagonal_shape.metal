@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-MATCH: OpSRem %int %[0-9]+ %int_9
+// DISASM-MATCH: OpSDiv %int %[0-9]+ %int_9
 // The diagonal constructor writes its value where the element index is a multiple of 9.
 #include <metal_stdlib>
 using namespace metal;

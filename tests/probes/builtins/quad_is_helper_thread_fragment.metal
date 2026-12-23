@@ -1,9 +1,12 @@
 // EXPECT: valid
-// DISASM: OpDecorate %gl_HelperInvocation BuiltIn HelperInvocation
-// DISASM: OpLoad %bool %gl_HelperInvocation
-// DISASM-ENTRY-BUILTINS: fs FragCoord, HelperInvocation
+// DISASM: OpCapability DemoteToHelperInvocation
+// DISASM: OpExtension "SPV_EXT_demote_to_helper_invocation"
+// DISASM-MATCH: OpIsHelperInvocationEXT %bool
+// DISASM-NOT: BuiltIn HelperInvocation
+// DISASM-ENTRY-BUILTINS: fs FragCoord
 // DISASM-NOT: GroupNonUniform
-// quad_is_helper_thread reads the fragment's HelperInvocation input, which needs no subgroup capability.
+// quad_is_helper_thread is OpIsHelperInvocationEXT, which follows a demotion by discard_fragment() (the
+// HelperInvocation input does not) and needs no subgroup capability.
 #include <metal_stdlib>
 using namespace metal;
 static bool helperOrNot() { return quad_is_helper_thread(); }

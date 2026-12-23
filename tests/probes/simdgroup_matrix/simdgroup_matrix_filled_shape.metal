@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-NOT: OpSRem
+// DISASM-NOT: OpSDiv
 // make_filled_simdgroup_matrix writes its value to every element: no remainder of the index is taken.
 #include <metal_stdlib>
 using namespace metal;

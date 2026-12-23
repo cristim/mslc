@@ -21,6 +21,10 @@ std::string templateArgumentName(const TemplateArgument& argument) {
 	}
 	Type bare = argument.type;
 	bare.addressSpace = AddressSpace::None;
+	// An enum is not the instance its underlying type makes.
+	if (!bare.enumName.empty()) {
+		bare.namedType = bare.enumName;
+	}
 	return typeName(bare);
 }
 
@@ -41,51 +45,53 @@ bool fitsTemplateConstant(ScalarKind kind, int64_t value) {
 
 bool sameValueType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.vectorWidthParam == b.vectorWidthParam
-		&& a.matrixColumns == b.matrixColumns && a.isPacked == b.isPacked
+		&& a.matrixColumns == b.matrixColumns && a.matrixColumnsParam == b.matrixColumnsParam && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.enumName == b.enumName
-		&& a.isAtomic == b.isAtomic;
+		&& a.isAtomic == b.isAtomic && a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
+		&& a.isStdArray == b.isStdArray;
 }
 
-// Checks that value is an unpacked numeric vector matching patternType's width, binding
-// patternType.vectorWidthParam when it names an unbound non-type template parameter.
-bool matchVectorPattern(const FunctionTemplate& declaration, size_t given, const Type& patternType,
+// Checks that value is a numeric vector, packed vector or matrix as patternType is, of its sizes, binding
+// each size that names an unbound non-type template parameter. value is left as its element type.
+bool matchShapePattern(const FunctionTemplate& declaration, size_t given, const Type& patternType,
 	Type& value, std::vector<TemplateArgument>& deduced, std::vector<bool>& known) {
-	if (value.vectorWidth < 2 || value.vectorWidth > 4 || value.isMatrix() || value.isPacked
-		|| !value.namedType.empty() || !value.enumName.empty()) {
+	if (value.vectorWidth < 2 || value.vectorWidth > 4 || value.isMatrix() != patternType.isMatrix()
+		|| value.isPacked != patternType.isPacked || !value.namedType.empty() || !value.enumName.empty()) {
 		return false;
 	}
-	if (patternType.widthNotDeduced()) {
-		// vec<T, N + 1> deduces no length: the instance's own parameter type decides whether the argument fits.
-		return true;
-	}
-	if (!patternType.vectorWidthParam.empty()) {
-		size_t widthIndex = declaration.parameters.size();
+	const auto size = [&](const std::string& param, uint32_t wanted, uint32_t got) {
+		if (Type::computedSize(param)) {
+			// vec<T, N + 1> deduces no length: the instance's own parameter type decides whether the argument fits.
+			return true;
+		}
+		if (param.empty()) {
+			return got == wanted;
+		}
 		for (size_t j = given; j < declaration.parameters.size(); ++j) {
-			if (!declaration.parameters[j].isType && !declaration.parameters[j].name.empty()
-				&& patternType.vectorWidthParam == "<template " + declaration.parameters[j].name + ">") {
-				widthIndex = j;
-				break;
+			if (declaration.parameters[j].isType || declaration.parameters[j].name.empty()
+				|| param != "<template " + declaration.parameters[j].name + ">") {
+				continue;
 			}
-		}
-		if (widthIndex == declaration.parameters.size()) {
-			return false;
-		}
-		const int64_t width = static_cast<int64_t>(value.vectorWidth);
-		if (!fitsTemplateConstant(declaration.parameters[widthIndex].kind, width)) {
-			return false;
-		}
-		if (known[widthIndex] || !deduced[widthIndex].unbound) {
-			if (deduced[widthIndex].value != width) {
+			if (!fitsTemplateConstant(declaration.parameters[j].kind, got)) {
 				return false;
 			}
-		} else {
-			known[widthIndex] = true;
-			deduced[widthIndex].unbound = false;
-			deduced[widthIndex].value = width;
+			if (known[j] || !deduced[j].unbound) {
+				return deduced[j].value == got;
+			}
+			known[j] = true;
+			deduced[j].unbound = false;
+			deduced[j].value = got;
+			return true;
 		}
-	} else if (value.vectorWidth != patternType.vectorWidth) {
+		return false;
+	};
+	if (!size(patternType.matrixColumnsParam, patternType.matrixColumns, value.matrixColumns)
+		|| !size(patternType.vectorWidthParam, patternType.vectorWidth, value.vectorWidth)) {
 		return false;
 	}
+	value.vectorWidth = 0;
+	value.matrixColumns = 0;
+	value.isPacked = false;
 	return true;
 }
 
@@ -149,7 +155,7 @@ const FunctionDecl* Emitter::readPattern(const FunctionTemplate& declaration,
 	std::unique_ptr<FunctionDecl>& slot = _patterns[key];
 	if (!slot) {
 		try {
-			slot = std::make_unique<FunctionDecl>(instantiateTemplate(declaration, arguments, false));
+			slot = std::make_unique<FunctionDecl>(instantiateTemplate(declaration, arguments, false, _unit));
 		} catch (const SubstitutionFailure&) {
 			_patterns.erase(key);
 			return nullptr;
@@ -178,6 +184,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			+ std::to_string(position + 1) + ", " + why + "; that is not lowered yet");
 	};
 	std::vector<bool> known(deduced.size(), false);
+	// The coherence T takes from the pointees of "device T *" parameters, which have to agree. T by value and
+	// from a texture drops it, so it is kept apart from the other deductions.
+	std::vector<std::optional<bool>> pointeeCoherent(deduced.size());
 	const auto bind = [&](size_t index, const Type& value) {
 		if (known[index]) {
 			return sameValueType(deduced[index].type, value) && deduced[index].type.isConst == value.isConst;
@@ -229,16 +238,15 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				} else if (want.unbound || want.value != got.value) {
 					return false;
 				}
-			} else if (want.type.isVector() && !pattern.dependentInstances.count(want.type.namedType)) {
+			} else if (want.type.isVector() && !want.type.arrayLength && !pattern.dependentInstances.count(want.type.namedType)) {
 				if (want.type.isConst != got.type.isConst) {
 					return false;
 				}
 				Type bound = got.type;
 				if (bound.isPointer || bound.arrayLength
-					|| !matchVectorPattern(declaration, given, want.type, bound, deduced, known)) {
+					|| !matchShapePattern(declaration, given, want.type, bound, deduced, known)) {
 					return false;
 				}
-				bound.vectorWidth = 0;
 				bound.isConst = false;
 				if (isTemplateMarker(want.type)) {
 					const size_t slot = parameterIndex(want.type);
@@ -333,7 +341,7 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			deduced[k].value = length;
 		}
 		const size_t index = parameterIndex(parameter.type);
-		if (index == declaration.parameters.size() && parameter.type.vectorWidthParam.empty()) {
+		if (index == declaration.parameters.size() && !parameter.type.hasSizeParam()) {
 			continue;
 		}
 		Type value;
@@ -361,11 +369,8 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				throw refuse(i, "which points at an atomic or an enum");
 			}
 			// thread vec<T, N>* takes T (and N if unbound) from an array of vectors of N components.
-			if (parameter.type.isVector()) {
-				if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
-					return false;
-				}
-				value.vectorWidth = 0;
+			if (parameter.type.isVector() && !matchShapePattern(declaration, given, parameter.type, value, deduced, known)) {
+				return false;
 			}
 			value.addressSpace = AddressSpace::None;
 			value.isConst = (argument.binding->readOnly && parameter.type.addressSpace != AddressSpace::Constant)
@@ -437,8 +442,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 					|| argument.pointerLike) {
 					throw refuse(i, "which is an array, a pointer or a texture");
 				}
-				if (argument.tag && !argument.tag->empty()) {
-					throw refuse(i, "which is an enum");
+				const std::string tag = argument.tag.value_or(std::string());
+				if (tag == "<anonymous>") {
+					throw refuse(i, "which is of an anonymous enum");
 				}
 				// "device T &" takes the address space itself, so T is the type in the memory.
 				const bool named = parameter.isDeviceReference() && argument.kind == OverloadArgument::Kind::Variable
@@ -460,16 +466,15 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 						"deduces an address-space-qualified type");
 				}
 				value = deduceAutoType(Type(), _builder.typeOf(argument.value), "argument " + std::to_string(i + 1));
-				// The value does not say whether it is packed. A vec<T, N> takes no packedness from its argument.
-				if (argument.expression && !parameter.type.isVector() && parameter.type.vectorWidthParam.empty()) {
-					readWrittenPacking(value, *argument.expression);
-				}
+				value.enumName = tag;
+				// A value does not carry packing: T is the packed type, and packed_vec<T, N> and vec<T, N> each take
+				// their own kind of argument only, as on Apple.
+				value.isPacked = argument.packed.value_or(false);
 				// vec<T, N> takes T (and N if unbound) from a vector of N components and fails on anything else.
 				if (parameter.type.isVector()) {
-					if (!matchVectorPattern(declaration, given, parameter.type, value, deduced, known)) {
+					if (!matchShapePattern(declaration, given, parameter.type, value, deduced, known)) {
 						return false;
 					}
-					value.vectorWidth = 0;
 				}
 				// A mutable reference to a const object has T = "const float".
 				value.isConst = parameter.isMutableReference() && argument.kind == OverloadArgument::Kind::Variable
@@ -485,8 +490,19 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				}
 			}
 		}
+		if (parameter.type.isPointer) {
+			// "coherent device T *" takes the qualifier itself, so it is no part of that T.
+			if (index >= given && index < deduced.size() && !parameter.type.coherent) {
+				if (pointeeCoherent[index] && *pointeeCoherent[index] != value.coherent) {
+					return false;
+				}
+				pointeeCoherent[index] = value.coherent;
+			}
+			value.coherent = false;
+		}
 		if (known[index]) {
 			if (!sameValueType(deduced[index].type, value) || deduced[index].type.isConst != value.isConst
+				|| (value.isPointer && deduced[index].type.coherent != value.coherent)
 				|| deduced[index].type.isPointer != value.isPointer
 				|| deduced[index].type.addressSpace != value.addressSpace) {
 				return false;
@@ -499,6 +515,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 	for (size_t j = given; j < declaration.parameters.size(); ++j) {
 		const TemplateParameter& parameter = declaration.parameters[j];
+		if (j < pointeeCoherent.size() && pointeeCoherent[j].value_or(false)) {
+			deduced[j].type.coherent = true;
+		}
 		if (parameter.isType ? known[j] : !deduced[j].unbound) {
 			continue;
 		}
@@ -519,7 +538,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 std::string Emitter::instanceKey(const FunctionTemplate& declaration,
 	const std::vector<TemplateArgument>& arguments) const {
-	std::string key = std::to_string(_templateIndex.at(&declaration)) + "<";
+	// An expansion of a pack is its template's instance: the number of arguments tells the sizes apart.
+	const FunctionTemplate* listed = declaration.packOrigin ? declaration.packOrigin : &declaration;
+	std::string key = std::to_string(_templateIndex.at(listed)) + "<";
 	for (const TemplateArgument& argument: arguments) {
 		key += templateArgumentName(argument) + ",";
 	}
@@ -535,7 +556,7 @@ std::string Emitter::instanceKey(const FunctionTemplate& declaration,
 void Emitter::resolveSpecializations() {
 	for (const ExplicitSpecialization& specialization: _unit.specializations) {
 		const FunctionTemplate& written = specialization.declaration;
-		const FunctionDecl signature = instantiateTemplate(written, {}, false);
+		const FunctionDecl signature = instantiateTemplate(written, {}, false, _unit);
 		// The function types are compared as C++ does: a by-value parameter's top-level const is not part of it,
 		// and the address space and enum are, which typeName does not spell.
 		const auto sameParameter = [](const Parameter& a, const Parameter& b) {
@@ -552,9 +573,14 @@ void Emitter::resolveSpecializations() {
 		};
 		std::vector<std::pair<const FunctionTemplate*, std::vector<TemplateArgument>>> matches;
 		const auto found = _templatesByName.find(written.name);
+		bool packs = false;
 		for (const FunctionTemplate* primary: found == _templatesByName.end()
 				? std::vector<const FunctionTemplate*>() : found->second) {
 			if (primary->order > written.order || !primary->memberOf.empty()) {
+				continue;
+			}
+			if (!primary->parameters.empty() && primary->parameters.back().isPack) {
+				packs = true;
 				continue;
 			}
 			std::vector<TemplateArgument> arguments;
@@ -569,14 +595,14 @@ void Emitter::resolveSpecializations() {
 			bool fits = true;
 			for (size_t i = 0; i < pattern->parameters.size() && fits; ++i) {
 				const Type& wanted = pattern->parameters[i].type;
-				if ((!isTemplateMarker(wanted) && wanted.vectorWidthParam.empty())
+				if ((!isTemplateMarker(wanted) && !wanted.hasSizeParam())
 					|| wanted.isPointer || wanted.arrayLength) {
 					continue;
 				}
 				if (!isTemplateMarker(wanted)) {
 					Type value = signature.parameters[i].type;
 					if (value.isPointer || value.arrayLength
-						|| !matchVectorPattern(*primary, specialization.given.size(), wanted, value, arguments, known)
+						|| !matchShapePattern(*primary, specialization.given.size(), wanted, value, arguments, known)
 						|| value.scalar != wanted.scalar) {
 						fits = false;
 						break;
@@ -591,15 +617,13 @@ void Emitter::resolveSpecializations() {
 					value.isConst = false;
 					value.addressSpace = AddressSpace::None;
 					// vec<T, N> takes T (and N if unbound) from a vector of N components, as a call deduces it.
-					if (wanted.isVector()) {
-						if (!matchVectorPattern(*primary, specialization.given.size(), wanted, value, arguments, known)) {
-							fits = false;
-							break;
-						}
-						value.vectorWidth = 0;
+					if (wanted.isVector()
+						&& !matchShapePattern(*primary, specialization.given.size(), wanted, value, arguments, known)) {
+						fits = false;
+						break;
 					}
-					// A call cannot give these as an argument either (parseTemplateArgument, deduceTemplateArguments),
-					// and the instance's key does not tell an enum from its underlying type.
+					// Explicit template arguments of these are refused too (parseTemplateArgument), and a
+					// specialization for an enum that calls deduce is not lowered.
 					if (value.isPointer || value.arrayLength || value.resource != ResourceKind::None
 						|| !value.enumName.empty() || value.isVolatile) {
 						throw CompileError("the explicit specialization of \"" + written.name + "\" at line "
@@ -633,7 +657,7 @@ void Emitter::resolveSpecializations() {
 			}
 			FunctionDecl instance;
 			try {
-				instance = instantiateTemplate(*primary, arguments, false);
+				instance = instantiateTemplate(*primary, arguments, false, _unit);
 			} catch (const SubstitutionFailure&) {
 				continue;
 			}
@@ -646,6 +670,9 @@ void Emitter::resolveSpecializations() {
 		}
 		const std::string where = "the explicit specialization of \"" + written.name + "\" at line "
 			+ std::to_string(written.line);
+		if (matches.empty() && packs) {
+			throw CompileError(where + " is of a function template with a parameter pack, which is not lowered");
+		}
 		if (matches.empty()) {
 			throw CompileError(where + " matches no function template of that name declared above it");
 		}
@@ -683,7 +710,7 @@ Emitter::TemplateInstance& Emitter::templateInstance(const FunctionTemplate& dec
 	if (slot) {
 		return *slot;
 	}
-	FunctionDecl signature = instantiateTemplate(declaration, arguments, false);
+	FunctionDecl signature = instantiateTemplate(declaration, arguments, false, _unit);
 	slot = std::make_unique<TemplateInstance>();
 	slot->declaration = &declaration;
 	slot->arguments = std::move(arguments);
@@ -720,8 +747,8 @@ void Emitter::commitInstance(TemplateInstance& instance) {
 	auto& scopes = const_cast<TranslationUnit&>(_unit).lambdaScopes;
 	const std::string lambdaTag = " of instance " + std::to_string(
 		scopes.try_emplace(instanceKey(declaration, instance.arguments), scopes.size() + 1).first->second);
-	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true, lambdaTag)
-		: instantiateTemplate(declaration, instance.arguments, true, lambdaTag);
+	instance.decl = specialization ? instantiateTemplate(specialization->declaration, {}, true, _unit, lambdaTag)
+		: instantiateTemplate(declaration, instance.arguments, true, _unit, lambdaTag);
 	if (specialization) {
 		// A specialization gives no default of its own; it takes the primary template's ([temp.expl.spec]).
 		for (size_t i = 0; i < primaryParameters.size() && i < instance.decl.parameters.size(); ++i) {
@@ -797,7 +824,7 @@ bool Emitter::callsDependentTemplate(const Expression& call) {
 	}
 	for (const FunctionTemplate* declaration: templatesCalled(call)) {
 		std::vector<TemplateArgument> arguments;
-		const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+		const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 			: templatePattern(*declaration, call.left->templateArguments, arguments);
 		if (pattern && isTemplateMarker(pattern->returnType)) {
 			return true;
@@ -858,7 +885,7 @@ bool Emitter::deducedResultIsFundamental(const Expression& call) {
 	}
 	for (const FunctionTemplate* declaration: templatesCalled(call)) {
 		std::vector<TemplateArgument> arguments;
-		const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+		const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 			: templatePattern(*declaration, call.left->templateArguments, arguments);
 		if (!pattern) {
 			continue;

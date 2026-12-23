@@ -18,6 +18,9 @@ kernel void device_reference_bool_and_packed(
 {
     device S* s = (device S*)out;
     device packed_int3* a = (device packed_int3*)(out + 192);
+    // Start from bools of 0 or 1: any other byte in a bool is not defined to read back as true or false.
+    s[i].b = (in[i] & 2) != 0;
+    s[i].bv[1] = (in[i] & 4) != 0;
     flip(s[i].b);
     flip(s[i].bv[1]);
     set(s[i].bv[2], (in[i] & 1) != 0);
