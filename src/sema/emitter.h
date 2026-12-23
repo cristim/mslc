@@ -947,6 +947,7 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);

@@ -532,7 +532,8 @@ ExpressionPtr Parser::parsePointerCast() {
 	if (!at(TokenKind::RParen) || !target.isPointer) {
 		throw CompileError(kUnsupported);
 	}
-	if (target.addressSpace != AddressSpace::Device && target.addressSpace != AddressSpace::Constant) {
+	if (target.addressSpace != AddressSpace::Device && target.addressSpace != AddressSpace::Constant
+		&& !(target.isAtomic && target.addressSpace == AddressSpace::Threadgroup)) {
 		throw CompileError("a cast to a pointer is lowered in the device and constant address spaces only");
 	}
 	if (target.arrayLength || target.isAuto || target.resource != ResourceKind::None

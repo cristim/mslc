@@ -282,6 +282,10 @@ a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device 
 `reinterpret_cast<device T*>(p)` and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
 from a float; so does mslc.
 
+A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
+atomic function only, over `&place` or a device pointer expression. Kept in a local, passed to a helper or indexed
+(`((device atomic_uint*)p)[i]`), which Apple accepts, it is refused.
+
 ## Assignment sequencing follows C++17
 
 The right operand of `=` and of the compound operators is evaluated before the left (what Apple does), when either side
