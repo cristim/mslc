@@ -934,7 +934,8 @@ in Apple and 1 in mslc: the receiver is passed by value, so it is not the object
 ## The address of a member or element
 
 `&s.m`, `&s.a[i]`, `&p->m` and `&r` of a device or constant reference are pointer values when the place is in
-device or constant memory. Apple accepts, and mslc refuses (each a loud error): the address of a packed, `bool`,
+device or constant memory, packed vector members included (`tests/diffcheck/kernel/packed_member_address.metal`).
+Apple accepts, and mslc refuses (each a loud error): the address of a `bool`,
 atomic or array place outside an atomic function's argument, and of a place in `thread` or `threadgroup` memory
 (`&s.b` of a local struct).
 
