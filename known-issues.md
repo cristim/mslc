@@ -950,8 +950,11 @@ device argument of a `device T &` parameter, or deducing T from a device argumen
 and so is a `threadgroup` `operator[]` that returns a reference. Apple accepts, and mslc refuses (each a loud
 error): a `threadgroup` member function that returns early or takes a reference, pointer or resource (one of
 statements and a final return, with value parameters, is inlined at the call:
-`tests/diffcheck/kernel/threadgroup_member_calls.metal`), one that returns a reference other than `operator[]`; writing through a reference a helper or a named member function
-returns (`s.at(1) = 2`; `operator[]` can be written through); passing such a result to a `device T &` parameter;
+`tests/diffcheck/kernel/threadgroup_member_calls.metal`), one that returns a reference other than `operator[]`. A store through the reference a named member function or a
+helper returns (`s.at(1) = 2`, `pick(out, i) += 1`, `inc(pick(out, i))` for a `device T &` parameter) inlines the
+callee (`tests/diffcheck/kernel/reference_return_writes.metal`). It is lowered when the callee is the only function of
+its name, not a template, is statements then one final `return <place>;`, takes values, device or constant pointers
+and device or thread references, and the call gives every argument. Refused otherwise:
 binding a reference local to the result of a `const` `operator[]` of a device object; and `->` on a device
 pointer to call a member function (`(*p).f()` works).
 
@@ -1936,7 +1939,7 @@ Apple accepts, and mslc refuses (each a loud error):
   - a named member function returning a reference (`thread float& at(int) thread`, "expected a field name"), and a
     reference-returning `operator[]` defined outside its struct;
   - an `operator[]` member template, and the call spelled `a.operator[](i)`;
-  - a free function or member function returning a reference as a write target (`ref(x) = 5.0f;`, `(a += b) += c`);
+  - an overloaded or template function returning a reference as a write target, and `(a += b) += c`;
     `++(++a)`; `(x = 3.0f) += 2.0f` on any place.
   Not refused, and different from Apple: a const reference bound to what an `operator[]` that cannot be inlined, or one
   returning a const reference, refers to is a copy made at the declaration, so it does not see a later store.
