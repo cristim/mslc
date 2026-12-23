@@ -140,6 +140,9 @@ class Parser {
 		uint32_t attribute = 0; // the greatest __attribute__((aligned)) of its declarations
 	};
 	std::map<std::string, TagAlignment> _tagAlignments;
+	// Whether each tag was declared with "union": a later declaration of it has to use the same keyword.
+	std::map<std::string, bool> _tagIsUnion;
+	void noteTagKind(const std::string& tag, bool isUnion);
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
 	std::map<std::string, EnumConstant> _enumConstants;
@@ -256,6 +259,8 @@ class Parser {
 		std::set<std::string> injected;
 	};
 	std::vector<BlockScope> _blocks;
+	// How many structs and unions blocks have declared: each gets a key no other has.
+	uint32_t _localTags = 0;
 
 	// Levels of brackets, blocks and unbraced bodies the parser is inside, one
 	// per recursive call. Each structured construct the emitter writes (an if, a
@@ -324,20 +329,27 @@ private:
 
 	// Top-level declarations
 	void parseDeclaration();
-	StructDecl parseStructDeclaration();
+	// "struct" or "union", which declare a tag the same way.
+	bool atTagKeyword() const { return atKeyword("struct") || atKeyword("union"); }
+	StructDecl parseStructDeclaration(bool isUnion);
 	class LocalScope;
-	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
+	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0, bool headPacked = false);
 	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion = false);
 	bool atAnonymousAggregate() const;
+	void parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope);
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
-	void finishStructFunctions(StructDecl& decl);
+	// The member functions are declared at "order" when given, and where the struct ends otherwise.
+	void finishStructFunctions(StructDecl& decl, std::optional<size_t> order = std::nullopt);
 	void parseStructMember(const StructDecl& decl, size_t start);
 	// A "typedef", "using" or enum member of a struct: declared as "Struct::name", and bound to its bare name
 	// in the struct's own fields and member functions (bindMemberTypes).
 	bool atStructMemberType() const;
 	// "struct S s", "struct S *p" or "struct S &r" ahead: an elaborated struct type that starts a declaration.
 	bool atElaboratedStructLocal();
+	// "struct L {", "struct {" or "struct L;" ahead in a block, which declares a struct or union of the block.
+	bool atLocalTagDeclaration() const;
+	std::optional<Type> parseLocalTag();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
 	// "static constant T k = v;" in a body, from the first declarator on: the file-scope constant "Struct::k",
@@ -568,7 +580,7 @@ private:
 	void parseClassTemplate(ClassTemplate& declaration);
 	void describeClassTemplate(ClassTemplate& declaration);
 	void checkSameParameters(const ClassTemplate& earlier, ClassTemplate& later, bool take) const;
-	void parseClassSpecialization(ClassTemplate& specialization, size_t first);
+	void parseClassSpecialization(ClassTemplate& specialization, size_t first, bool packedHead);
 	// "Name<arguments>" and the qualified name of the instance over these arguments.
 	std::pair<std::string, std::string> instanceName(const TemplateText& declaration,
 		const std::vector<TemplateArgument>& arguments) const;
@@ -624,7 +636,8 @@ private:
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
 		const std::string& member = {});
 	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
-	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
+	// allowUnbound permits a bare non-type template parameter marker while deducing a signature.
+	TemplateArgument parseTemplateArgument(bool allowStdArray = false, bool allowUnbound = false);
 	// Refuses a template parameter pack on a template that does not take one.
 	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
@@ -650,6 +663,8 @@ private:
 	std::string _memberStruct;
 	void parseTypedef();
 	void registerTypedef(const std::string& name, const Type& target);
+	std::string parseTypedefDeclarator(Type& target);
+	void rejectBracketsBeforeName(const Type& type) const;
 	// Gives the typedefs that waited for this struct tag their type, now that the struct is defined.
 	void resolvePendingTypedefs(const std::string& tag);
 	void declareAlias(const std::string& spelled, const Type& target);
@@ -1015,7 +1030,6 @@ private:
 	void appendStatement(std::vector<StatementPtr>& out);
 	SamplerState parseSamplerOptions(TokenKind closing);
 	bool parseAddressSpace(AddressSpace& space);
-	std::optional<uint32_t> tryParseArrayLength();
 	// "[N]", "[N][M]" or "[]" after a declarator's name, set on the type; true for "[]".
 	bool parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting = nullptr);
 	// The omitted outermost length of "T a[] = {...}", taken from the list.
@@ -1105,6 +1119,8 @@ private:
 	ExpressionPtr parseAssignment();
 	ExpressionPtr parseConditional();
 	ExpressionPtr parseCast();
+	bool atCompoundLiteral() const;
+	ExpressionPtr parseCompoundLiteral();
 	ExpressionPtr parseNamedCast();
 	ExpressionPtr parsePointerCast();
 	ExpressionPtr parseReinterpretCast();
@@ -1147,16 +1163,18 @@ private:
 	struct StructHead {
 		std::optional<uint32_t> requested;
 		uint32_t aligned = 0;
+		bool packed = false;
 	};
-	StructHead parseStructHeadAlignment();
+	StructHead parseStructHeadAlignment(bool allowPacked = false);
 	// The same specifiers where a variable declaration starts, and the standard attributes among them.
-	StructHead parseAlignmentSpecifiers(AttributeTarget target = AttributeTarget::Declaration);
+	StructHead parseAlignmentSpecifiers(AttributeTarget target = AttributeTarget::Declaration, bool allowPacked = false);
 	bool atAttributedVariable() const;
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);
 	// The "__attribute__((...))" lists at the current token: the greatest aligned(N), 16 for a bare aligned, 0 for none.
-	// A few names Apple accepts with no effect are dropped; any other attribute is refused.
-	uint32_t parseGnuAlignedList();
+	// "packed" sets *packed, and is refused where the caller has nowhere to keep it. A few names Apple accepts with no effect
+	// are dropped; any other attribute is refused.
+	uint32_t parseGnuAlignedList(bool* packed = nullptr);
 	// Records one declaration of a tag against the earlier ones and refuses what Apple refuses. Returns the
 	// __attribute__((aligned)) alignment the tag has so far, which a definition inherits.
 	uint32_t noteTagDeclaration(const std::string& tag, std::optional<uint32_t> requested, uint32_t aligned,

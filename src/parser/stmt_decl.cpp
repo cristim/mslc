@@ -362,11 +362,8 @@ StatementPtr Parser::parseStatement() {
 	if (atKeyword("typedef") && lookahead().kind == TokenKind::Identifier && lookahead().text != "struct"
 		&& lookahead().text != "enum") {
 		advance();
-		const Type target = parseAliasTarget();
-		if (kind() != TokenKind::Identifier) {
-			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
-		}
-		const std::string spelled(advance().text);
+		Type target = parseAliasTarget();
+		const std::string spelled = parseTypedefDeclarator(target);
 		skipStandardAttributes(AttributeTarget::Declaration);
 		expect(TokenKind::Semicolon, "after a typedef");
 		declareAlias(spelled, target);
@@ -524,6 +521,15 @@ StatementPtr Parser::parseStatement() {
 	// declared earlier in the unit counts, since "Vertex vtx;" is a declaration
 	// and nothing else could start with those two words.
 	{
+		// "struct L {...};" declares a type of the block; "struct L {...} a, b;" declares locals of it as well.
+		std::optional<Type> definedType;
+		if (atLocalTagDeclaration()) {
+			definedType = parseLocalTag();
+			if (!definedType) {
+				statement->kind = StatementKind::ExpressionStatement;
+				return statement;
+			}
+		}
 		// An alignas ahead of a declaration is read first, so that what follows it is told to be a type before
 		// anything is parsed as one: "alignas(16) return;" is not a declaration.
 		const StructHead leading = parseAlignmentSpecifiers();
@@ -533,6 +539,10 @@ StatementPtr Parser::parseStatement() {
 		size_t nameTokens = 0;
 		const std::string name = kind() == TokenKind::Identifier || at(TokenKind::ColonColon)
 			? peekResolved(nameTokens) : std::string();
+		// "F f;" after a block's "struct F;" names the type that declaration made, which has no definition.
+		if (name.rfind("<local ", 0) == 0 && !_unit.findStruct(name) && lookahead().kind == TokenKind::Identifier) {
+			throw CompileError("variable has incomplete type \"" + std::string(current().text) + "\"");
+		}
 		// A local hides a struct tag of its own spelling only where it is not
 		// qualified with "::": a bare name that could be the local or the tag is the
 		// local, but "A::S" or "::S" still names the struct (j1).
@@ -546,7 +556,7 @@ StatementPtr Parser::parseStatement() {
 		size_t arrayTokens = 0;
 		const bool stdArrayType = (kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
 			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atInterpolant(arrayTokens) || atTraitType(arrayTokens));
-		const bool looksLikeType = !bracedTemporary &&
+		const bool looksLikeType = definedType || !bracedTemporary &&
 			((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name) && (resolveTypeName(name, probe)
 				|| isTypeQualifier(name) || isResourceTypeName(name) || atCoherentQualifier(_position)
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
@@ -562,13 +572,13 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
-		if (!attributed.empty() && (!looksLikeType || (!atKeyword("decltype") && castExpressionAhead()))) {
+		if (!attributed.empty() && (definedType || !looksLikeType || (!atKeyword("decltype") && castExpressionAhead()))) {
 			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to a statement "
 				"or an expression");
 		}
-		if (looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
+		if (!definedType && looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
 			// Falls through to the expression statement below.
-		} else if (looksLikeType && bindingAhead()) {
+		} else if (!definedType && looksLikeType && bindingAhead()) {
 			// An alignas ahead of the list aligns the hidden object, which changes no layout.
 			statement->kind = StatementKind::DeclarationStatement;
 			statement->declaration = parseBindingDeclaration();
@@ -579,7 +589,9 @@ StatementPtr Parser::parseStatement() {
 			VariableDeclaration declaration;
 			Type base;
 			const size_t typeFrom = _position;
-			if (atKeyword("decltype")) {
+			if (definedType) {
+				declaration.type = base = *definedType;
+			} else if (atKeyword("decltype")) {
 				declaration.type = base = parseDecltypeLocal();
 			} else {
 				declaration.type = parseType(true, true, &base);
@@ -590,10 +602,7 @@ StatementPtr Parser::parseStatement() {
 			_localInjected = namesInjectedClass(typeFrom);
 			// The arguments that are deduced may depend on a template parameter.
 			_localIndependent = _localIndependent && !isDeducedClass(declaration.type);
-			// An array alias ends in its name; written brackets end in "]".
-			if (declaration.type.arrayLength && !declaration.type.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
-				throw CompileError("brackets are not allowed here; write the array length after the name, as float v[N]");
-			}
+			rejectBracketsBeforeName(declaration.type);
 			if (declaration.type.isAuto && declaration.type.isPointer) {
 				throw CompileError("a local pointer declared with auto is not lowered yet");
 			}
@@ -618,7 +627,7 @@ StatementPtr Parser::parseStatement() {
 			// "float a[4]" and "float a[] = {...}": the length follows the name.
 			bool deduceLength = false;
 			if (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
-				if (declaration.isReference || declaration.type.isPointer || declaration.type.arrayLength
+				if (declaration.isReference || declaration.type.isPointer || declaration.type.isStdArray
 					|| declaration.type.resource != ResourceKind::None) {
 					throw CompileError("an array of references, pointers or resources is not lowered yet");
 				}

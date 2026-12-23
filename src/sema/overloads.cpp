@@ -674,7 +674,19 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					return false;
 				}
 				if (!y.isType) {
-					if (x.value != y.value) {
+					if (y.unbound) {
+						if (y.valueParam.empty()) {
+							return false;
+						}
+						const std::string key = x.unbound ? x.valueParam : std::to_string(x.value);
+						if (key.empty()) {
+							return false;
+						}
+						const auto [slot, fresh] = boundWidths.emplace(y.valueParam, key);
+						if (!fresh && slot->second != key) {
+							return false;
+						}
+					} else if (x.unbound || x.value != y.value) {
 						return false;
 					}
 				} else if (isInstance(target, y.type)) {

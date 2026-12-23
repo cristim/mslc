@@ -316,6 +316,9 @@ struct Binding {
 	bool isBuffer = false;
 	bool readOnly = false;
 	bool isAddress = false;
+	// A reference to a struct that is an unaligned member of a packed one: its members are bytes.
+	bool allBytesStruct = false;
+
 
 	// "this" of an inlined operator[] bound to an element or a member: id points inside a variable.
 	bool isElement = false;

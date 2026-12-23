@@ -58,10 +58,15 @@ void Parser::deduceArrayLength(VariableDeclaration& declaration) {
 bool Parser::parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waiting) {
 	bool deduced = false;
 	bool outermost = true;
-	std::vector<ExpressionPtr> lengths;
-	if (type.arrayLength && !type.isStdArray && at(TokenKind::LBracket)) {
-		throw CompileError("an array of an array alias is not supported");
+	// An array of an array alias: "V v[3]" with "typedef float V[2];" is float[3][2], the alias's lengths innermost.
+	std::vector<uint32_t> aliasLengths;
+	if (type.arrayLength && !type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
+		aliasLengths.push_back(*type.arrayLength);
+		aliasLengths.insert(aliasLengths.end(), type.innerArrayLengths.begin(), type.innerArrayLengths.end());
+		type.arrayLength.reset();
+		type.innerArrayLengths.clear();
 	}
+	std::vector<ExpressionPtr> lengths;
 	while (at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		advance();
 		if (at(TokenKind::RBracket)) {
@@ -85,6 +90,7 @@ bool Parser::parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waitin
 		outermost = false;
 		expect(TokenKind::RBracket, "to close an array length");
 	}
+	type.innerArrayLengths.insert(type.innerArrayLengths.end(), aliasLengths.begin(), aliasLengths.end());
 	if (std::any_of(lengths.begin(), lengths.end(), [](const ExpressionPtr& length) { return length != nullptr; })) {
 		if (deduced) {
 			throw CompileError("an array whose first length is deduced has a length that is the size of an expression, "
@@ -95,23 +101,10 @@ bool Parser::parseArrayDimensions(Type& type, std::vector<ExpressionPtr>* waitin
 	return deduced;
 }
 
-std::optional<uint32_t> Parser::tryParseArrayLength() {
-	if (!at(TokenKind::LBracket) || lookahead().kind == TokenKind::LBracket) {
-		return std::nullopt;
-	}
-
-	advance();
-
-	const auto length = static_cast<uint32_t>(parseConstantIndex("an array length"));
-	expect(TokenKind::RBracket, "to close an array length");
-	return length;
-}
-
 // A type of that name, which a source older than Metal 3.2 may declare, wins over the qualifier.
 bool Parser::atCoherentQualifier(size_t position) const {
 	return !_typeNamedCoherent && coherentQualifierAt(_tokens, position);
 }
-
 // One type qualifier or address space at the cursor, applied to the type. MSL
 // takes them on either side of the type name, so "In const in", "float const *p"
 // and "const In in" are the same declaration. Before a "*" they qualify the
@@ -774,12 +767,16 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	}
 
 	// C's elaborated specifier: "struct Point origin;" names the struct Point declared earlier.
-	if (atKeyword("struct") && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
-		advance();
+	if (atTagKeyword() && (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon)) {
+		const bool asUnion = advance().text == "union";
 		size_t tagTokens = 0;
 		const std::string tag = peekResolved(tagTokens);
-		if (!_unit.findStruct(tag)) {
+		const StructDecl* named = _unit.findStruct(tag);
+		if (!named) {
 			throw CompileError("an elaborated struct type must name a struct declared earlier in the unit (\"" + tag + "\")");
+		}
+		if (named->isUnion != asUnion) {
+			throw CompileError("use of \"" + tag + "\" with tag type that does not match previous declaration");
 		}
 		if (_declared[tag] == kAnonymousStructTypedef) {
 			throw CompileError("the typedef \"" + tag + "\" cannot be referenced with a struct specifier");
@@ -896,18 +893,17 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		*base = type;
 	}
 	parseDeclaratorStars(type);
-	if (aliasArray && (type.isPointer || at(TokenKind::LBracket))) {
-		throw CompileError("a pointer to an array alias, and an array of one, are not supported");
+	if (aliasArray && type.isPointer) {
+		throw CompileError("a pointer to an array alias is not supported");
 	}
 
 	if (type.isStdArray && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket) {
 		throw CompileError("an array of array<T, N> is not lowered");
 	}
 	// The "[" after auto opens the names of a structured binding.
-	if (!type.isAuto) {
-		if (auto length = tryParseArrayLength()) {
-			type.arrayLength = length;
-		}
+	// "float[2][3]" where a type is written without a declarator: an alias target, sizeof, a compound literal.
+	if (!type.isAuto && parseArrayDimensions(type)) {
+		throw CompileError("an array type needs its length here; only a declared array takes it from its initialiser");
 	}
 
 	if (spelledCoherent && type.resource != ResourceKind::None) {

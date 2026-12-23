@@ -6,21 +6,22 @@ namespace mslc {
 
 // The alignment the fields from "from" on need as they are written: each type's, raised by the alignas on a field,
 // on an alternative or on the union.
-static uint64_t naturalAlignment(const std::vector<StructField>& fields, size_t from, const TranslationUnit& unit) {
+static uint64_t naturalAlignment(const StructDecl& decl, size_t from, const TranslationUnit& unit) {
 	uint64_t natural = 1;
-	for (size_t i = from; i < fields.size(); ++i) {
-		const StructField& field = fields[i];
-		natural = std::max({ natural, alignofType(field.type, unit), uint64_t(field.alignment),
+	for (size_t i = from; i < decl.fields.size(); ++i) {
+		const StructField& field = decl.fields[i];
+		natural = std::max({ natural, uint64_t(fieldAlignment(decl, field, static_cast<uint32_t>(alignofType(field.type, unit)))),
 			uint64_t(field.alternativeAlignment), uint64_t(field.unionAlignment) });
 	}
 	return natural;
 }
 
-// The "__attribute__((...))" lists at the current token. aligned is lowered. Six names that Apple (metalfe-32023.864)
-// accepts with no effect on a struct, a member, a variable, a typedef and an enum are dropped, each with the
-// arguments Apple takes for it. Any other name is refused: Apple ignores one it does not know with a warning, but
-// it knows a few hundred names, many of which it refuses or gives a meaning in one of these positions.
-uint32_t Parser::parseGnuAlignedList() {
+// The "__attribute__((...))" lists at the current token. aligned is lowered; packed sets *packed where the caller can
+// record it. Six names that Apple (metalfe-32023.864) accepts with no effect on a struct, a member, a variable, a
+// typedef and an enum are dropped, each with the arguments Apple takes for it. Any other name is refused: Apple ignores
+// one it does not know with a warning, but it knows a few hundred names, many of which it refuses or gives a meaning in
+// one of these positions.
+uint32_t Parser::parseGnuAlignedList(bool* packed) {
 	uint32_t result = 0;
 	while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
 		advance();
@@ -69,7 +70,16 @@ uint32_t Parser::parseGnuAlignedList() {
 					strings = SIZE_MAX;
 				}
 			}
-			if (name == "unused" || name == "used" || name == "noreturn" || name == "const") {
+			if (name == "packed") {
+				if (!packed) {
+					throw CompileError("packed is lowered on the definition of a struct and on a field, after its name; "
+						"here it is not");
+				}
+				if (parenthesised) {
+					throw CompileError("'packed' attribute takes no arguments");
+				}
+				*packed = true;
+			} else if (name == "unused" || name == "used" || name == "noreturn" || name == "const") {
 				if (strings != 0) {
 					throw CompileError("'" + name + "' attribute takes no arguments");
 				}
@@ -82,9 +92,6 @@ uint32_t Parser::parseGnuAlignedList() {
 					throw CompileError(strings == SIZE_MAX ? "'visibility' attribute requires a string"
 						: "'visibility' attribute takes one argument");
 				}
-			} else if (name == "packed") {
-				throw CompileError("packed would put members at offsets that are not a multiple of their size, which a SPIR-V "
-					"buffer layout cannot express (spirv-val refuses it)");
 			} else {
 				throw CompileError("the attribute \"" + name + "\" is not lowered; aligned is, and unused, used, deprecated, "
 					"visibility, noreturn and const are dropped");
@@ -98,22 +105,22 @@ uint32_t Parser::parseGnuAlignedList() {
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
 // or nothing.
-Parser::StructHead Parser::parseAlignmentSpecifiers(AttributeTarget target) {
+Parser::StructHead Parser::parseAlignmentSpecifiers(AttributeTarget target, bool allowPacked) {
 	StructHead head;
 	for (;;) {
 		skipStandardAttributes(target, true);
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-			head.aligned = std::max(head.aligned, parseGnuAlignedList());
+			head.aligned = std::max(head.aligned, parseGnuAlignedList(allowPacked ? &head.packed : nullptr));
 		} else {
 			return head;
 		}
 	}
 }
 
-Parser::StructHead Parser::parseStructHeadAlignment() {
-	const StructHead head = parseAlignmentSpecifiers(AttributeTarget::FunctionOrType);
+Parser::StructHead Parser::parseStructHeadAlignment(bool allowPacked) {
+	const StructHead head = parseAlignmentSpecifiers(AttributeTarget::FunctionOrType, allowPacked);
 	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	return head;
 }
@@ -165,20 +172,28 @@ uint32_t Parser::noteTagDeclaration(const std::string& tag, std::optional<uint32
 	return state.attribute;
 }
 
-StructDecl Parser::parseStructDeclaration() {
-	StructDecl decl;
+void Parser::noteTagKind(const std::string& tag, bool isUnion) {
+	if (_tagIsUnion.emplace(tag, isUnion).first->second != isUnion) {
+		throw CompileError("use of \"" + tag + "\" with tag type that does not match previous declaration");
+	}
+}
 
-	const StructHead head = parseStructHeadAlignment();
+StructDecl Parser::parseStructDeclaration(bool isUnion) {
+	StructDecl decl;
+	decl.isUnion = isUnion;
+
+	const StructHead head = parseStructHeadAlignment(true);
 	decl.alignment = head.requested.value_or(0);
 	if (kind() != TokenKind::Identifier) {
 		throw CompileError("expected a struct name, found " + std::string(tokenKindName(kind())));
 	}
 
 	decl.name = qualify(std::string(advance().text));
+	noteTagKind(decl.name, isUnion);
 	if ((head.requested || head.aligned) && !at(TokenKind::LBrace) && !at(TokenKind::Colon)) {
 		throw CompileError("alignas on the declaration of \"" + decl.name + "\" without a body; it goes on the definition");
 	}
-	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true));
+	parseStructBody(decl, noteTagDeclaration(decl.name, head.requested, head.aligned, true), head.packed);
 	match(TokenKind::Semicolon);
 
 	return decl;
@@ -186,7 +201,7 @@ StructDecl Parser::parseStructDeclaration() {
 
 // From the base list to the closing brace. A typedef reads the declarator after
 // that brace, so the semicolon is the caller's.
-void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
+void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned, bool headPacked) {
 	const StructDecl* const enclosing = _structBody;
 	_structBody = &decl;
 	struct Restore {
@@ -194,6 +209,7 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 		const StructDecl* value;
 		~Restore() { slot = value; }
 	} restore { _structBody, enclosing };
+	decl.isPacked = headPacked;
 	if (at(TokenKind::Colon)) {
 		// Inheritance is not part of the subset; consume the base list so the
 		// error names something useful rather than a stray colon.
@@ -209,6 +225,9 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 
 	// Holds the bare names of the member types, once there is one, so the fields after it can spell them.
 	std::optional<LocalScope> memberScope;
+	if (decl.isUnion) {
+		parseUnionMembers(decl, memberScope);
+	}
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		parseStructItem(decl, memberScope);
 	}
@@ -217,11 +236,14 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas after the closing brace of \"" + decl.name + "\"; write it after \"struct\"");
 	}
-	const uint32_t suffixAligned = parseGnuAlignedList();
+	const uint32_t suffixAligned = parseGnuAlignedList(&decl.isPacked);
 	if (decl.alignment) {
-		checkMinimumAlignment(decl.alignment, naturalAlignment(decl.fields, 0, _unit), "the struct \"" + decl.name + "\"");
+		checkMinimumAlignment(decl.alignment, naturalAlignment(decl, 0, _unit), "the struct \"" + decl.name + "\"");
 	}
 	decl.alignment = std::max({ decl.alignment, headAligned, suffixAligned });
+	if (decl.isUnion && decl.isPacked) {
+		throw CompileError("packed on the union \"" + decl.name + "\" is not lowered; write it on the struct around it");
+	}
 }
 
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
@@ -313,11 +335,11 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 
 		const std::optional<uint32_t> trailing = at(TokenKind::LParen) ? std::nullopt : parseAlignasList();
 		field.alignment = std::max(leading.value_or(0), trailing.value_or(0));
-		uint32_t gnuAligned = parseGnuAlignedList();
+		uint32_t gnuAligned = parseGnuAlignedList(&field.isPacked);
 
 		// The brackets before the name, as in "float[2] a;", are not C++, and
 		// would otherwise be joined or dropped by the suffix read below.
-		if (field.type.arrayLength && !field.type.isStdArray) {
+		if (field.type.arrayLength && !field.type.isStdArray && !base.arrayLength) {
 			throw CompileError("the array member \"" + field.name + "\" of \"" + decl.name
 				+ "\" puts its length before the name; write the length after it, as in float a[2]");
 		}
@@ -364,7 +386,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 					+ "\" needs a length: a member cannot be an array of unknown size");
 			}
 		}
-		gnuAligned = std::max(gnuAligned, parseGnuAlignedList());
+		gnuAligned = std::max(gnuAligned, parseGnuAlignedList(&field.isPacked));
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
@@ -536,27 +558,16 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 		throw CompileError("an anonymous struct in the body of \"" + decl.name + "\" is not lowered; only an anonymous "
 			"struct inside an anonymous union is");
 	}
-	const uint32_t id = isUnion ? ++decl.unionCount : 0;
-	uint32_t alternatives = 0;
-	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
-		const size_t before = decl.fields.size();
-		const bool aggregate = atAnonymousAggregate();
-		if (aggregate) {
-			parseAnonymousAggregate(decl, memberScope, isUnion);
-		} else {
-			parseStructItem(decl, memberScope, true);
-		}
-		if (!isUnion) {
-			continue;
-		}
-		for (size_t i = before; i < decl.fields.size(); ++i) {
-			if (decl.fields[i].unionId != 0) {
-				throw CompileError("a union nested in the anonymous union of \"" + decl.name + "\" is not lowered");
+	if (isUnion) {
+		parseUnionMembers(decl, memberScope);
+	} else {
+		while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+			if (atAnonymousAggregate()) {
+				parseAnonymousAggregate(decl, memberScope, false);
+			} else {
+				parseStructItem(decl, memberScope, true);
 			}
-			decl.fields[i].unionId = id;
-			decl.fields[i].alternative = aggregate ? alternatives : alternatives + static_cast<uint32_t>(i - before);
 		}
-		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
 	}
 	expect(TokenKind::RBrace, "to close a union body");
 	// An aligned before or after the body raises as an alignas does, and is not held to the natural alignment.
@@ -567,7 +578,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 				+ decl.name + "\"");
 		}
 		if (head.requested) {
-			checkMinimumAlignment(*head.requested, naturalAlignment(decl.fields, first, _unit),
+			checkMinimumAlignment(*head.requested, naturalAlignment(decl, first, _unit),
 				isUnion ? "the anonymous union" : "the anonymous struct");
 		}
 		for (size_t i = first; i < decl.fields.size(); ++i) {
@@ -580,6 +591,30 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 			+ "\") is not lowered; only an anonymous union is");
 	}
 	expect(TokenKind::Semicolon, "after a union in a struct body");
+}
+
+// The members of a union, up to its closing brace: fields of decl laid out over one another, each declaration or
+// anonymous struct being one alternative. The union is an anonymous one, or the whole body of "union U {...}".
+void Parser::parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memberScope) {
+	const uint32_t id = ++decl.unionCount;
+	uint32_t alternatives = 0;
+	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+		const size_t before = decl.fields.size();
+		const bool aggregate = atAnonymousAggregate();
+		if (aggregate) {
+			parseAnonymousAggregate(decl, memberScope, true);
+		} else {
+			parseStructItem(decl, memberScope, true);
+		}
+		for (size_t i = before; i < decl.fields.size(); ++i) {
+			if (decl.fields[i].unionId != 0) {
+				throw CompileError("a union nested in a union of \"" + decl.name + "\" is not lowered");
+			}
+			decl.fields[i].unionId = id;
+			decl.fields[i].alternative = aggregate ? alternatives : alternatives + static_cast<uint32_t>(i - before);
+		}
+		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
+	}
 }
 
 // The number of tokens of the attribute that starts "offset" tokens ahead, "__attribute__((...))" or "[[...]]", or
@@ -606,7 +641,7 @@ size_t Parser::attributeTokensAhead(size_t offset) const {
 // "struct S s;" in a body: the keyword, the tag of a struct defined earlier, and a declarator. "struct S {" and
 // "struct S;" define or declare a tag, and are not locals.
 bool Parser::atElaboratedStructLocal() {
-	if (!atKeyword("struct") || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
+	if (!atTagKeyword() || (lookahead().kind != TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon)) {
 		return false;
 	}
 	const size_t saved = _position;
@@ -617,6 +652,89 @@ bool Parser::atElaboratedStructLocal() {
 	_position = saved;
 	return _unit.findStruct(tag) != nullptr
 		&& (after == TokenKind::Identifier || after == TokenKind::Star || after == TokenKind::Ampersand);
+}
+
+bool Parser::atLocalTagDeclaration() const {
+	if (!atTagKeyword()) {
+		return false;
+	}
+	const size_t name = 1 + alignasTokensAhead(1);
+	return lookahead(name).kind == TokenKind::LBrace || (lookahead(name).kind == TokenKind::Identifier
+		&& (lookahead(name + 1).kind == TokenKind::LBrace || lookahead(name + 1).kind == TokenKind::Semicolon));
+}
+
+// A struct or union declared in a block. It is one of the unit's, under a key no source spells, and the block binds
+// its name to the key as it does for an alias, so the name leaves scope with the block and hides an outer one.
+// "struct F;" binds the name to a key no struct has: a new incomplete type. Returns the type when declarators
+// follow the body, "struct L {...} a, b;".
+std::optional<Type> Parser::parseLocalTag() {
+	const bool isUnion = advance().text == "union";
+	const StructHead head = parseStructHeadAlignment();
+	const std::string spelled = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
+	const std::string key = "<local " + std::to_string(++_localTags) + ">::" + spelled;
+	std::map<std::string, std::string>& names = _blocks.back().names;
+	const auto bound = names.find(spelled);
+	if (bound != names.end() && _typedefs.count(bound->second)) {
+		throw CompileError("redefinition of \"" + spelled + "\": declared as typedef and again as struct");
+	}
+	if (bound != names.end() && !bound->second.empty()) {
+		noteTagKind(bound->second, isUnion);
+	}
+	noteTagKind(key, isUnion);
+	const size_t orderBefore = _functionOrder;
+	if (match(TokenKind::Semicolon)) {
+		if (head.requested || head.aligned) {
+			throw CompileError("alignas on the declaration of \"" + spelled + "\" without a body; it goes on the definition");
+		}
+		names.emplace(spelled, key);
+		return std::nullopt;
+	}
+	if (_inInstance || _frozenClasses) {
+		throw CompileError("a struct defined in the body of a function template is not lowered; define \"" + spelled
+			+ "\" at file scope");
+	}
+	if (bound != names.end() && (bound->second.empty() || _unit.findStruct(bound->second))) {
+		throw CompileError("redefinition of \"" + spelled + "\" in the same scope");
+	}
+
+	StructDecl decl;
+	decl.name = key;
+	decl.isUnion = isUnion;
+	decl.alignment = head.requested.value_or(0);
+	if (!spelled.empty()) {
+		names[spelled] = key;
+	}
+	// The block may be the body of a member function, whose own struct these describe.
+	const std::string memberStruct = std::move(_memberStruct);
+	const std::map<std::string, Type>* const memberFields = _memberFields;
+	std::map<std::string, bool> memberFunctions = std::move(_memberFunctions);
+	std::set<std::string> memberTemplateNames = std::move(_memberTemplateNames);
+	_memberStruct.clear();
+	_memberFields = nullptr;
+	_memberFunctions.clear();
+	_memberTemplateNames.clear();
+	parseStructBody(decl, head.aligned);
+	if (!_pendingMemberTemplates.empty()) {
+		throw CompileError("templates cannot be declared inside of a local class (\"" + spelled + "\")");
+	}
+	if (spelled.empty() && at(TokenKind::Semicolon)) {
+		throw CompileError("an unnamed struct in a block declares nothing; give it a name or a variable");
+	}
+	_unit.structs.push_back(std::move(decl));
+	// Its member functions are declared where the enclosing function is (the last to take an order before this
+	// struct): each calls what the other can. The orders its members took are given back.
+	finishStructFunctions(_unit.structs.back(), orderBefore ? orderBefore - 1 : 0);
+	_functionOrder = orderBefore;
+	_memberStruct = std::move(memberStruct);
+	_memberFields = memberFields;
+	_memberFunctions = std::move(memberFunctions);
+	_memberTemplateNames = std::move(memberTemplateNames);
+	if (match(TokenKind::Semicolon)) {
+		return std::nullopt;
+	}
+	Type type;
+	type.namedType = key;
+	return type;
 }
 
 bool Parser::atStructMemberType() const {
@@ -685,13 +803,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 		if (target.isPointer) {
 			throw CompileError("a typedef of a pointer type is not supported");
 		}
-		if (target.arrayLength && !target.isStdArray) {
-			throw CompileError("a typedef of an array type is not supported");
-		}
-		if (kind() != TokenKind::Identifier) {
-			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
-		}
-		name = std::string(advance().text);
+		name = parseTypedefDeclarator(target);
 		skipStandardAttributes(AttributeTarget::Declaration);
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
@@ -949,7 +1061,7 @@ std::string Parser::unqualifiedName(const std::string& name) {
 	return tail == std::string::npos ? name : name.substr(tail + 2);
 }
 
-void Parser::finishStructFunctions(StructDecl& decl) {
+void Parser::finishStructFunctions(StructDecl& decl, std::optional<size_t> order) {
 	const std::vector<size_t> starts = std::move(_pendingMembers);
 	_pendingMembers.clear();
 	std::vector<FunctionTemplate> templates = std::move(_pendingMemberTemplates);
@@ -998,7 +1110,7 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 		throw CompileError(std::string(copy->isDeleted ? "a deleted copy constructor"
 			: "a copy constructor beside another constructor") + " is not lowered yet (in \"" + decl.name + "\")");
 	}
-	const size_t structOrder = _functionOrder++;
+	const size_t structOrder = order ? *order : _functionOrder++;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		if (!_instanceHelpers.count(i)) {
 			FunctionDecl& member = _unit.helpers[i];
