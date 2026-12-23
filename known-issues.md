@@ -2513,6 +2513,32 @@ Refused:
 - `alignas` on a binding is accepted and not checked against the type's alignment.
 - `decltype` of a binding is not lowered (Apple: `const uint` for a `const auto` one, measured).
 
+## Parameter packs: what is not lowered (#552)
+
+A function template takes one pack, its last template parameter, of types or of integers or bools, and at most one
+function parameter pack, its last parameter. A pack is expanded in a call's or construction's arguments, a braced
+list, a template argument list, the parameter list and the four parenthesised folds; `sizeof...` is its size.
+
+Refused: packs of class templates, alias templates, member templates and entry-point templates; a pack that is not
+last (so no two packs, and no expansion of packs of different lengths); an explicit specialization of a function
+template with a pack; any other expansion (a lambda capture, a base list, an array bound written as
+`T (&... a)[N]`); a fold whose operand has an operator outside parentheses, a cast followed by a unary operator
+included; declaring the function pack's name in a `for`, `if` or `switch` header; more than 256 elements. Template
+instantiation stops at depth 64, so a recursion over a longer pack is refused.
+
+Also refused: a parameter other than the function parameter pack that names the template pack outside `sizeof...`
+(`Two<Ts...> t`, `P<I...> p`), explicit arguments or not, since a pack is not deduced from inside a type. In a
+template with a pack, a `<` opens an argument list only after the name of a template; after the name of a parameter,
+of the function or a constant one of the template, it compares. Where the name can also be a value (a local, a
+file-scope variable or an enumerator has it, or it is a member or in another scope than `metal`), a list with a comma
+is refused if `...` follows in the statement, as in `g(s.m<1, 2>(xs)...)`; `s.template m<1, 2>(xs)...` is taken.
+Parentheses right after such a `>` are read as a call's, so `N::f<uint>(xs + ...)`, which C++ refuses, is refused. So
+is `count < 2u || lim > (xs + ...)` where a value and a template are both named `count`; `((xs + ...))` is taken.
+
+Also refused in packs: a `device T &` or `threadgroup T &` parameter and a pointer to an atomic. An assignment
+fold (`(s += ... += xs)`) is refused too. Compilers differ on `f(T, uint y = 0u)` beside `f(T, Ts...)` called
+`f(1u)`: clang++ finds it ambiguous, g++ and mslc take the first; not measured on Apple.
+
 ## References to arrays as parameters (#570)
 
 `T (&a)[N]` (MSL 2.12.1.3 writes `const T (&a)[N]`; C++17 [dcl.ref]) is lowered as the pointer `T *a`: same binding, reflection and alignment, `sizeof(a)` is the array's, a

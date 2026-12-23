@@ -311,6 +311,10 @@ ExpressionPtr Parser::parsePrimary() {
 	// bool-from-pointer have no lowered representation.
 	static const char* const kStringLimit = "mslc has no string type, so char pointers, "
 		"char arrays and bool-from-pointer are not lowered";
+	// A token a pack expansion left where there is no expression; its text says why.
+	if (at(TokenKind::Invalid)) {
+		throw CompileError(std::string(current().text));
+	}
 	if (at(TokenKind::StringLiteral)) {
 		throw CompileError(std::string("a string literal is not lowered; ") + kStringLimit);
 	}

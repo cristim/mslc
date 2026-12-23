@@ -2,6 +2,13 @@
 
 namespace mslc {
 
+void Parser::rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner) {
+	if (!parameters.empty() && parameters.back().isPack) {
+		throw CompileError(std::string("a parameter pack of ") + owner + " is not lowered; only a function "
+			"template takes one");
+	}
+}
+
 // The parameters of a template, from the "<" to the ">" that closes them.
 void Parser::parseTemplateHeader(FunctionTemplate& declaration) {
 	expect(TokenKind::Less, "to open a template parameter list");
@@ -16,9 +23,7 @@ void Parser::parseTemplateHeader(FunctionTemplate& declaration) {
 		}
 		if (atKeyword("typename") || atKeyword("class")) {
 			advance();
-			if (at(TokenKind::Ellipsis)) {
-				throw CompileError("a template parameter pack is not lowered");
-			}
+			parameter.isPack = match(TokenKind::Ellipsis);
 		} else {
 			// A non-type parameter: an integer or a bool. Any other type (a parameter whose type is
 			// another parameter, an enum, a pointer) is a template mslc does not instantiate.
@@ -32,15 +37,17 @@ void Parser::parseTemplateHeader(FunctionTemplate& declaration) {
 					"integer or a bool");
 			}
 			parameter.kind = type.scalar;
-			if (at(TokenKind::Ellipsis)) {
-				throw CompileError("a template parameter pack is not lowered");
-			}
+			parameter.isPack = match(TokenKind::Ellipsis);
 		}
 		if (kind() == TokenKind::Identifier) {
 			parameter.name = std::string(advance().text);
 			if (!names.insert(parameter.name).second) {
 				throw CompileError("redeclaration of the template parameter \"" + parameter.name + "\"");
 			}
+		}
+		if (parameter.isPack && (at(TokenKind::Assign) || at(TokenKind::Comma))) {
+			throw CompileError("a template parameter pack that is not the last parameter, or has a default, is not "
+				"lowered");
 		}
 		if (match(TokenKind::Assign)) {
 			// The default's tokens, up to the "," or ">" that ends it. A "<" inside it opens a nested
@@ -585,12 +592,14 @@ void Parser::parseTemplateDeclaration() {
 		ClassTemplate classDeclaration;
 		classDeclaration.line = declaration.line;
 		classDeclaration.parameters = std::move(declaration.parameters);
+		rejectPack(classDeclaration.parameters, "a class template");
 		parseClassTemplate(classDeclaration);
 		refuseBarePointers(headerStart, typeParameters);
 		return;
 	}
 	if (atKeyword("using")) {
 		const std::set<std::string> typeParameters = typeParameterNames(declaration.parameters);
+		rejectPack(declaration.parameters, "an alias template");
 		parseAliasTemplate(std::move(declaration.parameters));
 		refuseBarePointers(headerStart, typeParameters);
 		return;
@@ -621,6 +630,13 @@ void Parser::parseTemplateDeclaration() {
 	const std::string qualified = qualify(name);
 	if (declaration.stage == Stage::None) { refuseMain(qualified); }
 	declaration.name = qualified;
+	if (!declaration.parameters.empty() && declaration.parameters.back().isPack) {
+		if (declaration.stage != Stage::None) {
+			rejectPack(declaration.parameters, "an entry-point template");
+		}
+		declaration.packAt = functionPackPosition(declaration.tokens, qualified,
+			declaration.parameters.back().name);
+	}
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
 	if (const auto kinds = kindsOf(qualified); !kinds.empty() && std::any_of(kinds.begin(), kinds.end(),
