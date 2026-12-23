@@ -283,8 +283,10 @@ anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple
 from a float; so does mslc.
 
 A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
-atomic function only, over `&place` or a device pointer expression. Kept in a local, passed to a helper or indexed
-(`((device atomic_uint*)p)[i]`), which Apple accepts, it is refused.
+atomic function only, over `&place` or a device pointer expression, and there a device one can also be indexed or
+stepped (`&((device atomic_uint*)p)[i]`, `(device atomic_uint*)p + i`;
+`tests/diffcheck/kernel/atomic_cast_indexed.metal`). Kept in a local or passed to a helper, which Apple accepts, it
+is refused, and so is a `threadgroup` one indexed or stepped.
 
 ## Assignment sequencing follows C++17
 
