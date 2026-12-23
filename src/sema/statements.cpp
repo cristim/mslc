@@ -316,7 +316,7 @@ void Emitter::requireStorable(const Expression& target) {
 		|| root.kind == ExpressionKind::BoolLiteral) {
 		throw CompileError("cannot assign to a literal or an enumerator constant");
 	}
-	if (isTemporaryPart(target) && !throughIndexOperator(target)) {
+	if (isTemporaryPart(target) && !throughIndexOperator(target) && !throughReferenceCall(target)) {
 		throw CompileError("expression is not assignable");
 	}
 	rejectPlaceThroughConditional(target, "assigning to");
@@ -352,6 +352,35 @@ const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
 	member.left = std::move(element);
 	_arrowIndexed[&expression] = &member;
 	return &member;
+}
+
+// p->f(x) on a device or constant pointer to a struct is (*p).f(x): the object is the element p[0], not the
+// pointer. Kept like the above.
+const Expression* Emitter::arrowMemberCall(const Expression& call) {
+	const Expression& member = *call.left;
+	if (member.kind != ExpressionKind::Member || !member.isArrow || !structOf(*member.left)
+		|| !pointerForm(*member.left)) {
+		return nullptr;
+	}
+	const auto known = _arrowIndexed.find(&call);
+	if (known != _arrowIndexed.end()) {
+		return known->second;
+	}
+	_pointerTemps.push_back(std::move(*cloneExpression(call)));
+	Expression& copy = _pointerTemps.back();
+	copy.left->isArrow = false;
+	auto element = std::make_unique<Expression>();
+	element->kind = ExpressionKind::Index;
+	element->isDereference = true;
+	element->line = member.line;
+	element->left = std::move(copy.left->left);
+	auto zero = std::make_unique<Expression>();
+	zero->kind = ExpressionKind::IntLiteral;
+	zero->line = member.line;
+	element->arguments.push_back(std::move(zero));
+	copy.left->left = std::move(element);
+	_arrowIndexed[&call] = &copy;
+	return &copy;
 }
 
 void Emitter::rejectImplicitMemberCopyAssignment(const Expression& left) {
@@ -403,7 +432,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
-	if (left.kind == ExpressionKind::InitList || left.kind == ExpressionKind::Call) {
+	if (left.kind == ExpressionKind::InitList || (left.kind == ExpressionKind::Call && !referenceFunction(left))) {
 		const StructDecl* target = structOf(left);
 		if (!target) {
 			throw CompileError("expression is not assignable");
