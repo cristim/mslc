@@ -1161,6 +1161,8 @@ uint32_t descriptorSet() const {
 	Id packFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packSignedFields(const FieldPackBuiltin& builtin, Id floats);
 	Id packFloatConstant(Id type, float value);
+	// A float rounded to half ahead of the narrowing, where that is exact.
+	Id roundedForHalf(Id value, Id type);
 	Id packConstantVector(ScalarKind kind, const std::vector<uint32_t>& words);
 	Id glslInstruction(uint32_t instruction, Id type, const std::vector<Id>& operands);
 	Id normalizedQuotient(Id magnitudes, uint32_t period, uint32_t count);
