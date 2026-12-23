@@ -1097,7 +1097,6 @@ struct FunctionDecl {
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }
-
 	// Why this entry point's struct-of-resources parameters could not be flattened; thrown only if it is emitted.
 	std::string expansionError;
 
@@ -1114,7 +1113,6 @@ struct FunctionDecl {
 
 // A constructor that a copy of its own struct calls: S(const thread S&) and the like.
 bool isCopyConstructor(const FunctionDecl& function);
-
 // Refuses two parameters of one kind at one slot.
 void checkUniqueResourceSlots(const FunctionDecl& decl);
 

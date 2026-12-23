@@ -1929,18 +1929,33 @@ same struct is passed by value elsewhere. A struct with a direct `[[id]]` member
 
 ## Argument buffers (#450)
 
-A `constant S&` or `device S&` entry point parameter whose struct has a texture or sampler member, or a member
-with `[[id(n)]]`, is flattened: each member is a binding of its own and the reflection's `ArgumentBuffer` entry
-says which `[[id]]` it is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
+A `constant S&`, `device S&`, `constant S*` or `device S*` entry point parameter whose struct has a texture or
+sampler member, or a member with `[[id(n)]]`, is an argument buffer: each texture and sampler is a binding of its
+own, a pointer or data member is read from the buffer's memory (and written where it is `device`), and the reflection's `ArgumentBuffer` entry says which
+`[[id]]` each member is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
 
-A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses are read from memory), though the
-specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
+No host reads this entry today: a host has to provide the buffer and an encoder with this layout. Values are
+checked by disassembly only, since diffcheck's hosts do not encode argument buffers. The layout (the C layout with
+8-byte handles) is a choice, since the specification defines none, and is not compared with Apple's beyond
+handles and pointers.
 
-Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
-buffer struct), a pointer parameter (`constant S*`,
-Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
-C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
+A struct of pointers only, with no `[[id]]`, is a plain buffer with no `ArgumentBuffer` entry, though the
+specification calls it an argument buffer.
+
+A member's `alignas` raises the reported alignment and rounds the reported length up to it, also for a struct of
+textures and samplers only, which used to report 8 and the unrounded end. An `alignas` on the struct itself is not
+reported.
+
+A struct member of plain data is one `Data` entry at its first id: the ids 2.13 gives its own members are counted
+and not reflected.
+
+Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
+a nested struct with `[[id]]` members, an empty struct member, a union of textures or samplers, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
+past element 0 (Tier 2), taking it by value, passing or copying it as a whole, storing into a texture or sampler
+member, a cast, pointer local or helper parameter that points at a struct with textures or samplers, shadowing its name
+with a local, a member in a union or with `[[function_constant]]`, a C array of textures
+or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N
 (#451). A non-literal index is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the

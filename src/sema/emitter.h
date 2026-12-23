@@ -482,19 +482,25 @@ uint32_t descriptorSet() const {
 	bool hasResourceArrays() const;
 	Binding resourceArrayElement(const Expression& index, const Binding& array);
 
-	// Argument buffers (docs/argument-buffers.md): flattened to one binding per member.
+	// Argument buffers (docs/argument-buffers.md): a descriptor per texture and sampler member, and the other
+	// members read from the buffer's memory.
 	struct ArgumentMember {
 		const StructField* field = nullptr;
 		uint32_t id = 0;
 		uint32_t length = 1;
 		bool isArray = false;
+		uint64_t offset = 0;
+		uint64_t size = 0;
 		uint32_t binding = 0;
-		uint32_t blockMember = 0;
 	};
 	struct ArgumentBuffer {
 		const Parameter* parameter = nullptr;
 		size_t index = 0;
 		ResourceIndex metalIndex;
+		uint64_t encodedLength = 0;
+		uint32_t alignment = 1;
+		// The shader reads the buffer's memory, so it has a Buffer entry too.
+		bool readsMemory = false;
 		std::vector<ArgumentMember> members;
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
