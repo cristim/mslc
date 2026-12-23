@@ -217,8 +217,8 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		}
 		// "device T &" is passed as the address of the caller's place. A bool or packed element is stored
 		// differently from its value, which is not lowered.
-		const bool deviceReference = param.isDeviceReference() && !param.type.isPacked
-			&& !param.type.arrayLength && !(param.type.namedType.empty() && param.type.scalar == ScalarKind::Bool);
+		const bool deviceReference = param.isDeviceReference()
+			&& !param.type.arrayLength;
 		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
 			&& !deviceReference
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
