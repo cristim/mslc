@@ -151,6 +151,19 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			"pointer, or the address of one of its elements");
 	}
 	const Binding* found = findBinding(*pointer);
+	// "&x" of a "device atomic_uint &x" parameter is the address it was passed.
+	if (found && addressOfLocal && found->pointeeMsl.isAtomic && found->isAddress
+		&& found->storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
+		if (found->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and \"" + pointer->name
+				+ "\" is a const reference; only atomic_load_explicit reads it");
+		}
+		isSigned = found->pointeeMsl.scalar == ScalarKind::Int;
+		if (isFloat) {
+			*isFloat = found->pointeeMsl.scalar == ScalarKind::Float;
+		}
+		return found->id;
+	}
 	if (!found || !found->pointeeMsl.isAtomic
 		|| (!found->isBuffer && found->storageClass != spirv::StorageClass::Workgroup)) {
 		throw CompileError(function + " takes a device atomic_uint or atomic_int pointer, or &local for a "
