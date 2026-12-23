@@ -926,7 +926,11 @@ uint32_t descriptorSet() const {
 	// The pointer value a device or constant pointer argument passes: the whole
 	// buffer its name binds, checked against the parameter's address space.
 	bool pointerForm(const Expression& expression);
+	bool isBufferElement(const Expression& element);
 	const Binding* pointerRoot(const Expression& expression);
+	// What "&place" points at when the place is a member, element or reference in device or constant memory;
+	// null for any other operand.
+	const Binding* placeAddressRoot(const Expression& addressOf);
 	const Binding* castRoot(const Expression& cast);
 	Id pointerCastValue(const Expression& cast);
 	Id pointerValueOf(const Binding& binding);
