@@ -53,6 +53,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
 		if (parameter.isDeviceReference()
+			|| (i < helper.argumentReferences.size() && helper.argumentReferences[i])
 			|| (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
@@ -90,6 +91,11 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 
 		if (i < helper.resourceStructs.size() && helper.resourceStructs[i]) {
 			_bindings[parameter.name] = *helper.resourceStructs[i];
+			continue;
+		}
+
+		if (i < helper.argumentReferences.size() && helper.argumentReferences[i]) {
+			bindArgumentReference(parameter, *helper.argumentReferences[i], values[i]);
 			continue;
 		}
 

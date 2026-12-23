@@ -1102,6 +1102,10 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				helper.parameterTypes.push_back(InvalidId);
 				continue;
 			}
+			if (i < helper.argumentReferences.size() && helper.argumentReferences[i]) {
+				helper.parameterTypes.push_back(helper.argumentReferences[i]->pointerType);
+				continue;
+			}
 			if (resourceStructOf(parameter.type)) {
 				throw CompileError("parameter \"" + parameter.name + "\" of \"" + definition.name + "\" is a struct of "
 					"texture and sampler pointers, which a function takes only from a call that names one (it is "
@@ -1342,6 +1346,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 		if (first + i < helper.resourceStructs.size() && helper.resourceStructs[first + i]) {
 			return std::nullopt;
+		}
+		if (first + i < helper.argumentReferences.size() && helper.argumentReferences[first + i]) {
+			return helper.parameterTypes[first + i] != InvalidId
+				? std::optional<Id>(arrays[first + i]) : std::nullopt;
 		}
 		if (parameter.type.resource != ResourceKind::None) {
 			return resourceArgument(*call.arguments[i], parameter, definition.name);
@@ -2347,6 +2355,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 	std::vector<Id> variables(definition.parameters.size(), InvalidId);
 	std::vector<std::shared_ptr<Binding>> resourceStructs(definition.parameters.size());
 	std::vector<Id> resourceLeaves;
+	std::vector<std::shared_ptr<ArgumentReference>> argumentReferences(definition.parameters.size());
+	rewriteArgumentReferences(definition);
 	std::vector<bool> offsetParameters(definition.parameters.size(), false);
 	std::vector<Id> types(definition.parameters.size(), InvalidId);
 	bool any = false;
@@ -2369,6 +2379,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			auto snapshot = std::make_shared<Binding>(*aggregate);
 			snapshot->resourceParameter = true;
 			resourceStructs[first + i] = snapshot;
+			any = true;
+			continue;
+		}
+		if (const StructDecl* decl = argumentReferenceStruct(_unit, parameter)) {
+			auto reference = std::make_shared<ArgumentReference>(argumentReference(*call.arguments[i], *decl,
+				"argument " + std::to_string(i + 1) + " of the call to \"" + definition.name + "\"", arrays[first + i]));
+			for (const auto& [path, binding]: reference->descriptors) {
+				resourceLeaves.push_back(binding.id);
+			}
+			resourceLeaves.push_back(reference->pointerType);
+			argumentReferences[first + i] = std::move(reference);
 			any = true;
 			continue;
 		}
@@ -2503,6 +2524,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		slot.first->second.offsetParameters = offsetParameters;
 		slot.first->second.threadgroupTypes = types;
 		slot.first->second.resourceStructs = resourceStructs;
+		slot.first->second.argumentReferences = argumentReferences;
 	}
 	return slot.first->second;
 }

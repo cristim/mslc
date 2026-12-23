@@ -221,7 +221,8 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 	}
 
 	// Only an argument buffer parameter's own memory holds its handles (bufferParamTypes refuses other pointers).
-	if (!isArgumentBufferStruct(*decl)) {
+	const bool argumentBuffer = isArgumentBufferStruct(_unit, *decl);
+	if (!argumentBuffer) {
 		requireNoResourceMembers(*decl);
 	}
 	const StorageLayout placed = storageLayoutFor(*decl);
@@ -246,7 +247,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// points at itself or at another that points back needs no recursive SPIR-V type.
 		const bool structPointer = field.type.isPointer && !field.type.namedType.empty();
 		const StructDecl* pointee = structPointer ? _unit.findStruct(field.type.namedType) : nullptr;
-		if (pointee && isArgumentBufferStruct(*pointee)) {
+		if (pointee && isArgumentBufferStruct(_unit, *pointee)) {
 			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name + "\") to the argument "
 				"buffer \"" + pointee->name + "\" (textures, samplers or [[id]] members) is not lowered");
 		}
@@ -254,9 +255,13 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		const uint32_t components = field.type.vectorWidth > 1 ? field.type.vectorWidth : 1;
 		// A struct member is the struct's value form here; storageTypesFor gives its laid-out form.
 		// A texture or sampler in an argument buffer's memory is 8 bytes that are never read: its descriptor is
-		// bound apart. A struct nested in this one cannot hold one (valueStruct refuses it).
+		// bound apart. A nested struct of them or of pointers has no value form, so it takes its laid-out one.
+		const StructDecl* held = nested && (argumentBuffer || nestedInArgumentBuffer(_unit, *decl))
+			? _unit.findStruct(field.type.namedType) : nullptr;
 		Id valueType = structPointer || (field.type.resource != ResourceKind::None && !field.type.isPointer)
 			? scalar(ScalarKind::ULong)
+			: held && structHolds(_unit, *held, kHoldsDescriptors | kHoldsPointers)
+			? arrayElementStruct(field.type.namedType)
 			: nested ? valueStruct(field.type.namedType)
 			: field.type.isMatrix()
 			? matrix(field.type.scalar, field.type.matrixColumns, field.type.vectorWidth)

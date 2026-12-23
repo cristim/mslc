@@ -1,19 +1,156 @@
+#include <algorithm>
+#include <set>
+
 #include "sema/emitter.h"
 
 #include "layout.h"
 
 namespace mslc {
 
-// An argument buffer is a struct with a texture or sampler member or one carrying [[id]] (the MSL
-// specification, 2.13). A struct of thread pointers to textures and samplers is not one: it is a set of
-// names (resource_structs.cpp).
-bool isArgumentBufferStruct(const StructDecl& decl) {
-	for (const StructField& field: decl.fields) {
-		if ((field.type.resource != ResourceKind::None && !field.type.isPointer) || field.attributes.id) {
+namespace {
+
+// "seen" walks each struct once, so one that contains itself ends here and is refused where it is laid out.
+bool holdsUnseen(const TranslationUnit& unit, const StructDecl& decl, unsigned what, std::set<const StructDecl*>& seen) {
+	return seen.insert(&decl).second && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const Type& type = field.type;
+		if (((what & kHoldsDescriptors) && type.resource != ResourceKind::None && !type.isPointer)
+			|| ((what & kHoldsPointers) && type.resource == ResourceKind::None && type.isPointer)
+			|| ((what & kHoldsIds) && field.attributes.id)) {
 			return true;
 		}
+		const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : unit.findStruct(type.namedType);
+		return nested && holdsUnseen(unit, *nested, what, seen);
+	});
+}
+
+bool containsUnseen(const TranslationUnit& unit, const StructDecl& decl, const StructDecl& member,
+	std::set<const StructDecl*>& seen) {
+	return seen.insert(&decl).second && std::any_of(decl.fields.begin(), decl.fields.end(), [&](const StructField& field) {
+		const StructDecl* nested = field.type.isPointer || field.type.namedType.empty()
+			? nullptr : unit.findStruct(field.type.namedType);
+		return nested && (nested == &member || containsUnseen(unit, *nested, member, seen));
+	});
+}
+
+}
+
+bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what) {
+	std::set<const StructDecl*> seen;
+	return holdsUnseen(unit, decl, what, seen);
+}
+
+// An argument buffer is a struct with a texture or sampler member, at any depth, or one carrying [[id]] (the MSL
+// specification, 2.13). A struct of thread pointers to textures and samplers is not one: it is a set of
+// names (resource_structs.cpp).
+bool isArgumentBufferStruct(const TranslationUnit& unit, const StructDecl& decl) {
+	return structHolds(unit, decl, kHoldsDescriptors)
+		|| std::any_of(decl.fields.begin(), decl.fields.end(),
+			[](const StructField& field) { return field.attributes.id.has_value(); });
+}
+
+bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl) {
+	return std::any_of(unit.structs.begin(), unit.structs.end(), [&](const StructDecl& outer) {
+		std::set<const StructDecl*> seen;
+		return isArgumentBufferStruct(unit, outer) && containsUnseen(unit, outer, decl, seen);
+	});
+}
+
+// The struct of a helper's "constant S&" parameter, or null for any other parameter.
+const StructDecl* constantReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
+	const Type& type = parameter.type;
+	if (!parameter.isReference || type.isPointer || type.arrayLength || type.namedType.empty()
+		|| type.addressSpace != AddressSpace::Constant) {
+		return nullptr;
 	}
-	return false;
+	return unit.findStruct(type.namedType);
+}
+
+// The same where the struct holds textures or samplers, or is nested in an argument buffer and holds pointers. Such a
+// parameter is not a value: each call names a part of an argument buffer, and the helper is emitted once per set of
+// descriptors it is given. A struct of plain data has a value, with [[id]] members too.
+const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter) {
+	const StructDecl* decl = constantReferenceStruct(unit, parameter);
+	return decl && (structHolds(unit, *decl, kHoldsDescriptors)
+		|| (structHolds(unit, *decl, kHoldsPointers) && nestedInArgumentBuffer(unit, *decl)))
+		? decl : nullptr;
+}
+
+// "b.a.c[1]" for a chain of members and literal elements on a name, as an argument buffer's members are named,
+// else empty.
+std::string placePath(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Identifier) {
+		return expression.fileScope ? std::string() : expression.name;
+	}
+	if (!expression.left) {
+		return {};
+	}
+	const std::string base = placePath(*expression.left);
+	if (base.empty()) {
+		return base;
+	}
+	if (expression.kind == ExpressionKind::Member) {
+		return base + "." + expression.memberName;
+	}
+	const std::optional<int64_t> index = expression.kind == ExpressionKind::Index && expression.arguments.size() == 1
+		? literalIndex(*expression.arguments[0]) : std::nullopt;
+	// *p and p[0] are the argument buffer the pointer p names.
+	if (index == 0 && expression.left->kind == ExpressionKind::Identifier) {
+		return base;
+	}
+	return index ? base + "[" + std::to_string(*index) + "]" : std::string();
+}
+
+// What a call passes for such a parameter: the descriptors of the struct's textures and samplers, and its address
+// when the struct has anything else.
+Emitter::ArgumentReference Emitter::argumentReference(const Expression& argument, const StructDecl& decl,
+	const std::string& what, Id& address) {
+	const std::string refusal = what + " has to name an argument buffer's " + decl.name + " (the buffer, a member "
+		"nested in it, or a parameter or reference that names one)";
+	const std::string path = placePath(argument);
+	ArgumentBuffer leaves;
+	int64_t lastId = -1;
+	addArgumentMembers(leaves, decl, "", 0, 0, lastId, what, 0);
+	ArgumentReference reference;
+	for (const ArgumentMember& member: leaves.members) {
+		if (member.type.resource == ResourceKind::None) {
+			continue;
+		}
+		const auto found = _bindings.find(path + "." + member.path);
+		if (path.empty() || found == _bindings.end()) {
+			throw CompileError(refusal);
+		}
+		reference.descriptors.emplace_back(member.path, found->second);
+	}
+	if (leaves.readsMemory) {
+		address = emitPlaceAddress(argument);
+		reference.pointerType = _builder.typeOf(address);
+		reference.pointeeType = valueTypeAt(address);
+		if (_types.storageClassOf(reference.pointerType) != spirv::StorageClass::PhysicalStorageBuffer) {
+			throw CompileError(refusal);
+		}
+	}
+	return reference;
+}
+
+// The names the helper's body reaches such a parameter by: each descriptor, and the parameter itself as a
+// reference to the struct at the address passed.
+void Emitter::bindArgumentReference(const Parameter& parameter, const ArgumentReference& reference, Id address) {
+	for (const auto& [path, binding]: reference.descriptors) {
+		_bindings[parameter.name + "." + path] = binding;
+	}
+	if (reference.pointerType == InvalidId) {
+		return;
+	}
+	Binding binding;
+	binding.id = address;
+	binding.isPointer = true;
+	binding.pointeeType = reference.pointeeType;
+	binding.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	binding.pointeeMsl = parameter.type;
+	binding.structType = _unit.findStruct(parameter.type.namedType);
+	binding.readOnly = true;
+	binding.isAddress = true;
+	_bindings[parameter.name] = binding;
 }
 
 void requireNoResourceMembers(const StructDecl& decl) {
@@ -32,17 +169,14 @@ void requireNoResourceMembers(const StructDecl& decl) {
 
 namespace {
 
-// The ids a member takes (MSL 2.13): one, or those of its array elements and struct members one after another.
+// The ids a member of plain data takes (MSL 2.13): one, or those of its array elements and struct members one
+// after another.
 uint64_t idsTaken(const Type& type, const TranslationUnit& unit) {
 	uint64_t count = 1;
 	const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : unit.findStruct(type.namedType);
 	if (nested) {
 		count = 0;
 		for (const StructField& field: nested->fields) {
-			if (field.attributes.id) {
-				throw CompileError("\"" + nested->name + "\" has [[id]] members and is nested in an argument buffer, "
-					"which is not lowered");
-			}
 			count += idsTaken(field.type, unit);
 		}
 		if (nested->fields.empty()) {
@@ -66,7 +200,7 @@ const StructDecl* Emitter::argumentBufferStructOf(const Type& type) const {
 		return nullptr;
 	}
 	const StructDecl* decl = _unit.findStruct(type.namedType);
-	return decl && isArgumentBufferStruct(*decl) ? decl : nullptr;
+	return decl && isArgumentBufferStruct(_unit, *decl) ? decl : nullptr;
 }
 
 // A parameter that is an argument buffer. Textures and samplers are bindings of their own, declared with the
@@ -97,15 +231,36 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, co
 		throw CompileError("an argument buffer is larger than 4 GiB, which a buffer offset cannot hold");
 	}
 
-	int64_t previousMax = -1;
-	uint64_t end = 0;
-	for (size_t i = 0; i < decl.fields.size(); ++i) {
-		const StructField& field = decl.fields[i];
-		const Type& type = field.type;
-		const std::string member = "the member \"" + field.name + "\" of " + what;
+	int64_t lastId = -1;
+	addArgumentMembers(buffer, decl, "", 0, 0, lastId, what, 0);
+	const uint64_t end = layout.offsets.back() + memberLayout(decl.fields.back().type, &_unit).size;
+	buffer.encodedLength = alignTo(end, buffer.alignment);
+	if (buffer.readsMemory) {
+		declareBufferParameter(parameter, index, metalIndex);
+	}
+	_argumentBuffers.push_back(std::move(buffer));
+}
+
+// The leaves of "decl", placed at "offset" in the buffer and numbered from "idBase". A struct that holds a texture,
+// sampler, pointer or [[id]] is walked into, one element after another for an array of it; a struct of plain data
+// is one Data leaf.
+void Emitter::addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
+	uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth) {
+	if (depth > 16) {
+		throw CompileError(what + " nests structs more than 16 deep");
+	}
+	for (const StructField& field: decl.fields) {
+		const std::string member = "the member \"" + prefix + field.name + "\" of " + what;
 		if (field.unionId != 0) {
 			throw CompileError(member + " is in a union, which an argument buffer cannot contain");
 		}
+	}
+	const StorageLayout layout = _types.storageLayoutFor(decl);
+	for (size_t i = 0; i < decl.fields.size(); ++i) {
+		const StructField& field = decl.fields[i];
+		const Type& type = field.type;
+		const std::string path = prefix + field.name;
+		const std::string member = "the member \"" + path + "\" of " + what;
 		if (!field.attributes.functionConstant.empty()) {
 			throw CompileError(member + " has [[function_constant]], which is not lowered in an argument buffer");
 		}
@@ -130,8 +285,6 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, co
 				throw CompileError(member + " is a pointer to an argument buffer (" + pointee->name
 					+ "), which is not lowered");
 			}
-		} else if (!type.namedType.empty() && argumentBufferStructOf(type)) {
-			throw CompileError(member + " is an argument buffer nested in an argument buffer, which is not lowered");
 		}
 		if (type.arrayLength && (type.isPointer
 				|| (type.resource != ResourceKind::None && (!type.isStdArray || !type.innerArrayLengths.empty())))) {
@@ -140,34 +293,66 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, co
 				: "a C array of textures or samplers; write array<T, N>") + "");
 		}
 
+		const int64_t id = field.attributes.id
+			? static_cast<int64_t>(idBase + *field.attributes.id) : lastId + 1;
+		if (id <= lastId) {
+			throw CompileError(member + " has id " + std::to_string(id) + ", which does not follow the id "
+				+ std::to_string(lastId) + " before it; the ids of an argument buffer increase and none repeats");
+		}
+		if (id > UINT32_MAX) {
+			throw CompileError(member + " has an id past the 32 bits an id has");
+		}
+		const VectorLayout placed = memberLayout(type, &_unit);
+		// The members' alignment, not the struct's own alignas, which MTLArgumentEncoder does not report.
+		buffer.alignment = std::max({ buffer.alignment, placed.alignment, field.alignment });
+
+		const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
+		if (nested && structHolds(_unit, *nested, kHoldsDescriptors | kHoldsPointers | kHoldsIds)) {
+			std::vector<uint32_t> lengths;
+			uint64_t stride = 0;
+			if (type.arrayLength) {
+				lengths.push_back(*type.arrayLength);
+				lengths.insert(lengths.end(), type.innerArrayLengths.begin(), type.innerArrayLengths.end());
+				stride = arrayStrides(type, &_unit).back();
+			}
+			uint64_t count = 1;
+			for (const uint32_t length: lengths) {
+				count = std::min<uint64_t>(count * length, kMaxArgumentMembers + 1);
+			}
+			// Before the first member of each element, the next free id is the element's own.
+			lastId = id - 1;
+			for (uint64_t element = 0; element < count; ++element) {
+				std::string subscripts;
+				uint64_t rest = element;
+				for (size_t dimension = lengths.size(); dimension-- > 0;) {
+					subscripts = "[" + std::to_string(rest % lengths[dimension]) + "]" + subscripts;
+					rest /= lengths[dimension];
+				}
+				addArgumentMembers(buffer, *nested, path + subscripts + ".", static_cast<uint64_t>(lastId + 1),
+					offset + layout.offsets[i] + element * stride, lastId, what, depth + 1);
+			}
+			continue;
+		}
+
+		if (buffer.members.size() >= kMaxArgumentMembers) {
+			throw CompileError(what + " has more than " + std::to_string(kMaxArgumentMembers)
+				+ " members, counting each element of its arrays of structs");
+		}
 		ArgumentMember entry;
-		entry.field = &field;
+		entry.path = path;
+		entry.type = type;
 		entry.length = type.arrayLength.value_or(1);
 		for (const uint32_t inner: type.innerArrayLengths) {
 			entry.length *= inner;
 		}
 		entry.isArray = type.arrayLength.has_value();
-		const int64_t id = field.attributes.id ? static_cast<int64_t>(*field.attributes.id) : previousMax + 1;
-		if (id <= previousMax) {
-			throw CompileError(member + " has id " + std::to_string(id) + ", which does not follow the id "
-				+ std::to_string(previousMax) + " before it; the ids of an argument buffer increase and none repeats");
-		}
 		entry.id = static_cast<uint32_t>(id);
-		previousMax = id + static_cast<int64_t>(idsTaken(type, _unit)) - 1;
-		entry.offset = layout.offsets[i];
-		const VectorLayout placed = memberLayout(type, &_unit);
+		lastId = id + static_cast<int64_t>(idsTaken(type, _unit)) - 1;
+		entry.offset = offset + layout.offsets[i];
 		entry.size = placed.size;
-		end = entry.offset + entry.size;
-		// The members' alignment, not the struct's own alignas, which MTLArgumentEncoder does not report.
-		buffer.alignment = std::max({ buffer.alignment, placed.alignment, field.alignment });
 		buffer.readsMemory = buffer.readsMemory || type.resource == ResourceKind::None;
-		buffer.members.push_back(entry);
+		buffer.members.push_back(std::move(entry));
 	}
-	buffer.encodedLength = alignTo(end, buffer.alignment);
-	if (buffer.readsMemory) {
-		declareBufferParameter(parameter, index, metalIndex);
-	}
-	_argumentBuffers.push_back(std::move(buffer));
 }
 
 // Each texture and sampler member at the next binding, then the argument buffer's reflection entry.
@@ -177,15 +362,15 @@ void Emitter::declareArgumentBufferResources() {
 		for (ArgumentMember& member: buffer.members) {
 			const std::string layout = ", \"offset\": " + std::to_string(member.offset)
 				+ ", \"size\": " + std::to_string(member.size);
-			const Type& type = member.field->type;
-			const std::string name = buffer.parameter->name + "." + member.field->name;
+			const Type& type = member.type;
+			const std::string name = buffer.parameter->name + "." + member.path;
 			std::string json;
 			if (type.resource == ResourceKind::None && !type.isPointer) {
 				Type element = type;
 				element.arrayLength.reset();
 				element.innerArrayLengths.clear();
 				element.isConst = false;
-				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Data\", \"id\": "
+				json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Data\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"type\": \"" + typeName(element) + "\""
 					+ (member.isArray ? ", \"array_stride\": " + std::to_string(arrayStrides(type, &_unit).back())
@@ -193,21 +378,21 @@ void Emitter::declareArgumentBufferResources() {
 					+ " }";
 			} else if (type.isPointer) {
 				const bool readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
-				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Pointer\", \"id\": "
+				json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Pointer\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(0) + ", \"descriptor_type\": \"Address\""
 					+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\" }";
 			} else if (type.resource == ResourceKind::Sampler) {
 				member.binding = _nextBinding++;
 				declareSamplerVariable(type, name, member.binding, member.isArray ? member.length : 0);
-				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Sampler\", \"id\": "
+				json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Sampler\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(member.binding) + ", \"descriptor_type\": \"Sampler\" }";
 			} else {
 				member.binding = _nextBinding++;
 				declareTextureVariable(type, name, member.binding, member.isArray ? member.length : 0);
 				const bool texelBuffer = type.resource == ResourceKind::TextureBuffer;
-				json = "{ \"name\": \"" + member.field->name + "\", \"kind\": \"Texture\", \"id\": "
+				json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Texture\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(member.binding) + ", \"descriptor_type\": \""
 					+ (texelBuffer ? (type.isStorageTexture() ? "StorageTexelBuffer" : "UniformTexelBuffer")
@@ -246,6 +431,35 @@ namespace {
 struct Named {
 	const StructDecl* decl;
 	bool isPointer;
+	AddressSpace space = AddressSpace::None;
+	bool isConst = false;
+	// The buffer's own name, which its textures and samplers are bound by.
+	std::string root = {};
+};
+
+// What a buffer in device memory is called under a const reference or pointer local: the same memory, bound read
+// only (rewriteArgumentBufferUses). No source name can be spelled so. Constant memory is read only as it is.
+const std::string kConstView = "const ";
+
+// A local reference or pointer bound to an argument buffer or a struct in one: the place it names.
+struct Alias {
+	std::shared_ptr<const Expression> target;
+	bool isPointer;
+};
+
+// For each helper name, the argument positions at which it takes a reference to a struct that holds textures or
+// samplers, and the parameter there.
+using ArgumentCallees = std::map<std::string, std::map<size_t, const Parameter*>>;
+
+// What "b.a.c[1].d" names in an argument buffer: its path, and, for a struct that mslc walks into or an array of
+// it, the struct and the array dimensions not yet indexed.
+struct Place {
+	std::string path;
+	const Type* type = nullptr;
+	const StructDecl* decl = nullptr;
+	std::vector<uint32_t> lengths;
+	// An element chosen by a value that is not a literal, on the way here.
+	bool dynamic = false;
 };
 
 // "a.b.c" for a chain of "." members on a name, else empty.
@@ -269,6 +483,7 @@ using ResourceRefusals = std::map<std::string, std::string>;
 
 // Turns uses of the members of a flattened parameter into the names of the bindings they were flattened to.
 struct Rewriter {
+	const TranslationUnit& unit;
 	// The argument buffers, by parameter name.
 	const std::map<std::string, Named>& buffers;
 	const ResourceStructs& structs;
@@ -276,9 +491,116 @@ struct Rewriter {
 	const std::set<std::string>& paths;
 	const ResourceCallees& callees;
 	const ResourceRefusals& refused;
+	const ArgumentCallees& byReference;
 	// Null to rewrite. Otherwise nothing is changed, and the callees given something other than the struct they
 	// take are named here; what the rewrite would refuse is thrown either way.
 	std::set<std::string>* mismatched;
+	mutable std::map<std::string, Alias> aliases = {};
+
+	// Puts the place a reference or pointer local names where the local is, at the root of a chain of members and
+	// elements.
+	void substitute(ExpressionPtr& node) const {
+		if (!node || aliases.empty()) {
+			return;
+		}
+		const auto pointer = [&](const Expression* name) -> const Alias* {
+			if (!name || name->kind != ExpressionKind::Identifier || name->fileScope) {
+				return nullptr;
+			}
+			const auto found = aliases.find(name->name);
+			return found != aliases.end() && found->second.isPointer ? &found->second : nullptr;
+		};
+		// p[0] and *p.
+		const auto element = [&](const Expression& index) -> const Alias* {
+			return index.kind == ExpressionKind::Index && index.arguments.size() == 1
+				&& literalIndex(*index.arguments[0]) == 0 ? pointer(index.left.get()) : nullptr;
+		};
+		if (node->kind == ExpressionKind::Member && node->left) {
+			const Alias* named = node->isArrow ? pointer(node->left.get()) : element(*node->left);
+			if (named) {
+				node->left = cloneExpression(*named->target);
+				node->isArrow = false;
+			} else {
+				substitute(node->left);
+			}
+		} else if (node->kind == ExpressionKind::Index && node->left) {
+			if (const Alias* named = element(*node)) {
+				node = cloneExpression(*named->target);
+			} else {
+				substitute(node->left);
+			}
+		} else if (node->kind == ExpressionKind::Identifier && !node->fileScope) {
+			const auto found = aliases.find(node->name);
+			if (found == aliases.end()) {
+				return;
+			}
+			if (found->second.isPointer) {
+				throw CompileError("the pointer \"" + node->name + "\" to an argument buffer struct is used as a value, "
+					"assigned or indexed; only its members (" + node->name + "->member) are lowered");
+			}
+			node = cloneExpression(*found->second.target);
+		}
+	}
+
+	// "constant S& r = buffer.member;" or "constant S* p = &buffer.member;": true, and the local is then another
+	// name for that place. The declaration emits nothing.
+	bool alias(VariableDeclaration& declaration) const {
+		const Type& type = declaration.type;
+		if (!declaration.initializer || declaration.isReference == type.isPointer
+			|| (type.addressSpace != AddressSpace::Constant && type.addressSpace != AddressSpace::Device)) {
+			return false;
+		}
+		ExpressionPtr* source = &declaration.initializer;
+		const auto copied = (*source)->kind == ExpressionKind::Identifier ? aliases.find((*source)->name) : aliases.end();
+		ExpressionPtr target;
+		if (type.isPointer && copied != aliases.end() && copied->second.isPointer) {
+			target = cloneExpression(*copied->second.target);
+		} else {
+			if (type.isPointer) {
+				if ((*source)->kind != ExpressionKind::Unary || (*source)->unaryOperator != UnaryOperator::AddressOf) {
+					return false;
+				}
+				source = &(*source)->left;
+			}
+			substitute(*source);
+		}
+		const Expression& named = target ? *target : **source;
+		const std::optional<Place> found = place(named);
+		if (!found || !found->decl || !found->lengths.empty()) {
+			return false;
+		}
+		const std::string quoted = "\"" + declaration.name + "\"";
+		if (found->dynamic) {
+			throw CompileError(quoted + " is bound to an element of an array of structs chosen by a value that is not "
+				"a literal (\"" + found->path + "\"), which is not lowered");
+		}
+		const std::string root = found->path.substr(0, found->path.find_first_of(".["));
+		if ((!type.isAuto && type.namedType != found->decl->name) || type.addressSpace != buffers.at(root).space) {
+			throw CompileError(quoted + " is not the type and address space of \"" + found->path + "\"");
+		}
+		if (buffers.count(declaration.name) || structs.count(declaration.name) || aliases.count(declaration.name)) {
+			throw CompileError(quoted + " is declared here and already names an argument buffer or a part of one; "
+				"mslc resolves its members by name, so it cannot be shadowed");
+		}
+		if (!target) {
+			target = cloneExpression(**source);
+		}
+		Expression* from = target.get();
+		while (from->left) {
+			from = from->left.get();
+		}
+		const Named& buffer = buffers.at(from->name);
+		if (buffer.space == AddressSpace::Device) {
+			if (buffer.isConst && !type.isConst && !type.isAuto) {
+				throw CompileError(quoted + " is not const, and \"" + found->path + "\" is const");
+			}
+			if (!buffer.isConst && type.isConst) {
+				from->name = kConstView + from->name;
+			}
+		}
+		aliases[declaration.name] = { std::shared_ptr<const Expression>(std::move(target)), type.isPointer };
+		return true;
+	}
 
 	void rename(ExpressionPtr& node, const std::string& name) const {
 		if (mismatched) {
@@ -321,11 +643,99 @@ struct Rewriter {
 		return &*found;
 	}
 
+	// The struct a walk goes into for a member of this type, or null for a leaf.
+	const StructDecl* walked(const Type& type) const {
+		const StructDecl* nested = type.isPointer || type.namedType.empty() ? nullptr : unit.findStruct(type.namedType);
+		return nested && structHolds(unit, *nested, kHoldsDescriptors | kHoldsPointers | kHoldsIds) ? nested : nullptr;
+	}
+
+	std::optional<Place> place(const Expression& node) const {
+		if (node.kind == ExpressionKind::Identifier) {
+			const auto found = node.fileScope ? buffers.end() : buffers.find(node.name);
+			if (found == buffers.end() || found->second.isPointer) {
+				return std::nullopt;
+			}
+			return Place{ found->second.root, nullptr, found->second.decl, {}, false };
+		}
+		if (node.kind == ExpressionKind::Index && node.left && node.arguments.size() == 1) {
+			// *p and p[0] of a pointer to an argument buffer.
+			if (node.left->kind == ExpressionKind::Identifier && !node.left->fileScope
+					&& literalIndex(*node.arguments[0]) == 0) {
+				const auto found = buffers.find(node.left->name);
+				if (found != buffers.end() && found->second.isPointer) {
+					return Place{ found->second.root, nullptr, found->second.decl, {}, false };
+				}
+			}
+			std::optional<Place> base = place(*node.left);
+			if (!base || base->lengths.empty()) {
+				return std::nullopt;
+			}
+			const std::optional<int64_t> index = literalIndex(*node.arguments[0]);
+			if (index && (*index < 0 || *index >= static_cast<int64_t>(base->lengths.front()))) {
+				throw CompileError("the index " + std::to_string(*index) + " is outside the array member \""
+					+ base->path + "\" of " + std::to_string(base->lengths.front()));
+			}
+			base->path += "[" + (index ? std::to_string(*index) : std::string()) + "]";
+			base->dynamic = base->dynamic || !index;
+			base->lengths.erase(base->lengths.begin());
+			return base;
+		}
+		if (node.kind != ExpressionKind::Member || !node.left) {
+			return std::nullopt;
+		}
+		std::optional<Place> base;
+		if (const auto* found = bufferOf(*node.left, node.isArrow)) {
+			base = Place{ found->second.root, nullptr, found->second.decl, {}, false };
+		} else if (!node.isArrow) {
+			base = place(*node.left);
+		}
+		if (!base || !base->decl || !base->lengths.empty()) {
+			return std::nullopt;
+		}
+		const std::vector<StructField>& fields = base->decl->fields;
+		const auto field = std::find_if(fields.begin(), fields.end(),
+			[&](const StructField& candidate) { return candidate.name == node.memberName; });
+		if (field == fields.end()) {
+			if (std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& helper) {
+					return !helper.parameters.empty() && helper.parameters[0].name == "this"
+						&& unqualifiedName(helper.name) == node.memberName;
+				})) {
+				throw CompileError("\"" + node.memberName + "\" is called on \"" + base->path + "\" (" + base->decl->name
+					+ "), and member functions of a struct in an argument buffer that holds textures, samplers, "
+					"pointers or [[id]] members are not lowered");
+			}
+			throw CompileError("the argument buffer member \"" + base->path + "\" (" + base->decl->name
+				+ ") has no member \"" + node.memberName + "\"");
+		}
+		base->path += "." + node.memberName;
+		base->type = &field->type;
+		base->decl = walked(field->type);
+		if (base->decl && field->type.arrayLength) {
+			base->lengths.push_back(*field->type.arrayLength);
+			base->lengths.insert(base->lengths.end(), field->type.innerArrayLengths.begin(),
+				field->type.innerArrayLengths.end());
+		}
+		return base;
+	}
+
+	// Rewrites the indices of a chain of members and elements that stays as written.
+	void indices(Expression& node) const {
+		if (node.kind != ExpressionKind::Member && node.kind != ExpressionKind::Index) {
+			return;
+		}
+		for (ExpressionPtr& argument: node.arguments) {
+			expression(argument);
+		}
+		if (node.left) {
+			indices(*node.left);
+		}
+	}
+
 	void declaration(const std::optional<VariableDeclaration>& declared, ExpressionPtr VariableDeclaration::* slot) const {
 		if (!declared) {
 			return;
 		}
-		if (buffers.count(declared->name) || structs.count(declared->name)) {
+		if (buffers.count(declared->name) || structs.count(declared->name) || aliases.count(declared->name)) {
 			throw CompileError("\"" + declared->name + "\" is declared here and is also an argument buffer or "
 				"struct-of-resources parameter; mslc resolves its members by name, so it cannot be shadowed");
 		}
@@ -340,23 +750,28 @@ struct Rewriter {
 		if (!node) {
 			return;
 		}
-		if (node->kind == ExpressionKind::Member && node->left) {
-			if (const auto* found = bufferOf(*node->left, node->isArrow)) {
-				const std::string& base = found->first;
-				const std::vector<StructField>& fields = found->second.decl->fields;
-				const auto field = std::find_if(fields.begin(), fields.end(),
-					[&](const StructField& candidate) { return candidate.name == node->memberName; });
-				if (field == fields.end()) {
-					throw CompileError("the argument buffer \"" + base + "\" (" + found->second.decl->name
-						+ ") has no member \"" + node->memberName + "\"");
+		substitute(node);
+		if (const std::optional<Place> named = place(*node); named && node->kind != ExpressionKind::Identifier) {
+			const Type* type = named->type;
+			if (type && type->resource != ResourceKind::None) {
+				if (named->dynamic) {
+					throw CompileError("the member \"" + named->path + "\" of an argument buffer is in an array of "
+						"structs indexed by a value that is not a literal, which would choose its descriptor at run "
+						"time; index such an array with a literal");
 				}
-				// Any other member is an ordinary access to the buffer's memory.
-				if (field->type.resource == ResourceKind::None) {
-					return;
+				rename(node, named->path);
+			} else if (named->decl) {
+				if (buffers.count(named->path)) {
+					asValue(named->path);
 				}
-				rename(node, base + "." + node->memberName);
-				return;
+				throw CompileError("the member \"" + named->path + "\" of an argument buffer is a struct (or an array "
+					"of structs) that holds textures, samplers, pointers or [[id]] members; it is not copied or used "
+					"as a value, only its members are named");
+			} else {
+				// Data or a pointer: an ordinary access to the buffer's memory.
+				indices(*node);
 			}
+			return;
 		}
 		if (node->kind == ExpressionKind::Call && node->left && node->left->kind == ExpressionKind::Identifier) {
 			call(*node);
@@ -424,13 +839,43 @@ struct Rewriter {
 		return names;
 	}
 
+	// Whether this argument names an argument buffer struct the function called takes by reference there. It stays
+	// as written, for the call to find its descriptors and address by.
+	bool passedByReference(const std::vector<std::string>& names, size_t position, const Expression& argument) const {
+		for (const std::string& name: names) {
+			const auto callee = byReference.find(name);
+			if (callee == byReference.end() || !callee->second.count(position)) {
+				continue;
+			}
+			const std::optional<Place> named = place(argument);
+			if (!named || !named->decl || !named->lengths.empty()) {
+				return false;
+			}
+			const Parameter& parameter = *callee->second.at(position);
+			const std::string what = "argument " + std::to_string(position + 1) + " of the call to \"" + name
+				+ "\" (\"" + named->path + "\")";
+			if (named->dynamic) {
+				throw CompileError(what + " is an element of an array of structs chosen by a value that is not a "
+					"literal, which is not lowered");
+			}
+			const std::string root = named->path.substr(0, named->path.find_first_of(".["));
+			if (parameter.type.namedType != named->decl->name || parameter.type.addressSpace != buffers.at(root).space) {
+				throw CompileError(what + " is not the type and address space of parameter \"" + parameter.name + "\"");
+			}
+			return true;
+		}
+		return false;
+	}
+
 	// An argument that names a struct the function called takes there becomes its members.
 	void call(Expression& node) const {
 		const std::vector<std::string> names = namesOf(node);
 		std::vector<ExpressionPtr> expanded;
 		for (size_t i = 0; i < node.arguments.size(); ++i) {
+			substitute(node.arguments[i]);
 			const auto found = structs.find(dottedName(*node.arguments[i]));
 			bool taken = false;
+			const bool referred = passedByReference(names, i, *node.arguments[i]);
 			for (const std::string& name: names) {
 				if (const auto callee = callees.find(name); callee != callees.end()) {
 					for (const auto& [position, decl]: callee->second) {
@@ -452,7 +897,7 @@ struct Rewriter {
 						+ "\", which mslc does not lower for it: " + why->second);
 				}
 			}
-			if (!taken) {
+			if (!taken && !referred) {
 				expression(node.arguments[i]);
 			}
 			if (mismatched) {
@@ -471,6 +916,14 @@ struct Rewriter {
 	}
 
 	void statement(Statement& node) const {
+		if (node.declaration && alias(*node.declaration)) {
+			node.declaration.reset();
+			node.kind = StatementKind::Compound;
+			return;
+		}
+		// A reference or pointer local lasts to the end of the statement that holds it.
+		const std::map<std::string, Alias> outer = aliases;
+		const bool declares = node.declaration.has_value();
 		expression(node.expression);
 		expression(node.assertCondition);
 		expression(node.forCondition);
@@ -495,8 +948,30 @@ struct Rewriter {
 		for (StatementPtr& child: node.switchPreamble) {
 			statement(*child);
 		}
+		if (!declares) {
+			aliases = outer;
+		}
 	}
 };
+
+ArgumentCallees findArgumentCallees(const TranslationUnit& unit);
+
+void rewriteBufferNames(const TranslationUnit& unit, Statement& body, const std::map<std::string, Named>& buffers) {
+	const ResourceStructs noStructs;
+	const std::set<std::string> noPaths;
+	const ResourceCallees noCallees;
+	const ResourceRefusals noRefusals;
+	const ArgumentCallees byReference = findArgumentCallees(unit);
+	std::map<std::string, Named> named;
+	for (const auto& [name, buffer]: buffers) {
+		named[name] = buffer;
+		named[name].root = name;
+		if (!buffer.isConst && buffer.space == AddressSpace::Device) {
+			named[kConstView + name] = { buffer.decl, buffer.isPointer, buffer.space, true, name };
+		}
+	}
+	Rewriter{ unit, named, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
+}
 
 }
 
@@ -511,14 +986,31 @@ void Emitter::rewriteArgumentBufferUses() {
 	std::map<std::string, Named> buffers;
 	for (const ArgumentBuffer& buffer: _argumentBuffers) {
 		buffers[buffer.parameter->name] = { argumentBufferStructOf(buffer.parameter->type),
-			buffer.parameter->type.isPointer };
+			buffer.parameter->type.isPointer, buffer.parameter->type.addressSpace, buffer.parameter->type.isConst };
 	}
-	Statement& body = const_cast<Statement&>(*_entryPoint->body);
-	const ResourceStructs noStructs;
-	const std::set<std::string> noPaths;
-	const ResourceCallees noCallees;
-	const ResourceRefusals noRefusals;
-	Rewriter{ buffers, noStructs, noPaths, noCallees, noRefusals, nullptr }.statement(body);
+	rewriteBufferNames(_unit, const_cast<Statement&>(*_entryPoint->body), buffers);
+	for (const auto& [name, buffer]: buffers) {
+		if (const auto bound = _bindings.find(name); bound != _bindings.end()) {
+			Binding view = bound->second;
+			view.readOnly = true;
+			view.pointeeMsl.isConst = true;
+			_bindings[kConstView + name] = view;
+		}
+	}
+}
+
+// The same for a helper's parameters that are references to argument buffer structs: each call binds the names
+// to the descriptors of what it passes (bindArgumentReference).
+void Emitter::rewriteArgumentReferences(const FunctionDecl& helper) {
+	std::map<std::string, Named> buffers;
+	for (const Parameter& parameter: helper.parameters) {
+		if (const StructDecl* decl = argumentReferenceStruct(_unit, parameter)) {
+			buffers[parameter.name] = { decl, false, parameter.type.addressSpace };
+		}
+	}
+	if (!buffers.empty() && helper.body) {
+		rewriteBufferNames(_unit, const_cast<Statement&>(*helper.body), buffers);
+	}
 }
 
 namespace {
@@ -636,7 +1128,8 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 	}
 	if (function.body) {
 		const std::map<std::string, Named> noBuffers;
-		Rewriter{ noBuffers, structs, paths, callees, refused, mismatched }.statement(*function.body);
+		const ArgumentCallees noReferences;
+		Rewriter{ unit, noBuffers, structs, paths, callees, refused, noReferences, mismatched }.statement(*function.body);
 	}
 	if (changed && !mismatched) {
 		function.parameters = std::move(expanded);
@@ -648,6 +1141,16 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 
 bool isMemberFunction(const FunctionDecl& function) {
 	return !function.parameters.empty() && function.parameters[0].name == "this";
+}
+
+bool isOverloaded(const TranslationUnit& unit, const FunctionDecl& helper) {
+	const std::string last = unqualifiedName(helper.name);
+	return std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& other) {
+			return !isMemberFunction(other) && unqualifiedName(other.name) == last
+				&& (other.name != helper.name || !sameParameterTypes(other, helper));
+		}) || std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
+			return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
+		});
 }
 
 // The helpers that take a struct of resources: those to expand, which have one definition, and the rest.
@@ -663,21 +1166,31 @@ void findResourceCallees(const TranslationUnit& unit, ResourceCallees& callees, 
 			continue;
 		}
 		const std::string last = unqualifiedName(helper.name);
-		const bool overloaded = std::any_of(unit.helpers.begin(), unit.helpers.end(), [&](const FunctionDecl& other) {
-				return !isMemberFunction(other) && unqualifiedName(other.name) == last
-					&& (other.name != helper.name || !sameParameterTypes(other, helper));
-			}) || std::any_of(unit.templates.begin(), unit.templates.end(), [&](const FunctionTemplate& declaration) {
-				return declaration.memberOf.empty() && unqualifiedName(declaration.name) == last;
-			});
 		// An expanded operator would take its members' operands, "pointer + int" among them.
 		if (last.compare(0, 8, "operator") == 0) {
 			refused[helper.name] = "it is an operator";
-		} else if (overloaded) {
+		} else if (isOverloaded(unit, helper)) {
 			refused[helper.name] = "it is overloaded";
 		} else {
 			callees[helper.name] = std::move(positions);
 		}
 	}
+}
+
+// The helpers that take an argument buffer struct by reference, or one of data with [[id]] members, and have one
+// definition.
+ArgumentCallees findArgumentCallees(const TranslationUnit& unit) {
+	ArgumentCallees callees;
+	for (const FunctionDecl& helper: unit.helpers) {
+		for (size_t i = 0; !isMemberFunction(helper) && i < helper.parameters.size(); ++i) {
+			const StructDecl* decl = constantReferenceStruct(unit, helper.parameters[i]);
+			if (decl && (argumentReferenceStruct(unit, helper.parameters[i]) || structHolds(unit, *decl, kHoldsIds))
+				&& !isOverloaded(unit, helper)) {
+				callees[helper.name][i] = &helper.parameters[i];
+			}
+		}
+	}
+	return callees;
 }
 
 // Leaves as written each helper whose body cannot be rewritten, or that some call passes something other than a

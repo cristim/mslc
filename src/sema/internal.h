@@ -237,7 +237,16 @@ constexpr uint32_t kFunctionConstantVectorSpecializationID = 0x100000;
 // lowered only as an argument buffer or struct-of-resources parameter, argument_buffers.cpp), or with a member
 // bound by [[buffer]], [[texture]] or [[sampler]].
 void requireNoResourceMembers(const StructDecl& decl);
-bool isArgumentBufferStruct(const StructDecl& decl);
+bool isArgumentBufferStruct(const TranslationUnit& unit, const StructDecl& decl);
+// Whether "decl" or a struct it holds by value has a member of one of these sorts.
+constexpr unsigned kHoldsDescriptors = 1;
+constexpr unsigned kHoldsPointers = 2;
+constexpr unsigned kHoldsIds = 4;
+bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what);
+// Whether "decl" is a member, at any depth by value, of an argument buffer struct.
+bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl);
+const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter);
+std::string placePath(const Expression& expression);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);

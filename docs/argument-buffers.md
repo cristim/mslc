@@ -9,12 +9,12 @@ buffer produces the same reflection and the same SPIR-V as before, byte for byte
 
 Per the MSL specification (section 2.13), a struct passed as `constant S& s [[buffer(n)]]` or
 `device S& s [[buffer(n)]]` is an argument buffer when it contains a texture, a sampler, or any member
-with `[[id(k)]]`. Members are textures, samplers, pointers (buffers), plain data, and arrays of those. Textures
+with `[[id(k)]]`. A struct nested in it by value counts. Members are textures, samplers, pointers (buffers), plain data, and arrays of those. Textures
 and samplers have no memory layout of their own: the app writes them into the buffer with an
 `MTLArgumentEncoder` (or `MTLResourceID` values), and the GPU reads them from it.
 
-mslc narrows that definition: a struct is an argument buffer when it has a texture or sampler member or any member
-with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
+mslc narrows that definition: a struct is an argument buffer when it has a texture or sampler member (its own or a
+nested struct's) or a member of its own with `[[id]]`. A struct whose members are only pointers, with no `[[id]]`, is a plain buffer: it keeps the
 existing lowering, in which the shader reads each pointer member's address from the buffer's memory (the
 host writes addresses at the layout's offsets, 8 bytes each). The spec counts such a struct as an
 argument buffer too, but a buffer of addresses needs no encoder and no flattening, and changing it would
@@ -55,11 +55,28 @@ assigned per entry point:
   one more than the largest id of the previous member (specification 2.13). An array member with id
   `k` and length `N` owns ids `k` to `k+N-1`; element `j` is id `k+j`. A matrix or vector takes one
   id. A struct member takes one per member, recursively, and an array of structs one per member of each
-  element; reflection lists the struct member once, with its first id, and not the ids inside it.
+  element. An `[[id]]` inside a nested struct counts from the id of the member (or array element) that holds
+  it, so `Bar { Foo foo1; Foo foo2; }` with ids 1 and 3 in `Foo` has ids 1, 3, 5 and 7.
+- **Nested structs.** A nested struct (or array of structs) that holds, at any depth, a texture, sampler,
+  pointer or `[[id]]` is flattened into its members: reflection lists one member per leaf, named by its path
+  (`foo2.t1`, `materials[1].tex`, each element of an array of structs apart), with its own id and offset in
+  the whole buffer. A nested struct of plain data is one `Data` member at its first id, and the ids inside it
+  are not listed. An argument buffer is limited to 4096 listed members. An array of structs is indexed by an
+  integer literal to reach a texture or sampler (a `constexpr` name or `2 - 1` is not folded there); any other index
+  is refused, since it would need a descriptor stride a host does not know. Data and pointers in it take any index.
 
 The descriptor types follow the top-level parameter of the same type: `texture2d<T>` (access sample or
 read) is a `SampledImage`, `access::write` and `read_write` are a `StorageImage`, `texture_buffer` is
 a `UniformTexelBuffer` or `StorageTexelBuffer`, `sampler` is a `Sampler`.
+
+- **Helpers and local names.** A helper's `constant S&` parameter takes the buffer or a struct nested in it
+  (an element of an array of structs by a literal index; `*s` and `s[0]` of a pointer to the buffer are the
+  buffer). If the struct holds a texture or sampler, or is nested in such a buffer and holds pointers, the helper
+  is emitted once per set of descriptors it is given, and takes the struct's address when the struct has pointers
+  or data. A struct of plain data, with or without `[[id]]` members, is passed as a value. A `constant` or `device`
+  reference or pointer local bound to such a place is another name for it, read only if it is to `const`; one
+  that is not to `const` is refused on a `const` buffer. `device S&` helper parameters are not
+  lowered.
 
 ## (b) Reflection
 
@@ -98,9 +115,14 @@ textures and samplers in `bindings`:
   largest member's, with a member's `alignas`) and `encoded_length` (the end of the last member rounded up
   to it). These are the offsets the shader reads at, and `sizeof` and `alignof` in the shader give the same
   two numbers, except for an `alignas` on the struct itself: the reflection leaves it out, as
-  `MTLArgumentEncoder` does. The
-  specification does not define the layout; it has been compared with `MTLArgumentEncoder` for handles and
-  pointers only, so a layout with data members is mslc's choice.
+  `MTLArgumentEncoder` does. A member's `alignas` is reported, also from a nested struct, where Apple differs:
+  for `struct Mid { texture2d<float> t; Inner in; alignas(32) float a; }` with a `float3` in `Inner`, in
+  `struct S { int h; Mid m[2]; }`, `MTLArgumentEncoder` has mslc's offsets and ids but reports
+  `encodedLength` 208 and `alignment` 16. mslc reports the shader's 224 and 32: the shader steps from one `S`
+  to the next by `sizeof`, so a host that spaces or sizes by `encoded_length` must get 224, and the larger
+  length and alignment are safe where 208 and 16 would also do. The
+  specification does not define the layout; `MTLArgumentEncoder` has been compared with it for handles, pointers
+  and the data members of a few structs, so other layouts with data members are mslc's choice.
 - **`requires`** lists what a host must do beyond binding each member's descriptor. It is absent when
   there is nothing. The one value is `buffer_memory`: allocate `encoded_length` bytes at `alignment`, bind
   them as the `Buffer` entry of the same `metal_index`, and have every non-handle member written at its
@@ -142,13 +164,16 @@ Apple rejects (mslc also rejects): the same `[[id]]` on two members, non-increas
 
 mslc refuses what Apple accepts:
 
-- A nested struct with `[[id]]` members, and a member in a union or with `[[function_constant]]`.
-- An argument buffer nested in another (struct member whose type is an argument buffer), a pointer
-  member to an argument buffer (`device Textures* textures`), an array of structs, and a C array of
-  pointers.
+- A member in a union or with `[[function_constant]]`.
+- A pointer member to an argument buffer (`device Textures* textures`), and a C array of pointers.
+- A texture or sampler in an array of structs indexed by a value that is not a literal (also a loop
+  variable or a function constant), and using a nested struct that holds textures, samplers, pointers or
+  `[[id]]` members as a value (copying it).
 - Indexing a pointer to an argument buffer past element 0 (`resArray[3]`, Tier 2 indexing), an argument
   buffer by value, or in `thread` or `threadgroup` space.
-- Using the argument buffer as a value: passing it to a helper function, copying the whole of it, or assigning into a texture or sampler member (`dst.a = src.d`).
+- Using the argument buffer as a value: copying the whole of it or a struct in it, assigning into a texture or
+  sampler member (`dst.a = src.d`), and passing it to anything but a helper's `constant S&` parameter (an
+  overloaded, template or member function, or a by-value or pointer parameter).
 - A C array of textures or samplers (`texture2d<float> t[4]`; write `array<T, N>`), an array of
   pointers, and a resource member that is not a texture, a sampler, an `array<T, N>` of those, or a
   pointer in `device` or `constant` space.

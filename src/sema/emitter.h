@@ -271,6 +271,12 @@ class Emitter {
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
+	struct ArgumentReference {
+		std::vector<std::pair<std::string, Binding>> descriptors;
+		// InvalidId when the struct is textures and samplers only, and no address is passed.
+		Id pointerType = InvalidId;
+		Id pointeeType = InvalidId;
+	};
 	struct HelperFunction {
 		const FunctionDecl* definition = nullptr;
 		std::map<std::pair<Stage, const FunctionDecl*>, Id> ids;
@@ -295,6 +301,9 @@ class Emitter {
 		// For a resource struct parameter, the caller's struct (null for any other): the helper is emitted once
 		// per list of the descriptors their fields name, and the parameter is not passed.
 		std::vector<std::shared_ptr<Binding>> resourceStructs;
+		// For a parameter that is a reference to an argument buffer struct, what the caller names (null for any
+		// other): the helper is emitted once per list of descriptors, and takes the address if it needs it.
+		std::vector<std::shared_ptr<ArgumentReference>> argumentReferences;
 		// Where the first declaration of this signature sits (FunctionDecl::order):
 		// an overload is a candidate only from there down.
 		size_t firstOrder = 0;
@@ -485,7 +494,9 @@ uint32_t descriptorSet() const {
 	// Argument buffers (docs/argument-buffers.md): a descriptor per texture and sampler member, and the other
 	// members read from the buffer's memory.
 	struct ArgumentMember {
-		const StructField* field = nullptr;
+		// The member's name, or for one inside nested structs its path ("materials[1].tex").
+		std::string path;
+		Type type;
 		uint32_t id = 0;
 		uint32_t length = 1;
 		bool isArray = false;
@@ -506,8 +517,15 @@ uint32_t descriptorSet() const {
 	std::vector<ArgumentBuffer> _argumentBuffers;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
+	static constexpr size_t kMaxArgumentMembers = 4096;
+	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
+		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
 	void declareArgumentBufferResources();
 	void rewriteArgumentBufferUses();
+	void rewriteArgumentReferences(const FunctionDecl& helper);
+	ArgumentReference argumentReference(const Expression& argument, const StructDecl& decl, const std::string& what,
+		Id& address);
+	void bindArgumentReference(const Parameter& parameter, const ArgumentReference& reference, Id address);
 	void localizeBuiltins();
 	// Whether it found any; reserve false only looks.
 	bool reserveLocalSamplers(const Statement& statement, const std::set<std::string>& used, bool reserve = true);
