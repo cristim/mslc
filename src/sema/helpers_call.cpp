@@ -857,7 +857,9 @@ bool Emitter::isConstReferenceByPointer(const FunctionDecl& function, size_t ind
 Id Emitter::deviceReferentType(const Type& type) {
 	Type pointer = type;
 	pointer.isPointer = true;
-	return bufferParamTypes(pointer).first;
+	const Id element = bufferParamTypes(pointer).first;
+	// A bool in memory is its stored byte; an OpTypeBool has no layout there.
+	return _types.isBool(element) ? _types.boolStorage(element) : element;
 }
 
 // The address a "device T &" parameter takes: the argument has to be a place in device memory of exactly T.
@@ -873,6 +875,12 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a reference that can change it");
+	}
+	// A packed vector and an unpacked one differ in size and alignment, and Apple binds neither to the other.
+	if (const std::optional<Type> place = placeType(argument);
+		place && !place->isPointer && place->namedType.empty() && place->isPacked != parameter.type.isPacked) {
+		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
+			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
 	Id address = preAddress;
 	if (parameter.type.isAtomic) {
@@ -893,12 +901,14 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		address = emitPlaceAddress(argument);
 	}
 	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	Type pointer = parameter.type;
+	pointer.isPointer = true;
 	// A buffer bound by reference is the Block form of its struct, laid out like the element form.
 	const Id referred = storage ? valueTypeAt(address) : InvalidId;
 	const std::string* named = referred != InvalidId && !parameter.type.namedType.empty()
 		? _types.structNameOf(referred, nullptr) : nullptr;
 	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
-		|| (referred != deviceReferentType(parameter.type) && !(named && *named == parameter.type.namedType))) {
+		|| (referred != bufferParamTypes(pointer).first && !(named && *named == parameter.type.namedType))) {
 		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
 			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
@@ -1143,6 +1153,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	std::vector<Id> prepared = chosenPrepared;
 	const ExpressionPtr completed = takeDefaultArguments(written, definition, receiver ? 1 : 0, prepared);
 	const Expression& call = completed ? *completed : written;
+	if (receiver && definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
+		return emitThreadgroupMemberCall(call, definition, *receiver, prepared);
+	}
 	noteCall(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&written);
@@ -1269,10 +1282,6 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		assignRhs = evaluateArgument(0);
 	}
 	if (first) {
-		if (definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
-			throw CompileError("the member function \"" + definition.name + "\" is marked threadgroup, which is only lowered "
-				"as a subscript on the object itself");
-		}
 		if (definition.parameters[0].isDeviceReference()) {
 			// "this" is the address of the object in device memory.
 			const Expression* place = receiver;
@@ -1506,7 +1515,8 @@ bool Emitter::pointerForm(const Expression& expression) {
 					&& binding->second.bufferPointeeType != InvalidId));
 	}
 	if (expression.kind == ExpressionKind::Construct && expression.isPointerCast) {
-		return expression.arguments.size() == 1;
+		// A cast to an atomic pointer is only an atomic function's argument.
+		return expression.arguments.size() == 1 && !expression.constructType->isAtomic;
 	}
 	if (expression.kind == ExpressionKind::Unary
 		&& expression.unaryOperator == UnaryOperator::AddressOf) {
@@ -1582,6 +1592,9 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 		return nullptr;
 	}
 	const Expression& root = storeRoot(place);
+	if (root.kind == ExpressionKind::Construct && root.isPointerCast && root.constructType->isAtomic) {
+		return nullptr;
+	}
 	if (root.kind == ExpressionKind::Identifier) {
 		const auto binding = root.fileScope ? _bindings.end() : _bindings.find(root.name);
 		if (binding == _bindings.end()
@@ -1600,7 +1613,7 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 	}
 	std::optional<Type> type = placeType(place);
 	// An element of a buffer pointer's element, as in s.p[i].m, has the type the pointer names.
-	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isPacked || type->isMatrix()
+	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isMatrix()
 		|| type->resource != ResourceKind::None
 		|| (type->namedType.empty() ? type->scalar == ScalarKind::Bool : !_unit.findStruct(type->namedType))) {
 		return nullptr;
