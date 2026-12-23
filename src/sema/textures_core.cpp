@@ -85,7 +85,7 @@ void Emitter::emitTextureFence(const Expression& call, const Binding& texture) {
 		throw CompileError("texture fence takes no arguments");
 	}
 	// Device (1), AcquireRelease (0x8) | ImageMemory (0x800) = 2056.
-	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048) });
+	_builder.emit(spirv::OpMemoryBarrier, { constantU32(1), constantU32(8 | 2048 | availabilitySemantics()) });
 }
 
 // calculate_clamped_lod(sampler, coordinate) and calculate_unclamped_lod(sampler, coordinate): the
@@ -166,6 +166,9 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		throw CompileError(std::string("access::") + textureAccessName(access) + " textures lower only read(), "
 			+ (access == TextureAccess::Read ? "get_num_mip_levels() and " : "statement write() and ")
 			+ "the size queries; \"" + method + "\" is not lowered yet");
+	}
+	if (texture.pointeeMsl.coherent && (method.rfind("sample", 0) == 0 || method.rfind("gather", 0) == 0)) {
+		throw CompileError("a texture with memory_coherence_device has no " + method + ", only read()");
 	}
 	if (method == "sample" && access == TextureAccess::Sample) {
 		return emitTextureSample(call, texture);

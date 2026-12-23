@@ -415,8 +415,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 				|| (argument.binding->elementPointer
 					? argument.binding->pointeeType != bufferParamTypes(type).first
 					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
-				|| (argument.binding->readOnly && canWrite)
-				? none : exact(type.isConst && !argument.binding->readOnly ? 1 : 0);
+				|| (argument.binding->readOnly && canWrite) || (given.coherent && !type.coherent)
+				? none : exact((type.isConst && !argument.binding->readOnly ? 1 : 0)
+					+ (type.coherent && !given.coherent ? 1 : 0));
 		}
 		if (argument.kind != OverloadArgument::Kind::Array) {
 			if (argument.expression->kind == ExpressionKind::IntLiteral && argument.expression->intValue == 0) {
@@ -1729,6 +1730,7 @@ Id Emitter::pointerCastValue(const Expression& cast) {
 		source.type = from.pointeeMsl;
 		source.type.isPointer = true;
 		source.type.isConst = true;
+		source.type.coherent = true;  // a cast is how coherent is dropped
 		source.name = "cast operand";
 		const Id address = bufferPointerArgument(operand, source, "the operand of a pointer cast");
 		return _builder.emitTyped(spirv::OpBitcast, pointerType, { address });
@@ -1935,6 +1937,10 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	};
 	resolve(argument);
 
+	if (root->pointeeMsl.coherent && !parameter.type.coherent) {
+		throw CompileError(what + " is a coherent pointer, and \"" + parameter.name
+			+ "\" is not coherent-qualified; only a cast drops coherent");
+	}
 	if (root->pointeeMsl.addressSpace != parameter.type.addressSpace) {
 		throw CompileError(what + " is in the "
 			+ addressSpaceName(root->pointeeMsl.addressSpace) + " address space, but "
@@ -3112,6 +3118,7 @@ std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
 	parameter.type = root->pointeeMsl;
 	parameter.type.isPointer = true;
 	parameter.type.isConst = true;
+	parameter.type.coherent = true;  // a coherent pointer compares with a plain one
 	const Id u64 = _types.scalar(ScalarKind::ULong);
 	Id sides[2];
 	const Expression* operands[2] = { expression.left.get(), expression.right.get() };
@@ -3131,6 +3138,7 @@ Binding Emitter::pointerTempBinding(const Expression& expression) {
 	parameter.type = root->pointeeMsl;
 	parameter.type.isPointer = true;
 	parameter.type.isConst = true;
+	parameter.type.coherent = true;
 	parameter.name = "pointer";
 	const Id value = bufferPointerArgument(expression, parameter, "a pointer expression");
 	Binding bound;

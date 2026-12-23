@@ -182,6 +182,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 			+ std::to_string(position + 1) + ", " + why + "; that is not lowered yet");
 	};
 	std::vector<bool> known(deduced.size(), false);
+	// The coherence T takes from the pointees of "device T *" parameters, which have to agree. T by value and
+	// from a texture drops it, so it is kept apart from the other deductions.
+	std::vector<std::optional<bool>> pointeeCoherent(deduced.size());
 	const auto bind = [&](size_t index, const Type& value) {
 		if (known[index]) {
 			return sameValueType(deduced[index].type, value) && deduced[index].type.isConst == value.isConst;
@@ -468,8 +471,19 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				}
 			}
 		}
+		if (parameter.type.isPointer) {
+			// "coherent device T *" takes the qualifier itself, so it is no part of that T.
+			if (index >= given && index < deduced.size() && !parameter.type.coherent) {
+				if (pointeeCoherent[index] && *pointeeCoherent[index] != value.coherent) {
+					return false;
+				}
+				pointeeCoherent[index] = value.coherent;
+			}
+			value.coherent = false;
+		}
 		if (known[index]) {
 			if (!sameValueType(deduced[index].type, value) || deduced[index].type.isConst != value.isConst
+				|| (value.isPointer && deduced[index].type.coherent != value.coherent)
 				|| deduced[index].type.isPointer != value.isPointer
 				|| deduced[index].type.addressSpace != value.addressSpace) {
 				return false;
@@ -482,6 +496,9 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 
 	for (size_t j = given; j < declaration.parameters.size(); ++j) {
 		const TemplateParameter& parameter = declaration.parameters[j];
+		if (j < pointeeCoherent.size() && pointeeCoherent[j].value_or(false)) {
+			deduced[j].type.coherent = true;
+		}
 		if (parameter.isType ? known[j] : !deduced[j].unbound) {
 			continue;
 		}

@@ -566,6 +566,7 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 	const auto bare = [](Type t) {
 		t.isConst = false;
 		t.isVolatile = false;
+		t.coherent = false;
 		t.isConstexpr = false;
 		t.addressSpace = AddressSpace::None;
 		return typeName(t);
@@ -573,6 +574,10 @@ void Emitter::checkReferenceReturned(const Expression& returned, std::vector<con
 	if (bare(*type) != bare(_helper->returnType)) {
 		throw CompileError(quoted + " returns a reference to " + bare(_helper->returnType) + ", which cannot be "
 			"bound to a " + bare(*type));
+	}
+	if (type->coherent && !_helper->returnType.coherent) {
+		throw CompileError(quoted + " returns a reference that is not coherent-qualified, which cannot be bound "
+			"to a coherent place");
 	}
 	if (!_helper->returnType.isConst && (type->isConst || readOnlyRoot(storeRoot(returned)))) {
 		throw CompileError(quoted + " returns a reference that is not const, which cannot be bound to a const "

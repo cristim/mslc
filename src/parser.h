@@ -342,6 +342,7 @@ private:
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
 		std::map<std::string, std::optional<FunctionConstantIndex>> constantIndexes;
+		bool typeNamedCoherent = false;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -848,6 +849,9 @@ private:
 	size_t parseSpecifierRun(Type& type);
 	void parseResourceType(Type& type);
 	bool parseQualifier(Type& type, bool afterPointer);
+	bool atCoherentQualifier(size_t position) const;
+	bool _typeNamedCoherent = false;
+	bool _traitOperand = false;
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
 	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,

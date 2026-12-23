@@ -9,7 +9,7 @@ bool sameType(const Type& a, const Type& b) {
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray;
+		&& a.isStdArray == b.isStdArray && a.coherent == b.coherent;
 }
 
 
@@ -103,6 +103,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.isDepth = alias->second.isDepth;
 	out.isMultisampled = alias->second.isMultisampled;
 	out.isConst = out.isConst || alias->second.isConst;
+	out.coherent = out.coherent || alias->second.coherent;
 	return true;
 }
 

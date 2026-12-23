@@ -808,7 +808,8 @@ void collectUnshadowed(const Statement* statement, ScopeStack& scopes, std::set<
 bool sameResourceType(const Type& have, const Type& want) {
 	return have.resource == want.resource
 		&& (!want.isTexture() || (have.scalar == want.scalar && have.isDepth == want.isDepth
-			&& have.isMultisampled == want.isMultisampled && have.textureAccess == want.textureAccess));
+			&& have.isMultisampled == want.isMultisampled && have.textureAccess == want.textureAccess
+			&& have.coherent == want.coherent));
 }
 
 uint16_t comparisonOpcode(BinaryOperator op, bool isFloat, bool isSigned) {

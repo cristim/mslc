@@ -167,6 +167,7 @@ std::shared_ptr<const Parser::Names> Parser::namesAt(const FunctionTemplate& dec
 	if (!declaration.names) {
 		Parser replay(*declaration.file);
 		replay._stopAt = declaration.endAt;
+		replay._typeNamedCoherent = declaresTypeCoherent(replay._tokens);
 		if (declaration.seeds) {
 			replay.setSeeds(*declaration.seeds);
 		}
@@ -192,6 +193,10 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 }
 
 TranslationUnit Parser::parse() {
+	// Over the tokens, since a template's body is not parsed until it is instantiated.
+	_unit.deviceCoherence = spellsDeviceCoherence(_tokens);
+	_typeNamedCoherent = declaresTypeCoherent(_tokens);
+
 	while (!at(TokenKind::EndOfFile)) {
 		parseTopLevel();
 	}
@@ -471,7 +476,7 @@ bool Parser::atAttributedVariable() const {
 
 bool Parser::atFileScopeConstant() {
 	return libraryResourcePrefixTokens() || (at(TokenKind::Identifier)
-		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text)
+		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text) || atCoherentQualifier(_position)
 			|| isResourceTypeName(current().text)
 			|| (current().text == "metal" && lookahead().kind == TokenKind::ColonColon
 				&& lookahead(2).kind == TokenKind::Identifier && isResourceTypeName(lookahead(2).text))));
@@ -1112,6 +1117,7 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->memberTemplateNames = _memberTemplateNames;
 	names->seedKeys = _seedKeys;
 	names->constantIndexes = _constantIndexes;
+	names->typeNamedCoherent = _typeNamedCoherent;
 	return names;
 }
 
@@ -1141,6 +1147,7 @@ void Parser::restoreNames(const Names& names) {
 	_memberTemplateNames = names.memberTemplateNames;
 	_seedKeys = names.seedKeys;
 	_constantIndexes = names.constantIndexes;
+	_typeNamedCoherent = names.typeNamedCoherent;
 	_frozenClasses = true;
 }
 

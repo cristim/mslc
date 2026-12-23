@@ -612,6 +612,13 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 			"constant memory or a const variable");
 	}
 
+	const bool rootCoherent = rootBinding && rootBinding->pointeeMsl.coherent;
+	if (rootCoherent && !declaration.type.coherent && !declaration.type.isAuto
+		&& declaration.type.addressSpace == AddressSpace::Device) {
+		throw CompileError("the reference \"" + declaration.name + "\" is bound to coherent memory and is not "
+			"coherent-qualified; only a cast drops coherent");
+	}
+
 	if (place.kind == ExpressionKind::Identifier && rootBinding
 		&& rootBinding->bufferPointeeType == InvalidId && rootBinding->isPointer
 		&& rootBinding->storageClass == spirv::StorageClass::Function) {
@@ -653,6 +660,7 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 	binding.pointeeType = pointee;
 	binding.storageClass = *storageClass;
 	binding.pointeeMsl = referenced;
+	binding.pointeeMsl.coherent = referenced.coherent || rootCoherent;
 	binding.structType = referenced.namedType.empty()
 		? nullptr : _unit.findStruct(referenced.namedType);
 	binding.readOnly = constReference || rootReadOnly;

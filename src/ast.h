@@ -121,6 +121,9 @@ struct Type {
 	// code), and they refuse it, since is_same<volatile int, int> is false.
 	bool isVolatile = false;
 
+	// A device pointer or reference, or a texture, that is coherent across the device.
+	bool coherent = false;
+
 	// Written as auto: the scalar, vector and name above are not known until
 	// semantic analysis deduces them from the initialiser. Only a local has one.
 	bool isAuto = false;
@@ -1053,6 +1056,9 @@ struct TranslationUnit {
 	// The file's helper functions, prototypes and definitions, in source order.
 	// A deque: the operator() of a lambda in a template instance is added while the emitter holds others.
 	std::deque<FunctionDecl> helpers;
+
+	// The source spells device coherence, so the module uses the Vulkan memory model.
+	bool deviceCoherence = false;
 
 	// Tags of the scoped enums (enum class), and metal::component: their enumerators are named
 	// only as Tag::name, and a value of one converts to nothing without a cast.

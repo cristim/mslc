@@ -1123,7 +1123,10 @@ ExpressionPtr Parser::tryParseTraitValue() {
 	std::vector<Type> operands;
 	const size_t wanted = trait == "is_same" ? 2 : 1;
 	for (;;) {
+		const bool outer = _traitOperand;
+		_traitOperand = true;
 		operands.push_back(parseType());
+		_traitOperand = outer;
 		if (operands.size() < wanted) {
 			expect(TokenKind::Comma, ("between the types of \"" + trait + "\"").c_str());
 			continue;

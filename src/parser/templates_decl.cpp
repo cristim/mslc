@@ -317,7 +317,7 @@ void Parser::refuseBarePointers(size_t first, const std::set<std::string>& typeP
 		}
 		bool spaced = false;
 		for (; before > first && (addressSpaceFor(word(before)) || isTypeQualifier(word(before))
-			|| isIntegerSpecifier(word(before)) || word(before) == "typename"); --before) {
+			|| isIntegerSpecifier(word(before)) || word(before) == "typename" || word(before) == "coherent"); --before) {
 			spaced = spaced || addressSpaceFor(word(before)).has_value();
 		}
 		if (!spaced) {

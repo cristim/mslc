@@ -107,6 +107,11 @@ std::optional<uint32_t> Parser::tryParseArrayLength() {
 	return length;
 }
 
+// A type of that name, which a source older than Metal 3.2 may declare, wins over the qualifier.
+bool Parser::atCoherentQualifier(size_t position) const {
+	return !_typeNamedCoherent && coherentQualifierAt(_tokens, position);
+}
+
 // One type qualifier or address space at the cursor, applied to the type. MSL
 // takes them on either side of the type name, so "In const in", "float const *p"
 // and "const In in" are the same declaration. Before a "*" they qualify the
@@ -122,6 +127,21 @@ bool Parser::parseQualifier(Type& type, bool afterPointer) {
 	if (text == "alignas" && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas is not valid between the qualifiers and the type, or on a parameter; write it "
 			"before the declaration or after the variable's name");
+	}
+
+	if (atCoherentQualifier(_position)) {
+		if (afterPointer) {
+			throw CompileError("a pointer may not be qualified with coherent after \"*\"; write it before the type");
+		}
+		advance();
+		// coherent(threadgroup) is the coherence a device pointer has without the word.
+		if (match(TokenKind::LParen)) {
+			type.coherent = advance().text == "device" || type.coherent;
+			expect(TokenKind::RParen, "to close coherent(");
+		} else {
+			type.coherent = true;
+		}
+		return true;
 	}
 
 	AddressSpace space;
@@ -323,6 +343,7 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	element.isConstexpr = qualifiers.isConstexpr;
 	element.isStatic = qualifiers.isStatic;
 	element.addressSpace = qualifiers.addressSpace;
+	element.coherent = qualifiers.coherent;
 	type = element;
 }
 
@@ -629,8 +650,18 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	// are the same declaration spelled two ways. Reading them as two fixed
 	// sequences took "const" as the whole prefix and then read "device" as a type
 	// name, so the parameter became "Vertex" and the list ended at the "*".
-	while (parseQualifier(type, false)) {
-	}
+	// Whether coherent is written here, rather than carried by an alias or a deduced template argument.
+	bool spelledCoherent = false;
+	const auto parseQualifiers = [&] {
+		for (;;) {
+			const bool coherentWord = atCoherentQualifier(_position);
+			if (!parseQualifier(type, false)) {
+				return;
+			}
+			spelledCoherent = spelledCoherent || coherentWord;
+		}
+	};
+	parseQualifiers();
 	const bool prefixQualified = type.isConst || type.addressSpace != AddressSpace::None;
 
 	// metal::sampler and metal::texture2d, which Apple takes as the unqualified names.
@@ -722,7 +753,7 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	} else if (size_t interpolantTokens = 0; atInterpolant(interpolantTokens)) {
 		parseInterpolant(type, interpolantTokens);
 	} else if (!name.empty() && resolveTypeName(name, type)) {
-		if (type.isPointer && prefixQualified) {
+		if (type.isPointer && (prefixQualified || spelledCoherent)) {
 			throw CompileError("a const or an address space written before a pointer alias is not supported; "
 				"put it in the alias");
 		}
@@ -753,8 +784,7 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 	const bool aliasPointer = type.isPointer;
 	const bool aliasArray = type.arrayLength && !type.isStdArray;
 	const bool constBefore = type.isConst;
-	while (parseQualifier(type, false)) {
-	}
+	parseQualifiers();
 	if (aliasPointer && type.isConst != constBefore) {
 		throw CompileError("a const written after a pointer alias is not supported; put it in the alias");
 	}
@@ -775,6 +805,19 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		if (auto length = tryParseArrayLength()) {
 			type.arrayLength = length;
 		}
+	}
+
+	if (spelledCoherent && type.resource != ResourceKind::None) {
+		throw CompileError("coherent does not apply to a texture or a sampler; a texture takes "
+			"memory_coherence_device as its third template argument");
+	}
+	// A trait's operand keeps it: coherent uint is a type of its own there.
+	if (type.coherent && !_traitOperand && type.addressSpace != AddressSpace::Device
+		&& type.resource == ResourceKind::None) {
+		if (spelledCoherent) {
+			throw CompileError("pointer to address space other than device may not be coherent-qualified");
+		}
+		type.coherent = false;
 	}
 
 	return type;
@@ -846,6 +889,7 @@ void Parser::parseResourceType(Type& type) {
 		Type alias;
 		if (!_enumTypes.count(component) && resolveTypeName(component, alias) && !alias.isVector() && !alias.isMatrix() && alias.namedType.empty()) {
 			alias.isConst = false;
+			alias.coherent = false;
 			component = typeName(alias);
 		} else if (!_enumTypes.count(component) && resolveTypeName(component, alias) && isDeductionMarker(alias)
 			&& !alias.isVector() && !alias.isMatrix() && !alias.isPointer && !alias.arrayLength) {
@@ -902,6 +946,20 @@ void Parser::parseResourceType(Type& type) {
 			throw CompileError(name + " access::" + access + " is not lowered yet; mslc lowers "
 				"access::sample, which is the default, access::read, access::write and access::read_write");
 		}
+	}
+	// memory_coherence_threadgroup, the default, or memory_coherence_device.
+	if (match(TokenKind::Comma)) {
+		while (kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon
+			&& (current().text == "metal" || current().text == "memory_coherence")) {
+			advance();
+			advance();
+		}
+		const std::string coherence = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
+		if (coherence != "memory_coherence_threadgroup" && coherence != "memory_coherence_device") {
+			throw CompileError(name + " takes memory_coherence_threadgroup or memory_coherence_device, written "
+				"out, as its third template argument");
+		}
+		type.coherent = coherence == "memory_coherence_device";
 	}
 
 	closeAngle(("to close the sampled type of " + name).c_str());

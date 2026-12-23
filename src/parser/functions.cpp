@@ -1209,6 +1209,9 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 		bound.arrayLength.reset();
 		bound.innerArrayLengths.clear();
 		if (patType.isConst || !ptrOrRef) { bound.isConst = false; }
+		// "coherent device T *" takes the qualifier itself; T by value drops it.
+		if (patType.coherent && !gotType.coherent) { return false; }
+		if (patType.coherent || !ptrOrRef) { bound.coherent = false; }
 		if (known[idx]) { return sameFullType(arguments[idx].type, bound, true); }
 		known[idx] = true;
 		arguments[idx] = TemplateArgument { true, bound, 0, false };

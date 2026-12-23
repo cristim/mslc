@@ -643,6 +643,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			};
 			if (pointer(a) && pointer(b)) {
 				if (a.type.addressSpace != b.type.addressSpace || (b.type.isConst && !a.type.isConst)
+					|| (b.type.coherent && !a.type.coherent)
 					|| isInstance(source, a.type) || isInstance(target, b.type)) {
 					return false;
 				}
@@ -650,6 +651,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				pointee.isPointer = false;
 				pointee.addressSpace = AddressSpace::None;
 				pointee.isConst = a.type.isConst && !b.type.isConst;
+				pointee.coherent = a.type.coherent && !b.type.coherent;
 				if (isVectorPattern(*to.declaration, b.type)) {
 					if (!matchVector(pointee, b.type)) {
 						return false;
@@ -659,7 +661,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						return false;
 					}
 				} else if (isParameter(*from.declaration, a.type) || isVectorPattern(*from.declaration, a.type)
-					|| a.type.isConst != b.type.isConst || !sameValueType(a.type, b.type)) {
+					|| a.type.isConst != b.type.isConst || a.type.coherent != b.type.coherent
+					|| !sameValueType(a.type, b.type)) {
 					return false;
 				}
 				continue;
