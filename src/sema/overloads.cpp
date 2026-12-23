@@ -62,8 +62,13 @@ std::vector<std::string> Emitter::namesOfCall(const Expression& call, std::set<s
 		}
 		// A type of the file scope associates the file scope: its f is found from inside a namespace too.
 		// A namespace that is inline associates its enclosing one, and a namespace its inline members.
-		const size_t scope = type.rfind("::");
-		std::vector<std::string> spaces { scope == std::string::npos ? std::string() : type.substr(0, scope) };
+		// A member of a struct associates the namespace around the struct, not the struct's own functions.
+		std::string around = type;
+		do {
+			const size_t scope = around.substr(0, around.find('<')).rfind("::");
+			around = scope == std::string::npos ? std::string() : around.substr(0, scope);
+		} while (_unit.findStruct(around));
+		std::vector<std::string> spaces { around };
 		for (size_t k = 0; k < spaces.size(); ++k) {
 			const std::string current = spaces[k];
 			const auto add = [&](const std::string& space) {
@@ -319,19 +324,30 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	struct TemplateCandidate {
 		const FunctionTemplate* declaration;
 		const FunctionDecl* pattern;
+		// The signature without the call's explicit arguments, which partial ordering compares; null when it
+		// cannot be read without them.
+		const FunctionDecl* ordering;
 		size_t given;
 		std::vector<TemplateArgument> arguments;
 	};
 	std::vector<TemplateCandidate> patterns;
 	std::string templateList;
 	for (const FunctionTemplate* declaration: templates) {
-		TemplateCandidate candidate { declaration, nullptr, call.left->templateArguments.size(), {} };
+		TemplateCandidate candidate { declaration, nullptr, nullptr, call.left->templateArguments.size(), {} };
 		candidate.pattern = templatePattern(*declaration, call.left->templateArguments, candidate.arguments);
 		if (!candidate.pattern) {
 			continue;
 		}
 		templateList += (templateList.empty() ? "" : ", ") + describeTemplate(*declaration, *candidate.pattern);
 		if (acceptsArgumentCount(candidate.pattern->parameters, call.arguments.size() + objects)) {
+			candidate.ordering = candidate.given ? nullptr : candidate.pattern;
+			if (candidate.given) {
+				try {
+					std::vector<TemplateArgument> unused;
+					candidate.ordering = templatePattern(*declaration, {}, unused);
+				} catch (const CompileError&) {
+				}
+			}
 			patterns.push_back(std::move(candidate));
 		}
 	}
@@ -399,11 +415,22 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	}
 	const bool reverseAssignArgs = !receiver && isAssignmentOperatorCall(call) && arguments.size() == 2;
 	bool anyEvaluated = false;
+	// A member call inside an argument evaluates a receiver of its own; this call's is put back after them.
+	const Id pendingObject = std::exchange(_pendingObject, InvalidId);
+	const Id pendingAddress = std::exchange(_pendingAddress, InvalidId);
 	for (size_t step = objects; step < arguments.size(); ++step) {
 		const size_t i = reverseAssignArgs ? (step == 0 ? 1 : 0) : step;
 		OverloadArgument& argument = arguments[i];
 		if (argument.kind == OverloadArgument::Kind::Array || argument.kind == OverloadArgument::Kind::Resource
 			|| argument.pointerLike || argument.resourceStruct) {
+			// An array<T, N> passed by value is read in its turn, before a later argument can change it.
+			if (argument.kind == OverloadArgument::Kind::Array && !argument.offsetPointer && argument.binding
+				&& argument.binding->pointeeMsl.isStdArray
+				&& std::any_of(lists.begin(), lists.end(), [&](const std::vector<Parameter>* list) {
+					return (*list)[i].type.isStdArray && !(*list)[i].isReference;
+				})) {
+				argument.value = emitExpression(*argument.expression);
+			}
 			continue;
 		}
 		const bool bound = std::any_of(lists.begin(), lists.end(), [&](const std::vector<Parameter>* list) {
@@ -428,13 +455,15 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				+ "\" is an element or member that a mutable reference could bind, which is not lowered "
 				"when choosing among overloads (a vector component cannot be bound); name a local instead");
 		}
-		argument.value = emitExpression(*argument.expression);
+		argument.value = emitNamed(*argument.expression);
 		anyEvaluated = true;
 		if (const Id type = _builder.typeOf(argument.value); !_types.matrixInfo(type) && _types.componentOf(type) != InvalidId) {
 			argument.width = _types.vectorWidth(type);
 			argument.packed = _unit.namesPackedType ? writtenPacking(*argument.expression) : std::optional<bool>(false);
 		}
 	}
+	_pendingObject = pendingObject;
+	_pendingAddress = pendingAddress;
 	// Positions that are not evaluated keep their place, so prepared[i] is argument i.
 	if (anyEvaluated) {
 		prepared.clear();
@@ -482,7 +511,11 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	// Whether the second template's parameters can all be read off the first's, by value types, pointers,
 	// class template instances and consistent markers; anything else (arrays) is left unordered.
 	const auto deducibleFrom = [&](const TemplateCandidate& from, const TemplateCandidate& to) {
-		if (from.pattern->parameters.size() != to.pattern->parameters.size()) {
+		// Both as written, or both with the explicit arguments put in: a mix would order one by its arguments.
+		const bool written = from.ordering && to.ordering;
+		const FunctionDecl& source = *(written ? from.ordering : from.pattern);
+		const FunctionDecl& target = *(written ? to.ordering : to.pattern);
+		if (source.parameters.size() != target.parameters.size()) {
 			return false;
 		}
 		const auto isParameter = [](const FunctionTemplate& declaration, const Type& type) {
@@ -544,8 +577,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			return !isTemplateMarker(have) && elem.scalar == want.scalar;
 		};
 		const auto matchInstance = [&](const auto& self, const Type& a, const Type& b) -> bool {
-			const DependentInstance& have = from.pattern->dependentInstances.at(a.namedType);
-			const DependentInstance& want = to.pattern->dependentInstances.at(b.namedType);
+			const DependentInstance& have = source.dependentInstances.at(a.namedType);
+			const DependentInstance& want = target.dependentInstances.at(b.namedType);
 			if (have.classTemplate != want.classTemplate || have.arguments.size() != want.arguments.size()) {
 				return false;
 			}
@@ -559,8 +592,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					if (x.value != y.value) {
 						return false;
 					}
-				} else if (isInstance(*to.pattern, y.type)) {
-					if (!isInstance(*from.pattern, x.type) || x.type.isConst != y.type.isConst
+				} else if (isInstance(target, y.type)) {
+					if (!isInstance(source, x.type) || x.type.isConst != y.type.isConst
 						|| !self(self, x.type, y.type)) {
 						return false;
 					}
@@ -582,16 +615,16 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						return false;
 					}
 				} else if (isParameter(*from.declaration, x.type) || isVectorPattern(*from.declaration, x.type)
-					|| isInstance(*from.pattern, x.type)
+					|| isInstance(source, x.type)
 					|| !sameValueType(x.type, y.type) || x.type.isConst != y.type.isConst) {
 					return false;
 				}
 			}
 			return true;
 		};
-		for (size_t i = 0; i < to.pattern->parameters.size(); ++i) {
-			const Parameter& a = from.pattern->parameters[i];
-			const Parameter& b = to.pattern->parameters[i];
+		for (size_t i = 0; i < target.parameters.size(); ++i) {
+			const Parameter& a = source.parameters[i];
+			const Parameter& b = target.parameters[i];
 			const auto plain = [](const Parameter& p) {
 				return !p.type.isPointer && !p.type.arrayLength && p.type.resource == ResourceKind::None;
 			};
@@ -601,7 +634,7 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 			};
 			if (pointer(a) && pointer(b)) {
 				if (a.type.addressSpace != b.type.addressSpace || (b.type.isConst && !a.type.isConst)
-					|| isInstance(*from.pattern, a.type) || isInstance(*to.pattern, b.type)) {
+					|| isInstance(source, a.type) || isInstance(target, b.type)) {
 					return false;
 				}
 				Type pointee = a.type;
@@ -623,17 +656,26 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				continue;
 			}
 			if (pointer(a) && plain(b) && (!b.isReference || (b.type.isConst && b.type.addressSpace == AddressSpace::Thread))
-				&& isParameter(*to.declaration, b.type) && !isInstance(*from.pattern, a.type)) {
+				&& isParameter(*to.declaration, b.type) && !isInstance(source, a.type)) {
 				if (!bind(b.type.namedType, a.type)) {
 					return false;
 				}
 				continue;
 			}
-			if (!plain(a) || !plain(b) || a.isReference != b.isReference || a.type.isConst != b.type.isConst) {
+			if (!plain(a) || !plain(b) || a.isReference != b.isReference) {
 				return false;
 			}
-			if (isInstance(*to.pattern, b.type)) {
-				if (!isInstance(*from.pattern, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
+			// A reference's const is not part of what is deduced, and the reference that has it is the more
+			// specialised ([temp.deduct.partial]). Not where the explicit arguments are put in: those already
+			// make a template look more specialised than it is.
+			const bool ignoresConst = a.isReference && written;
+			if (!ignoresConst ? a.type.isConst != b.type.isConst : b.type.isConst && !a.type.isConst) {
+				return false;
+			}
+			Type given = a.type;
+			given.isConst = given.isConst && !ignoresConst;
+			if (isInstance(target, b.type)) {
+				if (!isInstance(source, a.type) || !matchInstance(matchInstance, a.type, b.type)) {
 					return false;
 				}
 			} else if (isVectorPattern(*to.declaration, b.type)) {
@@ -643,10 +685,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 					return false;
 				}
 			} else if (isParameter(*to.declaration, b.type)) {
-				if (!bind(b.type.namedType, a.type)) {
+				if (!bind(b.type.namedType, given)) {
 					return false;
 				}
-			} else if (isInstance(*from.pattern, a.type) || isParameter(*from.declaration, a.type)
+			} else if (isInstance(source, a.type) || isParameter(*from.declaration, a.type)
 				|| isVectorPattern(*from.declaration, a.type) || !sameValueType(a.type, b.type)) {
 				return false;
 			}
@@ -813,8 +855,38 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 	}
 	if (viable.empty()) {
+		// Advice for the two arrays C++ does not pass to a pointer that looks like theirs, only where that is
+		// the reason: the candidate would take the argument if it were T[N], or packed as the parameter is.
+		std::string advice;
+		for (const HelperFunction* candidate: candidates) {
+			const std::vector<Parameter>& list = candidate->definition->parameters;
+			for (size_t i = objects; i < arguments.size() && i < list.size(); ++i) {
+				const OverloadArgument& argument = arguments[i];
+				if (argument.kind != OverloadArgument::Kind::Array || !list[i].type.isPointer) {
+					continue;
+				}
+				const Type& given = argument.binding->pointeeMsl;
+				Binding ignored = *argument.binding;
+				ignored.pointeeMsl.isStdArray = false;
+				OverloadArgument retry = argument;
+				retry.binding = &ignored;
+				Parameter parameter = list[i];
+				parameter.type.isPacked = given.isPacked;
+				if ((!given.isStdArray && list[i].type.isPacked == given.isPacked)
+					|| conversionCost(retry, parameter).rank == kNoConversion) {
+					continue;
+				}
+				advice = !given.isStdArray
+					? "; a packed vector and an unpacked one are different types, so a pointer parameter has to name "
+						"the array's"
+					: std::string("; a metal::array is a class and converts to no pointer, so ")
+						+ (argument.binding->storageClass == spirv::StorageClass::Workgroup
+							? "pass a built-in threadgroup array"
+							: "take it by thread array<T, N> & reference, or pass a built-in array");
+			}
+		}
 		throw CompileError("no matching function for call to \"" + name + "\"; candidates: "
-			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList));
+			+ describeOverloads(candidates) + (templateList.empty() ? "" : "; templates: " + templateList) + advice);
 	}
 
 	const auto moreSpecialized = [&](const HelperFunction* first, const HelperFunction* second) {
