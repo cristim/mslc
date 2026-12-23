@@ -2,9 +2,9 @@
 
 namespace mslc {
 
-std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
+std::optional<Type> Parser::declaredPartType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index && !operand.isDereference) {
-		std::optional<Type> base = declaredPartType(*operand.left);
+		std::optional<Type> base = declaredPartType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -19,13 +19,15 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 		return base;
 	}
 	if (operand.kind != ExpressionKind::Member) {
-		return declaredObjectType(operand);
+		return declaredObjectType(operand, instanced);
 	}
-	const std::optional<Type> owner = declaredPartType(*operand.left);
-	if (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow) {
+	// A field of "this" has no recorded object type to start from.
+	const bool ofThis = _memberFields && operand.left->kind == ExpressionKind::Identifier && operand.left->name == "this";
+	const std::optional<Type> owner = ofThis ? std::nullopt : declaredPartType(*operand.left, instanced);
+	if (!ofThis && (!owner || owner->arrayLength || owner->namedType.empty() || owner->isPointer != operand.isArrow)) {
 		return std::nullopt;
 	}
-	const StructDecl* decl = _unit.findStruct(owner->namedType);
+	const StructDecl* decl = _unit.findStruct(ofThis ? _memberStruct : owner->namedType);
 	if (!decl) {
 		return std::nullopt;
 	}
@@ -35,6 +37,74 @@ std::optional<Type> Parser::declaredPartType(const Expression& operand) const {
 		}
 	}
 	return std::nullopt;
+}
+
+// Whether an expression only names a place, so that leaving it unevaluated changes nothing.
+static bool onlyNames(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::Identifier:
+		case ExpressionKind::IntLiteral:
+			return true;
+		case ExpressionKind::Member:
+			return onlyNames(*expression.left);
+		case ExpressionKind::Index:
+			return onlyNames(*expression.left) && std::all_of(expression.arguments.begin(), expression.arguments.end(),
+				[](const ExpressionPtr& argument) { return onlyNames(*argument); });
+		default:
+			return false;
+	}
+}
+
+ExpressionPtr Parser::staticMemberAccess(Expression& member) {
+	// ++, --, an assignment and a comma have the type of one of their operands.
+	Expression* object = member.left.get();
+	for (;;) {
+		if (object->kind == ExpressionKind::Unary && (object->unaryOperator == UnaryOperator::PreIncrement
+			|| object->unaryOperator == UnaryOperator::PreDecrement || object->unaryOperator == UnaryOperator::PostIncrement
+			|| object->unaryOperator == UnaryOperator::PostDecrement)) {
+			object = object->left.get();
+		} else if (object->kind == ExpressionKind::Assign) {
+			object = object->left.get();
+		} else if (object->kind == ExpressionKind::Comma) {
+			object = object->right.get();
+		} else {
+			break;
+		}
+	}
+	std::string owner;
+	if (_memberFields && object->kind == ExpressionKind::Identifier && object->name == "this") {
+		owner = _memberStruct;
+	} else if ((object->kind == ExpressionKind::Construct || object->kind == ExpressionKind::InitList)
+		&& object->constructType && !member.isArrow) {
+		owner = object->constructType->namedType;
+	} else {
+		Expression* root = object;
+		while ((root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) && root->left) {
+			root = root->left.get();
+		}
+		// In an instance the parameter's type is the bound one.
+		const RestoreFlag bound(root->templateDependent, false);
+		const std::optional<Type> type = declaredPartType(*object);
+		if (!type || type->arrayLength || type->isPointer != member.isArrow) {
+			return nullptr;
+		}
+		owner = type->namedType;
+	}
+	const std::string name = owner + "::" + member.memberName;
+	if (owner.empty() || !findDependentMember(name) || !isStaticMember(name)) {
+		return nullptr;
+	}
+	ExpressionPtr constant = makeIdentifier(name, member.line);
+	if (onlyNames(*member.left)) {
+		return constant;
+	}
+	auto comma = std::make_unique<Expression>();
+	comma->kind = ExpressionKind::Comma;
+	comma->line = member.line;
+	comma->left = std::move(member.left);
+	comma->right = std::move(constant);
+	measure(*comma);
+	return comma;
 }
 
 ExpressionPtr Parser::foldStdArrayCall(ExpressionPtr& receiver) {
@@ -137,6 +207,11 @@ ExpressionPtr Parser::parsePostfix() {
 			parseMemberTemplateArguments(*member, keyword);
 			measure(*member);
 			expression = std::move(member);
+			if (!at(TokenKind::LParen)) {
+				if (ExpressionPtr constant = staticMemberAccess(*expression)) {
+					expression = std::move(constant);
+				}
+			}
 			continue;
 		}
 
@@ -195,6 +270,8 @@ void Parser::parseMemberTemplateArguments(Expression& member, bool keyword) {
 		}
 		if (at(TokenKind::Greater) && lookahead().kind == TokenKind::LParen) {
 			advance();
+			// "<>" too: it names the templates alone.
+			member.hasTemplateArguments = true;
 			member.templateArguments = std::move(arguments);
 			taken = true;
 		}
@@ -311,6 +388,10 @@ ExpressionPtr Parser::parsePrimary() {
 	// bool-from-pointer have no lowered representation.
 	static const char* const kStringLimit = "mslc has no string type, so char pointers, "
 		"char arrays and bool-from-pointer are not lowered";
+	// A token a pack expansion left where there is no expression; its text says why.
+	if (at(TokenKind::Invalid)) {
+		throw CompileError(std::string(current().text));
+	}
 	if (at(TokenKind::StringLiteral)) {
 		throw CompileError(std::string("a string literal is not lowered; ") + kStringLimit);
 	}
@@ -526,7 +607,50 @@ ExpressionPtr Parser::parsePrimary() {
 		};
 		const std::string_view text = resolved;
 
+		if (const auto variable = _variableTemplates.find(resolved); variable != _variableTemplates.end()
+			&& (fileScoped || !isLocal(resolved))) {
+			// Kept alive while the arguments are read, which can declare instances.
+			const std::shared_ptr<const ClassTemplate> declaration = variable->second;
+			consumeName();
+			if (!at(TokenKind::Less)) {
+				throw CompileError("the variable template \"" + resolved + "\" needs template arguments, as in \""
+					+ declaration->spelled + "<...>\"");
+			}
+			return instantiateVariable(*declaration, parseTemplateArguments(declaration->name));
+		}
+
+		// "P(1u, 2u)" and "P{1u, 2u}" of a class template: its arguments are deduced.
+		if (const auto primary = _classTemplates.find(resolved); primary != _classTemplates.end()
+			&& (fileScoped || !isLocal(resolved))
+			&& (lookahead(spelledTokens).kind == TokenKind::LParen || lookahead(spelledTokens).kind == TokenKind::LBrace)) {
+			const std::shared_ptr<const ClassTemplate> declaration = primary->second;
+			const size_t atLine = line();
+			consumeName();
+			const bool braced = at(TokenKind::LBrace);
+			if (!braced) {
+				advance();
+			}
+			std::vector<ExpressionPtr> arguments = braced ? parseBracedArguments()
+				: parseArgumentList("to close a constructor's argument list");
+			Type type;
+			ExpressionPtr made = constructDeduced(*declaration, std::move(arguments), type, atLine);
+			if (made->kind != ExpressionKind::Call && made->kind != ExpressionKind::InitList) {
+				throw CompileError("a copy written as \"" + declaration->spelled + "(object)\" inside an expression is not "
+					"lowered; write the object");
+			}
+			return made;
+		}
+
 		Type type;
+		// "sizeof(S<T>::b(x))": in a signature a dependent name is a value, so a type here takes the candidate out.
+		if (_signatureOnly && atDependentQualifiedName() && resolveTypeName(text, type)) {
+			if (lookahead(spelledTokens).kind == TokenKind::LBrace) {
+				throw CompileError("\"" + std::string(text) + "{...}\" needs \"typename\" before a member named through a "
+					"template parameter");
+			}
+			throw SubstitutionFailure("\"" + std::string(text) + "\" is a type, which a member named through a template "
+				"parameter is only with \"typename\" before it");
+		}
 		const bool tagHidden = objectHidesTag(resolved);
 		if (!tagHidden && resolveTypeName(text, type) && type.namedType.empty()) {
 			// A type name in expression position constructs a value: float(x),
@@ -579,8 +703,24 @@ ExpressionPtr Parser::parsePrimary() {
 			Type type;
 			type.namedType = braced;
 			list->constructType = type;
+			list = constructFromList(type, std::move(list), false);
 			list->namesConcreteStruct = resolved.rfind("<template ", 0) != 0;
 			return list;
+		}
+
+		// P(v), P() and T(v), where the name is a typedef or a template parameter of a pixel data type.
+		if (const StructDecl* decl = !tagHidden && (fileScoped || !isLocal(resolved)) ? _unit.findStruct(braced) : nullptr;
+			decl && decl->pixel && lookahead(spelledTokens).kind == TokenKind::LParen) {
+			auto expression = std::make_unique<Expression>();
+			expression->kind = ExpressionKind::Construct;
+			expression->line = line();
+			expression->constructType = Type();
+			expression->constructType->namedType = braced;
+			consumeName();
+			advance();
+			expression->arguments = parseArgumentList("to close a constructor's argument list");
+			measure(*expression);
+			return expression;
 		}
 
 		// A struct's name and an argument list call its constructor.
@@ -643,8 +783,9 @@ ExpressionPtr Parser::parsePrimary() {
 			}
 			expression->intKind = constant->second.kind;
 			expression->enumName = constant->second.owner;
-			expression->intValue = static_cast<uint64_t>(value < 0 ? -value : value);
-			if (value >= 0) {
+			// A negated literal of a char or short would be promoted to int, and not have the enum's type.
+			expression->intValue = static_cast<uint64_t>(value < 0 && !expression->isNarrowSigned() ? -value : value);
+			if (value >= 0 || expression->isNarrowSigned()) {
 				return expression;
 			}
 
@@ -688,7 +829,9 @@ ExpressionPtr Parser::parsePrimary() {
 		// declaration or directive in B, but it is still B's lookup that also reaches the
 		// library when B brings metal in too (directly, as namespace metal itself, or
 		// transitively), so collectMembers walks from the written scope.
-		if (spelled.parts.size() > 1) {
+		// A type bound in a block is no namespace, whatever one shares its spelling.
+		const std::string* first = spelled.parts.size() > 1 ? blockName(spelled.parts[0]) : nullptr;
+		if (spelled.parts.size() > 1 && (!first || first->empty())) {
 			const std::string scope = namespaceOf(spelled, spelled.parts.size() - 1);
 			if (!scope.empty()) {
 				std::set<std::string> seen, found;

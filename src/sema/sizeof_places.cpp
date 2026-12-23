@@ -479,7 +479,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			const std::optional<Type> argument = sizeofExpressionType(*call.arguments[i]);
 			if (!argument || isEnumerator(*call.arguments[i]) || parameter.isReference || type.isPointer || type.arrayLength
 				|| type.addressSpace != AddressSpace::None || type.resource != ResourceKind::None
-				|| !type.vectorWidthParam.empty() || pattern->dependentInstances.count(type.namedType)) {
+				|| type.hasSizeParam() || pattern->dependentInstances.count(type.namedType)) {
 				return std::nullopt;
 			}
 			if (!isTemplateMarker(type)) {
@@ -604,8 +604,10 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						return std::nullopt;
 					}
 					OverloadArgument argInfo = classifyArgument(*expression.arguments[0]);
-					if (!arg->enumName.empty()) {
-						argInfo.tag = arg->enumName;
+					// An enumerator is typed here as its underlying integer; enumOf still knows its enum.
+					Type indexType = *arg;
+					if (indexType.enumName.empty()) {
+						indexType.enumName = enumOf(*expression.arguments[0]).value_or(std::string());
 					}
 					const auto indexTypeCost = [&](const OverloadArgument& argInfo, const Type& argType,
 						const Parameter& parameter) {
@@ -630,10 +632,6 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 							return argInfo.kind == OverloadArgument::Kind::Variable && argInfo.inDevice && sameShape
 								? exact(type.isConst ? 1 : 0) : none;
 						}
-						if (enumArgument && argType.scalar != ScalarKind::Int) {
-							throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
-								"lowered yet (it promotes to its own type)");
-						}
 						if (parameter.isMutableReference()) {
 							return argInfo.changeable && sameShape ? exact(0) : none;
 						}
@@ -654,7 +652,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 								? exact(qualification) : none;
 						}
 						if (!argType.isScalar() || argType.isMatrix() || !argType.namedType.empty()
-							|| (enumArgument && argType.enumName == "metal::component")) {
+							|| _unit.scopedEnums.count(argType.enumName)) {
 							return none;
 						}
 						if (type.isVector()) {
@@ -663,7 +661,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						if (type.isMatrix() || !type.namedType.empty() || !type.isScalar() || type.scalar == ScalarKind::Void) {
 							return none;
 						}
-						return scalarConversionCost(argType.scalar, type.scalar, enumArgument);
+						return scalarConversionCost(argType.scalar, type.scalar, argType.enumName);
 					};
 					std::vector<std::pair<HelperFunction*, std::vector<ConversionCost>>> viable;
 					for (HelperFunction* op: helpersNamed(owner->name + "::operator[]")) {
@@ -678,7 +676,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 						if (idx.type.isPointer || idx.type.arrayLength || idx.type.resource != ResourceKind::None) {
 							return std::nullopt;
 						}
-						const ConversionCost aCost = indexTypeCost(argInfo, *arg, idx);
+						const ConversionCost aCost = indexTypeCost(argInfo, indexType, idx);
 						if (aCost.rank == kNoConversion) {
 							continue;
 						}
@@ -725,6 +723,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return std::nullopt;
 			}
 			if (yes->scalar == no->scalar && yes->vectorWidth == no->vectorWidth) {
+				// Two different enums, or an enum and an integer, stored alike still meet as int.
+				const auto first = enumOf(*expression.arguments[0]);
+				const auto second = enumOf(*expression.arguments[1]);
+				if (yes->isScalar() && first && second && *first != *second) {
+					return promoted(*yes);
+				}
 				return yes;
 			}
 			if (yes->isScalar() != no->isScalar()) {
@@ -780,7 +784,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				return std::nullopt;
 			}
 			const std::vector<HelperFunction*> set = helpersNamed(names.front());
-			const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
+			const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl, expression);
 			std::set<std::string> beside = expression.left->stdlibBeside;
 			if (names.front().compare(0, stdlibPrefix.size(), stdlibPrefix) == 0 && !isMemberName(names.front())) {
 				beside.insert(names.front().substr(stdlibPrefix.size()));
@@ -834,7 +838,8 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				if (floatScope && scalarOperands && takesScalarsHere
 					&& (!isSelect || (!args[2].isVector() && args[2].scalar == ScalarKind::Bool))) {
 					Type out = args[0];
-					out.scalar = ScalarKind::Float;
+					// ilogb returns an int whatever it takes.
+					out.scalar = builtin && builtin->shape == MathShape::Ilogb ? ScalarKind::Int : ScalarKind::Float;
 					out.isConst = false;
 					out.addressSpace = AddressSpace::None;
 					return out;
@@ -880,6 +885,9 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				}
 				if (returnsComponent(builtin->shape)) {
 					return scalarOf(type.scalar);
+				}
+				if (builtin->shape == MathShape::Ilogb) {
+					type.scalar = ScalarKind::Int;
 				}
 				if (builtin->shape == MathShape::Classify) {
 					type.scalar = ScalarKind::Bool;
@@ -1000,6 +1008,7 @@ uint64_t Emitter::sizeofOperand(const Expression& operand) {
 			&& type.resource == ResourceKind::None && !type.isAuto) {
 			throw CompileError("the type of this sizeof operand is not recorded; write sizeof(<type>)");
 		}
+		requireSizeGiven(type, _unit);
 		return sizeofType(type, _unit);
 	};
 
@@ -1089,6 +1098,98 @@ bool Emitter::mayBePacked(const Expression& expression) {
 		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
 }
 
+std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
+	if (const std::optional<Type> type = loweredExpressionType(expression)) {
+		return type->isPacked;
+	}
+	if (const Expression* call = operatorCall(expression)) {
+		return writtenPacking(*call);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Identifier:
+			return std::nullopt;
+		case ExpressionKind::Member: {
+			// A field has its declared type; anything else that is a vector here is a swizzle.
+			const Expression* call = operatorCall(*expression.left);
+			const StructDecl* owner = structOf(call ? *call : *expression.left);
+			if (!owner) {
+				return false;
+			}
+			std::string declared;
+			const size_t field = fieldIndexOf(*owner, expression.memberName, declared);
+			return field < owner->fields.size() ? std::optional<bool>(owner->fields[field].type.isPacked) : std::nullopt;
+		}
+		case ExpressionKind::Index: {
+			// *(p + i), *q++: the pointee of the pointer that is stepped. Otherwise an element or a column of
+			// something that is not packed is not packed either.
+			if (const Binding* root = pointerForm(*expression.left) ? pointerRoot(*expression.left) : nullptr) {
+				return root->pointeeMsl.isPacked;
+			}
+			return structOf(*expression.left) ? std::nullopt : writtenPacking(*expression.left);
+		}
+		case ExpressionKind::Call: {
+			const Expression& callee = *expression.left;
+			std::vector<const Type*> results;
+			if (callee.kind == ExpressionKind::Member) {
+				const StructDecl* owner = structOf(*callee.left);
+				if (!owner) {
+					return false; // a texture's or another library member
+				}
+				for (const HelperFunction* member: helpersNamed(owner->name + "::" + callee.memberName)) {
+					results.push_back(&returnTypeOf(*member->definition));
+				}
+				if (results.empty()) {
+					return std::nullopt;
+				}
+			} else {
+				for (const HelperFunction* helper: helpersCalled(expression)) {
+					results.push_back(&returnTypeOf(*helper->definition));
+				}
+				const std::vector<const FunctionTemplate*> templates = templatesCalled(expression);
+				// A template named as a library function competes with it, and the winner is not known here.
+				if (!templates.empty() && stdlibLookup("metal!", callee.name).hasName) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+				for (const FunctionTemplate* declaration: templates) {
+					std::vector<TemplateArgument> arguments;
+					if (const FunctionDecl* pattern = templatePattern(*declaration, callee.templateArguments, arguments)) {
+						results.push_back(&pattern->returnType);
+					}
+				}
+				if (results.empty()) {
+					// A library function returns a vector; a lambda or another object that is called may not.
+					return _bindings.count(callee.name) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			for (const Type* result: results) {
+				if (result->isAuto || (isTemplateMarker(*result) && !result->isVector()) || result->isPacked != results.front()->isPacked) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			return results.front()->isPacked;
+		}
+		default: {
+			// A shift keeps its left operand's packing, and a packed left operand keeps its own under every binary
+			// operator (Apple). Otherwise what the walk does not model is a vector only where no operand is packed.
+			if (expression.kind == ExpressionKind::Binary) {
+				const auto left = writtenPacking(*expression.left);
+				if (left == true || expression.binaryOperator == BinaryOperator::ShiftLeft
+					|| expression.binaryOperator == BinaryOperator::ShiftRight) {
+					return left;
+				}
+			}
+			bool unknown = false;
+			const auto operand = [&](const ExpressionPtr& child) {
+				unknown = unknown || (child && writtenPacking(*child) != std::optional<bool>(false));
+			};
+			operand(expression.left);
+			operand(expression.right);
+			std::for_each(expression.arguments.begin(), expression.arguments.end(), operand);
+			return unknown ? std::nullopt : std::optional<bool>(false);
+		}
+	}
+}
+
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector
 // element requested").
 bool Emitter::isAddressable(const Expression& operand) {
@@ -1135,6 +1236,7 @@ const StructField* Emitter::qualifiedMember(const Expression& expression) {
 
 uint64_t Emitter::alignofOperand(const Expression& operand) {
 	if (const StructField* member = qualifiedMember(operand)) {
+		requireSizeGiven(member->type, _unit);
 		return std::max<uint64_t>(alignofType(member->type, _unit), member->alignment);
 	}
 	const std::optional<Type> type = sizeofExpressionType(operand);
@@ -1142,6 +1244,7 @@ uint64_t Emitter::alignofOperand(const Expression& operand) {
 		throw CompileError("alignof of this expression is not lowered: its type is not one mslc reads from the "
 			"declarations; write alignof(<type>)");
 	}
+	requireSizeGiven(*type, _unit);
 	uint64_t alignment = alignofType(*type, _unit);
 	if (operand.kind == ExpressionKind::Identifier && !operand.fileScope) {
 		const auto binding = _bindings.find(operand.name);
@@ -1240,6 +1343,11 @@ Id Emitter::constantReferenceArgument(const Expression& argument, const Paramete
 	}
 	if (isVectorComponent(argument)) {
 		throw CompileError(what + " is a component of a vector, which a reference parameter cannot name" + reason);
+	}
+	if (const Expression& root = storeRoot(argument); root.kind == ExpressionKind::Identifier && !findBinding(root)
+		&& (functionConstantNamed(root.name) || _derivedFunctionConstants.count(root.name))) {
+		throw CompileError(what + " is a function constant or a constant derived from one, which mslc does not bind "
+			"to a reference yet" + reason);
 	}
 	if (!inConstantSpace(argument)) {
 		throw CompileError(what + " is not in the constant address space" + reason

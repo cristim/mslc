@@ -16,7 +16,7 @@ Id Emitter::emitUnary(const Expression& expression) {
 	if (isStep(expression.unaryOperator)) {
 		return emitStep(expression, true);
 	}
-	const Id operand = emitExpression(*expression.left);
+	const Id operand = pixelValue(emitExpression(*expression.left));
 	const Id type = _builder.typeOf(operand);
 
 	if (_types.isBFloat(type)) {
@@ -269,6 +269,12 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 	if (trueType == falseType) {
 		return trueType;
 	}
+	if (const StructDecl* pixel = pixelOf(trueType)) {
+		return conditionalType(pixelAluType(*pixel), falseType);
+	}
+	if (const StructDecl* pixel = pixelOf(falseType)) {
+		return conditionalType(trueType, pixelAluType(*pixel));
+	}
 
 	TypeTable::StructForm form;
 	if (_types.structForm(trueType, form) || _types.structForm(falseType, form)) {
@@ -302,6 +308,7 @@ Id Emitter::conditionalType(Id trueType, Id falseType) {
 }
 
 Id Emitter::toConditionalType(Id value, Id type) {
+	value = _builder.typeOf(value) == type ? value : pixelValue(value);
 	const Id from = _builder.typeOf(value);
 	if (_types.vectorWidth(type) > 1 && _types.vectorWidth(from) == 1) {
 		return broadcast(value, type);
@@ -314,19 +321,40 @@ Id Emitter::toConditionalType(Id value, Id type) {
 // memory, evaluating both and selecting is the same and costs no branch.
 // Otherwise the values go in their own blocks and meet in an OpPhi, as in
 // emitShortCircuit, so `i < n ? buf[i] : 0.0f` never reads buf[n].
+// With one temporary arm C++ copies the other into the result, which the select does not.
+void Emitter::refuseMixedCopy(const Expression& conditional, Id value) {
+	const std::string* name = _types.structNameOf(_builder.typeOf(value), nullptr);
+	if (name && declaresCopy(*name) && isPrvalue(*conditional.arguments[0]) != isPrvalue(*conditional.arguments[1])) {
+		throw CompileError("a conditional with one temporary arm copies \"" + *name + "\", which has a copy "
+			"constructor to run, and that is not lowered yet");
+	}
+}
+
 Id Emitter::emitConditional(const Expression& expression) {
 	checkConditionalOperands(*expression.left, *expression.arguments[0], *expression.arguments[1]);
 	const Id condition = emitCondition(*expression.left);
 	const Expression& whenTrue = *expression.arguments[0];
 	const Expression& whenFalse = *expression.arguments[1];
+	// Arms of two different types, an enum among them, meet in the usual arithmetic conversions even where
+	// both are stored as one narrow integer ([expr.cond] 7).
+	const auto trueTag = enumOf(whenTrue);
+	const auto falseTag = enumOf(whenFalse);
+	const bool mixedEnums = trueTag && falseTag && *trueTag != *falseTag;
+	const auto armsType = [&](Id trueType, Id falseType) {
+		const Id common = conditionalType(trueType, falseType);
+		return mixedEnums && _types.vectorWidth(common) == 1 && !_types.isFloat(common)
+			&& (_types.isBool(common) || _types.bitWidth(common) < 32) ? promotedTo(1) : common;
+	};
 
 	if (isSafeToEvaluateUnchosen(whenTrue) && isSafeToEvaluateUnchosen(whenFalse)) {
 		Id trueValue = emitExpression(whenTrue);
 		Id falseValue = emitExpression(whenFalse);
-		const Id type = conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
+		const Id type = armsType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
 		trueValue = toConditionalType(trueValue, type);
 		falseValue = toConditionalType(falseValue, type);
-		return _builder.emitTyped(spirv::OpSelect, type, { condition, trueValue, falseValue });
+		const Id chosen = _builder.emitTyped(spirv::OpSelect, type, { condition, trueValue, falseValue });
+		refuseMixedCopy(expression, chosen);
+		return chosen;
 	}
 
 	const Id trueLabel = _builder.nextId();
@@ -348,7 +376,7 @@ Id Emitter::emitConditional(const Expression& expression) {
 	beginBlock(falseLabel);
 	Id falseValue = emitExpression(whenFalse);
 	const Id falseEnd = _currentBlock;
-	const Id type = conditionalType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
+	const Id type = armsType(_builder.typeOf(trueValue), _builder.typeOf(falseValue));
 	falseValue = toConditionalType(falseValue, type);
 	terminate(spirv::OpBranch, { mergeLabel });
 	std::vector<spirv::Instruction> falseBody = _builder.takeFunctionsFrom(mark);
@@ -359,7 +387,9 @@ Id Emitter::emitConditional(const Expression& expression) {
 	_builder.appendFunctions(std::move(falseBody));
 
 	beginBlock(mergeLabel);
-	return _builder.emitTyped(spirv::OpPhi, type, { trueValue, trueEnd, falseValue, falseEnd });
+	const Id chosen = _builder.emitTyped(spirv::OpPhi, type, { trueValue, trueEnd, falseValue, falseEnd });
+	refuseMixedCopy(expression, chosen);
+	return chosen;
 }
 
 // Whether an expression may split into several blocks: a && or || on scalars,
@@ -371,6 +401,14 @@ bool containsBranchingOperator(const Expression& expression) {
 				|| expression.binaryOperator == BinaryOperator::LogicalOr))) {
 		return true;
 	}
+	// The add of a threadgroup atomic_float is a loop (atomicFloatAddLoop). The atomic's type is not known
+	// here, and splitting a condition that did not need it is harmless.
+	if (expression.kind == ExpressionKind::Call && expression.left->kind == ExpressionKind::Identifier) {
+		const std::string name = builtinCalleeName(expression.left->name);
+		if (name == "atomic_fetch_add_explicit" || name == "atomic_fetch_sub_explicit") {
+			return true;
+		}
+	}
 
 	const auto contains = [](const ExpressionPtr& child) {
 		return child && containsBranchingOperator(*child);
@@ -380,6 +418,12 @@ bool containsBranchingOperator(const Expression& expression) {
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
 		if (contains(argument)) {
+			return true;
+		}
+	}
+	// A braced list, as in "float{ a && b }".
+	for (const InitializerElement& element: expression.elements) {
+		if (contains(element.value)) {
 			return true;
 		}
 	}
@@ -408,6 +452,23 @@ Id Emitter::emitBinary(const Expression& expression) {
 }
 
 Id Emitter::emitBinaryOperation(BinaryOperator op, Id left, Id right) {
+	// A pixel data type is its ALU value here. == and != with one on the left take the same pixel data type and
+	// give one bool; Apple finds its ALU type on that side ambiguous.
+	const StructDecl* pixel = pixelOf(_builder.typeOf(left));
+	if (pixel && (op == BinaryOperator::Equal || op == BinaryOperator::NotEqual)) {
+		if (pixel != pixelOf(_builder.typeOf(right))) {
+			throw CompileError("== and != after " + pixel->name + " take another " + pixel->name
+				+ "; write a value of its ALU type before it");
+		}
+		// Apple compares the stored bits: snorm8 -128 and -127 are both -1.0 and not equal.
+		const uint32_t n = pixel->pixel->bits ? pixel->pixel->channels : 1;
+		const Id lanes = _builder.emitTyped(op == BinaryOperator::Equal ? spirv::OpIEqual : spirv::OpINotEqual,
+			_types.vector(ScalarKind::Bool, n), { pixelBits(left, *pixel), pixelBits(right, *pixel) });
+		return n == 1 ? lanes : _builder.emitTyped(
+			op == BinaryOperator::Equal ? spirv::OpAll : spirv::OpAny, _boolType, { lanes });
+	}
+	left = pixelValue(left);
+	right = pixelValue(right);
 	const Id leftType = _builder.typeOf(left);
 
 	if (op != BinaryOperator::LogicalAnd && op != BinaryOperator::LogicalOr
@@ -541,6 +602,15 @@ Id Emitter::emitArithmetic(BinaryOperator op, Id left, Id right) {
 	const uint32_t leftWidth = _types.vectorWidth(leftType);
 	const uint32_t rightWidth = _types.vectorWidth(rightType);
 	const auto emit = [&](Id type, Id leftOperand, Id rightOperand) {
+		// A computed constant is evaluated whether or not the source's conditions reach its use, so a zero
+		// divisor, for which SPIR-V leaves the behaviour undefined, becomes one.
+		if (_computingConstant && (op == BinaryOperator::Divide || op == BinaryOperator::Modulo)
+			&& !_types.isFloat(type)) {
+			const uint32_t width = _types.vectorWidth(type);
+			const Id zero = _builder.emitTyped(spirv::OpIEqual,
+				width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType, { rightOperand, _types.zero(type) });
+			rightOperand = _builder.emitTyped(spirv::OpSelect, type, { zero, _types.one(type), rightOperand });
+		}
 		return _builder.emitTyped(arithmeticOpcode(op, _types.isFloat(type),
 			_types.isSignedInt(type)), type, { leftOperand, rightOperand });
 	};
@@ -749,6 +819,8 @@ Id Emitter::emitMatrixProduct(BinaryOperator op, Id left, Id right) {
 // converts the sum back to int.
 Id Emitter::emitCompoundOperation(BinaryOperator op, Id current, Id value) {
 	const Id targetType = _builder.typeOf(current);
+	refusePixel(targetType);
+	value = pixelValue(value);
 	// A scalar bool value promotes to int; a bool target is still refused below.
 	if (_builder.typeOf(value) == _boolType && targetType != _boolType) {
 		value = convert(value, _boolType, promotedTo(1));

@@ -6,7 +6,8 @@ identical seeded inputs, and reports any output difference.
 
 Exit status: 0 every compared case matched, 1 a mismatch, a failed negative control, a
 zero-output run or a reflection disagreement, 2 a harness error, 3 nothing could be
-compared (skipped, with the reason), 77 Metal or lavapipe is not available here.
+compared (skipped, with the reason), 77 Metal or lavapipe is not available here, or
+Apple's compiler is older than the file's // NEEDS-METAL: line.
 See tools/diffcheck/README.md.
 """
 
@@ -299,6 +300,10 @@ def check_file(opts, path, std=None, run=None):
     d["run"].update(run or {})
     work = tempfile.mkdtemp(prefix="diffcheck-", dir=os.environ.get("TMPDIR"))
     try:
+        needs = d.get("needs_metal")
+        if needs and not hosts.apple_has_metal(opts.metal, needs, path, work, std or opts.std):
+            return [{"entry": opts.entry or "*", "status": "skipped", "cases": [], "needs_metal": True,
+                     "reason": "needs Metal %d.%d, and Apple's compiler here is older" % needs}]
         vs, fs = opts.vertex or d["run"].get("vertex"), opts.fragment or d["run"].get("fragment")
         if bool(vs) != bool(fs):
             return [{"entry": "*", "status": "error", "cases": [], "reason": "graphics needs both a vertex and a fragment name"}]
@@ -508,6 +513,8 @@ def main(argv=None):
         return ERROR
     if "error" in statuses:
         return ERROR
+    if not opts.corpus and any(r.get("needs_metal") for r in results):
+        return hostenv.SKIP
     compared = sum(1 for r in results if r["status"] not in ("skipped", "error", "invalid"))
     if compared < opts.min_compared:
         print("diffcheck: %d compared, --min-compared wants %d" % (compared, opts.min_compared), file=sys.stderr)
