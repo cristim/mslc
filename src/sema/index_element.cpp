@@ -439,6 +439,31 @@ const Expression& Emitter::withObject(const Expression& expression, const Expres
 	return copy;
 }
 
+// The caller's scope while a callee is inlined into it, restored on the way out.
+struct Emitter::InlineFrame {
+	Emitter& e;
+	std::map<std::string, Binding> bindings, fileScope;
+	FileScopeView::Stack views;
+	std::vector<JumpTarget> jumps;
+	const FunctionDecl* helper;
+	explicit InlineFrame(Emitter& emitter) : e(emitter), bindings(std::move(emitter._bindings)),
+		fileScope(std::move(emitter._fileScopeBound)), views(std::move(emitter._fileScopeViews)),
+		jumps(std::move(emitter._jumpTargets)), helper(emitter._helper) {
+		e._bindings.clear();
+		e._fileScopeBound.clear();
+		e._fileScopeViews.clear();
+		e._jumpTargets.clear();
+	}
+	~InlineFrame() {
+		e._bindings = std::move(bindings);
+		e._fileScopeBound = std::move(fileScope);
+		e._fileScopeViews = std::move(views);
+		e._jumpTargets = std::move(jumps);
+		e._helper = helper;
+		e._inlining.pop_back();
+	}
+};
+
 // A write through a non-const "thread T& operator[](I) thread" (cristim/mslc#470). A Function pointer cannot be
 // returned from an OpFunction or merged by OpPhi, so the callee is inlined: "this" is bound to the caller's own
 // object (no copy), the statements before its one terminal "return <place>;" are emitted here, and the address
@@ -522,31 +547,8 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	}
 	noteCall(definition);
 
-	struct Frame {
-		Emitter& e;
-		std::map<std::string, Binding> bindings, fileScope;
-		FileScopeView::Stack views;
-		std::vector<JumpTarget> jumps;
-		const FunctionDecl* helper;
-		explicit Frame(Emitter& emitter) : e(emitter), bindings(std::move(emitter._bindings)),
-			fileScope(std::move(emitter._fileScopeBound)), views(std::move(emitter._fileScopeViews)),
-			jumps(std::move(emitter._jumpTargets)), helper(emitter._helper) {
-			e._bindings.clear();
-			e._fileScopeBound.clear();
-			e._fileScopeViews.clear();
-			e._jumpTargets.clear();
-		}
-		~Frame() {
-			e._bindings = std::move(bindings);
-			e._fileScopeBound = std::move(fileScope);
-			e._fileScopeViews = std::move(views);
-			e._jumpTargets = std::move(jumps);
-			e._helper = helper;
-			e._inlining.pop_back();
-		}
-	};
 	_inlining.push_back(&definition);
-	const Frame frame(*this);
+	const InlineFrame frame(*this);
 	_helper = &definition;
 	bindFileScopeArrays(definition.globalsBefore);
 	if (elsewhere) {
@@ -999,6 +1001,115 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 
 	return _builder.emitTyped(spirv::OpAccessChain, _types.pointer(*storageClass, component),
 		{ address, index.constant ? constantU32(*index.constant) : index.id });
+}
+
+// A member function of a threadgroup object. A call cannot be passed a pointer into threadgroup memory, so
+// the body is emitted here, with "this" bound to the object where it lives, as the subscript above is. It has
+// to be statements then one final return, taking its parameters by value.
+Id Emitter::emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition,
+	const Expression& receiver, const std::vector<Id>& prepared) {
+	const std::string quoted = "\"" + definition.name + "\"";
+	const auto unsupported = [&](const std::string& why) {
+		return CompileError(quoted + " is marked threadgroup, which is lowered only when its body is statements "
+			"then one final return and its parameters are taken by value; " + why);
+	};
+	const Statement* body = definition.body.get();
+	const bool nothing = returnsVoid(definition);
+	const bool returnsLast = body && !body->children.empty()
+		&& body->children.back()->kind == StatementKind::Return;
+	const size_t statements = body ? body->children.size() - (returnsLast ? 1 : 0) : 0;
+	if (!body || (!nothing && !returnsLast)) {
+		throw unsupported("this one does not end in a return");
+	}
+	for (size_t i = 0; i < statements; ++i) {
+		if (containsReturn(*body->children[i])) {
+			throw unsupported("this one returns early");
+		}
+	}
+	if (definition.returnsReference) {
+		throw unsupported("this one returns a reference");
+	}
+	for (size_t i = 1; i < definition.parameters.size(); ++i) {
+		const Parameter& parameter = definition.parameters[i];
+		if (parameter.isReference || parameter.type.isPointer || parameter.type.resource != ResourceKind::None
+			|| parameter.type.isStdArray || parameter.type.arrayLength) {
+			throw unsupported("parameter \"" + parameter.name + "\" is not a value");
+		}
+	}
+	if (std::find(_inlining.begin(), _inlining.end(), &definition) != _inlining.end()) {
+		throw CompileError("recursive call: " + quoted + " calls itself; SPIR-V for Vulkan forbids recursion");
+	}
+	if (!validMemberReceiver(definition, receiver)) {
+		throw CompileError("the member function " + quoted + " is marked threadgroup, and the object is not in "
+			"that address space");
+	}
+	const Type& self = definition.parameters[0].type;
+	const Expression* place = &receiver;
+	while (place->kind == ExpressionKind::Comma) {
+		if (_pendingObject == InvalidId) {
+			emitExpression(*place->left);
+		}
+		place = place->right.get();
+	}
+	Id thisAddress = std::exchange(_pendingAddress, InvalidId);
+	_pendingObject = InvalidId;
+	if (thisAddress == InvalidId) {
+		thisAddress = emitPlaceAddress(*place);
+	}
+	if (_types.storageClassOf(_builder.typeOf(thisAddress)) != spirv::StorageClass::Workgroup) {
+		throw unsupported("the object is not a threadgroup variable or an element of one");
+	}
+	if (!self.isConst && readOnlyRoot(storeRoot(*place))) {
+		throw CompileError("the member function " + quoted + " is not const, and the object it is called on is "
+			"const");
+	}
+	std::vector<Id> values;
+	for (size_t i = 1; i < definition.parameters.size(); ++i) {
+		const size_t a = i - 1;
+		const Id value = !prepared.empty() && prepared[a] != InvalidId ? prepared[a]
+			: emitExpression(*call.arguments[a]);
+		values.push_back(convertImplicit(value, declaredTypeOf(definition.parameters[i].type)));
+	}
+	noteCall(definition);
+
+	_inlining.push_back(&definition);
+	const InlineFrame frame(*this);
+	_helper = &definition;
+	bindFileScopeArrays(definition.globalsBefore);
+	Binding bound;
+	bound.id = thisAddress;
+	bound.isPointer = true;
+	bound.pointeeType = valueTypeAt(thisAddress);
+	bound.storageClass = spirv::StorageClass::Workgroup;
+	bound.pointeeMsl = self;
+	bound.pointeeMsl.isConst = false;
+	bound.structType = self.namedType.empty() ? nullptr : _unit.findStruct(self.namedType);
+	bound.readOnly = self.isConst;
+	bound.isAddress = true;
+	_bindings[definition.parameters[0].name] = bound;
+	for (size_t i = 1; i < definition.parameters.size(); ++i) {
+		const Parameter& parameter = definition.parameters[i];
+		if (parameter.name.empty()) {
+			continue;
+		}
+		const Id type = declaredTypeOf(parameter.type);
+		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, type),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { variable, values[i - 1] });
+		bindLocal(parameter.name, variable, type, parameter.type);
+	}
+	for (size_t i = 0; i < statements; ++i) {
+		emitStatement(*body->children[i]);
+	}
+	if (nothing) {
+		return InvalidId;
+	}
+	const Statement& last = *body->children.back();
+	if (!last.expression) {
+		throw unsupported("its return has no value");
+	}
+	return convertImplicit(emitExpression(*last.expression), declaredTypeOf(returnTypeOf(definition)));
 }
 
 } // namespace mslc
