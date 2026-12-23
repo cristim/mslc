@@ -765,6 +765,10 @@ uint32_t descriptorSet() const {
 	std::vector<std::string> namesOfCall(const Expression& call, std::set<std::string>* adlOnly = nullptr);
 	const StructDecl* adlStructOf(const Expression& argument);
 	bool inConstantSpace(const Expression& place);
+	bool inDeviceSpace(const Expression& place);
+	Id deviceReferentType(const Type& type);
+	Id deviceReferenceArgument(const Expression& argument, const Parameter& parameter, const std::string& callee,
+		size_t position);
 	std::optional<Type> placeType(const Expression& place);
 	void checkReferenceReturned(const Expression& returned, std::vector<const Expression*>& calls);
 	std::optional<Type> sizeofPlaceType(const Expression& place);
@@ -885,6 +889,8 @@ uint32_t descriptorSet() const {
 		// A place in the constant address space (a constant buffer, a file-scope constant, or a
 		// constant reference parameter of this function): the only thing a constant reference binds.
 		bool inConstant = false;
+		// A place in device memory: the only thing a device reference binds.
+		bool inDevice = false;
 		// Names a pointer or a buffer that is not a local array: not lowered as an argument.
 		bool pointerLike = false;
 		// &a[i], a + n or a - n on a buffer's pointer: binding is that buffer's, whose type it has.
@@ -1008,6 +1014,7 @@ uint32_t descriptorSet() const {
 	Id emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& values, Id type);
 	Id emitComposedMath(MathShape shape, const std::vector<Id>& values, Id type, bool preciseVariant = false);
 	Id atomicMemberAddress(const Expression& element, const std::string& function, bool& isSigned);
+	Id atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat);
 	Id atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat = nullptr);
 	Id atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value);
 	Id emitAtomicCall(const Expression& expression);
