@@ -158,6 +158,8 @@ bool Emitter::validMemberReceiver(const FunctionDecl& definition, const Expressi
 	}
 	const AddressSpace space = definition.parameters[0].type.addressSpace;
 	if (space == AddressSpace::Constant) return inConstantSpace(receiver);
+	if (space == AddressSpace::Device) return inDeviceSpace(receiver);
+	if (space == AddressSpace::Threadgroup) return inThreadgroupSpace(receiver);
 	if (space != AddressSpace::Thread) return true;
 	const OverloadArgument object = classifyArgument(receiver);
 	return !(object.kind == OverloadArgument::Kind::Variable && !object.inThread);
@@ -367,7 +369,9 @@ const FunctionDecl* Emitter::indexOperatorPlace(const Expression& index) {
 	const StructDecl* owner = indexOperatorOwner(index);
 	std::vector<Id> prepared;
 	const HelperFunction* op = owner ? resolveIndexOverload(index, *owner, prepared, true) : nullptr;
-	return op && op->definition->returnsReference && !op->definition->returnType.isConst ? op->definition : nullptr;
+	// A threadgroup one is always inlined, so a const result is a place too.
+	return op && op->definition->returnsReference && (!op->definition->returnType.isConst
+		|| op->definition->parameters[0].type.addressSpace == AddressSpace::Threadgroup) ? op->definition : nullptr;
 }
 
 // The place a chain names once the operator[] call nearest its head is inlined: the address that call
@@ -400,7 +404,11 @@ const Expression* Emitter::bindIndexOperatorPlace(const Expression& place, Index
 	binding.id = address;
 	binding.isPointer = true;
 	binding.pointeeType = valueTypeAt(address);
+	binding.storageClass = *_types.storageClassOf(_builder.typeOf(address));
 	binding.pointeeMsl = referenced;
+	binding.pointeeMsl.addressSpace = binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer
+		? AddressSpace::Device : binding.storageClass == spirv::StorageClass::Workgroup ? AddressSpace::Threadgroup
+		: binding.pointeeMsl.addressSpace;
 	binding.structType = referenced.namedType.empty() ? nullptr : _unit.findStruct(referenced.namedType);
 	binding.isAddress = true;
 	_bindings[name->name] = binding;
@@ -436,17 +444,20 @@ const Expression& Emitter::withObject(const Expression& expression, const Expres
 // object (no copy), the statements before its one terminal "return <place>;" are emitted here, and the address
 // of that place is the result, which the caller then stores through. A receiver that is itself such a call is
 // bound first; one that is a value (S{...}[1] = x) is a temporary the write lands in, as on Apple.
-Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced) {
+Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructDecl& owner, Type& referenced,
+	bool reading) {
 	if (const Expression* object = bindIndexOperatorPlace(*expression.left, IndexPlace::Lowerable)) {
-		return emitIndexOperatorAddress(withObject(expression, *object), owner, referenced);
+		return emitIndexOperatorAddress(withObject(expression, *object), owner, referenced, reading);
 	}
 	const Id savedObject = std::exchange(_pendingObject, InvalidId);
 	const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
 	std::vector<Id> prepared;
 	HelperFunction* op = resolveIndexOverload(expression, owner, prepared, false);
 	const FunctionDecl& definition = *op->definition;
-	if (!definition.returnsReference || definition.returnType.isConst
-		|| !definition.parameters[0].isMutableReference()) {
+	const AddressSpace objectSpace = definition.parameters[0].type.addressSpace;
+	const bool elsewhere = objectSpace == AddressSpace::Device || objectSpace == AddressSpace::Threadgroup;
+	if (!definition.returnsReference || (!reading && (definition.returnType.isConst
+		|| (elsewhere ? definition.parameters[0].type.isConst : !definition.parameters[0].isMutableReference())))) {
 		throw CompileError("expression is not assignable");
 	}
 	const std::string quoted = "\"" + owner.name + "::operator[]\"";
@@ -474,8 +485,8 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 			"called on is const");
 	}
 	if (!validMemberReceiver(definition, receiver)) {
-		throw CompileError("the member function \"operator[]\" is called on an object in device, constant or "
-			"threadgroup memory, which Apple rejects");
+		throw CompileError("the member function \"operator[]\" is called on an object in an address space it is not "
+			"marked for, which Apple rejects");
 	}
 	const Id indexValue = convertImplicit(prepared.empty() ? emitExpression(*expression.arguments[0]) : prepared[0],
 		declaredTypeOf(index.type));
@@ -483,6 +494,15 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	const Binding* named = receiver.kind == ExpressionKind::Identifier ? findBinding(receiver) : nullptr;
 	bool isElement = !named || named->isAddress || named->isElement;
 	Id thisAddress = std::exchange(_pendingAddress, InvalidId);
+	if (elsewhere) {
+		// "this" points at the object where it lives.
+		_pendingObject = InvalidId;
+		if (objectSpace == AddressSpace::Device) {
+			thisAddress = deviceReferenceArgument(receiver, definition.parameters[0], definition.name, 0, thisAddress);
+		} else {
+			thisAddress = thisAddress == InvalidId ? emitPlaceAddress(receiver) : thisAddress;
+		}
+	}
 	const Id object = std::exchange(_pendingObject, InvalidId);
 	if (thisAddress == InvalidId && isComputedValue(receiver) && object != InvalidId) {
 		const Expression* tail = &receiver;
@@ -529,9 +549,24 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	const Frame frame(*this);
 	_helper = &definition;
 	bindFileScopeArrays(definition.globalsBefore);
-	bindLocal(definition.parameters[0].name, thisAddress, declaredTypeOf(definition.parameters[0].type),
-		definition.parameters[0].type);
-	_bindings[definition.parameters[0].name].isElement = isElement;
+	if (elsewhere) {
+		const Type& self = definition.parameters[0].type;
+		Binding bound;
+		bound.id = thisAddress;
+		bound.isPointer = true;
+		bound.pointeeType = valueTypeAt(thisAddress);
+		bound.storageClass = *_types.storageClassOf(_builder.typeOf(thisAddress));
+		bound.pointeeMsl = self;
+		bound.pointeeMsl.isConst = false;
+		bound.structType = &owner;
+		bound.readOnly = self.isConst;
+		bound.isAddress = true;
+		_bindings[definition.parameters[0].name] = bound;
+	} else {
+		bindLocal(definition.parameters[0].name, thisAddress, declaredTypeOf(definition.parameters[0].type),
+			definition.parameters[0].type);
+		_bindings[definition.parameters[0].name].isElement = isElement;
+	}
 	if (!index.name.empty()) {
 		const Id type = declaredTypeOf(index.type);
 		const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
@@ -545,7 +580,9 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	std::vector<const Expression*> calls;
 	checkReferenceReturned(returned, calls);
 	const Id address = emitPlaceAddress(returned);
-	if (_types.storageClassOf(_builder.typeOf(address)) != spirv::StorageClass::Function) {
+	const auto expected = objectSpace == AddressSpace::Device ? spirv::StorageClass::PhysicalStorageBuffer
+		: objectSpace == AddressSpace::Threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
+	if (_types.storageClassOf(_builder.typeOf(address)) != expected) {
 		throw unsupported("this returns a place outside the object's own storage");
 	}
 	_pendingObject = savedObject;
@@ -574,6 +611,18 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 		const std::vector<HelperFunction*> set = helpersNamed(owner->name + "::operator[]");
 		if (set.empty()) throw CompileError("struct \"" + owner->name + "\" has no operator[]");
 		if (asAddress) return emitPlaceAddress(expression);
+		if (std::any_of(set.begin(), set.end(), [](const HelperFunction* op) {
+				return op->definition->parameters.size() == 2
+					&& op->definition->parameters[0].type.addressSpace == AddressSpace::Threadgroup;
+			})) {
+			std::vector<Id> probePrepared;
+			const HelperFunction* chosen = resolveIndexOverload(expression, *owner, probePrepared, true);
+			if (chosen && chosen->definition->parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
+				Type referenced;
+				const Id address = emitIndexOperatorAddress(expression, *owner, referenced, true);
+				return loadFrom(address, valueTypeAt(address));
+			}
+		}
 		// m[1][0]: the receiver is the object the first call refers to, not a copy of it.
 		if (const Expression* object = bindIndexOperatorPlace(*expression.left, IndexPlace::Lowerable)) {
 			const Expression& call = withObject(expression, *object);
