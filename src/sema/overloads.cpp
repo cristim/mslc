@@ -499,6 +499,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		}
 		argument.value = emitNamed(*argument.expression);
 		anyEvaluated = true;
+		if (const Id type = _builder.typeOf(argument.value); !_types.matrixInfo(type) && _types.componentOf(type) != InvalidId) {
+			argument.width = _types.vectorWidth(type);
+			argument.packed = _unit.namesPackedType ? writtenPacking(*argument.expression) : std::optional<bool>(false);
+		}
 	}
 	_pendingObject = pendingObject;
 	_pendingAddress = pendingAddress;
@@ -507,6 +511,42 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 		prepared.clear();
 		for (size_t i = objects; i < arguments.size(); ++i) {
 			prepared.push_back(arguments[i].value);
+		}
+	}
+
+	// Where a vector's packing cannot be told and the choice depends on it, neither choice is safe.
+	for (size_t i = objects; i < arguments.size(); ++i) {
+		if (!arguments[i].width || arguments[i].packed) {
+			continue;
+		}
+		size_t takers = 0;
+		bool packedOnly = false, packed = false, plain = false;
+		const auto consider = [&](const Parameter& parameter, const FunctionDecl* pattern) {
+			const Type& type = parameter.type;
+			if (type.isPointer || type.arrayLength || type.isMatrix() || type.resource != ResourceKind::None) {
+				return;
+			}
+			const bool anyType = pattern && !type.isVector() && isTemplateMarker(type)
+				&& !pattern->dependentInstances.count(type.namedType);
+			if (!anyType && !(type.isVector() && (type.hasSizeParam() || type.vectorWidth == arguments[i].width))) {
+				return;
+			}
+			++takers;
+			packed = packed || type.isPacked;
+			packedOnly = packedOnly || (pattern && type.isPacked);
+			plain = plain || anyType;
+		};
+		for (const HelperFunction* entry: candidates) {
+			consider(entry->definition->parameters[i], nullptr);
+		}
+		for (const TemplateCandidate& candidate: patterns) {
+			consider(candidate.pattern->parameters[i], candidate.pattern);
+		}
+		// A plain T takes the argument's packing, on which the calls and layouts in its instance depend.
+		if (packedOnly || plain || (takers > 1 && packed)) {
+			throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + name
+				+ "\" may be a packed vector, which mslc cannot tell from this expression, and that chooses the "
+				"function; assign it to a variable of its type first, or convert it, as float3(x) or packed_float3(x)");
 		}
 	}
 
@@ -534,14 +574,14 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				[&](const TemplateParameter& p) { return p.isType && templateMarker(p) == type.namedType; });
 		};
 		const auto isVectorPattern = [](const FunctionTemplate& declaration, const Type& type) {
-			if (!type.isVector() || type.isMatrix() || type.isPacked) {
+			if (!type.isVector()) {
 				return false;
 			}
 			const bool elemParam = isTemplateMarker(type) && std::any_of(declaration.parameters.begin(),
 				declaration.parameters.end(), [&](const TemplateParameter& p) {
 					return p.isType && templateMarker(p) == type.namedType;
 				});
-			return elemParam || !type.vectorWidthParam.empty();
+			return elemParam || type.hasSizeParam();
 		};
 		const auto isInstance = [](const FunctionDecl& decl, const Type& type) {
 			return decl.dependentInstances.count(type.namedType) > 0;
@@ -557,24 +597,30 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 				&& slot->second.addressSpace == type.addressSpace);
 		};
 		const auto matchVector = [&](const Type& have, const Type& want) {
-			if (!have.isVector() || have.isMatrix() || have.isPacked || !have.enumName.empty()
+			if (!have.isVector() || have.isMatrix() != want.isMatrix() || have.isPacked != want.isPacked || !have.enumName.empty()
 				|| (!have.namedType.empty() && !isTemplateMarker(have)) || have.isConst
 				|| have.widthNotDeduced() || want.widthNotDeduced()) {
 				return false;
 			}
-			if (!want.vectorWidthParam.empty()) {
-				const std::string key = !have.vectorWidthParam.empty()
-					? have.vectorWidthParam : std::to_string(have.vectorWidth);
-				const auto [slot, fresh] = boundWidths.emplace(want.vectorWidthParam, key);
-				if (!fresh && slot->second != key) {
-					return false;
+			const auto size = [&](const std::string& haveParam, uint32_t haveCount, const std::string& wantParam,
+				uint32_t wantCount) {
+				if (wantParam.empty()) {
+					return haveParam.empty() && haveCount == wantCount;
 				}
-			} else if (!have.vectorWidthParam.empty() || have.vectorWidth != want.vectorWidth) {
+				const std::string key = !haveParam.empty() ? haveParam : std::to_string(haveCount);
+				const auto [slot, fresh] = boundWidths.emplace(wantParam, key);
+				return fresh || slot->second == key;
+			};
+			if (!size(have.matrixColumnsParam, have.matrixColumns, want.matrixColumnsParam, want.matrixColumns)
+				|| !size(have.vectorWidthParam, have.vectorWidth, want.vectorWidthParam, want.vectorWidth)) {
 				return false;
 			}
 			Type elem = have;
 			elem.vectorWidth = 0;
 			elem.vectorWidthParam.clear();
+			elem.matrixColumns = 0;
+			elem.matrixColumnsParam.clear();
+			elem.isPacked = false;
 			elem.isConst = false;
 			if (isTemplateMarker(want)) {
 				return bind(want.namedType, elem);

@@ -826,6 +826,8 @@ uint32_t descriptorSet() const {
 	bool namesUnsizedObject(const Expression& place);
 	std::optional<Type> loweredExpressionType(const Expression& expression);
 	bool mayBePacked(const Expression& expression);
+	// Whether a lowered vector expression is written packed, for overload resolution; nothing where that cannot be told.
+	std::optional<bool> writtenPacking(const Expression& expression);
 	bool readWrittenPacking(Type& deduced, const Expression& initializer);
 	const StructField* typedMember(const Expression& member);
 	// The value of a Sizeof node: the size or, for alignof, the alignment of its operand.
@@ -977,6 +979,10 @@ uint32_t descriptorSet() const {
 		uint32_t arrayElements() const { return binding && !offsetPointer ? binding->arrayElements() : 0; }
 		// Names a struct of texture and sampler pointers, which is not a value and is not evaluated.
 		const StructDecl* resourceStruct = nullptr;
+		// For a value that is a vector of this many components: whether it is written packed, which the value does
+		// not carry. Unset where that cannot be told.
+		uint32_t width = 0;
+		std::optional<bool> packed;
 		// Names a buffer's pointer: an entry point's own buffer, or the device or constant pointer
 		// parameter of the calling helper.
 		bool buffer() const {

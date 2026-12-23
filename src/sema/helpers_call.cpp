@@ -494,7 +494,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return enumArgument && *argument.tag == type.enumName ? exact(qualification) : none;
 	}
 	if (!enumArgument && from == to) {
-		return exact(qualification);
+		// A packed vector and the vector are one SPIR-V type and two C++ types: the other one is a conversion.
+		const bool converted = argument.packed && type.isVector() && !type.isMatrix() && type.isPacked != *argument.packed;
+		return ConversionCost { converted ? kConversion : kExact, qualification };
 	}
 	// A struct read from a buffer has the buffer's layout, a type of its own: same-named is the same struct.
 	if (!type.namedType.empty()) {

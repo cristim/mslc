@@ -1194,7 +1194,7 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 			}
 			return true;
 		}
-		if (!patType.vectorWidthParam.empty()) {
+		if (patType.hasSizeParam()) {
 			return false;
 		}
 		size_t idx = tmpl.parameters.size();

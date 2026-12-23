@@ -476,7 +476,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			const std::optional<Type> argument = sizeofExpressionType(*call.arguments[i]);
 			if (!argument || isEnumerator(*call.arguments[i]) || parameter.isReference || type.isPointer || type.arrayLength
 				|| type.addressSpace != AddressSpace::None || type.resource != ResourceKind::None
-				|| !type.vectorWidthParam.empty() || pattern->dependentInstances.count(type.namedType)) {
+				|| type.hasSizeParam() || pattern->dependentInstances.count(type.namedType)) {
 				return std::nullopt;
 			}
 			if (!isTemplateMarker(type)) {
@@ -1092,6 +1092,98 @@ bool Emitter::mayBePacked(const Expression& expression) {
 	const auto any = [&](const ExpressionPtr& child) { return child && mayBePacked(*child); };
 	return (expression.kind != ExpressionKind::Call && any(expression.left)) || any(expression.right)
 		|| std::any_of(expression.arguments.begin(), expression.arguments.end(), any);
+}
+
+std::optional<bool> Emitter::writtenPacking(const Expression& expression) {
+	if (const std::optional<Type> type = loweredExpressionType(expression)) {
+		return type->isPacked;
+	}
+	if (const Expression* call = operatorCall(expression)) {
+		return writtenPacking(*call);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Identifier:
+			return std::nullopt;
+		case ExpressionKind::Member: {
+			// A field has its declared type; anything else that is a vector here is a swizzle.
+			const Expression* call = operatorCall(*expression.left);
+			const StructDecl* owner = structOf(call ? *call : *expression.left);
+			if (!owner) {
+				return false;
+			}
+			std::string declared;
+			const size_t field = fieldIndexOf(*owner, expression.memberName, declared);
+			return field < owner->fields.size() ? std::optional<bool>(owner->fields[field].type.isPacked) : std::nullopt;
+		}
+		case ExpressionKind::Index: {
+			// *(p + i), *q++: the pointee of the pointer that is stepped. Otherwise an element or a column of
+			// something that is not packed is not packed either.
+			if (const Binding* root = pointerForm(*expression.left) ? pointerRoot(*expression.left) : nullptr) {
+				return root->pointeeMsl.isPacked;
+			}
+			return structOf(*expression.left) ? std::nullopt : writtenPacking(*expression.left);
+		}
+		case ExpressionKind::Call: {
+			const Expression& callee = *expression.left;
+			std::vector<const Type*> results;
+			if (callee.kind == ExpressionKind::Member) {
+				const StructDecl* owner = structOf(*callee.left);
+				if (!owner) {
+					return false; // a texture's or another library member
+				}
+				for (const HelperFunction* member: helpersNamed(owner->name + "::" + callee.memberName)) {
+					results.push_back(&returnTypeOf(*member->definition));
+				}
+				if (results.empty()) {
+					return std::nullopt;
+				}
+			} else {
+				for (const HelperFunction* helper: helpersCalled(expression)) {
+					results.push_back(&returnTypeOf(*helper->definition));
+				}
+				const std::vector<const FunctionTemplate*> templates = templatesCalled(expression);
+				// A template named as a library function competes with it, and the winner is not known here.
+				if (!templates.empty() && stdlibLookup("metal!", callee.name).hasName) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+				for (const FunctionTemplate* declaration: templates) {
+					std::vector<TemplateArgument> arguments;
+					if (const FunctionDecl* pattern = templatePattern(*declaration, callee.templateArguments, arguments)) {
+						results.push_back(&pattern->returnType);
+					}
+				}
+				if (results.empty()) {
+					// A library function returns a vector; a lambda or another object that is called may not.
+					return _bindings.count(callee.name) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			for (const Type* result: results) {
+				if (result->isAuto || (isTemplateMarker(*result) && !result->isVector()) || result->isPacked != results.front()->isPacked) {
+					return mayBePacked(expression) ? std::nullopt : std::optional<bool>(false);
+				}
+			}
+			return results.front()->isPacked;
+		}
+		default: {
+			// A shift keeps its left operand's packing, and a packed left operand keeps its own under every binary
+			// operator (Apple). Otherwise what the walk does not model is a vector only where no operand is packed.
+			if (expression.kind == ExpressionKind::Binary) {
+				const auto left = writtenPacking(*expression.left);
+				if (left == true || expression.binaryOperator == BinaryOperator::ShiftLeft
+					|| expression.binaryOperator == BinaryOperator::ShiftRight) {
+					return left;
+				}
+			}
+			bool unknown = false;
+			const auto operand = [&](const ExpressionPtr& child) {
+				unknown = unknown || (child && writtenPacking(*child) != std::optional<bool>(false));
+			};
+			operand(expression.left);
+			operand(expression.right);
+			std::for_each(expression.arguments.begin(), expression.arguments.end(), operand);
+			return unknown ? std::nullopt : std::optional<bool>(false);
+		}
+	}
 }
 
 // Whether Apple takes "&operand": a place whose type is known, and no component of a vector ("address of vector

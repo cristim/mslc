@@ -783,14 +783,19 @@ Type Emitter::deduceAutoType(const Type& written, Id valueType, const std::strin
 }
 
 // The value of a packed vector is the unpacked one, so an auto deduced from it takes its packing from the initialiser
-// as written. True when that is not known: the initialiser has no type in the walk and may be packed.
+// as written. True when that is not known: the initialiser may be packed and its spelling does not say.
 bool Emitter::readWrittenPacking(Type& deduced, const Expression& initializer) {
 	if (!deduced.isVector() || deduced.isMatrix()) {
 		return false;
 	}
 	const std::optional<Type> written = loweredExpressionType(initializer);
-	deduced.isPacked = written && written->isPacked;
-	return !written && mayBePacked(initializer);
+	if (written || !mayBePacked(initializer)) {
+		deduced.isPacked = written && written->isPacked;
+		return false;
+	}
+	const std::optional<bool> packing = writtenPacking(initializer);
+	deduced.isPacked = packing.value_or(false);
+	return !packing;
 }
 
 // An auto local: the initialiser is evaluated first, and the variable takes the
