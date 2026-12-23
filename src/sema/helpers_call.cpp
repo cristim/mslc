@@ -80,6 +80,9 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		argument.pointerLike = true;
 		argument.binding = pointerRoot(decayed(expression));
 		argument.offsetPointer = true;
+	} else if (expression.kind == ExpressionKind::Member && pointerForm(expression)) {
+		argument.pointerLike = true;
+		argument.binding = pointerRoot(expression);
 	} else if (expression.kind == ExpressionKind::Binary && pointerForm(expression)) {
 		// a + n and a - n point into what a points at: the same pointer type chooses the overload.
 		// (c ? a : b) + n has the arms' common type, which one root does not give: it stays unranked.
@@ -105,6 +108,14 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 	}
 	if (const Binding* aggregate = resourceAggregate(expression)) {
 		argument.resourceStruct = aggregate->resourceStruct;
+		return argument;
+	}
+	// A pointer local, &a[i], a + n or &x of this function ranks as the array or variable it points into.
+	if (const auto value = arrayPointerValue(expression, false)) {
+		argument.kind = OverloadArgument::Kind::Array;
+		argument.binding = &_bindings.at(value->base);
+		argument.pointerLike = false;
+		argument.offsetPointer = false;
 		return argument;
 	}
 	if (argument.kind == OverloadArgument::Kind::Variable) {
@@ -167,7 +178,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			if (!expression.left->hasTemplateArguments && expression.left->kind == ExpressionKind::Identifier) {
 				std::set<std::string> adl;
 				const std::vector<std::string> names = namesOfCall(expression, &adl);
-				if (visibleTemplates(names, adl).empty()) {
+				if (visibleTemplates(names, adl, expression).empty()) {
 					exact = true;
 					for (const std::string& name: names) {
 						for (const HelperFunction* entry: helpersNamed(name)) {
@@ -220,7 +231,7 @@ std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool
 			discardLifted([&] {
 				const Expression* recv = nullptr;
 				std::vector<Id> prep;
-				chosen = findHelper(expression, recv, prep);
+				chosen = impliedCopy(expression) ? nullptr : findHelper(expression, recv, prep);
 			});
 			_pendingObject = savedPending;
 			_pendingAddress = savedAddress;
@@ -358,13 +369,49 @@ Emitter::ConversionCost Emitter::receiverCost(const OverloadArgument& object, bo
 	return ConversionCost { kExact, 1 };
 }
 
+// An atomic lvalue: an atomic reference, a threadgroup atomic variable, or an atomic element or member.
+bool Emitter::isAtomicPlace(const OverloadArgument& argument) {
+	const Expression& place = *argument.expression;
+	if (place.kind == ExpressionKind::Identifier) {
+		const Binding* named = findBinding(place);
+		if (named && named->atomicReference) {
+			return true;
+		}
+		if (!named || named->isBuffer || named->elementPointer || !named->pointerBase.empty()) {
+			return false;
+		}
+	}
+	if (argument.kind != OverloadArgument::Kind::Variable) {
+		return false;
+	}
+	// An element behind a pointer member, s.n[i], has no binding at its root; its place type says what it is.
+	if (place.kind == ExpressionKind::Index && !isBufferPointerMember(storeRoot(place))) {
+		const Binding* root = findBinding(storeRoot(place));
+		return root && root->pointeeMsl.isAtomic;
+	}
+	const std::optional<Type> type = placeType(place);
+	return type && type->isAtomic && !type->isPointer && !type->arrayLength;
+}
+
 // How an argument of one type reaches a parameter, per the ranks above. A vector, a matrix or a
-// struct converts to nothing else; an enum is an int that converts to no enum but its own.
+// struct converts to nothing else; no type converts to an enum, which takes its own only.
 Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument, const Parameter& parameter) {
 	const Type& type = parameter.type;
 	const auto exact = [](int qualification) { return ConversionCost { kExact, qualification }; };
 	const ConversionCost none;
 	if (type.isUnloweredVector()) {
+		return none;
+	}
+	// A reference to an atomic takes the place's address, so it ranks as the pointer it is.
+	if (parameter.atomicReference) {
+		if (!argument.atomicPlace) {
+			return none;
+		}
+		Parameter pointer = parameter;
+		pointer.atomicReference = false;
+		return conversionCost(classifyArgument(atomicPointerTo(*argument.expression)), pointer);
+	}
+	if (argument.atomicPlace) {
 		return none;
 	}
 
@@ -423,8 +470,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 				|| (argument.binding->elementPointer
 					? argument.binding->pointeeType != bufferParamTypes(type).first
 					: argument.binding->bufferPointeeType != bufferParamTypes(type).second)
-				|| (argument.binding->readOnly && canWrite)
-				? none : exact(type.isConst && !argument.binding->readOnly ? 1 : 0);
+				|| (argument.binding->readOnly && canWrite) || (given.coherent && !type.coherent)
+				? none : exact((type.isConst && !argument.binding->readOnly ? 1 : 0)
+					+ (type.coherent && !given.coherent ? 1 : 0));
 		}
 		if (argument.kind != OverloadArgument::Kind::Array) {
 			if (argument.expression->kind == ExpressionKind::IntLiteral && argument.expression->intValue == 0) {
@@ -433,7 +481,7 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			}
 			if (argument.pointerLike) {
 				throw CompileError("a pointer argument other than a local array, a whole buffer or an offset "
-					"into one (&x of a variable, &s[i].member) chooses among overloads, which is not lowered yet");
+					"into one (&s.member, &s[i].member) chooses among overloads, which is not lowered yet");
 			}
 			return none;
 		}
@@ -477,16 +525,21 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return argument.kind == OverloadArgument::Kind::Variable && argument.inConstant && sameType
 			&& type.enumName == (argument.tag ? *argument.tag : std::string()) ? exact(1) : none;
 	}
-	if (enumArgument && from != _intType) {
-		throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
-			"lowered yet (it promotes to its own type)");
-	}
 	if (parameter.isMutableReference()) {
 		// A reference names its argument as it is: same type, a non-const local of this function.
 		return argument.changeable && from == to
 			&& type.enumName == (argument.tag ? *argument.tag : std::string()) ? exact(0) : none;
 	}
 	const int qualification = parameter.isReference ? 1 : -1;
+	if (const StructDecl* pixel = pixelOf(from); pixel && type.namedType.empty() && type.enumName.empty()
+			&& !parameter.isMutableReference()) {
+		const Id alu = pixelAluType(*pixel);
+		if (to == alu) {
+			return { kPixelExact, qualification };
+		}
+		return _types.vectorWidth(alu) == 1 && _types.vectorWidth(to) == 1 && _types.scalarKindOf(to)
+			? ConversionCost { kPixelConversion, -1 } : none;
+	}
 	// A reference to thread memory cannot bind a variable of another address space.
 	if (parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread
 		&& from == to && type.enumName == (argument.tag ? *argument.tag : std::string())) {
@@ -496,7 +549,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return enumArgument && *argument.tag == type.enumName ? exact(qualification) : none;
 	}
 	if (!enumArgument && from == to) {
-		return exact(qualification);
+		// A packed vector and the vector are one SPIR-V type and two C++ types: the other one is a conversion.
+		const bool converted = argument.packed && type.isVector() && !type.isMatrix() && type.isPacked != *argument.packed;
+		return ConversionCost { converted ? kConversion : kExact, qualification };
 	}
 	// A struct read from a buffer has the buffer's layout, a type of its own: same-named is the same struct.
 	if (!type.namedType.empty()) {
@@ -509,7 +564,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	if (!fromKind) {
 		return none;
 	}
-	if (enumArgument && *argument.tag == "metal::component") {
+	// A scoped enum converts to nothing else, whatever its underlying type.
+	const std::string tag = argument.tag.value_or(std::string());
+	if (_unit.scopedEnums.count(tag)) {
 		return none;
 	}
 	if (_types.vectorWidth(to) > 1) {
@@ -519,12 +576,21 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	if (!toKind) {
 		return none;
 	}
-	return scalarConversionCost(*fromKind, *toKind, enumArgument);
+	return scalarConversionCost(*fromKind, *toKind, tag);
 }
 
 Emitter::ConversionCost Emitter::scalarConversionCost(ScalarKind fromKind, ScalarKind toKind,
-	bool enumArgument) const {
-	const bool promotes = enumArgument || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char
+	const std::string& enumTag) const {
+	// [conv.prom] 3, [over.ics.rank] 4.2: a fixed underlying type, then what that type promotes to.
+	if (_unit.fixedEnums.count(enumTag)) {
+		const ScalarKind promoted = fromKind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(fromKind);
+		return { toKind == fromKind ? kPromotion : toKind == promoted ? kWiderPromotion : kConversion, -1 };
+	}
+	if (!enumTag.empty() && fromKind != ScalarKind::Int) {
+		throw CompileError("an enum whose underlying type is not int chooses among overloads, which is not "
+			"lowered yet (it promotes to its own type)");
+	}
+	const bool promotes = !enumTag.empty() || fromKind == ScalarKind::Bool || fromKind == ScalarKind::Char
 		|| fromKind == ScalarKind::UChar || fromKind == ScalarKind::Short || fromKind == ScalarKind::UShort;
 	return { promotes && toKind == ScalarKind::Int ? kPromotion : kConversion, -1 };
 }
@@ -546,8 +612,10 @@ Emitter::PointerFit Emitter::pointerFit(const Binding& array, const Type& parame
 	fit.wantedShape = fit.wanted.innerArrayLengths;
 	fit.wanted.innerArrayLengths.clear();
 	fit.matches = declaredTypeOf(fit.element) == declaredTypeOf(fit.wanted)
-		&& fit.element.isPacked == fit.wanted.isPacked && fit.element.namedType == fit.wanted.namedType
-		&& fit.shape == fit.wantedShape;
+		&& fit.element.isPacked == fit.wanted.isPacked && fit.element.isAtomic == fit.wanted.isAtomic
+		// atomic_bool and atomic_uint share a storage type and are still different types.
+		&& (!fit.wanted.isAtomic || fit.element.scalar == fit.wanted.scalar)
+		&& fit.element.namedType == fit.wanted.namedType && fit.shape == fit.wantedShape;
 	return fit;
 }
 
@@ -619,10 +687,12 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		Id functionId;
 		spirv::Section section;
 		Id builderFunction;
+		// Its body's statements clear this, and the caller's expression still holds pointers bound in it.
+		std::map<const Expression*, const Expression*> pointerTempOf;
 	};
 	Saved saved { std::move(_bindings), std::move(_fileScopeBound), std::move(_fileScopeViews),
 		std::move(_jumpTargets), _terminated, _currentBlock, _controlDepth, _helper, _callerOrderOverride,
-		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction() };
+		_pendingObject, _pendingAddress, _functionId, _builder.section(), _builder.currentFunction(), _pointerTempOf };
 	_bindings.clear();
 	_fileScopeBound.clear();
 	_fileScopeViews.clear();
@@ -643,6 +713,7 @@ void Emitter::deduceReturnType(HelperFunction& helper) {
 		_pendingObject = saved.pending;
 		_pendingAddress = saved.pendingAddress;
 		_functionId = saved.functionId;
+		_pointerTempOf = std::move(saved.pointerTempOf);
 		_builder.setSection(saved.section);
 		_builder.setCurrentFunction(saved.builderFunction);
 		--_nestedHelpers;
@@ -836,12 +907,17 @@ Type boundArray(const Type& parameter, uint32_t length) {
 	return array;
 }
 
-// The OpTypeFunction of a helper: its return type, the parameters it has, and a uint per Metal index.
+// The OpTypeFunction of a helper: its return type, the parameters it has, an int per offset, and a uint per Metal index.
 Id Emitter::helperFunctionType(const HelperFunction& helper) {
 	std::vector<Id> signature { helper.returnType };
 	for (const Id parameter: helper.parameterTypes) {
 		if (parameter != InvalidId) {
 			signature.push_back(parameter);
+		}
+	}
+	for (const bool offset: helper.offsetParameters) {
+		if (offset) {
+			signature.push_back(_types.scalar(ScalarKind::Int));
 		}
 	}
 	if (!isExported(*helper.definition)) {
@@ -918,6 +994,14 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a reference that can change it");
 	}
+	if (const Expression& root = storeRoot(argument); !parameter.type.coherent) {
+		const Binding* from = root.kind == ExpressionKind::Identifier ? findBinding(root)
+			: pointerForm(root) ? pointerRoot(root) : nullptr;
+		if (from && from->pointeeMsl.coherent) {
+			throw CompileError(what + " is in coherent memory, and parameter \"" + parameter.name
+				+ "\" is not coherent-qualified; only a cast drops coherent");
+		}
+	}
 	// A packed vector and an unpacked one differ in size and alignment, and Apple binds neither to the other.
 	if (const std::optional<Type> place = placeType(argument);
 		place && !place->isPointer && place->namedType.empty() && place->isPacked != parameter.type.isPacked) {
@@ -932,11 +1016,9 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		addressOf.unaryOperator = UnaryOperator::AddressOf;
 		addressOf.line = argument.line;
 		addressOf.left = cloneExpression(argument);
-		bool isSigned = false;
-		bool isFloat = false;
-		address = atomicAddress(addressOf, parameter.type.isConst ? "atomic_load_explicit" : callee, isSigned, &isFloat);
-		if ((parameter.type.scalar == ScalarKind::Int) != isSigned
-			|| (parameter.type.scalar == ScalarKind::Float) != isFloat) {
+		ScalarKind held = ScalarKind::UInt;
+		address = atomicAddress(addressOf, parameter.type.isConst ? "atomic_load_explicit" : callee, held);
+		if (parameter.type.scalar != held) {
 			throw CompileError(what + " is not the atomic type of parameter \"" + parameter.name + "\"");
 		}
 	} else if (address == InvalidId) {
@@ -1020,8 +1102,8 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					deviceReferentType(parameter.type)));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
-					? _types.pointer(spirv::StorageClass::Function,
-						arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])))
+					? _types.pointer(spirv::StorageClass::Function, helper.arrayLengths[i]
+						? arrayTypeOf(boundArray(parameter.type, helper.arrayLengths[i])) : declaredTypeOf(parameter.type))
 					: parameter.isMutableReference()
 					? _types.pointer(spirv::StorageClass::Function, declaredTypeOf(parameter.type))
 					: (rejectAtomicStructCopy(parameter.type, "parameter \"" + parameter.name + "\" of \""
@@ -1031,7 +1113,6 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				}
 			}
 		}
-
 		for (size_t i = 0; definition.body && i < definition.parameters.size(); ++i) {
 			if (definition.parameters[i].type.isTexture()
 				&& _textureFlagNeeds.count(textureParameterKey(definition, i))) {
@@ -1056,15 +1137,18 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 }
 
 // A helper with a body is emitted once per stage that reaches it, or once per entry point
-// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable, or reads
-// a texture parameter's flags from that entry point's push constants. One the unit
+// when it names a file-scope sampler or declares a constexpr one, which is that entry point's own variable, reads
+// a texture parameter's flags from that entry point's push constants, or when the entry point has interpolant
+// inputs, which the helper's methods name. One the unit
 // only declares, and one a library exports, belong to no stage.
 std::pair<Stage, const FunctionDecl*> Emitter::helperScope(const HelperFunction& helper) const {
 	if (!helper.definition->body) {
 		return { Stage::None, nullptr };
 	}
+	const bool interpolants = std::any_of(_stageInputs.begin(), _stageInputs.end(),
+		[](const StageVariable& input) { return input.interpolantType != InvalidId; });
 	return { _entryPoint->stage,
-		_samplerDependent.count(helper.definition) || !helper.flagParameters.empty() ? _entryPoint : nullptr };
+		interpolants || _samplerDependent.count(helper.definition) || !helper.flagParameters.empty() ? _entryPoint : nullptr };
 }
 
 // A default names file-scope entities only, so its identifiers (not a callee's) are looked up there: a local of the
@@ -1178,6 +1262,9 @@ ExpressionPtr Emitter::takeDefaultArguments(const Expression& call, const Functi
 			throw CompileError("call to \"" + definition.name + "\" leaves out the parameter \"" + missing.name
 				+ "\", whose default argument is not known here");
 		}
+		if (isRefusedDefault(missing.defaultValue->name)) {
+			throw CompileError(missing.defaultValue->name.substr(2));
+		}
 		const CallerOrderGuard orderGuard(_callerOrderOverride, missing.defaultOrder);
 		completed->arguments.push_back(cloneExpression(*missing.defaultValue));
 		foldDefaultSizeof(*completed->arguments.back(), missing, definition, parameterIndex);
@@ -1215,10 +1302,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			"as a parameter or call it by a qualified name");
 	}
 	std::vector<Id> arrays(definition.parameters.size(), InvalidId);
-	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays);
+	std::vector<Id> offsets;
+	std::vector<std::pair<Id, Id>> copyOuts;
+	HelperFunction& helper = pointerSpecialisation(call, generic, receiver ? 1 : 0, arrays, offsets, copyOuts);
 
 	std::vector<uint32_t> operands { helperFunctionId(helper) };
-	std::vector<std::pair<Id, Id>> copyOuts;
 	std::vector<std::optional<StdlibOperand>> argumentOperands(call.arguments.size());
 	const auto stdlibArgumentOperand = [&](Id type) -> std::optional<StdlibOperand> {
 		const uint32_t width = _types.vectorWidth(type);
@@ -1231,6 +1319,7 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	std::vector<Id> textureIndices(definition.parameters.size(), InvalidId);
 	rejectAliasedReferenceArguments(call, definition, first, receiver);
 	const bool isAssignOp = isAssignmentOperatorCall(written);
+	std::vector<size_t> memberAddresses;
 	std::map<uint32_t, ReadPlace> late; // operands to load again right before the call
 	std::vector<Referred> copied; // operands that stay as a returned reference was copied
 	const auto evaluateArgument = [&](size_t i) -> std::optional<Id> {
@@ -1268,6 +1357,10 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 				}
 			}
 			return variable;
+		}
+		if (isThreadMemberAddress(parameter, *call.arguments[i])) {
+			memberAddresses.push_back(i);
+			return InvalidId;  // A placeholder, replaced below.
 		}
 		if (parameter.type.isPointer) {
 			return helper.parameterTypes[first + i] != InvalidId
@@ -1313,6 +1406,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			&& !(parameter.isReference && parameter.type.isStdArray);
 		const Id value = evaluated ? prepared[i]
 			: named ? emitNamed(*call.arguments[i]) : emitExpression(*call.arguments[i]);
+		// A reference binds the object, and C++ makes no copy for it.
+		if (!parameter.isReference) {
+			refuseUnrunCopy(*call.arguments[i], parameter.type, value, "passing argument " + std::to_string(i + 1)
+				+ " of \"" + definition.name + "\" by value");
+		}
 		if (parameter.type.enumName.empty()) {
 			argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 		}
@@ -1320,7 +1418,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			rejectUnreadablePlace(*call.arguments[i], value, call, definition.name);
 		}
 		try {
-			const Id converted = convertImplicit(value, valueType);
+			// Braces forbid a narrowing conversion of a scalar argument.
+			const Id converted = written.listInit && i < written.arguments.size() && parameter.type.namedType.empty()
+					&& parameter.type.enumName.empty() && parameter.type.isScalar()
+				? convertListScalar(value, parameter.type, *call.arguments[i])
+				: convertImplicit(value, valueType);
 			if (const auto place = _readPlaces.find(value); named && place != _readPlaces.end()) {
 				late[converted] = place->second;
 			}
@@ -1501,10 +1603,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 	}
 
-	// The Metal indices go after the definition's own parameters, in parameter order.
-	for (const Id index: textureIndices) {
-		if (index != InvalidId) {
-			operands.push_back(index);
+	// &s.m is a temporary: copied in only now, after the arguments that may write s.
+	auto deferred = memberAddresses.begin();
+	for (uint32_t& operand: operands) {
+		if (operand == InvalidId) {
+			const size_t i = *deferred++;
+			operand = referenceArgument(*call.arguments[i]->left, definition.parameters[first + i], definition.name,
+				i + 1, copyOuts);
 		}
 	}
 
@@ -1552,6 +1657,17 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 			operand = temporary;
 		}
 	}
+	for (const Id offset: offsets) {
+		if (offset != InvalidId) {
+			operands.push_back(offset);
+		}
+	}
+	// The Metal indices go after the offsets, in parameter order.
+	for (const Id index: textureIndices) {
+		if (index != InvalidId) {
+			operands.push_back(index);
+		}
+	}
 	const Id result = _builder.emitTyped(spirv::OpFunctionCall, helper.returnType, operands);
 	// Here, since an auto result is deduced only once the callee has been emitted.
 	written.calledType = returnTypeOf(definition);
@@ -1577,10 +1693,22 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	return result;
 }
 
+bool Emitter::isBufferPointerMember(const Expression& expression) {
+	const Type* type = pointerMemberType(expression);
+	return type && type->resource == ResourceKind::None
+		&& (type->addressSpace == AddressSpace::Device || type->addressSpace == AddressSpace::Constant);
+}
+
 // Whether an expression is a device or constant pointer into a buffer that
 // bufferPointerArgument lowers: a buffer, a pointer parameter or local, &b[i], a
 // step p + n or p - n, or a conditional of two of those.
 bool Emitter::pointerForm(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Member) {
+		return isBufferPointerMember(expression);
+	}
+	if (const Expression& bare = withoutReference(expression); &bare != &expression) {
+		return pointerForm(bare);  // &r of an atomic reference is what r holds.
+	}
 	if (expression.kind == ExpressionKind::Identifier) {
 		if (expression.fileScope) {
 			return false;
@@ -1657,7 +1785,8 @@ const Expression& Emitter::decayed(const Expression& expression) {
 // b[i] of a buffer or a pointer named b.
 bool Emitter::isBufferElement(const Expression& element) {
 	return element.kind == ExpressionKind::Index && !element.isDereference
-		&& element.left->kind == ExpressionKind::Identifier && element.arguments.size() == 1
+		&& (element.left->kind == ExpressionKind::Identifier || isBufferPointerMember(*element.left))
+		&& element.arguments.size() == 1
 		&& pointerForm(*element.left);
 }
 
@@ -1710,6 +1839,9 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 
 // The buffer or pointer binding a pointer expression starts from.
 const Binding* Emitter::pointerRoot(const Expression& expression) {
+	if (const Expression& bare = withoutReference(expression); &bare != &expression) {
+		return pointerRoot(bare);
+	}
 	switch (expression.kind) {
 		case ExpressionKind::Identifier: {
 			const auto binding = _bindings.find(expression.name);
@@ -1723,6 +1855,14 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 			return pointerRoot(*expression.arguments[0]);
 		case ExpressionKind::Construct:
 			return expression.isPointerCast ? castRoot(expression) : nullptr;
+		case ExpressionKind::Member: {
+			const auto known = _castRoots.find(&expression);
+			if (known != _castRoots.end()) {
+				return &known->second;
+			}
+			return !isBufferPointerMember(expression) ? nullptr
+				: &_castRoots.emplace(&expression, pointeeBinding(*pointerMemberType(expression))).first->second;
+		}
 		case ExpressionKind::Binary:
 			return pointerRoot(decayed(pointerForm(decayed(*expression.left)) ? *expression.left : *expression.right));
 		default:
@@ -1744,6 +1884,14 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 		throw CompileError("a cast to " + typeName(target) + " is not lowered: its pointee is an atomic, "
 			"a bool, a matrix or not a struct, scalar or vector");
 	}
+	return &_castRoots.emplace(&cast, pointeeBinding(target)).first->second;
+}
+
+Binding Emitter::pointeeBinding(const Type& target) {
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType)) {
+		throw CompileError("a pointer to \"" + target.namedType + "\", which is not a complete struct, "
+			"cannot be used");
+	}
 	Binding bound;
 	bound.pointeeType = bufferParamTypes(target).first;
 	bound.isPointer = true;
@@ -1754,7 +1902,7 @@ const Binding* Emitter::castRoot(const Expression& cast) {
 	bound.pointeeMsl = target;
 	bound.pointeeMsl.isPointer = false;
 	bound.pointeeMsl.isConst = false;
-	return &_castRoots.emplace(&cast, std::move(bound)).first->second;
+	return bound;
 }
 
 // The address a C-style cast to a device or constant pointer holds, as a pointer to the target's
@@ -1781,6 +1929,7 @@ Id Emitter::pointerCastValue(const Expression& cast) {
 		source.type = from.pointeeMsl;
 		source.type.isPointer = true;
 		source.type.isConst = true;
+		source.type.coherent = true;  // a cast is how coherent is dropped
 		source.name = "cast operand";
 		const Id address = bufferPointerArgument(operand, source, "the operand of a pointer cast");
 		return _builder.emitTyped(spirv::OpBitcast, pointerType, { address });
@@ -1825,13 +1974,19 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
 	if (argument.kind == ExpressionKind::Conditional) {
-		// Both arms are evaluated and one is selected as a 64-bit address, which
-		// is how a pointer is chosen without a variable pointer.
-		const std::function<bool(const Expression&)> pure = [&](const Expression& arm) {
+		// A pointer is chosen as a 64-bit address, without a variable pointer: by a
+		// select when both arms can be evaluated, and by a branch and a phi otherwise.
+		const std::function<bool(const Expression&)> pure = [&](const Expression& written) {
+			const Expression& arm = withoutReference(written);
 			switch (arm.kind) {
 				case ExpressionKind::Identifier: return true;
+				// Only s.p, whose struct is there to be read: a load through n->next could fault.
+				case ExpressionKind::Member:
+					return !arm.isArrow && arm.left->kind == ExpressionKind::Identifier;
 				case ExpressionKind::Unary:
-					return !isStep(arm.unaryOperator) && pure(*arm.left->left)
+					// Only &x[i] can be looked into. Any other & is left to the branch, which lowers or refuses it.
+					return arm.unaryOperator == UnaryOperator::AddressOf && arm.left->kind == ExpressionKind::Index
+						&& arm.left->arguments.size() == 1 && pure(*arm.left->left)
 						&& isSafeToEvaluateUnchosen(*arm.left->arguments[0]);
 				case ExpressionKind::Binary:
 					return pointerForm(*arm.left) ? pure(*arm.left) && isSafeToEvaluateUnchosen(*arm.right)
@@ -1841,11 +1996,28 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 				default: return false;
 			}
 		};
-		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
-			throw CompileError(what + " is a conditional whose arms have side effects or can trap; "
-				"mslc evaluates both arms of a pointer conditional, so it is not lowered");
-		}
 		const Id condition = emitCondition(*argument.left);
+		if (!pure(*argument.arguments[0]) || !pure(*argument.arguments[1])) {
+			// Only the chosen arm runs, as in p ? p->l : p->r: a load or a step in the other must not happen.
+			const Id u64 = _types.scalar(ScalarKind::ULong);
+			const Id labels[] = { _builder.nextId(), _builder.nextId() };
+			const Id mergeLabel = _builder.nextId();
+			_builder.emit(spirv::OpSelectionMerge, { mergeLabel, kSelectionControlNone });
+			terminate(spirv::OpBranchConditional, { condition, labels[0], labels[1] });
+			std::vector<uint32_t> incoming;
+			Id pointerType = InvalidId;
+			for (size_t arm = 0; arm < 2; ++arm) {
+				beginBlock(labels[arm]);
+				const Id value = bufferPointerArgument(*argument.arguments[arm], parameter, what);
+				pointerType = _builder.typeOf(value);
+				incoming.push_back(_builder.emitTyped(spirv::OpConvertPtrToU, u64, { value }));
+				incoming.push_back(_currentBlock);
+				terminate(spirv::OpBranch, { mergeLabel });
+			}
+			beginBlock(mergeLabel);
+			return _builder.emitTyped(spirv::OpConvertUToPtr, pointerType,
+				{ _builder.emitTyped(spirv::OpPhi, u64, incoming) });
+		}
 		const Id first = bufferPointerArgument(*argument.arguments[0], parameter, what);
 		const Id second = bufferPointerArgument(*argument.arguments[1], parameter, what);
 		const Id u64 = _types.scalar(ScalarKind::ULong);
@@ -1854,6 +2026,23 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			_builder.emitTyped(spirv::OpConvertPtrToU, u64, { second }) });
 		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(first), { chosen });
 	}
+	// &s.n of a device atomic member: the member's own address.
+	if (parameter.type.isAtomic && argument.kind == ExpressionKind::Unary
+		&& argument.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& member = *argument.left;
+		if (member.kind == ExpressionKind::Member || (member.kind == ExpressionKind::Index && !member.isDereference
+				&& member.left->kind != ExpressionKind::Identifier && !isBufferPointerMember(*member.left))) {
+			bool isSigned = false;
+			const Id address = atomicMemberAddress(member,
+				parameter.type.isConst ? std::string("atomic_load_explicit") : what, isSigned);
+			const auto storage = _types.storageClassOf(_builder.typeOf(address));
+			if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
+				|| valueTypeAt(address) != bufferParamTypes(parameter.type).first) {
+				throw CompileError(what + " is not the atomic type of parameter \"" + parameter.name + "\" in device memory");
+			}
+			return address;
+		}
+	}
 	// The buffer the pointer is taken from, and how far into it the element
 	// sits: a bare name with no offset, an &b[i] address, or an arithmetic
 	// step over one of those.
@@ -1861,8 +2050,11 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const Expression* offset = nullptr;
 	Id base = InvalidId;
 	bool negate = false;
+	// The buffer a pointer member holds the address of, loaded once it is used.
+	std::optional<Binding> member;
 	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(decayed(expression)); };
-	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
+	std::function<void(const Expression&)> resolve = [&](const Expression& written) {
+		const Expression& expression = withoutReference(written);
 		if (const Expression& address = decayed(expression); &address != &expression) {
 			resolve(address);
 			return;
@@ -1896,6 +2088,11 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 					+ " address space and takes one");
 			}
 			root = &binding->second;
+			return;
+		}
+		if (expression.kind == ExpressionKind::Member && isBufferPointerMember(expression)) {
+			member = pointerMemberBinding(expression);
+			root = &*member;
 			return;
 		}
 		if (expression.kind == ExpressionKind::Construct && expression.isPointerCast) {
@@ -1987,6 +2184,10 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	};
 	resolve(argument);
 
+	if (root->pointeeMsl.coherent && !parameter.type.coherent) {
+		throw CompileError(what + " is a coherent pointer, and \"" + parameter.name
+			+ "\" is not coherent-qualified; only a cast drops coherent");
+	}
 	if (root->pointeeMsl.addressSpace != parameter.type.addressSpace) {
 		throw CompileError(what + " is in the "
 			+ addressSpaceName(root->pointeeMsl.addressSpace) + " address space, but "
@@ -2057,20 +2258,22 @@ Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, 
 	return stepped;
 }
 
-// A thread pointer parameter takes a local array of its element type. Vulkan
-// without VariablePointers cannot index a pointer to an element by a run-time
-// value, so the helper is emitted once per list of array lengths and its
-// parameter is a pointer to the whole array, which p[i] indexes with an access
-// chain. The helper then reads and writes the caller's own storage. Apple also
-// takes &x, a + 1 and a pointer reassigned in the body; none of those is an
-// array the helper can name, so each is refused.
+// A thread pointer parameter takes a local array, a pointer into one or a whole
+// variable. Vulkan without VariablePointers cannot index a pointer to an element
+// by a run-time value, so the helper is emitted once per list of array lengths
+// (none for a single variable), its parameter is a pointer to the whole object,
+// and a start inside the array is an int offset parameter. The helper then reads
+// and writes the caller's own storage.
 Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, HelperFunction& generic,
-	size_t first, std::vector<Id>& arrays) {
+	size_t first, std::vector<Id>& arrays, std::vector<Id>& offsets, std::vector<std::pair<Id, Id>>& copyOuts) {
 	const FunctionDecl& definition = *generic.definition;
+	offsets.assign(definition.parameters.size(), InvalidId);
 	std::vector<uint32_t> lengths(definition.parameters.size(), 0);
 	std::vector<Id> variables(definition.parameters.size(), InvalidId);
 	std::vector<std::shared_ptr<Binding>> resourceStructs(definition.parameters.size());
 	std::vector<Id> resourceLeaves;
+	std::vector<bool> offsetParameters(definition.parameters.size(), false);
+	std::vector<Id> types(definition.parameters.size(), InvalidId);
 	std::vector<bool> atomicImages(definition.parameters.size(), false);
 	bool anyAtomicImage = false;
 	bool any = false;
@@ -2110,7 +2313,8 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 
 		const std::string what = "argument " + std::to_string(i + 1) + " of the call to \""
 			+ definition.name + "\"";
-		const Expression& argument = *call.arguments[i];
+		const Expression& argument = parameter.atomicReference ? atomicPointerTo(*call.arguments[i])
+			: withoutReference(*call.arguments[i]);
 
 		// "T (&a)[N]" binds an array of N elements and nothing else: a buffer declared so, or an array.
 		if (parameter.referencedLength) {
@@ -2139,10 +2343,13 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			continue;
 		}
 
-		// A threadgroup pointer takes a threadgroup local array in the same way, in Workgroup storage.
+		// A thread or threadgroup pointer takes a local array, a pointer into one, or a whole variable.
 		const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
 		const spirv::StorageClassValue storage = threadgroup
 			? spirv::StorageClass::Workgroup : spirv::StorageClass::Function;
+		if (isThreadMemberAddress(parameter, argument)) {
+			continue;  // emitHelperCall copies it in once the other arguments are evaluated.
+		}
 		const Binding* binding = findBinding(argument);
 		// array<T, N> is a class: unlike T[N] it converts to no pointer.
 		std::optional<Type> given;
@@ -2165,20 +2372,19 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 							+ "\", or pass a built-in array"
 						: "pass a built-in array"));
 		}
-		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength
-			|| binding->storageClass != storage || binding->isAddress) {
-			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array "
-				"(or a pointer parameter of the calling helper), since parameter \"" + parameter.name
-				+ "\" is a " + (threadgroup ? "threadgroup " : "") + "pointer to its elements; &x, a + n and "
-				"pointers into a buffer are not lowered yet");
+		std::optional<ArrayPointerValue> value;
+		if (!binding || !binding->isPointer || !binding->pointeeMsl.arrayLength || binding->isAddress) {
+			value = arrayPointerValue(argument, false);
+			binding = value ? &_bindings.at(value->base) : nullptr;
 		}
-		// A kernel's [[threadgroup(n)]] argument is sized when the pipeline is made, so no helper
-		// specialised on a length can take it.
-		if (*binding->pointeeMsl.arrayLength == UINT32_MAX) {
-			throw CompileError(what + " is a threadgroup argument of the kernel, whose length the pipeline "
-				"sets, and a threadgroup pointer parameter takes only a threadgroup local array yet");
+		if (!binding || binding->storageClass != storage) {
+			throw CompileError(what + " has to name a " + (threadgroup ? "threadgroup " : "") + "local array, "
+				"a pointer into one, or &x of a " + (threadgroup ? "threadgroup " : "") + "variable, since "
+				"parameter \"" + parameter.name + "\" is a " + (threadgroup ? "threadgroup " : "")
+				+ "pointer; a threadgroup member and pointers into a buffer are not lowered yet");
 		}
-
+		const bool offset = value && value->offset
+			&& !(value->offset->kind == ExpressionKind::IntLiteral && value->offset->intValue == 0);
 		const PointerFit fit = pointerFit(*binding, parameter.type);
 		const Type& element = fit.element;
 		const Type& wanted = fit.wanted;
@@ -2194,15 +2400,20 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 				+ parameter.name + "\" points at " + spelled(wanted, wantedShape)
 				+ packingNote(element, wanted));
 		}
-		if (binding->readOnly && !parameter.type.isConst) {
+		if ((value ? value->readOnly : binding->readOnly) && !parameter.type.isConst) {
 			throw CompileError(what + " is const, and parameter \"" + parameter.name
 				+ "\" is a pointer that can change it");
 		}
 
-		lengths[first + i] = *binding->pointeeMsl.arrayLength;
+		lengths[first + i] = binding->pointeeMsl.arrayLength.value_or(0);
 		arrays[first + i] = binding->id;
 		if (threadgroup) {
 			variables[first + i] = binding->id;
+			types[first + i] = binding->pointeeType;
+		}
+		if (offset) {
+			offsetParameters[first + i] = true;
+			offsets[first + i] = convertImplicit(emitExpression(*value->offset), _types.scalar(ScalarKind::Int));
 		}
 	}
 
@@ -2212,6 +2423,7 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 
 	std::vector<uint32_t> key = lengths;
 	key.insert(key.end(), variables.begin(), variables.end());
+	key.insert(key.end(), offsetParameters.begin(), offsetParameters.end());
 	key.insert(key.end(), resourceLeaves.begin(), resourceLeaves.end());
 	if (anyAtomicImage) {
 		key.insert(key.end(), atomicImages.begin(), atomicImages.end());
@@ -2226,9 +2438,17 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 		}
 		slot.first->second.arrayLengths = lengths;
 		slot.first->second.threadgroupVariables = variables;
+		slot.first->second.offsetParameters = offsetParameters;
+		slot.first->second.threadgroupTypes = types;
 		slot.first->second.resourceStructs = resourceStructs;
 	}
 	return slot.first->second;
+}
+
+bool Emitter::isThreadMemberAddress(const Parameter& parameter, const Expression& argument) {
+	return parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread
+		&& parameter.type.innerArrayLengths.empty() && argument.kind == ExpressionKind::Unary
+		&& argument.unaryOperator == UnaryOperator::AddressOf && argument.left->kind == ExpressionKind::Member;
 }
 
 std::optional<Emitter::ReadPlace> Emitter::stablePlace(const Expression& operand) {
@@ -2735,6 +2955,8 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 	for (size_t i = 0; i < call.arguments.size(); ++i) {
 		if (definition.parameters[first + i].isMutableReference()) {
 			consider(*call.arguments[i]);
+		} else if (isThreadMemberAddress(definition.parameters[first + i], *call.arguments[i])) {
+			consider(*call.arguments[i]->left);
 		}
 	}
 
@@ -2863,7 +3085,9 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 						// A member function of something else may write what it is called on, unless it is const.
 						if (function.kind == ExpressionKind::Member && !ownMember) {
 							const std::optional<Type> object = typeOf(typeOf, *function.left);
+							// A member template may write as well, and is not read here.
 							const std::vector<HelperFunction*> methods = isStruct(object)
+								&& memberTemplatesOf(object->namedType, function.memberName).empty()
 								? helpersNamed(object->namedType + "::" + function.memberName) : std::vector<HelperFunction*>();
 							const bool allConst = !methods.empty() && std::none_of(methods.begin(), methods.end(),
 								[](const HelperFunction* method) { return method->definition->parameters[0].isMutableReference(); });
@@ -2885,6 +3109,9 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 						}
 						if (function.kind == ExpressionKind::Identifier || ownMember) {
 							const std::string& name = ownMember ? function.memberName : function.name;
+							if (!memberTemplatesOf(owner->name, name).empty()) {
+								return true;
+							}
 							std::vector<HelperFunction*> named = helpersNamed(owner->name + "::" + name);
 							if (named.empty() && !ownMember) {
 								named = helpersNamed(name);
@@ -3014,13 +3241,23 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 		};
 		for (size_t i = 0; i < call.arguments.size(); ++i) {
 			const Parameter& parameter = definition.parameters[first + i];
-			if (parameter.isMutableReference()) {
+			if (parameter.isMutableReference() || isThreadMemberAddress(parameter, *call.arguments[i])) {
 				continue;
 			}
 			std::set<std::string> names;
 			collectIdentifiers(*call.arguments[i], names, false);
-			const bool sharesRoot = std::any_of(names.begin(), names.end(),
+			bool sharesRoot = std::any_of(names.begin(), names.end(),
 				[&](const std::string& n) { return roots.count(n) > 0; });
+			// A pointer local names its array or variable under another name.
+			if (parameter.type.isPointer && parameter.type.addressSpace == AddressSpace::Thread) {
+				if (const auto value = arrayPointerValue(*call.arguments[i], false)) {
+					const Id base = _bindings.at(value->base).id;
+					sharesRoot = sharesRoot || std::any_of(roots.begin(), roots.end(), [&](const std::string& n) {
+						const auto found = _bindings.find(n);
+						return found != _bindings.end() && found->second.id == base;
+					});
+				}
+			}
 			if ((parameter.type.isPointer && sharesRoot) || mayWrite(mayWrite, *call.arguments[i])) {
 				throw CompileError("the call to \"" + definition.name + "\" passes an element or member through "
 					"a reference parameter, and another argument reads or writes the same storage "
@@ -3161,6 +3398,36 @@ bool Emitter::assignPointerLocal(const Expression& left, const Expression& right
 	return true;
 }
 
+// d.p = s.p: the address the right side names, stored where the struct holds the member.
+void Emitter::assignPointerMember(const Expression& left, const Expression& right,
+	std::optional<BinaryOperator> compound) {
+	const Type type = *pointerMemberType(left);
+	const std::string quoted = "the pointer member \"" + left.memberName + "\"";
+	if (compound) {
+		throw CompileError("only = applies to " + quoted);
+	}
+	if (type.isPointerConst) {
+		throw CompileError("cannot assign to " + quoted + ", which is const");
+	}
+	requireStorable(left);
+	// The pointer is part of its struct, so the struct says whether it can be written, not the pointee.
+	if (readOnlyRoot(storeRoot(*left.left))) {
+		throw CompileError("cannot assign to " + quoted + " of a struct in the constant address space or "
+			"declared const");
+	}
+	Parameter parameter;
+	parameter.type = type;
+	parameter.name = left.memberName;
+	Id value = bufferPointerArgument(right, parameter, "the value assigned to " + quoted);
+	Id slotType = InvalidId;
+	const Id address = emitMemberAddress(left, slotType);
+	// A pointer to a struct is held as its address, any other as a pointer to the whole buffer.
+	value = type.namedType.empty()
+		? _builder.emitTyped(spirv::OpBitcast, slotType, { value })
+		: _builder.emitTyped(spirv::OpConvertPtrToU, _types.scalar(ScalarKind::ULong), { value });
+	storeIntoBuffer(address, value);
+}
+
 // p == q, p != q, p < q and so on between two pointers into buffers: the
 // addresses compared as 64-bit integers.
 std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
@@ -3182,6 +3449,7 @@ std::optional<Id> Emitter::emitPointerComparison(const Expression& expression) {
 	parameter.type = root->pointeeMsl;
 	parameter.type.isPointer = true;
 	parameter.type.isConst = true;
+	parameter.type.coherent = true;  // a coherent pointer compares with a plain one
 	const Id u64 = _types.scalar(ScalarKind::ULong);
 	Id sides[2];
 	const Expression* operands[2] = { expression.left.get(), expression.right.get() };
@@ -3201,6 +3469,7 @@ Binding Emitter::pointerTempBinding(const Expression& expression) {
 	parameter.type = root->pointeeMsl;
 	parameter.type.isPointer = true;
 	parameter.type.isConst = true;
+	parameter.type.coherent = true;
 	parameter.name = "pointer";
 	const Id value = bufferPointerArgument(expression, parameter, "a pointer expression");
 	Binding bound;

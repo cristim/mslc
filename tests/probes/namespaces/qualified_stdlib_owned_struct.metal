@@ -1,7 +1,7 @@
 // EXPECT: valid
 // DISASM: OpFunctionCall
 // DISASM-MATCH: OpIAdd %int %[_0-9a-zA-Z]+ %int_20[_0-9]*
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 #include <metal_stdlib>
 struct S { static int f(int value) { return value + 70; } };
 namespace metal { struct S { static int f(int value) { return value + 20; } }; }

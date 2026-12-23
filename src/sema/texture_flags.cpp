@@ -157,6 +157,10 @@ Id Emitter::declarePushBlock(Id variable) {
 // count the host pushed. The member's position depends on every index the entry point asks for, so the access
 // chain names a constant that finishPushBlock defines.
 Id Emitter::emitStorageMipCount(const Binding& texture) {
+	if (texture.indexFromConstant) {
+		throw CompileError("get_num_mip_levels with storage mip counts is not lowered on a texture whose [[texture]] "
+			"index is a function constant: its count is listed by Metal index");
+	}
 	if (!texture.hasMetalIndex || texture.metalIndexPassed) {
 		throw CompileError("get_num_mip_levels on a write or read_write texture is lowered with storage mip counts "
 			"on a texture parameter of the entry point itself, not on one handed to a helper function or reached "
@@ -273,6 +277,10 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 	if (!resolved || !resolved->binding.pointeeMsl.isTexture()) {
 		throw CompileError("the argument of is_null_texture is not a texture parameter");
 	}
+	if (resolved->binding.indexFromConstant) {
+		throw CompileError("is_null_texture is not lowered on a texture whose [[texture]] index is a function "
+			"constant: its flag bit is found by the Metal index");
+	}
 	noteTextureFlagNeed(resolved->binding, true);
 	if (awaitsTextureIndex(resolved->binding)) {
 		// This emission is dropped, and the next one gives the parameter its index.
@@ -289,6 +297,10 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 // The value a write stores into a float or half colour texture: unchanged when the texture is not sRGB, and
 // with the red, green and blue channels encoded from linear when the host says the bound texture is sRGB.
 Id Emitter::encodeSrgbWrite(Id texel, const Binding& texture) {
+	if (texture.indexFromConstant) {
+		throw CompileError("a write to a float or half colour texture whose [[texture]] index is a function "
+			"constant is not lowered: the flag that says it is sRGB is found by the Metal index");
+	}
 	noteTextureFlagNeed(texture, false);
 	if (!texture.hasMetalIndex || _textureFlags.variable == InvalidId) {
 		return texel;

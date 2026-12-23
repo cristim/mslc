@@ -4,12 +4,14 @@ namespace mslc {
 
 std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope) {
 	const auto declared = [&](const std::string& name) { return scope.empty() ? qualify(name) : scope + "::" + name; };
+	const size_t keyword = _position;
 	expectKeyword("enum", "to start an enum");
 
 	const bool scoped = atKeyword("class") || atKeyword("struct");
 	if (scoped) {
 		advance();
 	}
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 		throw CompileError("alignas cannot be applied to an enumeration");
 	}
@@ -24,11 +26,14 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		throw CompileError("a scoped enum needs a name");
 	}
 
-	// A scoped enum is an int unless it names an integer type; an unscoped one is not given a type here.
+	// A scoped enum is an int unless it names an integer type; an unscoped one has a type of its own only when
+	// it names one.
 	ScalarKind fixedUnderlying = ScalarKind::Int;
+	const bool fixed = scoped || at(TokenKind::Colon);
 	if (at(TokenKind::Colon)) {
-		if (!scoped) {
-			throw CompileError("an enum with a fixed underlying type is not supported");
+		// (Nothing tells one anonymous enum from another, or from one without a fixed type.)
+		if (tag.empty()) {
+			throw CompileError("an anonymous enum with a fixed underlying type is not supported");
 		}
 		advance();
 		Type fixed;
@@ -36,15 +41,16 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		int64_t high = 0;
 		if (kind() != TokenKind::Identifier || !isTypeName(current().text, fixed) || !fixed.isScalar()
 			|| fixed.isPointer || !integerRange(fixed.scalar, low, high)) {
-			throw CompileError("the underlying type of a scoped enum has to be an integer type");
+			throw CompileError("the underlying type of an enum has to be an integer type");
 		}
 		advance();
 		fixedUnderlying = fixed.scalar;
 	}
 
 	hadBody = at(TokenKind::LBrace);
-	if (scoped && !hadBody) {
-		throw CompileError("a scoped enum without a body is not supported");
+	if (fixed && !hadBody) {
+		throw CompileError(std::string(scoped ? "a scoped enum" : "an enum with a fixed underlying type")
+			+ " without a body is not supported");
 	}
 	if (!tag.empty()) {
 		QualifiedName spelled;
@@ -62,9 +68,11 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	if (!tag.empty()) {
 		declareName(tag, "enum");
 		_enumTypes[tag] = tag;
-		_enumUnderlying[tag] = scoped ? fixedUnderlying : ScalarKind::Int;
+		_enumUnderlying[tag] = fixedUnderlying;
 		if (scoped) {
 			_unit.scopedEnums.insert(tag);
+		} else if (fixed) {
+			_unit.fixedEnums.insert(tag);
 		}
 	}
 
@@ -77,10 +85,11 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	int64_t next = 0;
 	// Until the closing brace an enumerator has the type of its initializer, or the previous enumerator's
 	// when it has none ([dcl.enum]/5), so one given an unsigned value is unsigned in the initializers after it.
-	ScalarKind nextKind = scoped ? fixedUnderlying : ScalarKind::Int;
+	ScalarKind nextKind = fixedUnderlying;
 	int64_t lowest = 0;
 	int64_t highest = 0;
 	std::vector<std::string> names;
+	const std::string owner = tag.empty() ? declared(kUnnamedEnum + std::to_string(keyword) + ">") : tag;
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		if (kind() != TokenKind::Identifier) {
 			throw CompileError("expected an enumerator name, found " + std::string(tokenKindName(kind())));
@@ -88,15 +97,16 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 
 		const std::string name = scoped ? tag + "::" + std::string(advance().text)
 			: declared(std::string(advance().text));
+		skipStandardAttributes(AttributeTarget::Declaration);
 		int64_t value = next;
 		ScalarKind kind = nextKind;
 		if (match(TokenKind::Assign)) {
 			const ExpressionPtr initializer = parseAssignment();
 			value = evaluateConstant(*initializer, false);
-			kind = scoped ? fixedUnderlying
+			kind = fixed ? fixedUnderlying
 				: containsUnsigned(*initializer) ? ScalarKind::UInt : ScalarKind::Int;
 		}
-		if (scoped) {
+		if (fixed) {
 			int64_t low = 0;
 			int64_t high = 0;
 			integerRange(fixedUnderlying, low, high);
@@ -110,7 +120,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		}
 
 		declareName(name, "enum constant");
-		_enumConstants[name] = {value, kind, tag.empty() ? std::string("<anonymous>") : tag};
+		_enumConstants[name] = {value, kind, owner};
 		names.push_back(name);
 		lowest = std::min(lowest, value);
 		highest = std::max(highest, value);
@@ -124,8 +134,8 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 
 	expect(TokenKind::RBrace, "to close an enum body");
 
-	ScalarKind underlying = scoped ? fixedUnderlying : ScalarKind::Int;
-	if (!scoped && highest > INT_MAX) {
+	ScalarKind underlying = fixedUnderlying;
+	if (!fixed && highest > INT_MAX) {
 		if (lowest < 0) {
 			throw CompileError("an enum with a negative enumerator and one past INT_MAX needs a 64-bit type, "
 				"which mslc has no enum for");
@@ -137,6 +147,7 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		_enumConstants[name].kind = underlying;
 	}
 	_lastEnumUnderlying = underlying;
+	_lastEnumOwner = owner;
 	if (!tag.empty()) {
 		_enumUnderlying[tag] = underlying;
 	}
@@ -170,6 +181,9 @@ static bool isUnsignedKind(ScalarKind kind) {
 // unsigned template parameter, or an operation one of them makes unsigned). The evaluator works in signed
 // arithmetic and refuses the operations whose unsigned result would differ.
 bool Parser::containsUnsigned(const Expression& expression) const {
+	if (mentionsCall(expression)) {
+		return isUnsignedKind(callKind(expression));
+	}
 	return isUnsignedKind(constantKind(expression));
 }
 
@@ -213,7 +227,7 @@ ScalarKind Parser::constantKind(const Expression& expression) const {
 }
 
 // The integer constant a name denotes, looked up as namedConstantValue looks it up, or nothing.
-const Parser::ConstantInt* Parser::findConstantInt(const Expression& identifier) const {
+const ConstantInt* Parser::findConstantInt(const Expression& identifier) const {
 	if (!identifier.fileScope) {
 		for (auto scope = _blocks.rbegin(); scope != _blocks.rend(); ++scope) {
 			if (scope->names.count(identifier.name)) {
@@ -264,6 +278,9 @@ bool integerRange(ScalarKind kind, int64_t& low, int64_t& high) {
 // is refused too, which is narrower than Apple's, as is mixing an unsigned operand
 // with a negative one: unsigned wrapping is not modelled.
 int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool attribute) const {
+	if (mentionsCall(expression)) {
+		return evaluateCall(expression, attribute);
+	}
 	const auto overflow = [] {
 		return CompileError("an integer constant expression overflows an int");
 	};
@@ -298,7 +315,7 @@ int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool
 			}
 			// A sizeof is a ulong, which unsigned arithmetic would wrap but this does not, so
 			// the operators below refuse the one case where a signed result differs.
-			if (expression.isSizeof) {
+			if (expression.isSizeof || expression.isNarrowSigned()) {
 				return fit(static_cast<int64_t>(expression.intValue));
 			}
 			if (nested && expression.intValue > INT_MAX && constantKind(expression) == ScalarKind::Int) {
@@ -599,6 +616,11 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 	if (elements.size() > *type.arrayLength) {
 		return;
 	}
+	// A const local array is not evaluated ahead of a use, so one with calls gives no constants.
+	const auto calls = [&](const InitializerElement& element) { return element.value && mentionsCall(*element.value); };
+	if (local && !type.isConstexpr && std::any_of(elements.begin(), elements.end(), calls)) {
+		return;
+	}
 	ConstantIntArray array;
 	array.kind = type.scalar;
 	array.values.assign(*type.arrayLength, 0);
@@ -627,6 +649,7 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 // An integer declared const or constexpr (or at file scope) with a constant initialiser may be
 // named by a later array length; a value its own type cannot hold is left out.
 void Parser::recordConstant(const VariableDeclaration& declaration, bool local) {
+	noteConstexprValue(declaration, local);
 	const Type& type = declaration.type;
 	if (type.arrayLength) {
 		recordConstantArray(declaration, local);
@@ -652,6 +675,10 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 		default: return;
 	}
 
+	// A const local's calls are evaluated only when a constant expression reads it.
+	if (local && !type.isConstexpr && mentionsCall(*declaration.initializer)) {
+		return;
+	}
 	const Expression* initializer = declaration.initializer.get();
 	while (initializer->kind == ExpressionKind::InitList && !initializer->constructType
 		&& initializer->elements.size() == 1 && initializer->elements.front().fieldName.empty()) {
@@ -732,9 +759,9 @@ uint32_t Parser::declaredObjectAlignment(const Expression& operand) const {
 // finds says. Nothing else is typed here (a member, a call, a vector component), and a name whose
 // innermost declaration has no recorded type is not looked up further out, which would size a
 // variable that hides it wrongly.
-std::optional<Type> Parser::declaredObjectType(const Expression& operand) const {
+std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool instanced) const {
 	if (operand.kind == ExpressionKind::Index) {
-		std::optional<Type> base = declaredObjectType(*operand.left);
+		std::optional<Type> base = declaredObjectType(*operand.left, instanced);
 		if (!base || (base->isPointer && base->arrayLength)) {
 			return std::nullopt;
 		}
@@ -765,14 +792,14 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand) const 
 				continue;
 			}
 			// A dependent name is sized by sema, except a reference to an array, which sema sees as a pointer.
-			if (operand.templateDependent && !scope->arrayReferences.count(operand.name)) {
+			if (operand.templateDependent && !instanced && !scope->arrayReferences.count(operand.name)) {
 				return std::nullopt;
 			}
 			const auto type = scope->objectTypes.find(operand.name);
 			return type == scope->objectTypes.end() ? std::nullopt : std::optional<Type>(type->second);
 		}
 	}
-	if (operand.templateDependent) {
+	if (operand.templateDependent && !instanced) {
 		return std::nullopt;
 	}
 	for (const VariableDeclaration& global: _unit.globals) {
@@ -783,6 +810,11 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand) const 
 			}
 			return type;
 		}
+	}
+	// A template's signature is read without the file's globals, and names "S::b" all the same.
+	const auto member = _structMembers->find(operand.name);
+	if (member != _structMembers->end() && member->second.object) {
+		return member->second.object;
 	}
 	return std::nullopt;
 }

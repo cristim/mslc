@@ -145,7 +145,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 	struct Entry {
 		size_t index;
 		const Parameter* parameter;
-		uint32_t metalIndex;
+		ResourceIndex metalIndex;
 	};
 	std::vector<Entry> textures;
 	std::vector<Entry> samplers;
@@ -166,6 +166,7 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			+ "' resource location is available for parameter \"" + parameter.name
 			+ "\": every index up to " + std::to_string(limitOf(parameter)) + " is taken");
 	};
+	bool fromConstant[2] = {};
 	for (const auto& [index, parameter]: resources) {
 		(void)index;
 		const bool isTexture = parameter->type.isTexture();
@@ -174,14 +175,20 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		if (!declared) {
 			continue;
 		}
-		const uint64_t end = uint64_t(*declared) + lengthOf(*parameter);
+		const auto* fixed = std::get_if<uint32_t>(&*declared);
+		if (!fixed) {
+			// Where it ends up, and whether an array fits there, only the host can tell.
+			fromConstant[isTexture ? 0 : 1] = true;
+			continue;
+		}
+		const uint64_t end = uint64_t(*fixed) + lengthOf(*parameter);
 		if (parameter->type.arrayLength && end > uint64_t(limitOf(*parameter)) + 1) {
 			throw CompileError("parameter \"" + parameter->name + "\" takes the "
-				+ (isTexture ? "texture" : "sampler") + " indices " + std::to_string(*declared) + " to "
+				+ (isTexture ? "texture" : "sampler") + " indices " + std::to_string(*fixed) + " to "
 				+ std::to_string(end - 1) + ", and the last index is " + std::to_string(limitOf(*parameter)));
 		}
 		for (uint32_t element = 0; element < lengthOf(*parameter); ++element) {
-			taken[isTexture ? 0 : 1].insert(*declared + element);
+			taken[isTexture ? 0 : 1].insert(*fixed + element);
 		}
 	}
 
@@ -189,10 +196,16 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const bool isTexture = parameter->type.isTexture();
 		const auto& declared = isTexture ? parameter->attributes.textureIndex
 			: parameter->attributes.samplerIndex;
-		uint32_t metalIndex = 0;
+		ResourceIndex resourceIndex;
 		if (declared) {
-			metalIndex = *declared;
+			resourceIndex = *declared;
 		} else {
+			const char* kind = isTexture ? "texture" : "sampler";
+			if (fromConstant[isTexture ? 0 : 1]) {
+				throw CompileError("parameter \"" + parameter->name + "\" has no [[" + kind + "(n)]], and another "
+					"parameter's " + kind + " index is a function constant, so mslc cannot assign one; write it");
+			}
+			uint32_t metalIndex = 0;
 			// The first run of free indices long enough for the parameter.
 			std::set<uint32_t>& claimed = taken[isTexture ? 0 : 1];
 			const uint32_t length = lengthOf(*parameter);
@@ -213,8 +226,9 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 			for (uint32_t element = 0; element < length; ++element) {
 				claimed.insert(metalIndex + element);
 			}
+			resourceIndex = metalIndex;
 		}
-		(isTexture ? textures : samplers).push_back({ index, parameter, metalIndex });
+		(isTexture ? textures : samplers).push_back({ index, parameter, resourceIndex });
 	}
 
 	for (const Entry& entry: textures) {
@@ -228,8 +242,12 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		const bool atomic = needsAtomicImage(formatKey);
 		declareTextureVariable(entry.parameter->type, entry.parameter->name, binding, length, atomic);
 		Binding& declared = _bindings[entry.parameter->name];
-		declared.hasMetalIndex = true;
-		declared.metalIndex = entry.metalIndex;
+		if (const auto* fixed = std::get_if<uint32_t>(&entry.metalIndex)) {
+			declared.hasMetalIndex = true;
+			declared.metalIndex = *fixed;
+		} else {
+			declared.indexFromConstant = true;
+		}
 		declared.atomicImage = atomic;
 		declared.formatKey = formatKey;
 
@@ -238,8 +256,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		// An array has a kind of its own, so that a host that binds one descriptor per entry refuses it.
 		addReflectionEntry(std::string("{ \"kind\": \"") + (texelBuffer ? "TextureBuffer" : "Texture")
 			+ (length ? "Array\", \"array_length\": " + std::to_string(length) : std::string("\""))
-			+ ", \"metal_index\": "
-			+ std::to_string(entry.metalIndex)
+			+ ", "
+			+ metalIndexJson(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ (atomic ? std::string(", \"storage_format\": \"") + (textureType.scalar == ScalarKind::Int ? "R32i" : "R32ui") + "\"" : std::string())
 			+ (texelBuffer ? std::string(", \"descriptor_type\": \"")
@@ -249,7 +267,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 				: entry.parameter->type.textureAccess == TextureAccess::Read ? "Read"
 				: entry.parameter->type.textureAccess == TextureAccess::ReadWrite ? "ReadWrite" : "Sample") + "\""
 			+ ", \"param_index\": " + std::to_string(entry.index)
-			+ ", \"name\": \"" + entry.parameter->name + "\" }");
+			+ gateJson(entry.parameter->attributes.functionConstant)
+			+ ", \"name\": \"" + entry.parameter->reflectedName() + "\" }");
 	}
 
 	for (const Entry& entry: samplers) {
@@ -259,11 +278,12 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 
 		addReflectionEntry("{ \"kind\": \"Sampler"
 			+ (length ? "Array\", \"array_length\": " + std::to_string(length) : std::string("\""))
-			+ ", \"metal_index\": "
-			+ std::to_string(entry.metalIndex)
+			+ ", "
+			+ metalIndexJson(entry.metalIndex)
 			+ ", \"descriptor\": " + descriptorJson(binding)
 			+ ", \"param_index\": " + std::to_string(entry.index)
-			+ ", \"name\": \"" + entry.parameter->name + "\" }");
+			+ gateJson(entry.parameter->attributes.functionConstant)
+			+ ", \"name\": \"" + entry.parameter->reflectedName() + "\" }");
 	}
 
 	declareTextureFlags(resources);

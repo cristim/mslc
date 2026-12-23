@@ -2,6 +2,7 @@
 
 #include "ast.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <exception>
@@ -28,6 +29,41 @@ struct StdlibLookup {
 };
 StdlibLookup stdlibLookup(std::string_view scope, std::string_view name);
 
+struct ConstantInt {
+	int64_t value;
+	ScalarKind kind;
+};
+
+struct ConstantIntArray {
+	std::vector<int64_t> values;
+	ScalarKind kind;
+};
+
+struct EnumConstant {
+	int64_t value;
+	ScalarKind kind; // the underlying type of the enum it belongs to
+	std::string owner; // the tag of that enum, one made up for it when it has none (isUnnamedEnum)
+};
+
+// A struct's static data member, member type, member function or enumerator, for a template that reaches the
+// struct through a parameter and so may have been written, and have its names, before the struct was.
+struct StructMember {
+	std::optional<Type> alias;
+	std::optional<ConstantInt> value;
+	std::optional<ConstantIntArray> array;
+	std::optional<EnumConstant> enumerator;
+	// A static data member's declared type, which sizeof takes where its global is not at hand.
+	std::optional<Type> object;
+	// Member functions of this name: static ones, ones that take an object, and whether any is a template.
+	bool staticFunction = false;
+	bool objectFunction = false;
+	bool functionTemplate = false;
+};
+
+// Prefixes "S::name" in the struct member table to record that S declares the name, for one that is not otherwise
+// there (a field, a member enum) and that no lookup of the table then finds.
+inline constexpr const char* kMemberNameKey = "<member> ";
+
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
 // satisfied). During overload resolution it removes that template from the candidates, as in C++
 // (SFINAE); anywhere else it is an error like any other.
@@ -39,9 +75,24 @@ public:
 // One instance of a function template as an ordinary helper: the template's tokens re-parsed
 // with the arguments bound, one per template parameter and in order. With withBody false only
 // the signature is read, so that a call can be ranked before an instance is committed to.
-// A CompileError says what in the template the subset does not lower.
+// A CompileError says what in the template the subset does not lower. unit is what the template is part of,
+// whose structs an argument may name although they were made after the template was read.
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody, const std::string& lambdaTag = std::string());
+	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit,
+	const std::string& lambdaTag = std::string());
+
+// Where the function parameter pack is among the parameters of the declarator "tokens" of "name", if anywhere.
+// "pack" is the template parameter pack's name, which no other parameter may name.
+std::optional<size_t> functionPackPosition(const std::vector<Token>& tokens, const std::string& name,
+	const std::string& pack);
+// How many elements the pack of "declaration" has for a call with these many explicit template arguments
+// and arguments.
+size_t packSizeFor(const FunctionTemplate& declaration, size_t given, size_t arguments);
+// The template with its pack written out for "count" elements: an ordinary template. "templates" are the
+// unit's, whose names a "<" opens an argument list after.
+std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate& declaration, size_t count,
+	const std::deque<FunctionTemplate>& templates);
+constexpr size_t kMaxPackSize = 256;
 
 // The default of template parameter "index", read under the arguments bound before it.
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
@@ -91,36 +142,55 @@ class Parser {
 	std::map<std::string, TagAlignment> _tagAlignments;
 	// "typedef struct Tag Name;" before Tag is defined: the name, by the tag it waits for.
 	std::map<std::string, std::string> _pendingTypedefs;
-	struct EnumConstant {
-		int64_t value;
-		ScalarKind kind; // the underlying type of the enum it belongs to
-		std::string owner; // the tag of that enum, or "<anonymous>" when it has none
-	};
 	std::map<std::string, EnumConstant> _enumConstants;
+
+	// A scalar value in constant evaluation; an integer or a bool in "integer", a float or a half in "number".
+	struct ScalarValue {
+		ScalarKind kind = ScalarKind::Void;
+		uint64_t integer = 0;
+		double number = 0.0;
+		std::string enumName;
+	};
+
+	// A scalar constexpr, const integer or program-scope constant, which constant evaluation evaluates when it
+	// first reads it.
+	struct NamedConstant {
+		ScalarKind kind = ScalarKind::Void;
+		std::string enumName;
+		bool isAuto = false;
+		// Whether only the constexpr evaluator folds the initialiser.
+		bool calls = false;
+		std::shared_ptr<const Expression> initializer;
+		// The names of blocks the initialiser reads, as they were at the declaration; null for one that is no
+		// constant.
+		std::map<std::string, std::shared_ptr<NamedConstant>> locals;
+		std::optional<ScalarValue> value;
+	};
 
 	// A const or constexpr integer whose initialiser folded, so an array length may name it.
 	// File-scope ones are kept by qualified name, local ones in the block that declares them.
-	struct ConstantInt {
-		int64_t value;
-		ScalarKind kind;
-	};
 	std::map<std::string, ConstantInt> _constantInts;
+	// The file-scope constants that are or read a function constant, with the resource index each gives.
+	std::map<std::string, std::optional<FunctionConstantIndex>> _constantIndexes;
 	// The alignas of each file-scope variable declared with one, by qualified name.
 	std::map<std::string, uint32_t> _globalAlignments;
 	// A const or constexpr one-dimensional array of integers whose elements all folded, so a
 	// constant expression may index it (an attribute index written xlt_remap[0]). Kept like
 	// _constantInts: file-scope ones here, local ones in the block that declares them.
-	struct ConstantIntArray {
-		std::vector<int64_t> values;
-		ScalarKind kind;
-	};
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
+	// By qualified name, shared with every function template of the file.
+	std::shared_ptr<StructMembers> _structMembers = std::make_shared<StructMembers>();
+	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or
+	// function, a member type or an enumerator, declaring it here if the names this parser started from are older
+	// than the struct.
+	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
 	// The type of a parameter is being parsed, where array<T, N> may hold textures or samplers.
 	bool _resourceArrayParameter = false;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
 	ScalarKind _lastEnumUnderlying = ScalarKind::Int;
+	std::string _lastEnumOwner;
 	// The __attribute__((aligned)) of each enum declared with one, by tag or typedef name, and of the last enum read.
 	std::map<std::string, uint32_t> _enumAligned;
 	uint32_t _lastEnumAligned = 0;
@@ -162,6 +232,7 @@ class Parser {
 		std::map<std::string, std::string> aliases;
 		std::map<std::string, ConstantInt> constants;
 		std::map<std::string, ConstantIntArray> constantArrays;
+		std::map<std::string, std::shared_ptr<NamedConstant>> values;
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
@@ -256,7 +327,7 @@ private:
 	StructDecl parseStructDeclaration();
 	class LocalScope;
 	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
-	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
+	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion = false);
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
@@ -269,6 +340,14 @@ private:
 	bool atElaboratedStructLocal();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
+	// "static constant T k = v;" in a body, from the first declarator on: the file-scope constant "Struct::k",
+	// bound to "k" as a member type is.
+	void parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
+		const Type& base);
+	// Whether "Struct::member" is a static data member; "Struct" has to name a struct.
+	bool isStaticMember(const std::string& name) const;
+	// "s.k" and "p->k" naming a static data member, as that constant; null for any other member access.
+	ExpressionPtr staticMemberAccess(Expression& member);
 	void bindMemberTypes(const std::string& structName);
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
@@ -277,16 +356,26 @@ private:
 	void parseDefaultArgument(std::vector<Parameter>& parameters, const std::string& quoted);
 	ExpressionPtr constructWithConstructor(const Type& type, std::vector<ExpressionPtr>& arguments, size_t atLine);
 
-	// What a struct's constructors lower to. A constructor with nothing to do is
-	// no helper at all; one with something to do is the helper that returns the
-	// built object, and a struct has at most one.
+	// What a struct's constructors lower to. A default constructor with nothing to do
+	// is no helper at all; every other one is a helper that returns the built object,
+	// and they are one overload set under one name. Read before any member body, so a
+	// call sees the constructors declared below it.
 	struct ConstructorInfo {
 		std::string helper;
-		size_t parameters = 0;
+		// A default constructor with nothing to do.
 		bool hasDefault = false;
+		// A helper constructor that takes no arguments, by itself or by default arguments.
+		bool acceptsZero = false;
 		bool hasNonTemplate = false;
 		bool hasTemplate = false;
 	};
+	void noteConstructor(const StructDecl& decl, size_t start);
+	// The attributes and specifiers ahead of a member function; true if one is "explicit".
+	bool skipMemberSpecifiers(bool& isStatic, bool* isConstexpr = nullptr);
+	// A braced list for a struct that has constructors becomes a call of one; any other list is returned as it is.
+	ExpressionPtr constructFromList(const Type& type, ExpressionPtr list, bool copyList);
+	// "(value)" or "{list}" after a member's name in a constructor's initialiser list.
+	ExpressionPtr parseMemberInitialiser(const std::string& field, const std::string& quoted);
 	std::map<std::string, ConstructorInfo> _constructors;
 
 	// Everything a name lookup reads, copied where a function template is declared, so that
@@ -309,6 +398,7 @@ private:
 		std::set<std::string> helperNames;
 		std::map<std::string, std::shared_ptr<const ClassTemplate>> classTemplates;
 		std::map<std::string, std::shared_ptr<const AliasTemplate>> aliasTemplates;
+		std::map<std::string, std::shared_ptr<const ClassTemplate>> variableTemplates;
 		std::map<std::string, std::vector<std::pair<std::string, std::string>>> memberTypeNames;
 		std::map<std::string, ConstantInt> constantInts;
 		std::map<std::string, uint32_t> globalAlignments;
@@ -316,6 +406,11 @@ private:
 		std::map<std::string, ConstructorInfo> constructors;
 		std::set<std::string> memberTemplateNames;
 		std::map<std::string, size_t> seedKeys;
+		std::map<std::string, std::optional<FunctionConstantIndex>> constantIndexes;
+		bool typeNamedCoherent = false;
+		std::map<std::string, std::shared_ptr<NamedConstant>> constantValues;
+		std::vector<std::shared_ptr<const FunctionDecl>> helpers;
+		std::shared_ptr<uint32_t> constantSteps;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -326,6 +421,12 @@ private:
 	// names a template parameter.
 	size_t _parameterBlock = SIZE_MAX;
 	std::set<std::string> _dependentParameters;
+	// The template parameters of the function template whose tokens are being read. A class template's read from
+	// there starts with none, and a member template does not count its class's: those members are not dependent.
+	std::set<std::string> _ownTemplateParameters;
+	// The alias template instances whose target this parser has read in a signature.
+	std::set<std::string> _substitutedAliases;
+	void ownSubstitutedParameters(const std::vector<TemplateParameter>& parameters, size_t count);
 	// Class template instances over a template parameter that the signature being read names, by marker type.
 	std::map<std::string, DependentInstance> _dependentInstances;
 	bool namesDependentParameter(const std::string& name) const;
@@ -346,10 +447,18 @@ private:
 	// An instance of a class template, or of a member template of one, is read: its class names are not tracked.
 	bool _classMemberInstance = false;
 	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool,
-		const std::string&);
+		const TranslationUnit&, const std::string&);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
+	friend std::optional<size_t> functionPackPosition(const std::vector<Token>&, const std::string&,
+		const std::string&);
+	friend std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate&, size_t,
+		const std::deque<FunctionTemplate>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
-		bool withBody);
+		bool withBody, const TranslationUnit& unit);
+	// Copies in a struct an argument names that this template's own tokens could not see, with its fields' ones.
+	void bringStruct(const std::string& name, const TranslationUnit& unit);
+	// Those, which a use of the class template still makes (or asks for) as if they were not here.
+	std::set<std::string> _broughtStructs;
 	// Binds the parameters of a template in an outermost block: a type as a typedef, a constant
 	// as an enumerator-like constant, each under a key no source spelling can reach.
 	void bindTemplateArguments(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments);
@@ -402,11 +511,12 @@ private:
 		const StructDecl* structBody = nullptr;
 		std::vector<size_t> pendingMembers;
 		std::vector<FunctionTemplate> pendingMemberTemplates;
-		const std::set<std::string>* memberFields = nullptr;
+		const std::map<std::string, Type>* memberFields = nullptr;
 		std::map<std::string, bool> memberFunctions;
 		std::string memberStruct;
 		size_t parameterBlock = SIZE_MAX;
 		std::set<std::string> dependentParameters;
+		std::set<std::string> ownTemplateParameters;
 		int switchDepth = 0;
 		std::vector<StatementPtr> declaratorTail;
 		bool noGreater = false;
@@ -479,9 +589,44 @@ private:
 	void parseAliasTemplate(std::vector<TemplateParameter> parameters);
 	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
 	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
+	// Variable templates, by qualified name, kept as a class template is: the tokens after "template <...>" to the
+	// ";". A use is replaced by the initialiser read with the arguments bound, converted to the declared type.
+	std::map<std::string, std::shared_ptr<const ClassTemplate>> _variableTemplates;
+	// Where the "=", "{" or ";" that follows the name of a variable template is, from the current token; zero for
+	// a declaration that is not one.
+	size_t variableTemplateDeclarator() const;
+	void parseVariableTemplate(ClassTemplate& declaration);
+	ExpressionPtr instantiateVariable(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
+	// Marks the names that a local where the caller is would hide, as "::name" would be, and refuses a call.
+	void keepFileScopeNames(Expression& expression) const;
+	// Each variable template instance's value, which its uses copy: the initialiser is read once.
+	std::map<std::string, std::shared_ptr<const Expression>> _variableValues;
+	ExpressionPtr readVariable(const ClassTemplate& declaration, const std::vector<TemplateArgument>& arguments,
+		const std::string& spelled, const std::string& instance);
+	// Appends the parameters that the arguments leave out: what was deduced for one, or else its default.
+	void completeTemplateArguments(const ClassTemplate& declaration, const std::string& quoted,
+		std::vector<TemplateArgument>& arguments, const std::vector<std::optional<TemplateArgument>>& deduced = {});
+	// Class template argument deduction ([over.match.class.deduct]): a class template named without arguments takes
+	// them from the constructor its initialiser calls, or is a copy of an instance of itself.
+	bool isDeducedClass(const Type& type) const;
+	// The type of an expression, where the parser is certain of it; nothing otherwise.
+	std::optional<Type> argumentType(const Expression& expression) const;
+	// The initialiser of an object of the instance that the arguments deduce, whose name is put in type.
+	ExpressionPtr constructDeduced(const ClassTemplate& primary, std::vector<ExpressionPtr> arguments, Type& type,
+		size_t atLine);
+	// The elements of the braced list that starts here, as a constructor's arguments.
+	std::vector<ExpressionPtr> parseBracedArguments();
+	void parseDeducedInitializer(VariableDeclaration& declaration);
+	// Refuses "Name(parameters) -> Name<arguments>;" for a class template.
+	void rejectDeductionGuide() const;
 	// The qualified name of the instance, declared if it is new.
-	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
-	TemplateArgument parseTemplateArgument();
+	// member is the name that follows "::" after the arguments, when nothing follows that name.
+	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
+		const std::string& member = {});
+	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
+	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
+	// Refuses a template parameter pack on a template that does not take one.
+	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
 	static std::set<std::string> typeParameterNames(const std::vector<TemplateParameter>& parameters);
 	// Refuses a pointer without an address space among the tokens of a template, from first to the cursor.
@@ -492,13 +637,14 @@ private:
 	// "template <...> R f(...) const {...}" in a struct body: kept as tokens until the struct is complete,
 	// then declared as a function template whose first parameter is the object (see finishStructFunctions).
 	void parseMemberTemplate(StructDecl& decl);
+	void parseObjectQualifiers(Parameter& object, const std::string& quoted);
 	std::vector<FunctionTemplate> _pendingMemberTemplates;
 	// The names of the member function templates declared so far, so that "v.f<float>(x)" reads its arguments.
 	std::set<std::string> _memberTemplateNames;
 	std::vector<size_t> _pendingMembers;
 	// The fields of the struct whose member function is being parsed: a bare use of
 	// one means this.field.
-	const std::set<std::string>* _memberFields = nullptr;
+	const std::map<std::string, Type>* _memberFields = nullptr;
 	// The member functions of the struct being read, by name, and whether each is static.
 	std::map<std::string, bool> _memberFunctions;
 	std::string _memberStruct;
@@ -542,6 +688,8 @@ private:
 		std::vector<std::string> parts;
 		bool global = false;
 		size_t tokens = 0;
+		// The class template instance the last part with arguments names, in full: the part drops its namespaces.
+		std::string instance;
 	};
 
 	// A name as it is declared in the namespace the parser is in.
@@ -583,6 +731,8 @@ private:
 	// Whether the cursor is at metal::atomic<, spelled with or without the namespace unless the file
 	// declares its own atomic; nameTokens is how many tokens the name takes.
 	bool atLibraryAtomic(size_t& nameTokens) const;
+	bool atInterpolant(size_t& nameTokens) const;
+	void parseInterpolant(Type& type, size_t nameTokens);
 	// atomic<T> after its qualifiers, folded into type as the atomic_int, atomic_uint or atomic_float it spells.
 	void parseLibraryAtomic(Type& type, size_t nameTokens);
 	// Whether the cursor is at metal::as_type<, spelled with or without the namespace unless the file
@@ -590,14 +740,15 @@ private:
 	bool atAsType(size_t& nameTokens) const;
 	// as_type<T>(x), read as a call of the builtin kAsTypeCallee with T as its template argument.
 	ExpressionPtr parseAsType(size_t nameTokens);
-	// Whether the cursor is at metal::vec<, spelled with or without the namespace unless the file
-	// declares its own vec; nameTokens is how many tokens the name takes.
+	// Whether the cursor is at metal::vec<, packed_vec< or matrix<, spelled with or without the namespace
+	// unless a declaration of the name hides it; nameTokens is how many tokens the name takes.
 	bool atLibraryVec(size_t& nameTokens) const;
 	// make_scalar, make_signed or make_unsigned (or the _t alias) and "<", read as a type where a
 	// type can begin an expression or a statement.
 	bool atTraitType(size_t& nameTokens) const;
-	// vec<T, N> after its qualifiers, folded into type as the vector of N T.
+	// vec<T, N>, packed_vec<T, N> or matrix<T, C, R> after its qualifiers, folded into type.
 	void parseLibraryVec(Type& type, size_t nameTokens);
+	void parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens);
 	// Whether a using directive in scope, directly or through the namespaces it nominates, reaches metal.
 	bool libraryNominatedFromHere() const;
 	// The library's resource type name that a library prefix qualifies, or 0.
@@ -615,7 +766,9 @@ private:
 	// With "alternatives", a name that finds several functions is their overload set, not an
 	// ambiguity: they are returned there and the first is the result.
 	std::string resolveName(const QualifiedName& name, std::vector<std::string>* alternatives = nullptr) const;
-	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives) const;
+	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives,
+		bool& dependentMember) const;
+	std::string dependentMemberOf(const QualifiedName& name, const std::string& key, const Type& type) const;
 	// While an instance of a class template is read: the names its template was declared above.
 	const std::set<std::string>* _definedNames = nullptr;
 	// The declarations an unqualified name finds at the innermost namespace level that has
@@ -666,6 +819,40 @@ private:
 	int64_t namedConstantValue(const Expression& identifier, bool nested, bool attribute) const;
 	const ConstantInt* findConstantInt(const Expression& identifier) const;
 	bool containsUnsigned(const Expression& expression) const;
+	class ConstexprEvaluator;
+	// The scalar constants of the file that a constant expression can read, by qualified name.
+	std::map<std::string, std::shared_ptr<NamedConstant>> _constantValues;
+	// In a parser of a template's instance, the functions of the file it was declared in.
+	std::vector<std::shared_ptr<const FunctionDecl>> _carriedHelpers;
+	// Indexes by name of _carriedHelpers and of the first _indexedHelpers of _unit.helpers, and the copies of the
+	// latter that instance parsers share.
+	mutable std::map<std::string, std::vector<const FunctionDecl*>> _carriedIndex;
+	mutable std::map<std::string, std::vector<size_t>> _helperIndex;
+	mutable size_t _indexedHelpers = 0;
+	std::shared_ptr<std::vector<std::shared_ptr<const FunctionDecl>>> _sharedHelpers =
+		std::make_shared<std::vector<std::shared_ptr<const FunctionDecl>>>();
+	// What constant evaluation has spent of its step limit, over the whole file.
+	std::shared_ptr<uint32_t> _constantSteps = std::make_shared<uint32_t>(0);
+	std::vector<const FunctionDecl*> functionsNamed(const std::string& name) const;
+	// Whether a function or a function template of this unqualified name is declared under a name not listed.
+	bool declaresElsewhere(const std::string& name, const std::vector<std::string>& listed) const;
+	// The named constant an identifier stands for where it is written, or null.
+	const NamedConstant* findNamed(const Expression& identifier) const;
+	// The function template instances constant evaluation has read, by template and arguments.
+	mutable std::map<std::string, std::shared_ptr<const FunctionDecl>> _evaluatorInstances;
+	// Whether a constant expression calls a function the file declares, or reads a constant that does: only the
+	// constexpr evaluator folds it.
+	bool mentionsCall(const Expression& expression) const;
+	// evaluateConstant and constantKind of such an expression.
+	int64_t evaluateCall(const Expression& expression, bool attribute) const;
+	ScalarKind callKind(const Expression& expression) const;
+	// For an expression the language needs as a constant: sets constantValue on each part of it that calls a
+	// function and evaluates to a scalar. A failure is an error, except, unless required, where mslc only cannot
+	// evaluate the form, which is then left as it is.
+	void annotateConstant(Expression& expression, bool required);
+	// For a declaration: annotateConstant where its initialiser has to be constant, and the named constant later
+	// constant evaluation reads.
+	void noteConstexprValue(const VariableDeclaration& declaration, bool local);
 	ScalarKind constantKind(const Expression& expression) const;
 	int64_t constantArrayElement(const Expression& index, bool nested, bool attribute) const;
 	void recordConstantArray(const VariableDeclaration& declaration, bool local);
@@ -675,11 +862,11 @@ private:
 	void recordObjectType(const std::string& name, const Type& type, uint32_t alignment = 0);
 	void recordLocalDeclaration(const VariableDeclaration& declaration);
 	Type parseDecltypeLocal();
-	std::optional<Type> declaredObjectType(const Expression& operand) const;
+	std::optional<Type> declaredObjectType(const Expression& operand, bool instanced = false) const;
 	// The alignas of the object a name declares, 0 when it has none; stops at the innermost declaration of the name.
 	uint32_t declaredObjectAlignment(const Expression& operand) const;
 	// declaredObjectType, and a member of a declared struct value that is itself typed this way.
-	std::optional<Type> declaredPartType(const Expression& operand) const;
+	std::optional<Type> declaredPartType(const Expression& operand, bool instanced = false) const;
 	// The expression an array<T, N> member call is: a constant of the length for size(),
 	// max_size() and empty(), the element at 0 or N - 1 for front() and back(). Null when the
 	// receiver is not a declared array<T, N> or the call is another one; consumes the "()" if it
@@ -687,9 +874,12 @@ private:
 	ExpressionPtr foldStdArrayCall(ExpressionPtr& receiver);
 	// waiting: where an array length that only lacks the size of an expression is kept for lowering (then 1 is returned).
 	int64_t parseConstantIndex(const std::string& context, bool isAttribute = false, ExpressionPtr* waiting = nullptr);
+	std::optional<FunctionConstantIndex> parseFunctionConstantIndex(const std::string& attribute);
+	bool readsFunctionConstant(const Expression& expression) const;
+	std::optional<FunctionConstantIndex> constantIndexOf(const Expression& expression) const;
+	void recordConstantIndex(const VariableDeclaration& global);
 	void parseFunctionConstantArgument(std::optional<uint32_t>& index, std::string& gate);
 	FunctionDecl parseFunctionDeclaration(Stage stage);
-	void checkUniqueResourceSlots(const FunctionDecl& decl) const;
 	void parseEntryParameterList(std::vector<Parameter>& out, const std::string& quoted, bool allowUnnamed);
 	// A file-scope function that is not an entry point. False, with the position
 	// restored, when the tokens ahead are not a function's return type, name and
@@ -718,16 +908,19 @@ private:
 	struct PendingEntryInstantiation {
 		size_t slotIndex = 0, line = 0;
 		Stage stage = Stage::None;
-		std::string hostName, spelled;
+		std::optional<std::string> hostName;
+		std::string spelled;
 		std::set<std::string> candidateNames;
 		Type returnType;
 		std::vector<TemplateArgument> explicitArgs;
 		std::vector<Parameter> parameters;
 		std::string functionTypedef;
+		std::optional<std::string> userAnnotation;
 	};
 	std::set<std::string> _entryTemplateNames, _helperNames;
 	std::vector<PendingEntryInstantiation> _pendingEntryInstantiations;
 	void resolveEntryInstantiations();
+	void checkMaxThreads(const FunctionTemplate& tmpl, const std::vector<TemplateArgument>& arguments) const;
 	bool deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDecl& pattern,
 		size_t given, const std::vector<Parameter>& got, std::vector<TemplateArgument>& arguments) const;
 	void skipBalanced(TokenKind open, TokenKind close);
@@ -738,6 +931,9 @@ private:
 	// they or the stage keyword after them name a stage, parses the whole declaration. False, with nothing
 	// consumed, for lists that belong to a helper.
 	bool tryParseAttributedEntryPoint();
+	// The [[...]] lists between a template header and an entry point, "[[user_annotation("x"), kernel]] void f",
+	// into declaration. The stage they or the keyword name; None, with nothing consumed, for a helper template.
+	Stage parseEntryTemplateAttributes(FunctionTemplate& declaration);
 	// The <type_traits> subset (is_same, is_floating_point, enable_if, make_scalar ...), folded
 	// where the types are known.
 	void closeAngle(const char* what);
@@ -777,7 +973,7 @@ private:
 	size_t _bodyOrder = 0;
 	LambdaFrame* _lambdaFrame = nullptr;
 	// Inside a lambda's body: the members of the enclosing member function.
-	const std::set<std::string>* _lambdaMemberFields = nullptr;
+	const std::map<std::string, Type>* _lambdaMemberFields = nullptr;
 	std::map<std::string, bool> _lambdaMemberFunctions;
 	void parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment = std::nullopt, uint32_t leadingAligned = 0);
 	// Whether the tokens at the cursor start a file-scope constant or sampler.
@@ -803,6 +999,9 @@ private:
 	size_t parseSpecifierRun(Type& type);
 	void parseResourceType(Type& type);
 	bool parseQualifier(Type& type, bool afterPointer);
+	bool atCoherentQualifier(size_t position) const;
+	bool _typeNamedCoherent = false;
+	bool _traitOperand = false;
 	bool atParenthesizedDeclarator() const;
 	std::string parseDeclaratorName();
 	VariableDeclaration parseNextLocalDeclarator(const Type& base, std::optional<uint32_t> leadingAlignment,
@@ -836,9 +1035,32 @@ private:
 
 	// One [[...]] attribute list, handing each attribute's name and its optional
 	// constant integer argument to visit. Parameters and struct fields spell the
-	// list the same way, so they share the scanner.
+	// list the same way, so they share the scanner. The standard attributes are dropped here, not visited.
+	// What C++17 lets stand where a list is: no standard attribute; maybe_unused and deprecated; or those
+	// and nodiscard, which a function, a class and an enum take.
+	enum class AttributeTarget { None, Declaration, FunctionOrType };
 	void parseAttributeList(std::set<std::string>& seen, const std::function<void(const std::string&,
-		std::optional<uint32_t>, const std::string&)>& visit);
+		std::optional<uint32_t>, const std::string&)>& visit, AttributeTarget target = AttributeTarget::Declaration,
+		std::optional<FunctionConstantIndex>* constantIndex = nullptr);
+	bool dropStandardAttribute(const std::string& name, AttributeTarget target);
+	// Every [[...]] list at the current token where no Metal attribute can stand: anything but a standard
+	// attribute the target takes is refused. With leaveOthers, a list naming anything else is left unread.
+	void skipStandardAttributes(AttributeTarget target, bool leaveOthers = false);
+	// The items of the list whose first "[" is token "open", as [first, end) token indices; returns where it ends.
+	size_t attributeItems(size_t open, std::vector<std::pair<size_t, size_t>>& items) const;
+	// True for a standard attribute; throws when more than its argument follows the name.
+	bool isStandardItem(const std::pair<size_t, size_t>& item) const;
+	// The lists ahead of a declaration in a body: the first attribute's name, or "" when they name none.
+	std::string skipDeclarationAttributes();
+	// Set while an entry-point template's lists are read: where parseAttributeList keeps the tokens of a
+	// max_total_threads_per_threadgroup argument instead of evaluating it.
+	std::vector<Token>* _deferredMaxThreads = nullptr;
+	// The three arguments of the last [[required_threads_per_threadgroup]] parseAttributeList read.
+	std::array<uint32_t, 3> _threadgroupSize {};
+	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
+	std::string parseAttributeString(const std::string& attribute);
+	// Refuses two entry points of one host-visible name, and a redefinition among overloaded ones.
+	void checkHostNames() const;
 
 	// Statements
 	StatementPtr parseStatement();
@@ -850,6 +1072,10 @@ private:
 	StatementPtr parseCompoundStatement(bool sharesEnclosingScope = false);
 	StatementPtr parseIfStatement();
 	StatementPtr parseForStatement();
+	// "auto [a, b] = e;" up to its ";" (stmt_decl.cpp). bindingAhead tells whether a declaration here is one.
+	bool bindingAhead();
+	VariableDeclaration parseBindingDeclaration();
+	void recordBindingTypes(const VariableDeclaration& declaration, const Type& whole);
 	// Declarations in the header of an if, a switch, a while or a for, and the range-based for (stmt_control.cpp).
 	class StandIn;
 	size_t headerEnd(TokenKind closer) const;
@@ -898,6 +1124,7 @@ private:
 	ExpressionPtr parseSizeof();
 	// "(type-id)" at the current "(", consumed through its ")"; nullopt, nothing consumed, when it is not one.
 	std::optional<Type> tryParseParenthesizedTypeId();
+	bool atDependentQualifiedName() const;
 	// The "alignas(...)" specifiers at the current token, read; their greatest alignment, or nullopt when there is none.
 	// An operand of 0 counts as given and has no effect.
 	std::optional<uint32_t> parseAlignasList();
@@ -921,8 +1148,8 @@ private:
 		uint32_t aligned = 0;
 	};
 	StructHead parseStructHeadAlignment();
-	// The same specifiers where a variable declaration starts.
-	StructHead parseAlignmentSpecifiers();
+	// The same specifiers where a variable declaration starts, and the standard attributes among them.
+	StructHead parseAlignmentSpecifiers(AttributeTarget target = AttributeTarget::Declaration);
 	bool atAttributedVariable() const;
 	bool castExpressionAhead();
 	void skipClosingAttributes(const std::vector<TemplateParameter>& parameters);
