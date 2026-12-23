@@ -1,4 +1,4 @@
-// EXPECT: error is not a member of a device struct of the atomic type
+// EXPECT: error is not the atomic type of parameter
 // An atomic_bool member is not an atomic_uint (MSL 2.6).
 #include <metal_stdlib>
 using namespace metal;
