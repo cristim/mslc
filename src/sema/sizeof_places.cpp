@@ -1220,7 +1220,8 @@ bool Emitter::isVectorComponent(const Expression& place) {
 	if (place.kind == ExpressionKind::Member) {
 		return !structOf(*place.left);
 	}
-	return place.kind == ExpressionKind::Index && isVectorPlace(*place.left);
+	// p[i] of a device or constant pointer to vectors is an element, not a component.
+	return place.kind == ExpressionKind::Index && !pointerForm(*place.left) && isVectorPlace(*place.left);
 }
 
 // A reference into constant memory is passed as the value it names: the memory cannot change under

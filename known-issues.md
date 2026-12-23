@@ -283,8 +283,10 @@ anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple
 from a float; so does mslc.
 
 A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
-atomic function only, over `&place` or a device pointer expression. Kept in a local, passed to a helper or indexed
-(`((device atomic_uint*)p)[i]`), which Apple accepts, it is refused.
+atomic function only, over `&place` or a device pointer expression, and there a device one can also be indexed or
+stepped (`&((device atomic_uint*)p)[i]`, `(device atomic_uint*)p + i`;
+`tests/diffcheck/kernel/atomic_cast_indexed.metal`). Kept in a local or passed to a helper, which Apple accepts, it
+is refused, and so is a `threadgroup` one indexed or stepped.
 
 ## Assignment sequencing follows C++17
 
@@ -932,7 +934,8 @@ in Apple and 1 in mslc: the receiver is passed by value, so it is not the object
 ## The address of a member or element
 
 `&s.m`, `&s.a[i]`, `&p->m` and `&r` of a device or constant reference are pointer values when the place is in
-device or constant memory. Apple accepts, and mslc refuses (each a loud error): the address of a packed, `bool`,
+device or constant memory, packed vector members included (`tests/diffcheck/kernel/packed_member_address.metal`).
+Apple accepts, and mslc refuses (each a loud error): the address of a `bool`,
 atomic or array place outside an atomic function's argument, and of a place in `thread` or `threadgroup` memory
 (`&s.b` of a local struct).
 
@@ -940,9 +943,13 @@ atomic or array place outside an atomic function's argument, and of a place in `
 
 A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
 variable, element or member in device memory of exactly T. Apple accepts, and mslc refuses (each a loud error):
-a reference to `bool`, to a packed type, to an array (`device float (&a)[4]`) or to an `atomic_float` member of a struct, `threadgroup T &`, a
+a reference to an array (`device float (&a)[4]`) or to an `atomic_float` member of a struct, `threadgroup T &`, a
 conditional of two device lvalues as the argument, and a function template deducing a `const` T from a `const`
 device argument of a `device T &` parameter, or deducing T from a device argument of a `T &` parameter.
+
+`bool` and packed vector references are lowered (`tests/diffcheck/kernel/device_reference_bool_and_packed.metal`,
+`device_reference_bool_vector.metal`): a `bool` is read and written as its byte, a packed vector with its own
+alignment, and a packed place does not bind a reference to the unpacked vector, or the other way round.
 
 ## Member functions in an address space
 
@@ -954,9 +961,10 @@ statements and a final return, with value parameters, is inlined at the call:
 helper returns (`s.at(1) = 2`, `pick(out, i) += 1`, `inc(pick(out, i))` for a `device T &` parameter) inlines the
 callee (`tests/diffcheck/kernel/reference_return_writes.metal`). It is lowered when the callee is the only function of
 its name, not a template, is statements then one final `return <place>;`, takes values, device or constant pointers
-and device or thread references, and the call gives every argument. Refused otherwise:
-binding a reference local to the result of a `const` `operator[]` of a device object; and `->` on a device
-pointer to call a member function (`(*p).f()` works).
+and device or thread references, and the call gives every argument. Refused otherwise; so is binding a reference local
+to the result of a `const` `operator[]` of a device object. `->` on a device or constant pointer calls a member
+(`tests/diffcheck/kernel/device_pointer_member_calls.metal`); `(*(c + 1)).f()` on a `constant` pointer is still
+refused as not in the constant space.
 
 ## Helper parameters in the constant address space: what is taken, what is not (#232 f)
 
@@ -1663,8 +1671,7 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
-- `array<packed_float3,N>` (a `std`-style array of packed vectors anywhere; C arrays of packed vectors and bools as
-  buffer struct members are lowered), an array
+- An array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
