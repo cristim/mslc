@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -173,11 +174,12 @@ struct PackBuiltin {
 	ScalarKind floatKind;
 };
 
-// The packed formats whose fields differ in width: unorm10a2 (10, 10, 10, 2 bits in a uint) and unorm565
-// (5, 6, 5 bits in a ushort). The first component is in the lowest bits.
+// The packed formats whose fields differ in width: unorm10a2 and snorm10a2 (10, 10, 10, 2 bits in a uint) and
+// unorm565 (5, 6, 5 bits in a ushort). The first component is in the lowest bits.
 struct FieldPackBuiltin {
 	const char* name;
 	bool pack;
+	PackEncoding encoding;
 	uint32_t count;
 	uint32_t bits[4];
 	ScalarKind floatKind;
@@ -222,10 +224,15 @@ constexpr uint32_t kNumSamplesSpecializationID = 0x40003;
 
 constexpr uint32_t kFunctionConstantSpecializationID = 0x10000;
 constexpr uint32_t kFunctionConstantDefinedSpecializationID = 0x20000;
+// A vector function constant is one specialization constant per component: component c of index n takes
+// this + 4n + c.
+constexpr uint32_t kFunctionConstantVectorSpecializationID = 0x100000;
 
-// Refuses a struct with a texture or sampler member, which has no memory layout: such a struct is lowered
-// only as an argument buffer parameter (argument_buffers.cpp).
+// Refuses to lay out a struct with a texture or sampler member, which has no memory layout (such a struct is
+// lowered only as an argument buffer or struct-of-resources parameter, argument_buffers.cpp), or with a member
+// bound by [[buffer]], [[texture]] or [[sampler]].
 void requireNoResourceMembers(const StructDecl& decl);
+bool isArgumentBufferStruct(const StructDecl& decl);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);
@@ -262,8 +269,7 @@ struct FoldedConstant {
 struct Binding {
 	Id id = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
-	bool hasMetalIndex = false;
-	uint32_t metalIndex = 0;
+	std::optional<ResourceIndex> metalIndex;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;
@@ -301,8 +307,23 @@ struct Binding {
 	// and the int variable holding its element offset, and each use is rewritten into an access on them.
 	std::string pointerBase;
 	std::string pointerOffset;
+	// A reference to a device or threadgroup atomic: bound as the pointer to it, so &name is that pointer.
+	bool atomicReference = false;
 	bool constantValue = false;
 	bool unnormalizedSampler = false;
+	// The N of a buffer parameter written "T (&a)[N]".
+	uint32_t referencedLength = 0;
+	// A helper's pointer parameter, bound like the caller's array but a pointer all the same.
+	bool pointerParameter = false;
+	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter or an array's length. 0 for
+	// a pointer, for metal::array, which is a class, and for a kernel's [[threadgroup(n)]] argument.
+	uint32_t arrayElements() const {
+		if (referencedLength) {
+			return referencedLength;
+		}
+		const uint32_t length = pointeeMsl.arrayLength.value_or(0);
+		return pointerParameter || !pointerBase.empty() || pointeeMsl.isStdArray || length == UINT32_MAX ? 0 : length;
+	}
 	// The bias(b) of a constexpr sampler, added to each sample that takes its level from derivatives.
 	float samplerBias = 0.0f;
 	// A texture or sampler named through a pointer ("thread texture2d<float>* p = &t;"): the name is the
@@ -416,6 +437,13 @@ struct ConstantBinding {
 };
 
 FoldedConstant convertConstant(FoldedConstant constant, ScalarKind to);
+// The type two arithmetic operands, or two arms of a conditional of different types, meet in.
+ScalarKind arithmeticKind(ScalarKind left, ScalarKind right);
+// The scalar arithmetic of constant folding, shared with the parser's constexpr evaluator. Each sets domainError
+// for an operation no constant expression holds, and throws for one it cannot fold.
+FoldedConstant foldScalarConversion(FoldedConstant folded, ScalarKind to, bool& domainError);
+FoldedConstant foldScalarUnary(UnaryOperator op, FoldedConstant operand, bool& domainError);
+FoldedConstant foldScalarBinary(BinaryOperator op, FoldedConstant left, FoldedConstant right, bool& domainError);
 const char* cxxTypeName(ScalarKind kind);
 std::string integerText(const FoldedConstant& constant);
 void requireNotNarrowing(const FoldedConstant& constant, ScalarKind to);
@@ -426,8 +454,12 @@ struct StageVariable {
 	Id interfaceType = InvalidId;
 	Id valueType = InvalidId;
 	std::optional<uint32_t> attachment;
+	// Vulkan's SampleMask is an array of one uint, and the value is its element.
+	bool arrayOfOne = false;
 	ScalarKind sampled = ScalarKind::Float;
 	std::string name;
+	// For an interpolant member of [[stage_in]], the SPIR-V type of its handle: the variable is not loaded.
+	Id interpolantType = InvalidId;
 };
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out);
@@ -438,7 +470,9 @@ constexpr std::string_view stdlibPrefix = "metal::";
 std::set<std::string> overloadedNames(const TranslationUnit& unit);
 std::string helperKey(const FunctionDecl& helper, const std::set<std::string>& overloaded);
 
-enum ConversionRank : int { kExact, kPromotion, kConversion, kSplat, kNoConversion };
+// The pixel ranks are a user-defined conversion (a pixel data type to its ALU type), ordered by what follows it.
+enum ConversionRank : int { kExact, kPromotion, kWiderPromotion, kConversion, kSplat, kPixelExact, kPixelConversion,
+	kNoConversion };
 
 void validateHelpers(const TranslationUnit& unit, bool allowImports);
 
@@ -521,5 +555,9 @@ bool literalInteger(const Expression& expression, int32_t& value);
 Type boundArray(const Type& parameter, uint32_t length);
 std::vector<std::optional<uint32_t>> stageLocations(const StructDecl& decl);
 std::string stageFieldTypeName(Type type);
+const char* builtinName(ParameterAttributes::Builtin builtin);
+// The attachment a field of a returned fragment struct writes: its [[color(n)]], or 0 for the struct's only
+// colour field, where the attribute is optional (MSL 5.2.3.5). Nothing for any other field.
+std::optional<uint32_t> fragmentColorIndex(const StructDecl& decl, const StructField& field);
 
 } // namespace mslc

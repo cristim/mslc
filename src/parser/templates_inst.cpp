@@ -2,13 +2,55 @@
 
 namespace mslc {
 
+// A class template instance first named by the call is made after the template was read, and sizeof or an array
+// length in the instance needs its layout. One with constructors stays unknown: what they were is not kept.
+void Parser::bringStruct(const std::string& name, const TranslationUnit& unit) {
+	if (name.empty() || _unit.findStruct(name)) {
+		return;
+	}
+	const StructDecl* found = unit.findStruct(name);
+	if (!found || found->hasConstructors) {
+		return;
+	}
+	_broughtStructs.insert(name);
+	_unit.structs.push_back(*found);
+	for (const StructField& field: found->fields) {
+		bringStruct(field.type.namedType, unit);
+	}
+}
+
 // One instance of a template as a helper. The declaration's tokens are the whole input.
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
-	bool withBody) {
+	bool withBody, const TranslationUnit& unit) {
 	restoreNames(*namesAt(declaration));
+	if (declaration.members) {
+		_structMembers = declaration.members;
+	}
+	for (const std::vector<TemplateArgument>* bound: { &arguments, &declaration.ownerArguments }) {
+		for (const TemplateArgument& argument: *bound) {
+			if (argument.isType) {
+				bringStruct(argument.type.namedType, unit);
+			}
+		}
+	}
+	// A generic lambda's instance is read where the lambda is written, its captures in the innermost block.
+	LambdaFrame frame;
+	if (declaration.lambda) {
+		_blocks = *std::static_pointer_cast<const std::vector<BlockScope>>(declaration.lambdaBlocks);
+		frame.base = _blocks.size() - 1;
+		frame.info = declaration.lambda.get();
+		_lambdaFrame = &frame;
+		_definedNames = declaration.lambdaDefinedNames.get();
+		if (!declaration.memberFields.empty() || !declaration.memberFunctions.empty()) {
+			_lambdaMemberFields = &declaration.memberFields;
+			_lambdaMemberFunctions = declaration.memberFunctions;
+		}
+	}
 	const LocalScope templateScope(*this);
 	_inInstance = true;
-	const bool member = !declaration.memberOf.empty();
+	_bodyOrder = declaration.bodyOrder;
+	_instanceGlobals = declaration.globalsBefore;
+	const bool member = !declaration.memberOf.empty() && !declaration.lambda;
 	if (member) {
 		// The struct's own typedefs, usings and enumerators hide a file-scope name of the same spelling.
 		bindMemberTypes(declaration.memberOf);
@@ -30,6 +72,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		}
 	}
 	bindTemplateArguments(declaration, arguments);
+	for (const TemplateParameter& parameter: declaration.parameters) {
+		_ownTemplateParameters.insert(parameter.name);
+	}
 
 	const auto skipAttributes = [&] {
 		while (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -45,7 +90,10 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	const std::string quoted = "function template \"" + declaration.name + "\"";
 
 	if (declaration.stage != Stage::None) {
-		advance();
+		// The keyword is absent when an attribute list ahead of the declarator named the stage.
+		if (kind() == TokenKind::Identifier && stageForKeyword(current().text) != Stage::None) {
+			advance();
+		}
 	} else {
 		for (;;) {
 			skipAttributes();
@@ -56,6 +104,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				break;
 			}
 			if (atKeyword("inline") || atKeyword("static") || atKeyword("constexpr")) {
+				decl.isConstexpr = decl.isConstexpr || atKeyword("constexpr");
 				advance();
 				continue;
 			}
@@ -142,7 +191,8 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	const LocalScope parameters(*this);
 	_parameterBlock = _blocks.size() - 1;
 	// The object is a first parameter, as in a member function.
-	const bool object = member && !declaration.staticMember && !declaration.constructorMember;
+	const bool object = declaration.lambda || (member && !declaration.staticMember && !declaration.constructorMember);
+	const bool isMutable = declaration.lambda && declaration.lambda->isMutable;
 	const size_t objectParameters = object ? 1 : 0;
 	if (object || declaration.constructorMember) {
 		declareLocal("this");
@@ -151,6 +201,11 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		Parameter self;
 		self.type.namedType = declaration.memberOf;
 		self.name = "this";
+		if (declaration.lambda) {
+			self.type.addressSpace = AddressSpace::Thread;
+			self.type.isConst = !isMutable;
+			self.isReference = isMutable;
+		}
 		decl.parameters.push_back(std::move(self));
 	}
 	const size_t parametersFrom = _position;
@@ -164,8 +219,6 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		parseHelperParameters(decl, quoted);
 		_skipDefaults = false;
 	}
-	_deducingSignature = false;
-	_signatureOnly = false;
 	// A parameter is dependent when the tokens that declare it name a template parameter.
 	{
 		size_t index = 0;
@@ -194,10 +247,33 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			_dependentParameters.insert(decl.parameters[index + objectParameters].name);
 		}
 	}
-	if (object && !matchIdentifier("const")) {
-		throw CompileError(quoted + " is not const; mslc takes the object by value, so a member function that "
-			"could write it is not lowered (mark it const)");
+	if (object) {
+		if (declaration.lambda) {
+			if (!isMutable) {
+				matchIdentifier("const");
+			}
+		} else {
+			parseObjectQualifiers(decl.parameters.front(), quoted);
+		}
 	}
+	if (at(TokenKind::Arrow)) {
+		try {
+			parseTrailingReturnType(decl, quoted, false, !deducing);
+		} catch (const DependentClassInstance&) {
+			if (!deducing) {
+				throw;
+			}
+			// The trailing type ends the declarator.
+			while (!at(TokenKind::LBrace) && !at(TokenKind::Semicolon) && !at(TokenKind::EndOfFile)) {
+				advance();
+			}
+			decl.returnType = Type();
+			decl.returnType.namedType = "<dependent return type>";
+			dependentReturn = true;
+		}
+	}
+	_deducingSignature = false;
+	_signatureOnly = false;
 	if (declaration.constructorMember && matchIdentifier("const")) {
 		throw CompileError(quoted + " is a constructor and cannot be declared const");
 	}
@@ -220,13 +296,19 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	for (const Parameter& parameter: decl.parameters) {
 		declared(parameter.type);
 	}
+	// A lambda's hidden captures come ahead of the written parameters, as in a lambda that is not generic.
+	if (declaration.lambda) {
+		size_t hidden = 0;
+		for (const LambdaCapture& capture: declaration.lambda->captures) {
+			if (capture.parameter) {
+				decl.parameters.insert(decl.parameters.begin() + 1 + hidden++, *capture.parameter);
+			}
+		}
+	}
 	decl.dependentInstances = _dependentInstances;
 	skipAttributes();
 	if (at(TokenKind::LBracket)) {
 		throw CompileError("attributes on " + quoted + " are not lowered yet");
-	}
-	if (at(TokenKind::Arrow)) {
-		throw CompileError("a trailing return type on " + quoted + " is not lowered yet");
 	}
 	if (declaration.constructorMember && decl.parameters.empty()) {
 		throw CompileError("constructor template \"" + declaration.name + "\" takes no arguments, which is not lowered yet");
@@ -241,6 +323,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				throw CompileError("expected a member name in the initialiser list of " + quoted);
 			}
 			const std::string field(advance().text);
+			if (field == unqualifiedName(declaration.memberOf) && !_memberFields->count(field)) {
+				throw CompileError("a delegating constructor template is not lowered yet (" + quoted + ")");
+			}
 			if (!_memberFields->count(field)) {
 				throw CompileError("\"" + field + "\" in the initialiser list of " + quoted + " is not a member");
 			}
@@ -249,15 +334,25 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 					throw CompileError("the member \"" + field + "\" is initialised twice in " + quoted);
 				}
 			}
-			if (!match(TokenKind::LParen)) {
-				throw CompileError("only \"member(value)\" is lowered in the initialiser list of " + quoted);
-			}
-			ExpressionPtr value = parseAssignment();
-			expect(TokenKind::RParen, "to close a member initialiser");
+			ExpressionPtr value = parseMemberInitialiser(field, quoted);
 			initialisers.emplace_back(field, std::move(value));
 		} while (match(TokenKind::Comma));
 	}
-	decl.body = parseCompoundStatement(true);
+	const size_t structsBefore = _unit.structs.size();
+	_inInstanceBody = true;
+	StatementPtr body = parseCompoundStatement(true);
+	for (size_t i = structsBefore; i < _unit.structs.size(); ++i) {
+		if (_unit.structs[i].lambda) {
+			if (!decl.lambdas) {
+				decl.lambdas = std::make_shared<LambdaDecls>();
+			}
+			decl.lambdas->structs.push_back(_unit.structs[i]);
+		}
+	}
+	if (decl.lambdas) {
+		decl.lambdas->helpers = std::move(_unit.helpers);
+		decl.lambdas->templates = std::move(_unit.templates);
+	}
 	if (!at(TokenKind::EndOfFile)) {
 		throw CompileError("unexpected \"" + std::string(current().text) + "\" after the body of " + quoted);
 	}
@@ -282,7 +377,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			}
 			for (StatementPtr& child: s.switchPreamble) { self(self, *child); }
 		};
-		rewriteReturn(rewriteReturn, *decl.body);
+		rewriteReturn(rewriteReturn, *body);
 		auto wrapper = std::make_unique<Statement>();
 		wrapper->kind = StatementKind::Compound;
 		wrapper->line = decl.line;
@@ -292,6 +387,10 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		selfLocal->declaration = VariableDeclaration();
 		selfLocal->declaration->type = decl.returnType;
 		selfLocal->declaration->name = "this";
+		selfLocal->declaration->listedMembers.emplace();
+		for (const auto& initialiser: initialisers) {
+			selfLocal->declaration->listedMembers->insert(initialiser.first);
+		}
 		wrapper->children.push_back(std::move(selfLocal));
 		for (const std::string& fieldName: declaration.memberFieldOrder) {
 			for (auto& [name, value]: initialisers) {
@@ -300,6 +399,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				}
 				auto assign = std::make_unique<Expression>();
 				assign->kind = ExpressionKind::Assign;
+				assign->initialises = true;
 				assign->line = decl.line;
 				assign->left = std::make_unique<Expression>();
 				assign->left->kind = ExpressionKind::Member;
@@ -319,7 +419,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				wrapper->children.push_back(std::move(statement));
 			}
 		}
-		wrapper->children.push_back(std::move(decl.body));
+		wrapper->children.push_back(std::move(body));
 		auto result = std::make_unique<Statement>();
 		result->kind = StatementKind::Return;
 		result->line = decl.line;
@@ -328,17 +428,20 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		result->expression->line = decl.line;
 		result->expression->name = "this";
 		wrapper->children.push_back(std::move(result));
-		decl.body = std::move(wrapper);
+		body = std::move(wrapper);
 	}
+	decl.body = std::move(body);
 	return decl;
 }
 
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody) {
+	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit,
+	const std::string& lambdaTag) {
 	Parser parser(declaration.tokens);
 	parser._frozenAt = declaration.endAt;
+	parser._lambdaTag = lambdaTag;
 	try {
-		return parser.parseInstance(declaration, arguments, withBody);
+		return parser.parseInstance(declaration, arguments, withBody, unit);
 	} catch (const SubstitutionFailure& failure) {
 		// Only the signature is a substitution: a failure in the body, which a chosen instance reads, is an error.
 		if (!withBody) {
@@ -347,7 +450,8 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + failure.what());
 	} catch (const CompileError& error) {
-		throw CompileError("in the function template \"" + declaration.name + "\" (declared at line "
+		throw CompileError("in " + (declaration.lambda ? std::string("a generic lambda")
+				: "the function template \"" + declaration.name + "\"") + " (declared at line "
 			+ std::to_string(declaration.line) + "), which a call instantiates: " + error.what());
 	}
 }
@@ -355,11 +459,19 @@ FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
 TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t index,
 	const std::vector<TemplateArgument>& bound) {
 	const TemplateParameter& parameter = declaration.parameters.at(index);
+	if (parameter.defaultFrom) {
+		return templateDefault(*parameter.defaultFrom, index, bound);
+	}
 	const std::string what = "the default argument of the template parameter \"" + parameter.name + "\" of \""
 		+ declaration.name + "\"";
 	Parser parser(parameter.defaultTokens);
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
+	if (declaration.members) {
+		parser._structMembers = declaration.members;
+	}
+	// A default that does not substitute takes the template out of the candidates.
+	parser._signatureOnly = true;
 	const Parser::LocalScope scope(parser);
 	if (!declaration.memberOf.empty()) {
 		parser.bindMemberTypes(declaration.memberOf);
@@ -373,6 +485,9 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	earlier.name = declaration.name;
 	earlier.parameters.assign(declaration.parameters.begin(), declaration.parameters.begin() + index);
 	parser.bindTemplateArguments(earlier, std::vector<TemplateArgument>(bound.begin(), bound.begin() + index));
+	for (const TemplateParameter& own: earlier.parameters) {
+		parser._ownTemplateParameters.insert(own.name);
+	}
 	TemplateArgument result;
 	result.isType = parameter.isType;
 	try {
@@ -401,7 +516,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 
 // One explicit template argument: a type, or an integer constant that stops at the "," or ">"
 // that ends it (a larger expression needs parentheses, as in C++).
-TemplateArgument Parser::parseTemplateArgument() {
+TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 	TemplateArgument argument;
 	Type probe;
 	size_t nameTokens = 0;
@@ -409,10 +524,11 @@ TemplateArgument Parser::parseTemplateArgument() {
 	const std::string name = named ? peekResolved(nameTokens) : std::string();
 	const bool localHides = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon && isLocal(name);
 	size_t vecTokens = 0;
-	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
+	const bool isTypeArgument = atKeyword("typename") || atKeyword("struct") || atCoherentQualifier(_position)
+		|| (named && (resolveTypeName(name, probe) || isTypeQualifier(name)
 			|| (_unit.findStruct(name) != nullptr && !localHides)))
 		|| (kind() == TokenKind::Identifier && isIntegerSpecifier(current().text)) || atLibraryVec(vecTokens)
-		|| atTraitType(vecTokens);
+		|| atTraitType(vecTokens) || atInterpolant(vecTokens) || (allowStdArray && atStdArray(vecTokens));
 	// A texture or sampler type ("TextureEnv<metal::texture2d<float>>"): what the template makes of it, a pointer
 	// or a reference, is a compile-time name for a descriptor, as anywhere else.
 	const std::string_view unqualified = std::string_view(name).substr(name.compare(0, 7, "metal::") == 0 ? 7 : 0);
@@ -420,7 +536,11 @@ TemplateArgument Parser::parseTemplateArgument() {
 	if (isTypeArgument || resourceArgument) {
 		argument.type = parseType(resourceArgument);
 		argument.type.aligned = 0;
-		if (argument.type.isPointer || argument.type.arrayLength || !argument.type.enumName.empty()
+		// array<T, N> of a parameter still to deduce would be matched as T itself, and one of textures is only an
+		// argument buffer member.
+		const bool stdArray = allowStdArray && argument.type.isStdArray && !isDeductionMarker(argument.type)
+			&& argument.type.vectorWidthParam.empty() && argument.type.resource == ResourceKind::None;
+		if (argument.type.isPointer || (argument.type.arrayLength && !stdArray) || !argument.type.enumName.empty()
 			|| argument.type.addressSpace != AddressSpace::None || argument.type.isVolatile) {
 			throw CompileError("a template argument that is a pointer, an array, an enum, volatile or "
 				"in an address space is not lowered");
@@ -444,12 +564,13 @@ bool isDeductionMarker(const Type& type) {
 }
 
 bool isScalarOrVector(const Type& type) {
-	return type.matrixColumns == 0 && type.namedType.empty() && type.enumName.empty() && type.scalar != ScalarKind::Void;
+	return !type.isMatrix() && type.namedType.empty() && type.enumName.empty() && type.scalar != ScalarKind::Void;
 }
 
 bool sameTraitType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth && a.matrixColumns == b.matrixColumns
-		&& a.isPacked == b.isPacked && a.namedType == b.namedType && a.enumName == b.enumName && a.isConst == b.isConst;
+		&& a.isPacked == b.isPacked && a.namedType == b.namedType && a.enumName == b.enumName && a.isConst == b.isConst
+		&& a.coherent == b.coherent;
 }
 
 
@@ -641,6 +762,7 @@ void Parser::swapContext(Context& other) {
 	std::swap(_memberStruct, other.memberStruct);
 	std::swap(_parameterBlock, other.parameterBlock);
 	std::swap(_dependentParameters, other.dependentParameters);
+	std::swap(_ownTemplateParameters, other.ownTemplateParameters);
 	std::swap(_switchDepth, other.switchDepth);
 	std::swap(_declaratorTail, other.declaratorTail);
 	std::swap(_noGreater, other.noGreater);

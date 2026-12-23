@@ -77,7 +77,8 @@ namespace {
 		mslc::addSimdgroupMatrixLibrary(preprocessed);
 		mslc::Parser parser(preprocessed.tokens);
 		parser.setSeeds(seeds);
-		const mslc::TranslationUnit unit = [&]() {
+		// Not const: the emitter adds the closure types of lambdas to it.
+		mslc::TranslationUnit unit = [&]() {
 			try {
 				return parser.parse();
 			} catch (const mslc::CompileError& error) {
@@ -85,12 +86,17 @@ namespace {
 					+ error.what());
 			}
 		}();
+		mslc::expandResourceParameters(unit);
 
 		mslc::spirv::Builder builder;
 		const bool declaresFunctions = !unit.functions.empty() || !unit.helpers.empty();
 		if (kind == ArtifactKind::LinkageObject) {
 			if (effective.stage != MSLC_STAGE_UNKNOWN) {
 				throw mslc::CompileError("library compilation requires stage UNKNOWN");
+			}
+			// Linked modules share one memory model, and a library cannot know its caller's.
+			if (unit.deviceCoherence) {
+				throw mslc::CompileError("coherent device memory is not lowered in a library compile");
 			}
 		}
 		if (kind == ArtifactKind::LinkageObject && !declaresFunctions) {

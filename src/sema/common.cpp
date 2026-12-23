@@ -157,6 +157,14 @@ ScalarKind commonIntegerKind(ScalarKind left, ScalarKind right) {
 	return leftWidth == 64 ? ScalarKind::ULong : ScalarKind::UInt;
 }
 
+ScalarKind arithmeticKind(ScalarKind left, ScalarKind right) {
+	if (isFloatKind(left) || isFloatKind(right)) {
+		return left == ScalarKind::Float || right == ScalarKind::Float ? ScalarKind::Float : ScalarKind::Half;
+	}
+	const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
+	return commonIntegerKind(promote(left), promote(right));
+}
+
 // A float or half value rounded to what its own kind holds.
 double roundedToKind(ScalarKind kind, double value) {
 	if (kind == ScalarKind::Half) {
@@ -315,7 +323,7 @@ constexpr MathBuiltin kMathBuiltins[] = {
 	{ "step", 2, MathShape::Componentwise, 48, kNoInstruction, kNoInstruction, false },
 	{ "smoothstep", 3, MathShape::Componentwise, 49, kNoInstruction, kNoInstruction, false },
 	{ "fma", 3, MathShape::Componentwise, 50, kNoInstruction, kNoInstruction },
-	{ "ilogb", 1, MathShape::Ilogb, kNoInstruction, kNoInstruction, kNoInstruction, false },
+	{ "ilogb", 1, MathShape::Ilogb, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "divide", 2, MathShape::Divide, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "nextafter", 2, MathShape::NextAfter, kNoInstruction, kNoInstruction, kNoInstruction },
 	{ "length_squared", 1, MathShape::LengthSquared, kNoInstruction, kNoInstruction, kNoInstruction, false },
@@ -382,14 +390,18 @@ constexpr PackBuiltin kPackBuiltins[] = {
 };
 
 constexpr FieldPackBuiltin kFieldPackBuiltins[] = {
-	{ "pack_float_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
-	{ "pack_half_to_unorm10a2", true, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
-	{ "pack_float_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
-	{ "pack_half_to_unorm565", true, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
-	{ "unpack_unorm10a2_to_float", false, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
-	{ "unpack_unorm10a2_to_half", false, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
-	{ "unpack_unorm565_to_float", false, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
-	{ "unpack_unorm565_to_half", false, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+	{ "pack_float_to_unorm10a2", true, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "pack_half_to_unorm10a2", true, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "pack_float_to_snorm10a2", true, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "pack_half_to_snorm10a2", true, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "pack_float_to_unorm565", true, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "pack_half_to_unorm565", true, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
+	{ "unpack_unorm10a2_to_float", false, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "unpack_unorm10a2_to_half", false, PackEncoding::Unorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "unpack_snorm10a2_to_float", false, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Float },
+	{ "unpack_snorm10a2_to_half", false, PackEncoding::Snorm, 4, { 10, 10, 10, 2 }, ScalarKind::Half },
+	{ "unpack_unorm565_to_float", false, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Float },
+	{ "unpack_unorm565_to_half", false, PackEncoding::Unorm, 3, { 5, 6, 5, 0 }, ScalarKind::Half },
 };
 
 const FieldPackBuiltin* findFieldPackBuiltin(const std::string& name) {
@@ -628,9 +640,11 @@ void collectWritten(const Expression& expression, const ReferenceSlots& referenc
 		const Expression& callee = *expression.left;
 		const std::string name = callee.kind == ExpressionKind::Identifier ? unqualifiedName(callee.name)
 			: callee.kind == ExpressionKind::Member ? callee.name : std::string();
-		for (size_t i = 0; !name.empty() && i < expression.arguments.size(); ++i) {
+		for (size_t i = 0; i < expression.arguments.size(); ++i) {
 			const Expression& root = writtenRoot(*expression.arguments[i]);
-			if (root.kind == ExpressionKind::Identifier && references.count({ name, i })) {
+			// An object's operator() is called by the object's name, or none, so any call may reach one.
+			if (root.kind == ExpressionKind::Identifier
+				&& (references.count({ name, i }) || references.count({ "operator()", i }))) {
 				names.insert(root.name);
 			}
 		}
@@ -771,6 +785,7 @@ void collectUnshadowed(const Statement* statement, ScopeStack& scopes, std::set<
 		if (*declaration) {
 			// The name is in scope in its own initialiser.
 			scopes.back().insert((*declaration)->name);
+			scopes.back().insert((*declaration)->bindings.begin(), (*declaration)->bindings.end());
 			collectUnshadowed((*declaration)->initializer.get(), scopes, names);
 		}
 	}
@@ -801,7 +816,8 @@ void collectUnshadowed(const Statement* statement, ScopeStack& scopes, std::set<
 bool sameResourceType(const Type& have, const Type& want) {
 	return have.resource == want.resource
 		&& (!want.isTexture() || (have.scalar == want.scalar && have.isDepth == want.isDepth
-			&& have.isMultisampled == want.isMultisampled && have.textureAccess == want.textureAccess));
+			&& have.isMultisampled == want.isMultisampled && have.textureAccess == want.textureAccess
+			&& have.coherent == want.coherent));
 }
 
 uint16_t comparisonOpcode(BinaryOperator op, bool isFloat, bool isSigned) {

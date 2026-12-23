@@ -128,7 +128,8 @@ size_t Parser::headerEnd(TokenKind closer) const {
 // an attribute, two names side by side, or an initialised name after ">", "*" or "&". An expression taken for one
 // ("sizeof x") is still read as an expression.
 bool Parser::headerDeclares(size_t end) const {
-	if (atKeyword("alignas") || atKeyword("__attribute__")) {
+	if (atKeyword("alignas") || atKeyword("__attribute__")
+		|| (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket)) {
 		return true;
 	}
 	int depth = 0;
@@ -321,8 +322,9 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 	while (root->kind == ExpressionKind::Member || root->kind == ExpressionKind::Index) {
 		root = root->left.get();
 	}
-	if (root->kind == ExpressionKind::Identifier && root->name == variable.name) {
-		throw CompileError("a range-based for whose variable has the name of its range (\"" + variable.name
+	if (root->kind == ExpressionKind::Identifier && (root->name == variable.name
+			|| std::count(variable.bindings.begin(), variable.bindings.end(), root->name) != 0)) {
+		throw CompileError("a range-based for whose variable has the name of its range (\"" + root->name
 			+ "\") is not lowered; rename the variable");
 	}
 	const std::optional<Type> type = declaredPartType(*range);
@@ -330,6 +332,11 @@ StatementPtr Parser::parseRangeFor(StatementPtr statement, size_t colon) {
 		throw CompileError("the range of a range-based for has to be an array whose length its declaration gives: a "
 			"local, a constant, or a member of one; no other range is lowered (Apple also takes a braced list)");
 	}
+
+	// The names of a structured binding were given the types of the range's parts; they take an element's.
+	Type elementType = *type;
+	elementType.dropOuterDimension();
+	recordBindingTypes(variable, elementType);
 
 	// The range is evaluated once, before the loop and outside the scope of its variable, as "auto &&r = range" is
 	// in C++: each index in it is read into a local ahead of the loop, so "m[c++]" counts once and "m[i]" keeps its
@@ -417,7 +424,10 @@ StatementPtr Parser::parseIfStatement() {
 		} catch (const CompileError& error) {
 			throw CompileError(std::string("the condition of an if constexpr is not a constant expression: ") + error.what());
 		}
-		if (_inInstance || _classMemberInstance || _classDepth > 0) {
+		if (!_inInstance && !_classMemberInstance && _classDepth == 0) {
+			// The condition stays in the statement, which reads as a plain if.
+			annotateConstant(*statement->expression, true);
+		} else {
 			StatementPtr taken;
 			if (value != 0) {
 				taken = parseBody();
@@ -463,6 +473,7 @@ StatementPtr Parser::parseForStatement() {
 	std::vector<StatementPtr> extraDeclarators;
 	{
 		// Read ahead of the type test, as in parseStatement, so "alignas(16) return;" is refused, not misread.
+		const std::string attributed = skipDeclarationAttributes();
 		const StructHead leading = parseAlignmentSpecifiers();
 		const std::optional<uint32_t> leadingAlignment = leading.requested;
 		uint32_t leadingAligned = leading.aligned;
@@ -479,17 +490,23 @@ StatementPtr Parser::parseForStatement() {
 				&& (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| ((kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
 				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
+					|| atCoherentQualifier(_position)
 					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
-			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atTraitType(vecTokens)
+			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atInterpolant(vecTokens) || atTraitType(vecTokens)
 			|| atElaboratedStructLocal();
 
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
+		if (!attributed.empty() && (!looksLikeType || castExpressionAhead())) {
+			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to an expression");
+		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && castExpressionAhead()) {
 			statement->expression = parseExpression();
+		} else if (looksLikeType && bindingAhead()) {
+			statement->forInitializer = parseBindingDeclaration();
 		} else if (looksLikeType) {
 			VariableDeclaration declaration;
 			Type base;
@@ -512,6 +529,9 @@ StatementPtr Parser::parseForStatement() {
 			if (declaration.type.isAuto) {
 				rejectParameterListInitializer(declaration);
 				parseAutoInitializer(declaration);
+			} else if (_constructors.count(declaration.type.namedType)) {
+				// A struct with constructors takes every form a local of a block does.
+				parseLocalInitializer(declaration);
 			} else if (match(TokenKind::Assign)) {
 				declaration.initializer = parseInitializer();
 			} else if (at(TokenKind::LBrace)) {
@@ -798,6 +818,7 @@ StatementPtr Parser::parseSwitchStatement() {
 			SwitchCase next;
 			next.line = line();
 			next.value = parseAssignment();
+			annotateConstant(*next.value, true);
 			expect(TokenKind::Colon, "after a case value");
 			statement->switchCases.push_back(std::move(next));
 			kase = &statement->switchCases.back();

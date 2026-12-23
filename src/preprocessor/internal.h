@@ -37,7 +37,8 @@ constexpr char kBuiltinHeaderList[] = "<metal_stdlib>, <metal_matrix>, <simd/sim
 	"<simd/packed.h>, <simd/vector_types.h> and the <metal_stdlib> sub-headers <metal_texture>, "
 	"<metal_math>, <metal_common>, <metal_geometric>, <metal_integer>, <metal_relational>, "
 	"<metal_graphics>, <metal_types>, <metal_atomic>, <metal_pack>, <metal_array>, <metal_numeric>, "
-	"<metal_simdgroup_matrix>, <metal_config>, <metal_compute>, <metal_simdgroup> and <metal_uniform>";
+	"<metal_simdgroup_matrix>, <metal_limits>, <metal_type_traits>, <metal_config>, <metal_compute>, <metal_simdgroup>, "
+	"<metal_uniform> and <metal_interpolate>";
 
 const std::string& builtinHeaderKey(const std::string& name);
 const char* builtinHeaderText(const std::string& rawName);
