@@ -50,7 +50,7 @@ Id Emitter::emitLocalArrayIndex(const Expression& expression, bool asAddress) {
 			throw CompileError("the index " + std::to_string(*literal) + " is outside the array \""
 				+ name + "\" of " + std::to_string(*msl.arrayLength));
 		}
-		operands.push_back(stepIndex(*index, "array element"));
+		operands.push_back(stepIndex(*index, "array element", *msl.arrayLength));
 		msl.dropOuterDimension();
 		type = _types.arrayElement(type);
 	}
@@ -744,7 +744,8 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 	}
 
 	const Id index = stepIndex(*expression.arguments[0],
-		binding.bufferPointeeType != InvalidId ? "buffer element" : "matrix column");
+		binding.bufferPointeeType != InvalidId ? "buffer element" : "matrix column",
+		binding.bufferPointeeType == InvalidId ? binding.pointeeMsl.arrayLength.value_or(0) : 0);
 
 	// A buffer is reached through its address rather than a descriptor, so
 	// the access chain starts from the loaded pointer. The result is a
@@ -827,7 +828,8 @@ bool Emitter::isElementAccess(const Expression& expression) const {
 
 	const Binding* found = findBinding(*expression.left);
 	if (!found) {
-		return _constants.count(expression.left->name) > 0;
+		return _constants.count(expression.left->name) > 0 || functionConstantNamed(expression.left->name)
+			|| _derivedFunctionConstants.count(expression.left->name) > 0;
 	}
 	return !found->isBuffer && !_types.matrixInfo(found->pointeeType)
 		&& _types.arrayElement(found->pointeeType) == InvalidId;
@@ -843,7 +845,8 @@ std::optional<int64_t> literalIndex(const Expression& expression) {
 			if (expression.enumName == "metal::component") {
 				return std::nullopt;
 			}
-			return static_cast<int64_t>(std::min(expression.intValue, kBeyondAnyWidth));
+			return expression.isNarrowSigned() ? static_cast<int64_t>(expression.intValue)
+				: static_cast<int64_t>(std::min(expression.intValue, kBeyondAnyWidth));
 		case ExpressionKind::Unary: {
 			const auto operand = literalIndex(*expression.left);
 			if (!operand) {
@@ -895,8 +898,17 @@ Id Emitter::wordIndex(Id index, const char* what) {
 
 // An access chain takes a signed or an unsigned index, so the value keeps its type: its id may be a constant
 // the rest of the module reads too.
-Id Emitter::stepIndex(const Expression& expression, const char* what) {
-	return wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
+Id Emitter::stepIndex(const Expression& expression, const char* what, uint32_t length) {
+	Id index = wordIndex(emitNonComponent(expression, std::string("the ") + what + " index"), what);
+	// A computed constant is evaluated whether or not a condition of the source guards its index, so one outside
+	// the file-scope array or matrix it indexes, a negative one included, becomes the last element's.
+	if (_computingConstant && length > 0) {
+		const Id type = _builder.typeOf(index);
+		const Id inside = _builder.emitTyped(spirv::OpULessThan, _boolType, { index, constantU32(length) });
+		index = _builder.emitTyped(spirv::OpSelect, type,
+			{ inside, index, _builder.emitDeclTyped(spirv::OpConstant, type, { length - 1 }) });
+	}
+	return index;
 }
 
 // v[i] where v is a vector: one component of it. As a value it is taken out of
@@ -914,7 +926,7 @@ Id Emitter::emitMatrixValueColumn(Id matrixValue, const TypeTable::MatrixInfo& m
 			{ matrixValue, static_cast<uint32_t>(*literal) });
 	}
 
-	const Id at = stepIndex(index, "matrix column");
+	const Id at = stepIndex(index, "matrix column", matrix.columns);
 	const Id matrixType = _builder.typeOf(matrixValue);
 	const Id copy = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Function, matrixType),
@@ -948,7 +960,7 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 				{ static_cast<uint32_t>(spirv::StorageClass::Function) });
 			_builder.emit(spirv::OpStore, { variable, vector });
 			const Id address = _builder.emitTyped(spirv::OpAccessChain,
-				_types.pointer(spirv::StorageClass::Function, element), { variable, stepIndex(at, "array element") });
+				_types.pointer(spirv::StorageClass::Function, element), { variable, stepIndex(at, "array element", _types.arrayLength(type)) });
 			return loadFrom(address, element);
 		}
 		if (const auto* matrix = _types.matrixInfo(type)) {

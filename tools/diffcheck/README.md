@@ -179,6 +179,9 @@ miscompiles in the SPIR-V of the real output (`tests/diffcheck_mutate_mslc.py`, 
   graphics attachment.
 - `// DIFFCHECK-TEXEL: <texture_buffer> <1|2|4>` runs that texel buffer with R, RG or RGBA texels (default 4; see Kernel texel buffers).
 - `// DIFFCHECK-MIPS: <texture> <2|3>` seeds 2 or 3 mip levels for a non-1D read-only texture (default 1; kernel and graphics).
+- `// NEEDS-METAL: 4.1`, on a line of its own, names the Metal version the file needs. When Apple's compiler (at `--std`
+  or the file's `std=`) is older, the file is skipped with the reason, and a single-file run exits 77. The skip comes
+  before mslc runs, so on such a runner a marked kernel's mslc errors are not seen.
 - `// DIFFCHECK-UNUSED: <texture> <reason>` declares that the kernel ignores a texture (see below).
 - Not supported yet in kernel mode, skipped with the reason: argument buffers,
   multisample and depth textures. Graphics pairs have their
