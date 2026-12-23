@@ -929,6 +929,10 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 		_builder.emit(spirv::OpStore, { id, initial });
 	}
 
+	if (!storageOnly && declaration.initializer && (type.isConst || type.isConstexpr)) {
+		recordIntVector(id, type, *declaration.initializer);
+	}
+
 	const Type& declared = type;
 	if (declaration.initializer && declared.isConst && !declared.isConstexpr && !declared.isPointer
 		&& !declared.isVector() && !declared.isMatrix() && declared.namedType.empty()

@@ -39,6 +39,7 @@ Id Emitter::declareGlobalConstant(const VariableDeclaration& declaration) {
 	binding.structType = _unit.findStruct(declaration.type.namedType);
 	_constants[declaration.name] = binding;
 	_folded[declaration.name] = folded;
+	recordIntVector(id, declaration.type, *declaration.initializer);
 
 	return id;
 }
