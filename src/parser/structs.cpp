@@ -554,26 +554,14 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 	}
 	if (isUnion) {
 		parseUnionMembers(decl, memberScope);
-	}
-	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
-		const size_t before = decl.fields.size();
-		const bool aggregate = atAnonymousAggregate();
-		if (aggregate) {
-			parseAnonymousAggregate(decl, memberScope, isUnion);
-		} else {
-			parseStructItem(decl, memberScope, true);
-		}
-		if (!isUnion) {
-			continue;
-		}
-		for (size_t i = before; i < decl.fields.size(); ++i) {
-			if (decl.fields[i].unionId != 0) {
-				throw CompileError("a union nested in the anonymous union of \"" + decl.name + "\" is not lowered");
+	} else {
+		while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
+			if (atAnonymousAggregate()) {
+				parseAnonymousAggregate(decl, memberScope, false);
+			} else {
+				parseStructItem(decl, memberScope, true);
 			}
-			decl.fields[i].unionId = id;
-			decl.fields[i].alternative = aggregate ? alternatives : alternatives + static_cast<uint32_t>(i - before);
 		}
-		alternatives += aggregate ? 1 : static_cast<uint32_t>(decl.fields.size() - before);
 	}
 	expect(TokenKind::RBrace, "to close a union body");
 	// An aligned before or after the body raises as an alignas does, and is not held to the natural alignment.
@@ -610,7 +598,7 @@ void Parser::parseUnionMembers(StructDecl& decl, std::optional<LocalScope>& memb
 		if (aggregate) {
 			parseAnonymousAggregate(decl, memberScope, true);
 		} else {
-			parseStructItem(decl, memberScope);
+			parseStructItem(decl, memberScope, true);
 		}
 		for (size_t i = before; i < decl.fields.size(); ++i) {
 			if (decl.fields[i].unionId != 0) {
@@ -712,7 +700,7 @@ std::optional<Type> Parser::parseLocalTag() {
 	}
 	// The block may be the body of a member function, whose own struct these describe.
 	const std::string memberStruct = std::move(_memberStruct);
-	const std::set<std::string>* const memberFields = _memberFields;
+	const std::map<std::string, Type>* const memberFields = _memberFields;
 	std::map<std::string, bool> memberFunctions = std::move(_memberFunctions);
 	std::set<std::string> memberTemplateNames = std::move(_memberTemplateNames);
 	_memberStruct.clear();
