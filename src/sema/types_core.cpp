@@ -136,6 +136,17 @@ Id TypeTable::packedStorage(ScalarKind kind, uint32_t width) {
 	return id;
 }
 
+bool TypeTable::storedVector(Id type, Id& component, uint32_t& width) {
+	for (const auto& [key, id]: _packedStorage) {
+		if (id == type) {
+			component = scalar(static_cast<ScalarKind>(key.first));
+			width = key.second;
+			return true;
+		}
+	}
+	return false;
+}
+
 // How a bool or a bool vector is held in a buffer. OpTypeBool has no layout, so
 // the buffer holds bytes: one for a scalar, and an array of one byte per lane for
 // a vector, which is stored lane by lane because a bool3's fourth byte is padding
@@ -183,6 +194,10 @@ std::vector<Id> TypeTable::storageTypesFor(const std::string& name, const std::v
 			}
 			if (nested) {
 				element = arrayElementStruct(field.namedType);
+			} else if (field.isPacked) {
+				element = packedStorage(field.scalar, field.vectorWidth);
+			} else if (field.scalar == ScalarKind::Bool) {
+				element = boolStorage(element);
 			}
 			for (size_t dimension = lengths.size(); dimension-- > 0;) {
 				element = laidOutArray(element, lengths[dimension], strides[dimension]);
