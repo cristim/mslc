@@ -417,8 +417,18 @@ bool Emitter::deduceTemplateArguments(const FunctionTemplate& declaration, const
 				if (argument.tag && !argument.tag->empty()) {
 					throw refuse(i, "which is an enum");
 				}
+				// "device T &" takes the address space itself, so T is the type in the memory.
+				const bool named = parameter.isDeviceReference() && argument.kind == OverloadArgument::Kind::Variable
+					&& argument.inDevice;
+				if (parameter.isDeviceReference() && !named) {
+					return false;
+				}
+				// A const object deduces T = const T there, which is not lowered.
+				if (named && !parameter.type.isConst && !argument.writable) {
+					throw refuse(i, "which is const, where Apple deduces a const type");
+				}
 				// Apple deduces T = "device float" for such an lvalue and binds it, as a plain float& cannot.
-				if (parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread) {
+				if (!named && parameter.isReference && argument.kind == OverloadArgument::Kind::Variable && !argument.inThread) {
 					// vec<T, N + 1>& deduces no length, and what it binds is decided once it is a type.
 					if (parameter.type.widthNotDeduced()) {
 						continue;
