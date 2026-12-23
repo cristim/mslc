@@ -1,5 +1,5 @@
 // EXPECT: valid
-// REFLECT: { "kind": "Texture", "metal_index": 0, "descriptor": { "set": 0, "binding": 1 }, "texture_access": "Sample", "param_index": 1, "name": "flat" }
+// REFLECT: { "kind": "Texture", "metal_index": 0, "descriptor": { "set": 0, "binding": 1 }, "texture_access": "Sample", "param_index": 1, "function_constant": "isArray", "name": "flat" }
 // REFLECT: { "kind": "Texture", "metal_index": 0, "descriptor": { "set": 0, "binding": 2 }, "texture_access": "Read", "param_index": 2, "name": "layered" }
 //
 // A source taken as a texture2d or a texture2d_array at texture(0), a function constant picking one: each texture has

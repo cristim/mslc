@@ -1,8 +1,8 @@
 // EXPECT: valid
 // RUN: grid=64 local=8 cases=3
 // DISASM-NOT: OpAtomicFAddEXT
-// DISASM: OpFUnordEqual
-// compare_exchange_weak on an atomic_float exchanges on bits and reports success by an unordered float equality.
+// DISASM-NOT: OpFUnordEqual
+// compare_exchange_weak on an atomic_float exchanges and reports success on the bits.
 // The value check against Apple is tests/diffcheck/kernel/atomic_float_compare.metal.
 // The expected value is the stored one with its sign flipped on odd threads, so both cases are hit for every
 // value diffcheck seeds (zeros, NaNs, infinities, ordinary floats).

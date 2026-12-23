@@ -7,10 +7,10 @@ using namespace metal;
 
 struct V {
   float x, y;
-  thread V& operator+=(V o) { x += o.x; y += o.y; return *this; }
-  thread V& operator*=(float s) { x *= s; y *= s; return *this; }
+  thread V& operator+=(V o) thread { x += o.x; y += o.y; return *this; }
+  thread V& operator*=(float s) thread { x *= s; y *= s; return *this; }
   V operator++(int) { V before = *this; x += 1.0; return before; }
-  thread V& operator--() { y -= 1.0; return *this; }
+  thread V& operator--() thread { y -= 1.0; return *this; }
   V operator*(float s) const { return V{x * s, y * s}; }
   V operator*(V o) const { return V{x * o.x, y * o.y}; }
   bool operator&&(V o) const { return x > 0.0 && o.x > 0.0; }

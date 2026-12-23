@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpImageQuerySizeLod
-// DISASM-MATCH: OpImageSampleImplicitLod
+// DISASM-MATCH: OpImageSampleExplicitLod .* Grad
 // Apple accepts an offset that is computed; Vulkan's sample takes a constant one, so the coordinate moves by the offset in
 // texels instead.
 #include <metal_stdlib>

@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 //
 // A local may be named discard_fragment: it hides the <metal_stdlib> builtin
 // the way a local hides any function name, so assigning to it is an ordinary

@@ -1,5 +1,7 @@
 #include "parser/internal.h"
 
+#include <utility>
+
 namespace mslc {
 
 // The alignment the fields from "from" on need as they are written: each type's, raised by the alignas on a field,
@@ -95,10 +97,11 @@ uint32_t Parser::parseGnuAlignedList() {
 }
 
 // What follows "struct" in a definition, ahead of its name: alignas and __attribute__((aligned)), in any order,
-// or nothing. A standard attribute in their place is not lowered, and is refused rather than dropped.
-Parser::StructHead Parser::parseAlignmentSpecifiers() {
+// or nothing.
+Parser::StructHead Parser::parseAlignmentSpecifiers(AttributeTarget target) {
 	StructHead head;
 	for (;;) {
+		skipStandardAttributes(target, true);
 		if (atKeyword("alignas") && lookahead().kind == TokenKind::LParen) {
 			head.requested = std::max(head.requested.value_or(0), *parseAlignasList());
 		} else if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
@@ -110,11 +113,8 @@ Parser::StructHead Parser::parseAlignmentSpecifiers() {
 }
 
 Parser::StructHead Parser::parseStructHeadAlignment() {
-	const StructHead head = parseAlignmentSpecifiers();
-	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-		throw CompileError("an attribute between \"struct\" and the name of a struct is not lowered; for alignment "
-			"write alignas(N) there");
-	}
+	const StructHead head = parseAlignmentSpecifiers(AttributeTarget::FunctionOrType);
+	skipStandardAttributes(AttributeTarget::FunctionOrType);
 	return head;
 }
 
@@ -226,7 +226,18 @@ void Parser::parseStructBody(StructDecl& decl, uint32_t headAligned) {
 
 // One member declaration of a struct body: a member type, a function, an anonymous union, or fields.
 // memberScope holds the bare names of the member types, once there is one, so the fields after it can spell them.
-void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope) {
+void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion) {
+	// "[[maybe_unused]] alignas(16) uint a;", "... typedef" and "... union {...};": ahead of a member that is no function.
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		size_t lists = 0;
+		while (const size_t list = attributeTokensAhead(lists)) {
+			lists += list;
+		}
+		const std::string_view next = lookahead(lists).text;
+		if (next == "alignas" || next == "typedef" || next == "union") {
+			skipStandardAttributes(next == "union" ? AttributeTarget::FunctionOrType : AttributeTarget::Declaration);
+		}
+	}
 	// A leading alignas applies to every declarator of a field declaration, and to nothing else.
 	const std::optional<uint32_t> leading = parseAlignasList();
 	const std::string misplaced = "alignas on something that is not a data member of \"" + decl.name + "\"";
@@ -251,12 +262,23 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		return;
 	}
 
+	skipStandardAttributes(AttributeTarget::Declaration);
 	// "float x, y;" : each declarator after the first starts from the type
 	// before the first one's stars, and has its own attributes.
 	Type base;
 	// A texture or sampler member is lowered as a thread pointer only: a struct of them is a set of names for
 	// descriptors, resolved while compiling (see the emitter's resource structs).
 	const Type shared = parseType(true, false, &base);
+	if (shared.isStatic) {
+		if (leading) {
+			throw CompileError(misplaced);
+		}
+		if (inUnion) {
+			throw CompileError("a static data member in an anonymous union of \"" + decl.name + "\" is not allowed");
+		}
+		parseStaticDataMembers(decl, memberScope, shared, base);
+		return;
+	}
 	for (bool first = true;; first = false) {
 		StructField field;
 		field.type = shared;
@@ -270,16 +292,13 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		} else {
 			expectFieldName(field.name);
 		}
+		skipStandardAttributes(AttributeTarget::Declaration, true);
 		if (field.name == "alignas" && at(TokenKind::LParen)) {
 			throw CompileError("alignas between the type and the name of a member of \"" + decl.name
 				+ "\"; write it before the type, or after the name and before any array length");
 		}
-		if (leading && field.type.isStatic) {
-			throw CompileError(misplaced);
-		}
-		if (field.type.isStatic) {
-			throw CompileError("a static data member is not supported (\"" + field.name + "\" in \""
-				+ decl.name + "\")");
+		if (isStaticMember(decl.name + "::" + field.name)) {
+			throw CompileError("duplicate member \"" + field.name + "\" in \"" + decl.name + "\"");
 		}
 		if (at(TokenKind::LParen)) {
 			throw CompileError("a member function is not lowered yet (\"" + field.name + "\" in \"" + decl.name + "\")");
@@ -319,8 +338,20 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 		// An attribute list and an array suffix both open with a bracket, but an
 		// attribute list opens with two, which is what tells them apart.
 		const bool arrayBeforeAttributes = field.type.arrayLength.has_value();
+		if (arrayBeforeAttributes) {
+			skipStandardAttributes(AttributeTarget::None, true);
+		}
 		if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 			field.attributes = parseFieldAttributes();
+			const bool buffer = field.type.isPointer && field.type.resource == ResourceKind::None;
+			if ((field.attributes.bufferIndex && !buffer)
+				|| (field.attributes.textureIndex && (field.type.isPointer || !field.type.isTexture()))
+				|| (field.attributes.samplerIndex && (field.type.isPointer
+					|| field.type.resource != ResourceKind::Sampler))) {
+				throw CompileError("the member \"" + field.name + "\" of \"" + decl.name + "\" is a "
+					+ typeName(field.type) + ", which its [[buffer]], [[texture]] or [[sampler]] attribute is not "
+					"valid for");
+			}
 			// Apple's grammar puts the length of a [[clip_distance]] array after the attribute and
 			// refuses "float c[2] [[clip_distance]]" ("attribute cannot be applied to types").
 			if (arrayBeforeAttributes && field.attributes.clipDistance) {
@@ -338,6 +369,11 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			throw CompileError("alignas after the array length or the attributes of \"" + field.name + "\" in \""
 				+ decl.name + "\"; write it before the type, or after the name and before any array length");
 		}
+		// MSL 2.6 states no size for atomic_bool, and a struct's layout is what a host reads.
+		if (field.type.isAtomic && field.type.scalar == ScalarKind::Bool && !field.type.isPointer) {
+			throw CompileError("the atomic_bool member \"" + field.name + "\" of \"" + decl.name
+				+ "\" is not lowered: atomic_bool is lowered as a threadgroup variable or array only");
+		}
 		if (field.alignment) {
 			checkMinimumAlignment(field.alignment, alignofType(field.type, _unit), "the member \"" + field.name + "\"");
 		}
@@ -353,6 +389,7 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 			}
 			field.alignment = std::max(field.alignment, field.type.aligned);
 		}
+		(*_structMembers)[kMemberNameKey + decl.name + "::" + field.name];
 		decl.fields.push_back(std::move(field));
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -360,6 +397,126 @@ void Parser::parseStructItem(StructDecl& decl, std::optional<LocalScope>& member
 	}
 
 	match(TokenKind::Semicolon);
+}
+
+bool Parser::isStaticMember(const std::string& name) const {
+	// A struct and a namespace cannot share a name, so a variable declared inside a struct's is its static member.
+	const auto declared = _declared.find(name);
+	return declared != _declared.end() && declared->second == "variable";
+}
+
+bool Parser::findDependentMember(const std::string& name) {
+	const auto member = _structMembers->find(name);
+	if (member != _structMembers->end() && (member->second.staticFunction || member->second.objectFunction)) {
+		// Overloads that differ in taking an object could not be told apart once named without one.
+		if (member->second.objectFunction) {
+			return false;
+		}
+		if (member->second.functionTemplate) {
+			_unit.functionTemplates.insert(name);
+		}
+		return true;
+	}
+	if (member != _structMembers->end() && !_declared.count(name)) {
+		const StructMember& found = member->second;
+		_declared[name] = found.alias ? "typedef" : found.enumerator ? "enum constant" : "variable";
+		if (found.alias) {
+			_typedefs[name] = *found.alias;
+		}
+		if (found.enumerator) {
+			_enumConstants[name] = *found.enumerator;
+		}
+		if (found.value) {
+			_constantInts[name] = *found.value;
+		}
+		if (found.array) {
+			_constantIntArrays[name] = *found.array;
+		}
+	}
+	const auto declared = _declared.find(name);
+	return declared != _declared.end() && (declared->second == "variable" || declared->second == "typedef"
+		|| declared->second == "enum constant");
+}
+
+void Parser::parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
+	const Type& base) {
+	if (decl.name.empty()) {
+		throw CompileError("a static data member of an unnamed struct is not lowered");
+	}
+	if (!memberScope) {
+		memberScope.emplace(*this);
+	}
+	bool first = true;
+	do {
+		VariableDeclaration declaration;
+		declaration.type = first ? shared : base;
+		if (!first) {
+			parseDeclaratorStars(declaration.type);
+		}
+		first = false;
+		if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
+			throw CompileError("a static data member of \"" + decl.name + "\" that is not a plain constant (a reference, "
+				"for one) is not lowered");
+		}
+		const std::string bare = parseDeclaratorName();
+		const std::string quoted = "the static data member \"" + bare + "\" of \"" + decl.name + "\"";
+		const Type& type = declaration.type;
+		if (type.addressSpace != AddressSpace::Constant || type.isPointer || type.resource != ResourceKind::None) {
+			throw CompileError(quoted + " is not a constant; only \"static constant\" and \"static constexpr constant\" "
+				"values are lowered");
+		}
+		if (type.namedType == decl.name) {
+			throw CompileError(quoted + " has the type of the struct it is in, which is not lowered");
+		}
+		for (const StructField& field: decl.fields) {
+			if (field.name == bare) {
+				throw CompileError("duplicate member \"" + bare + "\" in \"" + decl.name + "\"");
+			}
+		}
+		const auto noInitialiser = [&] {
+			return CompileError(quoted + " has no initialiser; a value given outside the class is not lowered");
+		};
+		if (!at(TokenKind::Assign) && !at(TokenKind::LBrace) && !at(TokenKind::LBracket)) {
+			throw noInitialiser();
+		}
+		declaration.name = decl.name + "::" + bare;
+		declaration.isStaticMember = true;
+		declareName(declaration.name, "variable");
+		_blocks.back().names[bare] = declaration.name;
+		_memberTypeNames[decl.name].emplace_back(bare, declaration.name);
+		const size_t initialiser = _position;
+		_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
+		// The member's name would otherwise find a file-scope one (Apple: invalid use of non-static data member).
+		for (size_t i = initialiser; i < _position; ++i) {
+			const TokenKind before = _tokens[i - 1].kind;
+			if (_tokens[i].kind != TokenKind::Identifier || before == TokenKind::Dot || before == TokenKind::Arrow
+				|| before == TokenKind::ColonColon || _tokens[i + 1].kind == TokenKind::ColonColon) {
+				continue;
+			}
+			for (const StructField& field: decl.fields) {
+				if (field.name == _tokens[i].text) {
+					throw CompileError(quoted + " names the non-static data member \"" + field.name
+						+ "\", which is not a constant");
+				}
+			}
+		}
+		// An attribute list in the initialiser's place reads as a function constant, which has none.
+		if (!_unit.globals.back().initializer) {
+			throw noInitialiser();
+		}
+		recordConstant(_unit.globals.back(), false);
+		StructMember& member = (*_structMembers)[decl.name + "::" + bare];
+		if (const Type& type = _unit.globals.back().type; !type.isAuto) {
+			member.object = type;
+		}
+		if (const auto value = _constantInts.find(decl.name + "::" + bare); value != _constantInts.end()) {
+			member.value = value->second;
+		}
+		if (const auto array = _constantIntArrays.find(decl.name + "::" + bare); array != _constantIntArrays.end()) {
+			member.array = array->second;
+		}
+	} while (match(TokenKind::Comma));
+	expect(TokenKind::Semicolon, "after a static data member");
 }
 
 // "[__extension__] union { ... };" or "struct { ... };" in a struct body, without a declarator.
@@ -392,7 +549,7 @@ void Parser::parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>
 		if (aggregate) {
 			parseAnonymousAggregate(decl, memberScope, isUnion);
 		} else {
-			parseStructItem(decl, memberScope);
+			parseStructItem(decl, memberScope, true);
 		}
 		if (!isUnion) {
 			continue;
@@ -472,8 +629,12 @@ bool Parser::atStructMemberType() const {
 		return true;
 	}
 	// "enum E x;" is a field of an enum type; only a body declares the enum.
-	return atKeyword("enum") && (lookahead().kind == TokenKind::LBrace
-		|| (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LBrace));
+	if (!atKeyword("enum")) {
+		return false;
+	}
+	const size_t tag = 1 + alignasTokensAhead(1);
+	return lookahead(tag).kind == TokenKind::LBrace
+		|| (lookahead(tag).kind == TokenKind::Identifier && lookahead(tag + 1).kind == TokenKind::LBrace);
 }
 
 // "typedef T N;", "using N = T;" or "enum [E] { ... };" in a struct body. The names are the struct's own, declared
@@ -488,6 +649,7 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 		const std::string bare = key.substr(prefix.size());
 		_blocks.back().names[bare] = key;
 		names.emplace_back(bare, key);
+		(*_structMembers)[kMemberNameKey + key];
 	};
 	if (atKeyword("enum")) {
 		bool hadBody = false;
@@ -502,6 +664,10 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			if (constant->first.find("::", prefix.size()) == std::string::npos && constant->first != tag) {
 				bind(constant->first);
 			}
+			// A scoped enum's enumerators too, for "T::E::v".
+			if (constant->first != tag) {
+				(*_structMembers)[constant->first].enumerator = constant->second;
+			}
 		}
 		return;
 	}
@@ -510,11 +676,14 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 	std::string name;
 	Type target;
 	if (alias) {
-		if (kind() != TokenKind::Identifier || lookahead().kind != TokenKind::Assign) {
+		const bool named = kind() == TokenKind::Identifier;
+		if (named) {
+			name = std::string(advance().text);
+			skipStandardAttributes(AttributeTarget::Declaration);
+		}
+		if (!named || !match(TokenKind::Assign)) {
 			throw CompileError("expected \"name = type\" after \"using\" in the body of \"" + decl.name + "\"");
 		}
-		name = std::string(advance().text);
-		advance();
 		target = parseAliasTarget();
 	} else {
 		target = parseAliasTarget();
@@ -528,9 +697,11 @@ void Parser::parseStructMemberType(StructDecl& decl) {
 			throw CompileError("expected a typedef name, found " + std::string(tokenKindName(kind())));
 		}
 		name = std::string(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 	}
 	expect(TokenKind::Semicolon, "after a type alias in a struct body");
 	registerTypedef(prefix + name, target);
+	(*_structMembers)[prefix + name].alias = target;
 	bind(prefix + name);
 }
 
@@ -562,6 +733,7 @@ void Parser::parseMemberTemplate(StructDecl& decl) {
 	declaration.line = line();
 	const size_t headerStart = _position;
 	parseTemplateHeader(declaration);
+	rejectPack(declaration.parameters, "a member template");
 	if (atKeyword("template") || atKeyword("using") || atKeyword("struct") || atKeyword("class")
 		|| atKeyword("union") || atKeyword("typedef") || atKeyword("enum")) {
 		throw CompileError("a member template that is not a function is not lowered (in " + quoted + ")");
@@ -627,6 +799,11 @@ void Parser::parseMemberTemplate(StructDecl& decl) {
 		throw CompileError("constructor template \"" + decl.name + "::" + name + "\" is declared and never defined");
 	}
 	declaration.name = decl.name + "::" + name;
+	if (!declaration.constructorMember) {
+		StructMember& member = (*_structMembers)[declaration.name];
+		(declaration.staticMember ? member.staticFunction : member.objectFunction) = true;
+		member.functionTemplate = true;
+	}
 	declaration.memberOf = decl.name;
 	declaration.order = declaration.bodyOrder = _functionOrder++;
 	declaration.globalsBefore = _unit.globals.size();
@@ -690,8 +867,13 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	if (!isFunction) {
 		try {
 			_position = start + ahead;
-			parseType();
-			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier && lookahead().text == "operator") {
+			// "auto f(...) -> T": parseStructMember reads the type after the parameters.
+			if (atKeyword("auto") && lookahead().kind == TokenKind::Identifier) {
+				advance();
+			} else {
+				parseType();
+			}
+			if (at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier) {
 				advance();
 			}
 			if (atKeyword("operator")) {
@@ -726,7 +908,16 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	}
 
 	size_t depth = 0;
+	bool initialisers = false;
 	while (!at(TokenKind::EndOfFile)) {
+		initialisers = initialisers || (depth == 0 && at(TokenKind::Colon));
+		const TokenKind before = _tokens[_position - 1].kind;
+		if (initialisers && depth == 0 && at(TokenKind::LBrace)
+				&& (before == TokenKind::Identifier || before == TokenKind::Greater)) {
+			// "member{value}" in the initialiser list; the body follows a ")" or a "}".
+			skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
+			continue;
+		}
 		if (at(TokenKind::LParen)) {
 			++depth;
 		} else if (at(TokenKind::RParen) && depth > 0) {
@@ -751,6 +942,9 @@ bool Parser::parseStructFunction(StructDecl& decl) {
 	_pendingMembers.push_back(start);
 	if (!functionName.empty()) {
 		_memberFunctions[functionName] = isStatic;
+		// Known from here, for a template that a member above this one instantiates.
+		StructMember& member = (*_structMembers)[decl.name + "::" + functionName];
+		(isStatic ? member.staticFunction : member.objectFunction) = true;
 	}
 	return true;
 }
@@ -770,15 +964,16 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 	}
 
 	_memberStruct = decl.name;
-	std::set<std::string> fields;
+	std::map<std::string, Type> fields;
 	std::vector<std::string> fieldOrder;
 	for (const StructField& field: decl.fields) {
-		fields.insert(field.name);
+		fields.emplace(field.name, field.type);
 		fieldOrder.push_back(field.name);
 	}
 
 	const size_t resume = _position;
 	const size_t helpersBefore = _unit.helpers.size();
+	const size_t templatesBefore = _unit.templates.size();
 	_memberFields = &fields;
 	std::optional<LocalScope> memberScope;
 	if (_memberTypeNames.count(decl.name)) {
@@ -786,9 +981,28 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 		bindMemberTypes(decl.name);
 	}
 	for (const size_t start: starts) {
+		noteConstructor(decl, start);
+	}
+	const size_t constructorsFrom = _unit.helpers.size();
+	for (const size_t start: starts) {
 		parseStructMember(decl, start);
 	}
 	_memberFields = nullptr;
+	// A copy of a struct does not yet run its copy constructor everywhere (#559), so one is lowered only
+	// where it is the only constructor, as before overloading.
+	size_t built = 0;
+	const FunctionDecl* copy = nullptr;
+	for (size_t i = constructorsFrom; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& member = _unit.helpers[i];
+		if (member.isConstructor && member.returnType.namedType == decl.name) {
+			++built;
+			copy = isCopyConstructor(member) ? &member : copy;
+		}
+	}
+	if (copy && (built > 1 || copy->isDeleted)) {
+		throw CompileError(std::string(copy->isDeleted ? "a deleted copy constructor"
+			: "a copy constructor beside another constructor") + " is not lowered yet (in \"" + decl.name + "\")");
+	}
 	const size_t structOrder = _functionOrder++;
 	for (size_t i = helpersBefore; i < _unit.helpers.size(); ++i) {
 		if (!_instanceHelpers.count(i)) {
@@ -799,6 +1013,13 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 					parameter.defaultOrder = structOrder;
 				}
 			}
+		}
+	}
+	// So is a generic lambda of a member function, whose operator() is a template.
+	for (size_t i = templatesBefore; i < _unit.templates.size(); ++i) {
+		FunctionTemplate& call = _unit.templates[i];
+		if (call.lambda && !call.instanceStamped) {
+			call.order = call.bodyOrder = structOrder;
 		}
 	}
 	// A member template is read where the struct ends, with every member it can name in hand.
@@ -817,9 +1038,105 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 	_memberFunctions.clear();
 	_position = resume;
 	const auto made = _constructors.find(decl.name);
-	decl.trivialDefault = made != _constructors.end() && made->second.hasDefault;
+	decl.trivialDefault = made != _constructors.end() && made->second.hasDefault && !made->second.acceptsZero;
+	decl.ambiguousDefault = made != _constructors.end() && made->second.hasDefault && made->second.acceptsZero;
 }
 
+
+bool Parser::skipMemberSpecifiers(bool& isStatic, bool* isConstexpr) {
+	bool isExplicit = false;
+	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
+	for (;;) {
+		if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
+			skipFunctionAttribute();
+		} else if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+			skipStandardFunctionAttribute(false);
+		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
+			isStatic = isStatic || atKeyword("static");
+			isExplicit = isExplicit || atKeyword("explicit");
+			if (isConstexpr && atKeyword("constexpr")) {
+				*isConstexpr = true;
+			}
+			advance();
+		} else {
+			return isExplicit;
+		}
+	}
+}
+
+// What a call has to know of a constructor before any body is read.
+void Parser::noteConstructor(const StructDecl& decl, size_t start) {
+	_position = start;
+	bool isStatic = false;
+	skipMemberSpecifiers(isStatic);
+	const std::string tag = unqualifiedName(decl.name);
+	if (!atKeyword(tag.c_str()) || lookahead().kind != TokenKind::LParen) {
+		return;
+	}
+	advance();
+	advance();
+	if (atKeyword("void") && lookahead().kind == TokenKind::RParen) {
+		advance();
+	}
+	ConstructorInfo& info = _constructors[decl.name];
+	info.helper = decl.name + "::" + tag;
+	if (at(TokenKind::RParen)) {
+		advance();
+		const bool trivial = at(TokenKind::Semicolon)
+			|| (at(TokenKind::Assign) && lookahead().kind == TokenKind::Identifier && lookahead().text == "default")
+			|| (at(TokenKind::LBrace) && lookahead().kind == TokenKind::RBrace);
+		info.hasDefault = info.hasDefault || trivial;
+		info.acceptsZero = info.acceptsZero || !trivial;
+		info.hasNonTemplate = info.hasNonTemplate || !trivial;
+		return;
+	}
+	info.hasNonTemplate = true;
+	// Defaults are contiguous, so every parameter has one if the first does.
+	int depth = 0;
+	int angles = 0;
+	for (; !at(TokenKind::EndOfFile); advance()) {
+		if (depth == 0 && angles == 0) {
+			if (at(TokenKind::Assign)) {
+				info.acceptsZero = true;
+				return;
+			}
+			if (at(TokenKind::Comma) || at(TokenKind::RParen)) {
+				return;
+			}
+		}
+		depth += at(TokenKind::LParen) || at(TokenKind::LBracket) || at(TokenKind::LBrace);
+		depth -= at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace);
+		angles += at(TokenKind::Less);
+		angles -= at(TokenKind::Greater) ? 1 : at(TokenKind::ShiftRight) ? 2 : 0;
+	}
+}
+
+// "const thread" and the like after a member function's parameters: how it takes "this". Without const the
+// object is a reference, so that writes through it reach the caller's variable.
+void Parser::parseObjectQualifiers(Parameter& object, const std::string& quoted) {
+	bool sawConst = false;
+	AddressSpace space = AddressSpace::None;
+	for (; kind() == TokenKind::Identifier; advance()) {
+		const std::string_view word = current().text;
+		if (word == "const") {
+			if (sawConst) { throw CompileError("duplicate 'const' qualifier on " + quoted); }
+			sawConst = true;
+		} else if (word == "volatile") {
+			throw CompileError("a volatile member function is not lowered (" + quoted + ")");
+		} else if (const auto found = addressSpaceFor(word)) {
+			if (space != AddressSpace::None) { throw CompileError("duplicate address-space qualifier on " + quoted); }
+			if (*found != AddressSpace::Thread && *found != AddressSpace::Constant && *found != AddressSpace::Device
+				&& *found != AddressSpace::Threadgroup) {
+				throw CompileError(quoted + " is qualified " + std::string(word)
+					+ "; only thread, constant, device and threadgroup member functions are lowered");
+			}
+			space = *found;
+		} else { break; }
+	}
+	object.type.isConst = sawConst;
+	object.type.addressSpace = space == AddressSpace::None ? AddressSpace::Thread : space;
+	object.isReference = (space != AddressSpace::None && space != AddressSpace::Thread) || !sawConst;
+}
 
 // One member function or constructor, lowered to a helper function named
 // "Struct::member" in the helper list. A member function takes its object by
@@ -830,34 +1147,24 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	_position = start;
 	const std::string tag = unqualifiedName(decl.name);
 	bool isStatic = false;
-	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
-	for (;;) {
-		if (atKeyword("__attribute__") && lookahead().kind == TokenKind::LParen) {
-			skipFunctionAttribute();
-		} else if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
-			skipStandardFunctionAttribute(false);
-		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
-			isStatic = isStatic || atKeyword("static");
-			advance();
-		} else {
-			break;
-		}
-	}
-
 	FunctionDecl fn;
+	const bool isExplicit = skipMemberSpecifiers(isStatic, &fn.isConstexpr);
+
 	fn.line = line();
 	Type self;
 	self.namedType = decl.name;
 	const bool isConstructor = atKeyword(tag.c_str()) && lookahead().kind == TokenKind::LParen;
 	std::string memberName = tag;
 	bool referenceReturn = false;
+	const bool autoReturn = !isConstructor && atKeyword("auto");
 	if (isConstructor) {
 		fn.returnType = self;
+		fn.isConstructor = true;
+		fn.isExplicit = isExplicit;
 		advance();
 	} else {
-		fn.returnType = parseType();
-		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier
-			&& lookahead().text == "operator";
+		fn.returnType = autoReturn ? deducedReturnType() : parseType();
+		referenceReturn = at(TokenKind::Ampersand) && lookahead().kind == TokenKind::Identifier;
 		if (referenceReturn) {
 			advance();
 		}
@@ -883,6 +1190,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	fn.order = _functionOrder++;
 	fn.globalsBefore = _unit.globals.size();
 	declareName(fn.name, "function");
+	if (!isConstructor) {
+		StructMember& member = (*_structMembers)[fn.name];
+		(isStatic ? member.staticFunction : member.objectFunction) = true;
+	}
 
 	const LocalScope parameters(*this);
 	if (!isStatic) {
@@ -903,12 +1214,31 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	}
 
 	std::vector<std::pair<std::string, ExpressionPtr>> initialisers;
+	// ": S(...)", which builds the whole object by another constructor.
+	ExpressionPtr delegated;
+	bool delegates = false;
 	if (isConstructor && match(TokenKind::Colon)) {
 		do {
 			if (kind() != TokenKind::Identifier) {
 				throw CompileError("expected a member name in the initialiser list of " + quoted);
 			}
 			const std::string field(advance().text);
+			const bool delegation = field == tag && !_memberFields->count(field);
+			if (delegates || (delegation && !initialisers.empty())) {
+				throw CompileError("a delegating initialiser must be the only one in " + quoted);
+			}
+			if (delegation) {
+				delegates = true;
+				if (at(TokenKind::LBrace)) {
+					delegated = constructFromList(self, parseInitializerList(), false);
+					continue;
+				}
+				expect(TokenKind::LParen, "after the class name in an initialiser list");
+				const size_t atLine = line();
+				std::vector<ExpressionPtr> arguments = parseArgumentList("to close a delegating initialiser");
+				delegated = constructWithConstructor(self, arguments, atLine);
+				continue;
+			}
 			if (!_memberFields->count(field)) {
 				throw CompileError("\"" + field + "\" in the initialiser list of " + quoted + " is not a member");
 			}
@@ -917,54 +1247,50 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 					throw CompileError("the member \"" + field + "\" is initialised twice in " + quoted);
 				}
 			}
-			if (!match(TokenKind::LParen)) {
-				throw CompileError("only \"member(value)\" is lowered in the initialiser list of " + quoted);
-			}
-			ExpressionPtr value = parseAssignment();
-			expect(TokenKind::RParen, "to close a member initialiser");
+			ExpressionPtr value = parseMemberInitialiser(field, quoted);
 			initialisers.emplace_back(field, std::move(value));
 		} while (match(TokenKind::Comma));
 	}
 
 	if (!isConstructor && !isStatic) {
-		bool sawConst = false;
-		AddressSpace space = AddressSpace::None;
-		for (; kind() == TokenKind::Identifier; advance()) {
-			const std::string_view word = current().text;
-			if (word == "const") {
-				if (sawConst) { throw CompileError("duplicate 'const' qualifier on " + quoted); }
-				sawConst = true;
-			} else if (word == "volatile") {
-				throw CompileError("a volatile member function is not lowered (" + quoted + ")");
-			} else if (const auto found = addressSpaceFor(word)) {
-				if (space != AddressSpace::None) { throw CompileError("duplicate address-space qualifier on " + quoted); }
-				if (*found != AddressSpace::Thread && *found != AddressSpace::Constant) {
-					throw CompileError(quoted + " is qualified " + std::string(word) + "; only thread and constant member functions are lowered");
-				}
-				space = *found;
-			} else { break; }
+		parseObjectQualifiers(fn.parameters[0], quoted);
+		// A call cannot be passed a pointer into threadgroup memory, so such a member is inlined: at the call, or
+		// where the subscript's reference is used.
+		if (fn.parameters[0].type.addressSpace == AddressSpace::Threadgroup && memberName != "operator[]"
+			&& fn.returnsReference) {
+			throw CompileError(quoted + " is qualified threadgroup and returns a reference; only an operator[] does "
+				"that there");
 		}
-		fn.parameters[0].type.isConst = sawConst;
-		fn.parameters[0].type.addressSpace = space == AddressSpace::Constant ? AddressSpace::Constant : AddressSpace::Thread;
-		fn.parameters[0].isReference = space == AddressSpace::Constant || !sawConst;
 	}
 
-	ConstructorInfo* constructors = isConstructor ? &_constructors[decl.name] : nullptr;
+	if (autoReturn) {
+		if (!at(TokenKind::Arrow)) {
+			throw CompileError(quoted + " is declared auto with no trailing return type; mslc does not deduce a "
+				"member function's return type");
+		}
+		parseTrailingReturnType(fn, quoted, false);
+	}
 	if (match(TokenKind::Assign)) {
-		if (!isConstructor || !matchIdentifier("default") || fn.parameters.size() != 0) {
-			throw CompileError("only a default constructor may be \"= default\" (" + quoted + ")");
+		if (isConstructor && matchIdentifier("delete")) {
+			expect(TokenKind::Semicolon, "after \"= delete\"");
+			fn.isDeleted = true;
+			fn.body = std::make_unique<Statement>();
+			fn.body->kind = StatementKind::Compound;
+			fn.body->line = fn.line;
+		} else {
+			if (!isConstructor || !matchIdentifier("default") || fn.parameters.size() != 0) {
+				throw CompileError("only a default constructor may be \"= default\" (" + quoted + ")");
+			}
+			expect(TokenKind::Semicolon, "after \"= default\"");
+			return;
 		}
-		expect(TokenKind::Semicolon, "after \"= default\"");
-		constructors->hasDefault = true;
-		return;
 	}
 
-	if (match(TokenKind::Semicolon)) {
+	if (!fn.isDeleted && match(TokenKind::Semicolon)) {
 		if (isConstructor) {
 			if (!fn.parameters.empty()) {
 				throw CompileError(quoted + " is declared and never defined");
 			}
-			constructors->hasDefault = true;
 			return;
 		}
 		fn.isLocal = true;
@@ -972,23 +1298,29 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		return;
 	}
 
-	fn.body = parseCompoundStatement(true);
+	// The same test noteConstructor made: "{}" with no parameters and no initialiser.
+	const bool emptyBody = at(TokenKind::LBrace) && lookahead().kind == TokenKind::RBrace;
+	StatementPtr body;
+	if (fn.isDeleted) {
+		body = std::make_unique<Statement>();
+		body->kind = StatementKind::Compound;
+		body->line = fn.line;
+	} else {
+		// Put back: a class template instance is read in the middle of the body that first names it.
+		const size_t outerBodyOrder = std::exchange(_bodyOrder, fn.order);
+		body = parseCompoundStatement(true);
+		_bodyOrder = outerBodyOrder;
+	}
 	fn.isLocal = true;
 	if (!isConstructor) {
+		fn.body = std::move(body);
 		_unit.helpers.push_back(std::move(fn));
 		return;
 	}
 
-	if (fn.parameters.empty() && initialisers.empty() && fn.body->children.empty()) {
-		constructors->hasDefault = true;
+	if (fn.parameters.empty() && initialisers.empty() && !delegates && emptyBody) {
 		return;
 	}
-	if (constructors->hasNonTemplate) {
-		throw CompileError("overloading the constructors of \"" + decl.name + "\" is not lowered yet");
-	}
-	constructors->hasNonTemplate = true;
-	constructors->helper = fn.name;
-	constructors->parameters = fn.parameters.size();
 
 	const auto rewriteReturn = [&](const auto& self, Statement& s) -> void {
 		if (s.kind == StatementKind::Return) {
@@ -1007,7 +1339,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		}
 		for (StatementPtr& child: s.switchPreamble) { self(self, *child); }
 	};
-	rewriteReturn(rewriteReturn, *fn.body);
+	rewriteReturn(rewriteReturn, *body);
 
 	auto wrapper = std::make_unique<Statement>();
 	wrapper->kind = StatementKind::Compound;
@@ -1018,6 +1350,11 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	object->declaration = VariableDeclaration();
 	object->declaration->type = self;
 	object->declaration->name = "this";
+	object->declaration->initializer = std::move(delegated);
+	object->declaration->listedMembers.emplace();
+	for (const auto& initialiser: initialisers) {
+		object->declaration->listedMembers->insert(initialiser.first);
+	}
 	wrapper->children.push_back(std::move(object));
 	for (const StructField& field: decl.fields) {
 		for (auto& [name, value]: initialisers) {
@@ -1026,6 +1363,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			}
 			auto assign = std::make_unique<Expression>();
 			assign->kind = ExpressionKind::Assign;
+			assign->initialises = true;
 			assign->line = fn.line;
 			assign->left = makeThisMember(name, fn.line);
 			assign->right = std::move(value);
@@ -1037,7 +1375,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			wrapper->children.push_back(std::move(statement));
 		}
 	}
-	wrapper->children.push_back(std::move(fn.body));
+	wrapper->children.push_back(std::move(body));
 	auto result = std::make_unique<Statement>();
 	result->kind = StatementKind::Return;
 	result->line = fn.line;
@@ -1062,13 +1400,17 @@ ExpressionPtr Parser::constructWithConstructor(const Type& type, std::vector<Exp
 	}
 
 	const ConstructorInfo& info = found->second;
-	const bool constructs = arguments.empty()
-		? (info.parameters == 0 || info.hasTemplate) && !info.helper.empty() && !info.hasDefault
-		: !info.helper.empty();
-	if (!constructs) {
-		if (arguments.empty() && info.hasDefault) {
-			return nullptr;
+	if (arguments.empty() && info.hasDefault) {
+		if (info.acceptsZero) {
+			throw CompileError("the default constructor of \"" + type.namedType + "\" is ambiguous: two take no "
+				"arguments");
 		}
+		return nullptr;
+	}
+	// One argument may be the implicit copy constructor, which only its type tells.
+	const bool constructs = arguments.empty() ? info.acceptsZero || info.hasTemplate
+		: info.hasNonTemplate || info.hasTemplate || arguments.size() == 1;
+	if (!constructs) {
 		throw CompileError("no constructor of \"" + type.namedType + "\" takes " + std::to_string(arguments.size())
 			+ " arguments");
 	}
@@ -1078,7 +1420,105 @@ ExpressionPtr Parser::constructWithConstructor(const Type& type, std::vector<Exp
 	call->line = atLine;
 	call->left = makeIdentifier(info.helper, atLine);
 	call->arguments = std::move(arguments);
+	call->constructorCall = true;
+	call->constructType = type;
 	measure(*call);
+	return call;
+}
+
+// The values a braced list holds, those of its nested lists included. An empty nested list counts as one, as it
+// may run a constructor, and a designator as one more, for the members before it.
+static size_t listedValues(const Expression& value) {
+	if (value.kind != ExpressionKind::InitList || value.elements.empty()) {
+		return 1;
+	}
+	size_t count = 0;
+	for (const InitializerElement& element: value.elements) {
+		count += listedValues(*element.value) + (element.fieldName.empty() ? 0 : 1);
+	}
+	return count;
+}
+
+// Whether an expression reads the member "field" of this, or uses the object as a whole: a member
+// function called on it may read any member.
+static bool reachesMember(const Expression& e, const std::string& field, const std::map<std::string, Type>& fields) {
+	if (e.kind == ExpressionKind::Identifier) {
+		return e.name == "this";
+	}
+	if (e.kind == ExpressionKind::Member && e.left->kind == ExpressionKind::Identifier && e.left->name == "this") {
+		return e.memberName == field || !fields.count(e.memberName);
+	}
+	const auto reaches = [&](const ExpressionPtr& child) { return child && reachesMember(*child, field, fields); };
+	return reaches(e.left) || reaches(e.right) || std::any_of(e.arguments.begin(), e.arguments.end(), reaches)
+		|| std::any_of(e.elements.begin(), e.elements.end(),
+			[&](const InitializerElement& element) { return reaches(element.value); });
+}
+
+// Braces initialise a member as they initialise a variable of its type, and parentheses construct it.
+ExpressionPtr Parser::parseMemberInitialiser(const std::string& field, const std::string& quoted) {
+	const Type& type = _memberFields->at(field);
+	if (at(TokenKind::LBrace)) {
+		ExpressionPtr list = parseInitializerList();
+		// C++ initialises element by element, so a later one reads what an earlier one stored; here the
+		// member is stored whole, after every element.
+		if (listedValues(*list) > 1 && reachesMember(*list, field, *_memberFields)) {
+			throw CompileError("the braced list of the member \"" + field + "\" in " + quoted
+				+ " reads it, or uses the whole object, while initialising it, which is not lowered; "
+				"assign that element in the constructor's body");
+		}
+		ExpressionPtr value = constructFromList(type, std::move(list), false);
+		// A C array has no typed list, "T[2]{...}".
+		if (value->kind == ExpressionKind::InitList && (!type.arrayLength || type.isStdArray)) {
+			value->constructType = type;
+		}
+		return value;
+	}
+	if (!match(TokenKind::LParen)) {
+		throw CompileError("expected '(' or '{' after a member name in the initialiser list of " + quoted);
+	}
+	// A member of a struct with constructors is direct-initialised by one of them.
+	if (!type.isPointer && !type.arrayLength && _constructors.count(type.namedType)) {
+		const size_t atLine = line();
+		std::vector<ExpressionPtr> arguments = parseArgumentList("to close a member initialiser");
+		ExpressionPtr value = constructWithConstructor(type, arguments, atLine);
+		if (!value) {
+			value = std::make_unique<Expression>();
+			value->kind = ExpressionKind::InitList;
+			value->line = atLine;
+			value->constructType = type;
+		}
+		return value;
+	}
+	ExpressionPtr value = parseAssignment();
+	expect(TokenKind::RParen, "to close a member initialiser");
+	return value;
+}
+
+ExpressionPtr Parser::constructFromList(const Type& type, ExpressionPtr list, bool copyList) {
+	if (type.isPointer || type.arrayLength) {
+		return list;
+	}
+	const auto found = _constructors.find(type.namedType);
+	if (found == _constructors.end() || (!found->second.hasNonTemplate && !found->second.hasTemplate)) {
+		return list;
+	}
+	// A designator or a nested bare list is left to the braced-list lowering, which refuses it here.
+	for (const InitializerElement& element: list->elements) {
+		if (!element.fieldName.empty()
+			|| (element.value->kind == ExpressionKind::InitList && !element.value->constructType)) {
+			return list;
+		}
+	}
+	if (list->elements.empty() && found->second.hasDefault && !found->second.acceptsZero) {
+		return list;
+	}
+	std::vector<ExpressionPtr> arguments;
+	for (InitializerElement& element: list->elements) {
+		arguments.push_back(std::move(element.value));
+	}
+	ExpressionPtr call = constructWithConstructor(type, arguments, list->line);
+	call->listInit = true;
+	call->copyListInit = copyList;
 	return call;
 }
 

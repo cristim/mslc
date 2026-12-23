@@ -34,8 +34,8 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 		address = emitIndex(left, true);
 	} else if (left.kind == ExpressionKind::Member) {
 		if (pointerMemberType(left)) {
-			throw CompileError("the pointer member \"" + left.memberName + "\" is only lowered "
-				"when indexed or dereferenced, as in s.p[i] or *s.p");
+			throw CompileError("the pointer member \"" + left.memberName + "\" is changed only with = as a "
+				"statement");
 		}
 		Id fieldType = InvalidId;
 		address = emitMemberAddress(left, fieldType);
@@ -151,7 +151,7 @@ void Emitter::emitSwizzleStore(const Expression& target, const Expression& value
 	}
 	requireLanesWithin(name, lanes, _types.vectorWidth(vectorType));
 
-	Id value = earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression);
+	Id value = pixelValue(earlyValue != InvalidId ? earlyValue : emitExpression(valueExpression));
 	const Id component = _types.componentOf(vectorType);
 	const auto count = static_cast<uint32_t>(lanes.size());
 
@@ -273,6 +273,32 @@ void Emitter::emitExpressionStatement(const Expression& expression) {
 		return;
 	}
 
+	// "member(value)" of a member with no constructor of its own is stored, not constructed.
+	if (const std::optional<Type> target = expression.initialises ? placeType(*expression.left) : std::nullopt;
+			target && !target->isPointer && declaresCopy(target->namedType)) {
+		const StructDecl* source = classOf(*expression.right);
+		if ((target->arrayLength || (source && source->name == target->namedType))
+				&& !isPrvalue(*expression.right).value_or(false)) {
+			throw CompileError("a member initialiser copies \"" + target->namedType + "\", which has a copy "
+				"constructor to run, and that is not lowered yet (#559)");
+		}
+	}
+
+	// "member{...}" of a C array: an array member is not otherwise written whole.
+	if (const std::optional<Type> target = expression.initialises ? placeType(*expression.left) : std::nullopt;
+			target && target->arrayLength && !target->isStdArray && expression.right->kind == ExpressionKind::InitList) {
+		const Expression& object = *expression.left->left;
+		const StructDecl& decl = *structOf(object);
+		std::string name;
+		const size_t field = fieldIndexOf(decl, expression.left->memberName, name);
+		const Id value = emitArrayListValue(*target, *expression.right);
+		const Id address = _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Function, _builder.typeOf(value)),
+			{ findBinding(object)->id, constantU32(static_cast<uint32_t>(_types.storageLayoutFor(decl).memberOf[field])) });
+		_builder.emit(spirv::OpStore, { address, value });
+		return;
+	}
+
 	emitAssignment(*expression.left, *expression.right, expression.compoundOperator);
 }
 
@@ -305,7 +331,8 @@ bool Emitter::readOnlyRoot(const Expression& root) {
 	if (const Binding* binding = findBinding(root)) {
 		return binding->readOnly;
 	}
-	return _constants.count(root.name) > 0 || functionConstantNamed(root.name) != nullptr;
+	return _constants.count(root.name) > 0 || functionConstantNamed(root.name) != nullptr
+		|| _derivedFunctionConstants.count(root.name) > 0;
 }
 
 // A store to something that is not a variable of the entry point: a literal,
@@ -316,12 +343,13 @@ void Emitter::requireStorable(const Expression& target) {
 		|| root.kind == ExpressionKind::BoolLiteral) {
 		throw CompileError("cannot assign to a literal or an enumerator constant");
 	}
-	if (isTemporaryPart(target) && !throughIndexOperator(target)) {
+	if (isTemporaryPart(target) && !throughIndexOperator(target) && !throughReferenceCall(target)) {
 		throw CompileError("expression is not assignable");
 	}
 	rejectPlaceThroughConditional(target, "assigning to");
 	if (root.kind == ExpressionKind::Identifier && !findBinding(root)
-		&& (_constants.count(root.name) || functionConstantNamed(root.name))) {
+		&& (_constants.count(root.name) || functionConstantNamed(root.name)
+			|| _derivedFunctionConstants.count(root.name))) {
 		throw CompileError("cannot store to \"" + root.name + "\", a constant declared at file scope");
 	}
 }
@@ -352,6 +380,35 @@ const Expression* Emitter::vectorArrowAsIndex(const Expression& expression) {
 	member.left = std::move(element);
 	_arrowIndexed[&expression] = &member;
 	return &member;
+}
+
+// p->f(x) on a device or constant pointer to a struct is (*p).f(x): the object is the element p[0], not the
+// pointer. Kept like the above.
+const Expression* Emitter::arrowMemberCall(const Expression& call) {
+	const Expression& member = *call.left;
+	if (member.kind != ExpressionKind::Member || !member.isArrow || !structOf(*member.left)
+		|| !pointerForm(*member.left)) {
+		return nullptr;
+	}
+	const auto known = _arrowIndexed.find(&call);
+	if (known != _arrowIndexed.end()) {
+		return known->second;
+	}
+	_pointerTemps.push_back(std::move(*cloneExpression(call)));
+	Expression& copy = _pointerTemps.back();
+	copy.left->isArrow = false;
+	auto element = std::make_unique<Expression>();
+	element->kind = ExpressionKind::Index;
+	element->isDereference = true;
+	element->line = member.line;
+	element->left = std::move(copy.left->left);
+	auto zero = std::make_unique<Expression>();
+	zero->kind = ExpressionKind::IntLiteral;
+	zero->line = member.line;
+	element->arguments.push_back(std::move(zero));
+	copy.left->left = std::move(element);
+	_arrowIndexed[&call] = &copy;
+	return &copy;
 }
 
 void Emitter::rejectImplicitMemberCopyAssignment(const Expression& left) {
@@ -389,17 +446,24 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 	if (assignPointerLocal(left, right, compound)) {
 		return;
 	}
+	if (left.kind == ExpressionKind::Member && isBufferPointerMember(left)) {
+		assignPointerMember(left, right, compound);
+		return;
+	}
 	if (const Expression* indexed = vectorArrowAsIndex(left)) {
 		emitAssignment(*indexed, right, compound);
 		return;
 	}
 	requireStorable(left);
+	if (const StructDecl* target = structOf(left); target && _unit.holdsInterpolant(target->name)) {
+		throw CompileError("an interpolant, or a struct that holds one, cannot be assigned; initialise a new local");
+	}
 	if (!compound) {
 		rejectImplicitMemberCopyAssignment(left);
 	}
 	// A struct prvalue takes the trivial assignment: the right side is evaluated first, as
 	// Apple does, then the left, and the result is dropped.
-	if (left.kind == ExpressionKind::InitList || left.kind == ExpressionKind::Call) {
+	if (left.kind == ExpressionKind::InitList || (left.kind == ExpressionKind::Call && !referenceFunction(left))) {
 		const StructDecl* target = structOf(left);
 		if (!target) {
 			throw CompileError("expression is not assignable");
@@ -444,7 +508,7 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 			target = place->enumName;
 		}
 	}
-	if (target && *target != "<anonymous>") {
+	if (target && !isUnnamedEnum(*target)) {
 		if (!target->empty() && compound) {
 			throw CompileError("a compound assignment does not apply to the enum " + *target
 				+ "; Apple does not convert the integer result back to it");
@@ -722,6 +786,10 @@ void Emitter::emitStatement(const Statement& statement) {
 		}
 		return;
 	}
+	resolveLambdas(statement.expression.get());
+	if (statement.declaration) {
+		resolveLambdas(statement.declaration->initializer.get());
+	}
 	switch (statement.kind) {
 		case StatementKind::Compound: {
 			const BindingScope scope(_bindings);
@@ -803,6 +871,7 @@ void Emitter::emitStatement(const Statement& statement) {
 			const bool isFor = statement.kind == StatementKind::For;
 
 			if (isFor && statement.forInitializer) {
+				resolveLambdas(statement.forInitializer->initializer.get());
 				emitVariableDeclaration(*statement.forInitializer);
 			} else if (isFor && statement.expression) {
 				emitExpressionStatement(*statement.expression);
@@ -810,6 +879,8 @@ void Emitter::emitStatement(const Statement& statement) {
 
 			const Expression* condition = isFor
 				? statement.forCondition.get() : statement.whileCondition.get();
+			resolveLambdas(condition);
+			resolveLambdas(statement.forIncrement.get());
 			const Id headerLabel = _builder.nextId();
 			const Id bodyLabel = _builder.nextId();
 			const Id continueLabel = _builder.nextId();
@@ -890,11 +961,11 @@ void Emitter::emitStatement(const Statement& statement) {
 			throw CompileError("'continue' statement not in loop statement");
 		}
 
-		// OpKill ends the block for good, so what follows in the same source
-		// block is unreachable, as after a return.
+		// Metal keeps executing the fragment after discard_fragment(), only dropping what it writes from then on
+		// (MSL 6.11.1.3), which is a demotion to a helper invocation: not a terminator.
 		case StatementKind::Discard:
 			// A helper is emitted once for each entry point that calls it, so the
-			// stage here is the caller's: OpKill in it drops that caller's fragment,
+			// stage here is the caller's: the demotion drops that caller's fragment,
 			// and a helper called from a vertex or kernel function is refused below.
 			if (_entryPoint == &_libraryScope) {
 				throw StageError("discard_fragment() drops a fragment, which only a fragment function has");
@@ -904,7 +975,8 @@ void Emitter::emitStatement(const Statement& statement) {
 					+ (_entryPoint->stage == Stage::Vertex ? "vertex" : "kernel")
 					+ " function: it drops the fragment, and this function has none");
 			}
-			terminate(spirv::OpKill, {});
+			requireDemoteToHelper();
+			_builder.emitNoResult(spirv::OpDemoteToHelperInvocation, {});
 			return;
 		case StatementKind::Switch: {
 			// A local declared under one label is visible under the ones after

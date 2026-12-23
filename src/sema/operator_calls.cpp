@@ -5,7 +5,9 @@ namespace mslc {
 Emitter::OperatorCall::~OperatorCall() {
 	// The operands belong to the expression this call stands for.
 	for (ExpressionPtr& argument: call->arguments) {
-		argument.release();
+		if (!own.count(argument.get())) {
+			argument.release();
+		}
 	}
 	if (call->left && call->left->kind == ExpressionKind::Member) {
 		call->left->left.release();
@@ -104,6 +106,11 @@ static std::string unaryName(UnaryOperator op) {
 // is built once per expression and borrows the operands, so everything that reads a call (overloads, receivers,
 // reference arguments) reads this. Null when no operand is a struct.
 const Expression* Emitter::operatorCall(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Call) {
+		if (const Expression* member = arrowMemberCall(expression)) {
+			return member;
+		}
+	}
 	// The function's name, and the operand after the object, if any.
 	std::string name;
 	Expression* second = nullptr;
@@ -127,7 +134,7 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			if (expression.compoundOperator && *overloadableSpelling(*expression.compoundOperator)) {
 				name = std::string("operator") + overloadableSpelling(*expression.compoundOperator) + "=";
 				second = expression.right.get();
-			} else if (!expression.compoundOperator) {
+			} else if (!expression.compoundOperator && !expression.initialises) {
 				name = "operator=";
 				second = expression.right.get();
 			}
@@ -147,6 +154,8 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 			const size_t tail = helper.name.rfind("::");
 			const size_t first = tail == std::string::npos ? 0 : tail + 2;
 			return helper.name.compare(first, 8, "operator") == 0 && helper.name.compare(first, 10, "operator[]") != 0;
+		}) || std::any_of(_unit.templates.begin(), _unit.templates.end(), [](const FunctionTemplate& declaration) {
+			return declaration.lambda != nullptr;
 		});
 	}
 	if (!*_declaresOperators) {
@@ -156,7 +165,11 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	if (!owner && (unary || expression.kind == ExpressionKind::Call || expression.kind == ExpressionKind::Assign || !structValueOf(*second))) {
 		return nullptr;
 	}
-	const bool member = owner && !helpersNamed(owner->name + "::" + name).empty();
+	if (expression.kind == ExpressionKind::Assign && owner && owner->lambda) {
+		throw CompileError("a lambda cannot be assigned: its type's copy assignment is deleted");
+	}
+	const bool member = owner && (!helpersNamed(owner->name + "::" + name).empty()
+		|| (owner->lambda && !memberTemplatesOf(owner->name, name).empty()));
 	if (expression.kind == ExpressionKind::Assign && member && second && second->kind == ExpressionKind::InitList
 		&& !second->constructType) {
 		throw CompileError("assigning a braced list to a struct with " + name + " is not lowered yet; "
@@ -208,6 +221,12 @@ const Expression* Emitter::operatorCall(const Expression& expression) {
 	}
 	if (second) {
 		call.arguments.emplace_back(second);
+	}
+	if (member && expression.kind == ExpressionKind::Call && owner->lambda) {
+		for (ExpressionPtr& argument: hiddenArguments(*owner, expression.line)) {
+			built->own.insert(argument.get());
+			call.arguments.push_back(std::move(argument));
+		}
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
 		call.arguments.emplace_back(argument.get());
@@ -268,7 +287,7 @@ bool Emitter::secondMayProduceStruct(const Expression& expression) {
 				}
 				for (const FunctionTemplate* declaration: templatesCalled(expression)) {
 					std::vector<TemplateArgument> arguments;
-					const FunctionDecl* pattern = declaration->order > callerOrder() ? nullptr
+					const FunctionDecl* pattern = declaredBelow(*declaration) ? nullptr
 						: templatePattern(*declaration, expression.left->templateArguments, arguments);
 					if (pattern && pattern->returnType.isAuto) {
 						return true;

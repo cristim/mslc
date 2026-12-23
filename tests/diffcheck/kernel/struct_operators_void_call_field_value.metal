@@ -8,8 +8,8 @@ struct Acc { float k; void operator()(thread float& x) const { x = x * k + 1.0; 
 struct Holder { Acc f; float pad; };
 struct V {
   float x;
-  thread V& operator+=(V o) { x += o.x; return *this; }
-  thread V& operator++() { x += 2.0; return *this; }
+  thread V& operator+=(V o) thread { x += o.x; return *this; }
+  thread V& operator++() thread { x += 2.0; return *this; }
 };
 
 kernel void k(device float* r [[buffer(0)]], uint g [[thread_position_in_grid]]) {
