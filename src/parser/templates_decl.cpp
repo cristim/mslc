@@ -331,8 +331,8 @@ void mergeDefaults(FunctionTemplate& kept, const FunctionTemplate& dropped,
 } // namespace
 
 // The declarator of a function template, after its header, to the end of its body or ';': fills the
-// tokens, the signature and whether it has a body, and returns the name. A member also takes "const" after
-// its parameters.
+// tokens, the signature and whether it has a body, and returns the name. A member also takes "const" and an
+// address space after its parameters.
 std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t headerStart, bool member,
 	std::pair<size_t, size_t>* explicitArguments) {
 	// The declarator, up to the parameter list. The name is the identifier right before
@@ -424,7 +424,8 @@ std::string Parser::readTemplateFunction(FunctionTemplate& declaration, size_t h
 	skipBalanced(TokenKind::LParen, TokenKind::RParen);
 	const size_t close = _position - 1;
 	if (!(at(TokenKind::EndOfFile) || at(TokenKind::LBrace) || at(TokenKind::Semicolon) || at(TokenKind::Assign)
-		|| at(TokenKind::Arrow) || atKeyword("__attribute__") || (member && atKeyword("const"))
+		|| at(TokenKind::Arrow) || atKeyword("__attribute__")
+		|| (member && (atKeyword("const") || atKeyword("volatile") || addressSpaceFor(current().text)))
 		|| (declaration.constructorMember && at(TokenKind::Colon)))) {
 		throw notNameable();
 	}
@@ -605,7 +606,7 @@ const FunctionDecl& Parser::functionTypedefSignature(FunctionTypedef& typedefini
 			continue;
 		}
 		try {
-			FunctionDecl signature = instantiateTemplate(tmpl, arguments, false);
+			FunctionDecl signature = instantiateTemplate(tmpl, arguments, false, _unit);
 			if (chosen) {
 				throw CompileError("decltype(\"" + spelledText + "<...>\") names more than one entry-point template");
 			}

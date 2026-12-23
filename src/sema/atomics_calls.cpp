@@ -904,17 +904,12 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				ownerName = *owner;
 			}
 		}
-		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
-			receiver = calledOn;
-			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
-		}
+		const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
+		const std::vector<HelperFunction*> plain = ownerName.empty()
+			? std::vector<HelperFunction*>() : helpersNamed(ownerName + suffix);
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
-		if (const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
-			!templates.empty()) {
-			if (found != _helpers.end()) {
-				throw CompileError("\"" + ownerName + suffix + "\" is both a member function and a member function "
-					"template, which Apple takes as one overload set and mslc does not lower yet");
-			}
+		if (!templates.empty()) {
+			requireInferableMix(ownerName + suffix, plain, templates, member.templateArguments);
 			if (std::any_of(templates.begin(), templates.end(), [](const FunctionTemplate* declaration) {
 					return declaration->staticMember;
 				})) {
@@ -928,10 +923,12 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 					"in device, constant or threadgroup memory, which Apple rejects (a member function is for a "
 					"thread object); copy the object to a local first");
 			}
-			receiver = calledOn;
-			return resolveOverload(call, {}, templates, {}, prepared, receiver);
 		}
-		if (found != _helpers.end() && !member.templateArguments.empty()) {
+		if (!templates.empty() || (!ownerName.empty() && _overloads.count(ownerName + suffix))) {
+			receiver = calledOn;
+			return resolveOverload(call, plain, templates, {}, prepared, receiver);
+		}
+		if (found != _helpers.end() && member.hasTemplateArguments) {
 			throw CompileError("\"" + found->first + "\" is not a template, and the call gives it explicit template "
 				"arguments, which Apple rejects (another struct declares a member template of that name)");
 		}

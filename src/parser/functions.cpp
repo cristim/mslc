@@ -1287,10 +1287,10 @@ void Parser::resolveEntryInstantiations() {
 			}
 			if (!argsFit) { continue; }
 			try {
-				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false);
+				FunctionDecl pattern = instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!deduceEntryArguments(tmpl, pattern, pending.explicitArgs.size(), pending.parameters, arguments)) { continue; }
 				const FunctionDecl finalSig = pending.explicitArgs.size() == tmpl.parameters.size()
-					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false);
+					? std::move(pattern) : instantiateTemplate(tmpl, arguments, false, _unit);
 				if (!sameFullType(finalSig.returnType, pendingSig.returnType, false) || !sameParameterTypes(finalSig, pendingSig)) { continue; }
 			} catch (const SubstitutionFailure&) { continue; }
 			if (!tmpl.hasBody) { sawProtoMatch = true; continue; }
@@ -1308,7 +1308,7 @@ void Parser::resolveEntryInstantiations() {
 		if (!chosen->maxThreads.empty()) {
 			checkMaxThreads(*chosen, chosenArgs);
 		}
-		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true,
+		FunctionDecl instantiated = instantiateTemplate(*chosen, chosenArgs, true, _unit,
 			" of entry " + std::to_string(pending.slotIndex));
 		if (instantiated.lambdas) {
 			for (StructDecl& closure: instantiated.lambdas->structs) {

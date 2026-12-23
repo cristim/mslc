@@ -1066,7 +1066,6 @@ through "this" and a class template instance. What is not lowered:
   A member or element of a returned value (`make().inner.add(1.0f)`) is refused too; Apple accepts both.
 - A receiver whose expression has a side effect is evaluated once when it is an element of a thread array
   (`a[j++].add(1.0f)`); otherwise it is refused, where Apple accepts it.
-- A non-const member function template (`template <typename T> T g(T)`) is still refused as "is not const".
 - A `this`-returning member (`Acc &add(...) { return *this; }`) is refused earlier: a reference return is not lowered.
 - The same copy-in and copy-out limits as any reference argument apply (an argument that reads the receiver's root
   through a pointer, or writes it, is refused).
@@ -1480,6 +1479,9 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   whose arguments do not (a local, a literal) is bound where the template is declared in Apple; when a
   function it could take is declared below the template, mslc refuses it. A local that has a dependent type
   (`T y = x; g(y)`) is treated as not dependent, so that case is refused too when such a function exists.
+- A struct declared below a function template cannot be named in it. Accepted anyway: a lower-case name that the
+  library's headers use too, also as an identifier only (`struct x`, `struct size`, `struct max`), once an instance is
+  given that struct. It then reads that struct.
 - An instance is an internal function: a `--compile-library` unit never exports or imports it (Apple makes it
   `linkonce_odr`), and an instance that calls a function the unit only declares is refused.
 - A helper reached only through an instance that names a file-scope sampler is not reserved that sampler (the
@@ -1510,6 +1512,8 @@ below the template that rebinds a name, and a later overload found by argument-d
   `class` and `union` templates, a base list, a forward declaration (also refused in a
   plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
+- `sizeof`, `alignof` and an array length in a function template see an instance that only the call names (#548).
+  One of a class template with a constructor does not ("not a struct this source has declared"); Apple takes it.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
   template's parameter, `Box<float>`, `Box<Box<T>>`, `Vn<float, N>`) works (slice 5d). The throwaway parser that
   reads a function template's instance cannot declare a struct, so it asks for the instance and the file is
@@ -1581,17 +1585,22 @@ and default arguments, non-type parameters, overload sets by arity, mutable refe
 members and templates, helpers, function template instances, namespaces, a call result or a conditional as the
 receiver, and `Box<T>` members: no value differed.
 
-- Refused, loudly: a member template beside a member function of the same name (Apple takes one overload set), a
-  static member template called through an object (`s.f(x)`; Apple takes it, call it as `S::f(x)`), a static and a
-  non-static member template of one name, `explicit`, `virtual` and `friend`, a non-const one (as every non-const
-  member), an explicit specialisation or instantiation, an out-of-line definition (refused where it is written), a
+- One that is not `const` takes the object by reference, as a member function does (#548), with the same limits
+  (above). It may return `thread C &`; the result is a copy, so a second call on it (`c.add(1).add(2)`) is refused.
+- A member function and a member template of one name are one overload set (#548). Refused: the two returning
+  different structs or enums, `auto` on either, a template-parameter return type (`T get(T)`) beside a plain
+  function returning anything, and a static function beside a template. The return types are compared for every
+  pair of the name, also where the number of arguments already decides, which C++ takes.
+- Refused, loudly: a static member template called through an object (`s.f(x)`; Apple takes it, call it as
+  `S::f(x)`), a static and a non-static member template of one name, `explicit`, `virtual` and `friend`, an explicit
+  specialisation or instantiation, an out-of-line definition (refused where it is written), a
   template parameter named like one of the class template's, a member template of an unnamed struct, and a call on
   an object in device, constant or threadgroup memory (Apple rejects that too).
 - The static and non-static member template check depends on declaration order (#341): a non-static member
   function declared after a static template of its name is accepted, and the reverse order is refused. Apple
   accepts both orders.
-- `template <typename U> U static f(U x)` (`static` after the return type) is refused with a misleading "is not const"
-  message, because only a leading `static` is read; Apple accepts it (#341).
+- `template <typename U> U static f(U x)` (`static` after the return type) is refused
+  because only a leading `static` is read; Apple accepts it (#341).
 - The result type of `v.f(x)` is known only once the arguments are deduced, so `v.f(x).field` is refused when the
   template returns its own parameter (it reads as a swizzle), as for a function template. A result that does not
   name a template parameter (`P f(U) const`) is a struct value as usual.
@@ -1880,6 +1889,10 @@ Apple accepts, and mslc refuses (each is a loud error):
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
 - `array<T,N>` in a function template signature (class template argument deduction is #341), a `using` alias,
   class template argument deduction (`array a = {1.0f}`: Apple rejects it too).
+- A class template takes `array<T,N>` as a type argument, and a function template deduces T as that array from a
+  `B<T>` parameter (#548). Refused: `B<array<T,2>>` or `B<array<vec<float,N>,2>>` in a function template signature
+  with T or N to deduce, an array of
+  textures or samplers, and an explicit specialization or a default argument naming an array.
 - An array
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
@@ -2357,8 +2370,7 @@ Measured against Apple (`metal -c -std=metal3.1`, metalfe-32023.864) and, for va
   function that is not viable, beside a more general template (`T ext(T)`), beside a function that needs a conversion
   (`float4 ext(float4, int)` given a float), a template taking `thread vec<T, N>&` beside a const-reference function
   for a non-const lvalue, and explicit arguments (`ext<float, 4>(a)`).
-- Around such a template, also refused loudly where Apple accepts: a member template beside an exact member function
-  (`s.ext(a)`: a member function and a member template of one name are not one overload set in mslc); `sizeof` or
+- Around such a template, also refused loudly where Apple accepts: `sizeof` or
   `decltype` of the call (neither is lowered for a call whose type is not read from the declarations); a template
   whose body, not its signature, names the out-of-range vector, chosen as the only template. A pointer or a reference
   to the out-of-range vector as a parameter, in any address space, and a pointer to it as the return type, keep the

@@ -75,9 +75,11 @@ public:
 // One instance of a function template as an ordinary helper: the template's tokens re-parsed
 // with the arguments bound, one per template parameter and in order. With withBody false only
 // the signature is read, so that a call can be ranked before an instance is committed to.
-// A CompileError says what in the template the subset does not lower.
+// A CompileError says what in the template the subset does not lower. unit is what the template is part of,
+// whose structs an argument may name although they were made after the template was read.
 FunctionDecl instantiateTemplate(const FunctionTemplate& declaration,
-	const std::vector<TemplateArgument>& arguments, bool withBody, const std::string& lambdaTag = std::string());
+	const std::vector<TemplateArgument>& arguments, bool withBody, const TranslationUnit& unit,
+	const std::string& lambdaTag = std::string());
 
 // Where the function parameter pack is among the parameters of the declarator "tokens" of "name", if anywhere.
 // "pack" is the template parameter pack's name, which no other parameter may name.
@@ -442,14 +444,18 @@ private:
 	// An instance of a class template, or of a member template of one, is read: its class names are not tracked.
 	bool _classMemberInstance = false;
 	friend FunctionDecl instantiateTemplate(const FunctionTemplate&, const std::vector<TemplateArgument>&, bool,
-		const std::string&);
+		const TranslationUnit&, const std::string&);
 	friend TemplateArgument templateDefault(const FunctionTemplate&, size_t, const std::vector<TemplateArgument>&);
 	friend std::optional<size_t> functionPackPosition(const std::vector<Token>&, const std::string&,
 		const std::string&);
 	friend std::unique_ptr<FunctionTemplate> expandParameterPack(const FunctionTemplate&, size_t,
 		const std::deque<FunctionTemplate>&);
 	FunctionDecl parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
-		bool withBody);
+		bool withBody, const TranslationUnit& unit);
+	// Copies in a struct an argument names that this template's own tokens could not see, with its fields' ones.
+	void bringStruct(const std::string& name, const TranslationUnit& unit);
+	// Those, which a use of the class template still makes (or asks for) as if they were not here.
+	std::set<std::string> _broughtStructs;
 	// Binds the parameters of a template in an outermost block: a type as a typedef, a constant
 	// as an enumerator-like constant, each under a key no source spelling can reach.
 	void bindTemplateArguments(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments);
@@ -584,7 +590,8 @@ private:
 	// member is the name that follows "::" after the arguments, when nothing follows that name.
 	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
 		const std::string& member = {});
-	TemplateArgument parseTemplateArgument();
+	// A class template also takes array<T, N> as a type argument, which is a struct in Apple's library.
+	TemplateArgument parseTemplateArgument(bool allowStdArray = false);
 	// Refuses a template parameter pack on a template that does not take one.
 	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
 	void parseTemplateHeader(FunctionTemplate& declaration);
@@ -597,6 +604,7 @@ private:
 	// "template <...> R f(...) const {...}" in a struct body: kept as tokens until the struct is complete,
 	// then declared as a function template whose first parameter is the object (see finishStructFunctions).
 	void parseMemberTemplate(StructDecl& decl);
+	void parseObjectQualifiers(Parameter& object, const std::string& quoted);
 	std::vector<FunctionTemplate> _pendingMemberTemplates;
 	// The names of the member function templates declared so far, so that "v.f<float>(x)" reads its arguments.
 	std::set<std::string> _memberTemplateNames;

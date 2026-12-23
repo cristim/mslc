@@ -1,4 +1,4 @@
-// EXPECT: error unknown type name "Later" in a type alias
+// EXPECT: error the struct "Later" is declared after the template that names it
 // Refs #555. "Later" is not spelled through T, so it has to be declared above the template even where T is Later.
 #include <metal_stdlib>
 using namespace metal;

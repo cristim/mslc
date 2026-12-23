@@ -1,4 +1,4 @@
-// EXPECT: error S::k
+// EXPECT: error the struct "S" is declared after the template that names it
 // Refs #532. "T::k" finds the member of the bound struct; "S::k" still needs S to be declared above the template.
 #include <metal_stdlib>
 using namespace metal;
