@@ -440,6 +440,9 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 	}
 
 	if (fromFloat) {
+		if (_types.bitWidth(fromType) == 32 && _types.bitWidth(toType) == 16) {
+			value = roundedForHalf(value, fromType);
+		}
 		return _builder.emitTyped(spirv::OpFConvert, toType, { value });
 	}
 
@@ -663,6 +666,23 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	}
 
 	return loaded;
+}
+
+// A float about to be narrowed to half, already rounded where OpQuantizeToF16 is exact. NVIDIA's driver
+// folds a narrowing and a widening into nothing, NoContraction and RoundingModeRTE notwithstanding, so
+// float(half(x)) would be x. Outside the range of normal halves the value is kept: the quantize flushes
+// denormals, and may round past the largest half to infinity.
+Id Emitter::roundedForHalf(Id value, Id type) {
+	const uint32_t width = _types.vectorWidth(type);
+	const Id bools = width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType;
+	constexpr uint32_t kFAbs = 4;
+	const Id magnitude = glslInstruction(kFAbs, type, { value });
+	const auto pick = [&](spirv::Opcode compare, float bound, Id inside) {
+		const Id holds = _builder.emitTyped(compare, bools, { magnitude, packFloatConstant(type, bound) });
+		return _builder.emitTyped(spirv::OpSelect, type, { holds, inside, value });
+	};
+	const Id quantized = _builder.emitTyped(spirv::OpQuantizeToF16, type, { value });
+	return pick(spirv::OpFOrdGreaterThanEqual, 0x1p-14f, pick(spirv::OpFOrdLessThanEqual, 65504.0f, quantized));
 }
 
 } // namespace mslc

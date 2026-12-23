@@ -1,14 +1,14 @@
 // EXPECT: valid
-// DISASM: %39 = OpFConvert %float %38
-// DISASM: %41 = OpDPdx %float %39
-// DISASM: %42 = OpFConvert %half %41
-// DISASM: %43 = OpExtInst %half %40 FAbs %42
-// DISASM: %44 = OpDPdy %float %39
-// DISASM: %45 = OpFConvert %half %44
-// DISASM: %46 = OpExtInst %half %40 FAbs %45
-// DISASM: %47 = OpFAdd %half %43 %46
-// DISASM-ORDER: %39 = OpFConvert %float %38
-// DISASM-ORDER: %47 = OpFAdd %half %43 %46
+// DISASM: %48 = OpFConvert %float %47
+// DISASM: %49 = OpDPdx %float %48
+// DISASM: %58 = OpFConvert %half %57
+// DISASM: %59 = OpExtInst %half %30 FAbs %58
+// DISASM: %60 = OpDPdy %float %48
+// DISASM: %69 = OpFConvert %half %68
+// DISASM: %70 = OpExtInst %half %30 FAbs %69
+// DISASM: %71 = OpFAdd %half %59 %70
+// DISASM-ORDER: %48 = OpFConvert %float %47
+// DISASM-ORDER: %71 = OpFAdd %half %59 %70
 // Lowering: half -> float32 OpDPdx and OpDPdy, each narrowed to half, FAbs, half OpFAdd (matches Apple, #173).
 // The exact SSA ids are pinned deliberately: a generic substring also matches
 // an unrelated conversion in this fixture family (caught during review for
