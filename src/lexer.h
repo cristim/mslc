@@ -109,7 +109,15 @@ class CompileError: public std::exception {
 	std::string _message;
 
 public:
-	explicit CompileError(std::string message): _message(std::move(message)) {}
+	explicit CompileError(std::string message): _message(std::move(message)) {
+		// A lambda's "(lambda 1)::operator()" is no name a source spells: the lambda alone is named.
+		const std::string suffix = ")::operator()";
+		for (size_t at = _message.find(suffix); at != std::string::npos; at = _message.find(suffix, at + 1)) {
+			if (_message.rfind("(lambda ", at) != std::string::npos) {
+				_message.erase(at + 1, suffix.size() - 1);
+			}
+		}
+	}
 
 	const char* what() const noexcept override { return _message.c_str(); }
 };
