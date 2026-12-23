@@ -1022,6 +1022,7 @@ uint32_t descriptorSet() const {
 	OverloadArgument classifyArgument(const Expression& argument);
 	bool isAtomicPlace(const OverloadArgument& argument);
 	bool hasConstMember(const Expression& expression);
+	bool hasPackedMember(const Expression& expression);
 	std::optional<bool> prvalueConstness(const Expression& expression, bool allowEmit = true);
 	OverloadArgument classifyReceiver(const Expression& receiver, std::optional<bool>& constValue,
 		bool allowEmit = true);

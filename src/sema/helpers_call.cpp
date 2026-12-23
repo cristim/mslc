@@ -147,6 +147,29 @@ bool Emitter::hasConstMember(const Expression& expression) {
 	return false;
 }
 
+bool Emitter::hasPackedMember(const Expression& expression) {
+	for (const Expression* node = &expression; node; node = node->left.get()) {
+		if (node->kind == ExpressionKind::Member) {
+			if (const StructDecl* parent = structOf(*node->left)) {
+				if (parent->isPacked) {
+					return true;
+				}
+				std::string name;
+				const size_t field = fieldIndexOf(*parent, node->memberName, name);
+				if (field < parent->fields.size() && parent->fields[field].isPacked) {
+					return true;
+				}
+			}
+			continue;
+		}
+		if (node->kind == ExpressionKind::Index && !indexOperatorOwner(*node)) {
+			continue;
+		}
+		break;
+	}
+	return false;
+}
+
 std::optional<bool> Emitter::prvalueConstness(const Expression& expression, bool allowEmit) {
 	switch (expression.kind) {
 		case ExpressionKind::Comma: return prvalueConstness(*expression.right, allowEmit);
@@ -1751,8 +1774,8 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 	}
 	std::optional<Type> type = placeType(place);
 	// An element of a buffer pointer's element, as in s.p[i].m, has the type the pointer names.
-	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isMatrix()
-		|| type->resource != ResourceKind::None
+	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isPacked || type->isMatrix()
+		|| type->resource != ResourceKind::None || hasPackedMember(place)
 		|| (type->namedType.empty() ? type->scalar == ScalarKind::Bool : !_unit.findStruct(type->namedType))) {
 		return nullptr;
 	}
@@ -2061,6 +2084,9 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 			if (!isBufferElement(element)) {
 				const Binding* member = placeAddressRoot(expression);
 				if (!member) {
+					if (hasPackedMember(element)) {
+						throw CompileError(what + " is & of a packed member; &b[i].m is not lowered yet");
+					}
 					throw CompileError(what + " is & of something whose address is not lowered: a member or an "
 						"element in device or constant memory that is not packed, bool, atomic or an array is");
 				}
