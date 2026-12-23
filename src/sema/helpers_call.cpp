@@ -1563,7 +1563,7 @@ const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
 	}
 	std::optional<Type> type = placeType(place);
 	// An element of a buffer pointer's element, as in s.p[i].m, has the type the pointer names.
-	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isPacked || type->isMatrix()
+	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isMatrix()
 		|| type->resource != ResourceKind::None
 		|| (type->namedType.empty() ? type->scalar == ScalarKind::Bool : !_unit.findStruct(type->namedType))) {
 		return nullptr;
