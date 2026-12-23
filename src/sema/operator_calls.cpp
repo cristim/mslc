@@ -106,6 +106,11 @@ static std::string unaryName(UnaryOperator op) {
 // is built once per expression and borrows the operands, so everything that reads a call (overloads, receivers,
 // reference arguments) reads this. Null when no operand is a struct.
 const Expression* Emitter::operatorCall(const Expression& expression) {
+	if (expression.kind == ExpressionKind::Call) {
+		if (const Expression* member = arrowMemberCall(expression)) {
+			return member;
+		}
+	}
 	// The function's name, and the operand after the object, if any.
 	std::string name;
 	Expression* second = nullptr;
