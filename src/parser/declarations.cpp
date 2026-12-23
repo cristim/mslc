@@ -351,7 +351,8 @@ bool Parser::tryParseHelperFunction() {
 	// A redeclaration returns a reference where the first declaration does ([over.load]): a prototype that returns
 	// a reference and a definition that returns a value differ only there. A differing type is reported by sema.
 	for (const FunctionDecl& other: _unit.helpers) {
-		if (other.name == decl.name && sameParameterTypes(other, decl) && other.returnsReference != decl.returnsReference) {
+		if (other.name == decl.name && sameParameterTypes(other, decl) && (other.returnsReference != decl.returnsReference
+				|| other.referenceSpace != decl.referenceSpace)) {
 			throw CompileError(quoted + " is declared again with another return type; functions that differ only in "
 				"their return type cannot be overloaded");
 		}
