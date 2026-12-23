@@ -948,7 +948,9 @@ device argument of a `device T &` parameter, or deducing T from a device argumen
 
 `device`, `constant` and `thread` member functions and references returned in any of these spaces are lowered,
 and so is a `threadgroup` `operator[]` that returns a reference. Apple accepts, and mslc refuses (each a loud
-error): any other `threadgroup` member function; writing through a reference a helper or a named member function
+error): a `threadgroup` member function that returns early or takes a reference, pointer or resource (one of
+statements and a final return, with value parameters, is inlined at the call:
+`tests/diffcheck/kernel/threadgroup_member_calls.metal`), one that returns a reference other than `operator[]`; writing through a reference a helper or a named member function
 returns (`s.at(1) = 2`; `operator[]` can be written through); passing such a result to a `device T &` parameter;
 and binding a reference local to the result of a `const` `operator[]` of a device object. `->` on a device or
 constant pointer calls a member (`tests/diffcheck/kernel/device_pointer_member_calls.metal`); `(*(c + 1)).f()` on a
@@ -1932,8 +1934,6 @@ Apple accepts, and mslc refuses (each a loud error):
     `switch` case that is not taken at run time;
   - a write through `operator[]` on the object a call returns by reference (`same(a)[1] = x`) or on a conditional
     (`(c ? a : b)[1] = x`);
-  - `device T&` and `threadgroup T&` returns, and `device` or `threadgroup` qualified member functions at all (so
-    `operator[]` on an object in device or threadgroup memory); only `thread` and `constant` ones are lowered;
   - a named member function returning a reference (`thread float& at(int) thread`, "expected a field name"), and a
     reference-returning `operator[]` defined outside its struct;
   - an `operator[]` member template, and the call spelled `a.operator[](i)`;

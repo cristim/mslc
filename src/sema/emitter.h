@@ -701,6 +701,9 @@ uint32_t descriptorSet() const {
 	const Expression* bindIndexOperatorPlace(const Expression& place, IndexPlace which);
 	const Expression& withObject(const Expression& expression, const Expression& object);
 	std::vector<const FunctionDecl*> _inlining;
+	struct InlineFrame;
+	Id emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition, const Expression& receiver,
+		const std::vector<Id>& prepared);
 	Id emitConditionalIndex(const Expression& expression, bool allowVoid);
 	HelperFunction* resolveIndexOverload(const Expression& expression, const StructDecl& owner,
 		std::vector<Id>& prepared, bool discard = false);

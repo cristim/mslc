@@ -1139,6 +1139,9 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 	std::vector<Id> prepared = chosenPrepared;
 	const ExpressionPtr completed = takeDefaultArguments(written, definition, receiver ? 1 : 0, prepared);
 	const Expression& call = completed ? *completed : written;
+	if (receiver && definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
+		return emitThreadgroupMemberCall(call, definition, *receiver, prepared);
+	}
 	noteCall(definition);
 	if (definition.returnsReference) {
 		_referenceCalls.insert(&written);
@@ -1265,10 +1268,6 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		assignRhs = evaluateArgument(0);
 	}
 	if (first) {
-		if (definition.parameters[0].type.addressSpace == AddressSpace::Threadgroup) {
-			throw CompileError("the member function \"" + definition.name + "\" is marked threadgroup, which is only lowered "
-				"as a subscript on the object itself");
-		}
 		if (definition.parameters[0].isDeviceReference()) {
 			// "this" is the address of the object in device memory.
 			const Expression* place = receiver;
