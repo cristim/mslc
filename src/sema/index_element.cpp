@@ -674,8 +674,10 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 		const Binding* pointed = nullptr;
 		if (expression.left->kind == ExpressionKind::Identifier) {
 			pointed = findBinding(*expression.left);
-		} else if (const Expression* tail = pointerTailRoot(*expression.left)) {
-			// (p - 1)[i], *(p + n) and *p++: the pointer is a value, bound for this access.
+		} else if (const Expression* tail = isBufferPointerMember(*expression.left)
+				? nullptr : pointerTailRoot(*expression.left)) {
+			// (p - 1)[i], *(p + n) and *p++: the pointer is a value, bound for this access. s.p[i] is left to the
+			// member's binding below, an access chain into the buffer it points into.
 			pointed = findBinding(*tail);
 		}
 		if (pointed && pointed->elementPointer) {

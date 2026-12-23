@@ -34,8 +34,8 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 		address = emitIndex(left, true);
 	} else if (left.kind == ExpressionKind::Member) {
 		if (pointerMemberType(left)) {
-			throw CompileError("the pointer member \"" + left.memberName + "\" is only lowered "
-				"when indexed or dereferenced, as in s.p[i] or *s.p");
+			throw CompileError("the pointer member \"" + left.memberName + "\" is changed only with = as a "
+				"statement");
 		}
 		Id fieldType = InvalidId;
 		address = emitMemberAddress(left, fieldType);
@@ -444,6 +444,10 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		return;
 	}
 	if (assignPointerLocal(left, right, compound)) {
+		return;
+	}
+	if (left.kind == ExpressionKind::Member && isBufferPointerMember(left)) {
+		assignPointerMember(left, right, compound);
 		return;
 	}
 	if (const Expression* indexed = vectorArrowAsIndex(left)) {

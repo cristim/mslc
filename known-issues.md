@@ -343,11 +343,26 @@ function or a function template, indexing, stepping or reassigning a pointer to 
 selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
 comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
-a `bool` pointee on a buffer pointer, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated). The value of an assignment to a
+a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
+either has a side effect or a load that could fault, and selects between them otherwise. The value of an assignment to a
 thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
 in a condition, and mslc refuses it. Assign it in a statement of its own (#549).
 
-a `bool` pointee on a buffer pointer local, and a conditional whose arms assign or can trap on buffer pointers (both arms are evaluated).
+## Pointer members of buffer structs (#519)
+
+A `device` or `constant` pointer member to a scalar, vector, matrix, struct or atomic is followed through the address
+held in memory: `s.p[i]`, `*s.p`, `n->next->value`, `s.p[i].m`, `(*s.p).m`, self-referential and mutually recursive
+structs. It is also a pointer value wherever a pointer local is: a pointer local's initialiser or new value, a helper's
+pointer argument, `d.p = s.p`, `&s.p[i]`, `s.p + n` and comparisons. A pointer to a struct is held as a `ulong` in the
+SPIR-V struct and converted where it is used; its layout and reflection are those of any pointer member.
+
+Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
+members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
+a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
+behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
+buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
+refused, and so is a buffer struct that nests one or holds an array of them. Values are checked by disassembly only, since
+diffcheck cannot put a buffer's address in memory.
 
 ## Casts to device and constant pointers (#483)
 
@@ -1875,8 +1890,9 @@ A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses ar
 specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
 
 Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member, a pointer parameter (`constant S*`,
-Tier 2 indexing), passing or copying it as a whole, shadowing its name with a local, and an
+buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
+buffer struct), a pointer parameter (`constant S*`,
+Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
 C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
 
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N

@@ -1056,6 +1056,10 @@ uint32_t descriptorSet() const {
 	// null for any other operand.
 	const Binding* placeAddressRoot(const Expression& addressOf);
 	const Binding* castRoot(const Expression& cast);
+	// A device or constant pointer member used as a pointer, as s.p or n->next is.
+	bool isBufferPointerMember(const Expression& expression);
+	// One element of what a pointer of this type points at: what a cast or a pointer member is typed by.
+	Binding pointeeBinding(const Type& target);
 	Id pointerCastValue(const Expression& cast);
 	Id pointerValueOf(const Binding& binding);
 	Binding pointerTempBinding(const Expression& expression);
@@ -1067,6 +1071,7 @@ uint32_t descriptorSet() const {
 	Id pointerStep(const Binding& root, Id base, const Expression* offset, bool negate);
 	void declarePointerLocal(const VariableDeclaration& declaration, const Type& type);
 	bool assignPointerLocal(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
+	void assignPointerMember(const Expression& left, const Expression& right, std::optional<BinaryOperator> compound);
 	std::optional<Id> emitPointerComparison(const Expression& expression);
 	Id bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 		const std::string& what);

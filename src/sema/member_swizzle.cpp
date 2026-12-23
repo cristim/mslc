@@ -51,11 +51,20 @@ std::optional<Binding> Emitter::pointerMemberBinding(const Expression& expressio
 		return std::nullopt;
 	}
 
+	const StructDecl* decl = type->namedType.empty() ? nullptr : _unit.findStruct(type->namedType);
+	if (!type->namedType.empty() && !decl) {
+		throw CompileError("the pointer member \"" + expression.memberName + "\" points at \"" + type->namedType
+			+ "\", which is not a complete struct");
+	}
 	Id fieldType = InvalidId;
 	const Id address = emitMemberAddress(expression, fieldType);
 	const auto [pointee, block] = bufferParamTypes(*type);
 	Binding bound;
 	bound.id = loadFromBuffer(address, fieldType);
+	if (decl) {
+		bound.id = _builder.emitTyped(spirv::OpConvertUToPtr, _types.bufferPointer(block), { bound.id });
+	}
+	bound.structType = decl;
 	bound.isPointer = true;
 	bound.pointeeType = pointee;
 	bound.bufferPointeeType = block;
@@ -92,6 +101,14 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 	const Expression* current = &expression;
 	while (current->kind == ExpressionKind::Member || current->kind == ExpressionKind::Index) {
+		// A pointer member ends the chain: what follows walks from the address it holds, not from its struct.
+		if (!reversed.empty() && current->kind == ExpressionKind::Member && resolveTail && resolveTail(*current)) {
+			if (!reversed.back().isIndex && !reversed.back().isArrow) {
+				throw CompileError("\"" + current->memberName + "\" is a pointer, so \"." + reversed.back().memberName
+					+ "\" has to be written \"->" + reversed.back().memberName + "\"");
+			}
+			break;
+		}
 		AccessStep step;
 		step.isIndex = current->kind == ExpressionKind::Index;
 
@@ -100,7 +117,8 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 			const ExpressionKind operand = current->left->kind;
 			if (step.isDereference && operand != ExpressionKind::Identifier
 				&& !(resolveTail && (operand == ExpressionKind::Binary || operand == ExpressionKind::Unary
-					|| operand == ExpressionKind::Conditional))) {
+					|| operand == ExpressionKind::Conditional
+					|| (operand == ExpressionKind::Member && resolveTail(*current->left))))) {
 				throw CompileError(kDereferenceOperand);
 			}
 
@@ -500,8 +518,8 @@ Id Emitter::emitMember(const Expression& expression) {
 	}
 
 	if (pointerMemberType(expression)) {
-		throw CompileError("the pointer member \"" + expression.memberName + "\" is only lowered "
-			"when indexed or dereferenced, as in s.p[i] or *s.p");
+		throw CompileError("the pointer member \"" + expression.memberName + "\" is used as a value in a form "
+			"mslc does not lower");
 	}
 
 	// The chain says which binding the access starts from, which is not the
@@ -576,10 +594,6 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 	const Expression* elementIndex = nullptr;
 
 	for (const AccessStep& step: steps) {
-		if (inMember && current.isPointer) {
-			throw CompileError("the pointer member \"" + memberOwner->fields[memberField].name
-				+ "\" is only lowered when indexed or dereferenced, as in s.p[i] or *s.p");
-		}
 		if (step.isIndex) {
 			if (binding.elementPointer && !elementStepped && !inMember) {
 				elementStepped = true;
@@ -671,9 +685,12 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 			"which mslc does not lower; index it down to an element");
 	}
 
-	// declaredTypeOf answers a C array with its element's type, which is not what the address points at.
-	outFieldType = current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);
 	const bool arrayInBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
+	// A pointer member in a buffer takes its type from the laid-out struct below: its pointee may have no
+	// value form, as a struct that holds pointers has none.
+	// declaredTypeOf answers a C array with its element's type, which is not what the address points at.
+	outFieldType = current.isPointer && arrayInBuffer ? InvalidId
+		: current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);
 	if ((current.arrayLength || current.isPointer) && arrayInBuffer) {
 		// A struct in a buffer holds its array with a stride, which is another type than the
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out
