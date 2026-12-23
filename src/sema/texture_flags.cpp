@@ -11,6 +11,9 @@ namespace mslc {
 // An entry point has the flags only when it asks for them, so a library that does neither is unchanged.
 // The reflection's "texture_flags" says where they live in the push constant range for the stage.
 //
+// A helper is emitted once for all its calls, so a texture parameter whose flags it reads comes with a further
+// uint parameter, the texture's Metal index, which each call passes (TextureFlagNeeds).
+//
 // With ModuleOptions::storageMipCounts the same block also carries the mip level count of each write or
 // read_write texture whose get_num_mip_levels() the entry point calls, which the shader cannot query (the
 // storage view is one level): one uint per Metal texture index, in ascending index order, from byte 64 (vertex
@@ -23,6 +26,9 @@ namespace {
 constexpr uint32_t kFlagWords = 8;          // 4 words of null bits, 4 words of sRGB write bits
 constexpr uint32_t kFlagBytes = kFlagWords * 4;
 constexpr uint32_t kSrgbWordBase = 4;
+constexpr uint32_t kTextureIndices = 128;
+// Passed for a texture that has no Metal index: no flag is its, also after an array element's index is added.
+constexpr uint32_t kNoMetalIndex = 0x80000000u;
 constexpr uint32_t kPushConstantBytes = 128;    // the range Vulkan guarantees
 constexpr uint32_t kMipCountBase = 2 * kFlagBytes;  // after both stages' flags
 
@@ -49,6 +55,47 @@ bool writesColour(const Type& type) {
 
 } // namespace
 
+// Template instances with one signature share a key, so what one of them needs applies to them all.
+std::string Emitter::textureParameterKey(const FunctionDecl& function, size_t parameter) {
+	return function.name + "(" + parameterSignature(function) + ")" + std::to_string(function.order) + "#"
+		+ std::to_string(parameter);
+}
+
+void Emitter::noteTextureFlagNeed(const Binding& texture, bool testsNull) {
+	if (!texture.textureParameter.empty()) {
+		_foundTextureFlagNeeds[texture.textureParameter] |= testsNull;
+	}
+}
+
+bool Emitter::awaitsTextureIndex(const Binding& texture) const {
+	return !texture.hasMetalIndex && !texture.textureParameter.empty() && _helper && !isExported(*_helper);
+}
+
+// The Metal index a call passes a helper for a texture argument: an entry point's own, an array element's or the
+// calling helper's parameter. An argument buffer member and an exported helper's parameter have none, and get one
+// that reads no flag, unless the callee tests for null, which would then answer for a texture it knows nothing of.
+Id Emitter::textureIndexArgument(const Binding& texture, bool testsNull) {
+	if (texture.indexFromConstant) {
+		throw CompileError(testsNull
+			? "is_null_texture is not lowered on a texture whose [[texture]] index is a function "
+				"constant: its flag bit is found by the Metal index"
+			: "a write to a float or half colour texture whose [[texture]] index is a function "
+				"constant is not lowered: the flag that says it is sRGB is found by the Metal index");
+	}
+	if (texture.hasMetalIndex) {
+		if (texture.metalIndexOffset == InvalidId) {
+			return constantU32(texture.metalIndex);
+		}
+		return texture.metalIndex == 0 ? texture.metalIndexOffset : _builder.emitTyped(spirv::OpIAdd, _uintType,
+			{ texture.metalIndexOffset, constantU32(texture.metalIndex) });
+	}
+	if (testsNull && !awaitsTextureIndex(texture)) {
+		throw CompileError("a texture reached through an argument buffer, or an exported helper's parameter, is "
+			"handed to a helper function that calls is_null_texture on it, which is not lowered");
+	}
+	return constantU32(kNoMetalIndex);
+}
+
 // Declares the block when this entry point, or a function that may be reached from it, tests a texture for
 // null or writes a colour texture through a parameter. It has to be in the interface before OpEntryPoint is
 // emitted, so this runs with the other resource declarations.
@@ -67,6 +114,11 @@ void Emitter::declareTextureFlags(const std::vector<std::pair<size_t, const Para
 		if (!needed && helper.body && callsFunction(*helper.body, isNullTextureName)) {
 			needed = true;
 		}
+	}
+	// A template's instance is not among the helpers above.
+	for (const auto& [parameter, testsNull]: _textureFlagNeeds) {
+		(void)parameter;
+		needed = needed || testsNull;
 	}
 	if (!needed) {
 		return;
@@ -112,28 +164,27 @@ Id Emitter::declarePushBlock(Id variable) {
 // count the host pushed. The member's position depends on every index the entry point asks for, so the access
 // chain names a constant that finishPushBlock defines.
 Id Emitter::emitStorageMipCount(const Binding& texture) {
-	if (!texture.metalIndex) {
+	if (texture.indexFromConstant) {
+		throw CompileError("get_num_mip_levels with storage mip counts is not lowered on a texture whose [[texture]] "
+			"index is a function constant: its count is listed by Metal index");
+	}
+	if (!texture.hasMetalIndex || texture.metalIndexPassed) {
 		throw CompileError("get_num_mip_levels on a write or read_write texture is lowered with storage mip counts "
 			"on a texture parameter of the entry point itself, not on one handed to a helper function or reached "
 			"through an argument buffer");
-	}
-	const auto* metalIndex = std::get_if<uint32_t>(&*texture.metalIndex);
-	if (!metalIndex) {
-		throw CompileError("get_num_mip_levels on a write or read_write texture whose [[texture]] index is a "
-			"function constant is not lowered: its count is found by the Metal index");
 	}
 	if (texture.metalIndexOffset != InvalidId) {
 		throw CompileError("get_num_mip_levels with storage mip counts is lowered on an element of a texture array "
 			"picked by a constant index, not by one known only at run time");
 	}
-	auto found = _textureFlags.mipCounts.find(*metalIndex);
+	auto found = _textureFlags.mipCounts.find(texture.metalIndex);
 	if (found == _textureFlags.mipCounts.end()) {
 		const uint32_t capacity = mipCountCapacity(_entryPoint->stage);
 		if (_textureFlags.mipCounts.size() == capacity) {
 			throw CompileError("get_num_mip_levels is called on more than " + std::to_string(capacity)
 				+ " write or read_write textures, the most whose mip counts fit in the push constants of this stage");
 		}
-		found = _textureFlags.mipCounts.emplace(*metalIndex, _builder.nextId()).first;
+		found = _textureFlags.mipCounts.emplace(texture.metalIndex, _builder.nextId()).first;
 	}
 	if (_textureFlags.mipVariable == InvalidId) {
 		_textureFlags.mipVariable = _textureFlags.variable != InvalidId ? _textureFlags.variable : _builder.nextId();
@@ -196,7 +247,7 @@ Id Emitter::textureFlagBit(const Binding& texture, bool srgbVector) {
 	};
 	Id loaded = InvalidId;
 	Id bit = InvalidId;
-	const uint32_t metalIndex = std::get<uint32_t>(*texture.metalIndex);
+	const uint32_t metalIndex = texture.metalIndex;
 	if (texture.metalIndexOffset == InvalidId) {
 		loaded = load(base + metalIndex / 32);
 		bit = constantU32(1u << (metalIndex % 32));
@@ -206,18 +257,25 @@ Id Emitter::textureFlagBit(const Binding& texture, bool srgbVector) {
 			{ texture.metalIndexOffset, constantU32(metalIndex) });
 		const Id words = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::UInt, 4),
 			{ load(base), load(base + 1), load(base + 2), load(base + 3) });
-		loaded = _builder.emitTyped(spirv::OpVectorExtractDynamic, _uintType,
-			{ words, _builder.emitTyped(spirv::OpShiftRightLogical, _uintType, { index, constantU32(5) }) });
+		Id word = _builder.emitTyped(spirv::OpShiftRightLogical, _uintType, { index, constantU32(5) });
+		if (texture.metalIndexPassed) {
+			word = _builder.emitTyped(spirv::OpBitwiseAnd, _uintType, { word, constantU32(3) });
+		}
+		loaded = _builder.emitTyped(spirv::OpVectorExtractDynamic, _uintType, { words, word });
 		bit = _builder.emitTyped(spirv::OpShiftLeftLogical, _uintType,
 			{ constantU32(1), _builder.emitTyped(spirv::OpBitwiseAnd, _uintType, { index, constantU32(31) }) });
+		if (texture.metalIndexPassed) {
+			const Id inTable = _builder.emitTyped(spirv::OpULessThan, _boolType,
+				{ index, constantU32(kTextureIndices) });
+			bit = _builder.emitTyped(spirv::OpSelect, _uintType, { inTable, bit, constantU32(0) });
+		}
 	}
 	const Id masked = _builder.emitTyped(spirv::OpBitwiseAnd, _uintType, { loaded, bit });
 	return _builder.emitTyped(spirv::OpINotEqual, _boolType, { masked, constantU32(0) });
 }
 
-// is_null_texture(t): true when no texture is bound at the entry point's texture argument. The texture is
-// named by an entry point parameter. A helper function's parameter does not know the index it was passed, so
-// a test inside a helper is refused.
+// is_null_texture(t): true when no texture is bound at the entry point's texture argument, which t is, or was
+// handed down from through helper parameters.
 Id Emitter::emitIsNullTexture(const Expression& call) {
 	if (call.arguments.size() != 1) {
 		throw CompileError("is_null_texture takes one texture argument, and this call passes "
@@ -227,14 +285,19 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 	if (!resolved || !resolved->binding.pointeeMsl.isTexture()) {
 		throw CompileError("the argument of is_null_texture is not a texture parameter");
 	}
-	if (!resolved->binding.metalIndex || _textureFlags.variable == InvalidId) {
-		throw CompileError("is_null_texture is lowered on a texture parameter of the entry point itself, not on one "
-			"handed to a helper function or reached through an argument buffer");
-	}
-	const auto* metalIndex = std::get_if<uint32_t>(&*resolved->binding.metalIndex);
-	if (!metalIndex) {
+	if (resolved->binding.indexFromConstant) {
 		throw CompileError("is_null_texture is not lowered on a texture whose [[texture]] index is a function "
 			"constant: its flag bit is found by the Metal index");
+	}
+	noteTextureFlagNeed(resolved->binding, true);
+	if (awaitsTextureIndex(resolved->binding)) {
+		// This emission is dropped, and the next one gives the parameter its index.
+		return _builder.emitTyped(spirv::OpINotEqual, _boolType, { constantU32(0), constantU32(0) });
+	}
+	if (!resolved->binding.hasMetalIndex || _textureFlags.variable == InvalidId) {
+		throw CompileError("is_null_texture is lowered on a texture parameter of the entry point itself, or one "
+			"handed from it to a helper function, not on one reached through an argument buffer or taken by an "
+			"exported helper");
 	}
 	return textureFlagBit(resolved->binding, false);
 }
@@ -242,13 +305,13 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 // The value a write stores into a float or half colour texture: unchanged when the texture is not sRGB, and
 // with the red, green and blue channels encoded from linear when the host says the bound texture is sRGB.
 Id Emitter::encodeSrgbWrite(Id texel, const Binding& texture) {
-	if (!texture.metalIndex || _textureFlags.variable == InvalidId) {
-		return texel;
-	}
-	const auto* metalIndex = std::get_if<uint32_t>(&*texture.metalIndex);
-	if (!metalIndex) {
+	if (texture.indexFromConstant) {
 		throw CompileError("a write to a float or half colour texture whose [[texture]] index is a function "
 			"constant is not lowered: the flag that says it is sRGB is found by the Metal index");
+	}
+	noteTextureFlagNeed(texture, false);
+	if (!texture.hasMetalIndex || _textureFlags.variable == InvalidId) {
+		return texel;
 	}
 	constexpr uint32_t kPow = 26;
 	constexpr uint32_t kNClamp = 81;

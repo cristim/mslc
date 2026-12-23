@@ -283,9 +283,17 @@ struct FoldedConstant {
 struct Binding {
 	Id id = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
-	std::optional<ResourceIndex> metalIndex;
+	bool hasMetalIndex = false;
+	uint32_t metalIndex = 0;
 	// An element of a texture array picked at run time: a uint to add to metalIndex, which is the array's first.
 	spirv::Id metalIndexOffset = InvalidId;
+	// A helper's texture parameter, and what a helper derives from it: its key in TextureFlagNeeds.
+	std::string textureParameter;
+	// metalIndexOffset is that parameter's Metal index, which may be one no texture has (kNoMetalIndex).
+	bool metalIndexPassed = false;
+	// The index is a function constant's, so no Metal index is known here and the per-draw flags, which are found
+	// by it, are out of reach: hasMetalIndex stays false.
+	bool indexFromConstant = false;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;
