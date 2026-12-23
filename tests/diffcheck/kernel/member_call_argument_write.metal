@@ -9,7 +9,7 @@ struct C {
 	uint bump(uint x) thread { v += x; return v; }
 	void add(uint x) thread { v += x; }
 	uint get(uint x) const { return v * 1000u + x; }
-	uint self(uint x) { return get(bump(x)); }
+	uint self(uint x) thread { return get(bump(x)); }
 };
 struct H { C inner; };
 void addTo(thread C &c, uint x) { c.v += x; }

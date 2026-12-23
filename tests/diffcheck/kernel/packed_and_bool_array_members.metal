@@ -13,6 +13,11 @@ kernel void packed_and_bool_array_members(
 {
     device S *s = (device S *)out;
     if (i < 4) {
+        // Zero both structs first: the copy below need not carry padding bytes over.
+        for (uint k = 0; k < sizeof(S) / 4; ++k) {
+            ((device int *)&s[i])[k] = 0;
+            ((device int *)&s[i + 4])[k] = 0;
+        }
         s[i].p[0] = packed_int3(in[i], in[i + 1], in[i + 2]);
         s[i].p[1] = s[i].p[0] + 1;
         s[i].p[2].y = in[i + 3];
