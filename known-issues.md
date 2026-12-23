@@ -85,7 +85,7 @@ Apple accepts and mslc refuses, each with a diagnostic (probes `simdgroup_matrix
 - `m.thread_elements()`. On Apple it is the `vec<T, 64>` one thread holds, of which a 32-thread simdgroup fills
   components 0 and 1 per thread, in a device order (thread 0 has elements 0 and 1, thread 1 has 2 and 3, thread 2
   has 8 and 9, thread 8 has 4 and 5). There is no such view when every thread holds the whole matrix.
-- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat.
+- `simdgroup_bfloat8x8` and `simdgroup_matrix<bfloat, 8, 8>`: mslc has no bfloat matrix.
 - `simdgroup_matrix<T, 8, 8>` with T or a size that is not written out (`typedef float real;`, a template
   parameter, a named constant): the template-id is resolved from its tokens.
 - `simdgroup_load` and `simdgroup_store` take a threadgroup local array or a `[[threadgroup(n)]]` argument, whole or
@@ -256,17 +256,35 @@ GPU on lavapipe with `--grid 4 --local 4` for everything but the relative shuffl
 `quad_shuffle_up/down`, `quad_shuffle_rotate_up/down`, `quad_shuffle_and_fill_up/down`, `quad_broadcast_first`,
 `quad_is_first`, `quad_all`, `quad_any`, `quad_ballot`, `quad_active_threads_mask`, `quad_sum`, `quad_product`,
 `quad_min`, `quad_max`, `quad_and`, `quad_or`, `quad_xor` and the four `quad_prefix_*` forms lower, and `quad_broadcast`
-and `quad_shuffle_xor` take a lane that is not a literal. The Vulkan features they need:
+and `quad_shuffle_xor` take a lane that is not a literal. In a branch that only some threads of the quad take, the scans
+skip the others, on Apple too. The exception there is `quad_prefix_exclusive_sum` of a float that the kernel already
+called with the same value before the branch: Apple gives the sign of zero of that first call, over the whole quad
+(measured in a macOS 26 virtual machine; an int scan is not affected). mslc scans the active threads.
+
+The Vulkan features they need:
 
 - Rotates, fills, `quad_shuffle*`, `quad_broadcast_first` and the non-literal lanes: `GroupNonUniformShuffle` only.
   They compute the source lane from `SubgroupLocalInvocationId` (and `SubgroupSize` for the simdgroup forms) and
   shuffle, so `GroupNonUniformRotateKHR` (`VK_KHR_shader_subgroup_rotate`) is not used. The two builtins are in
-  the interface of each entry point that reaches a read of them. A modulo has to be a power of two, as Apple's
-  is (2, 4, 8, 16 or 32; 2 or 4 for a quad).
+  the interface of each entry point that reaches a read of them. A constant modulo other than 2, 4, 8, 16 or 32 (2 or 4 for a quad) is refused
+  (6.10.2, 6.10.3), after its conversion to `ushort`. Only a scalar constant is checked: a value known only at run time,
+  an element of a constant array, a component of a constant vector, a `constexpr` function call and a member of a
+  `const` struct are not, and have to be one of them.
 - `quad_sum` and the other quad reductions: `GroupNonUniformClustered` (a clustered reduction of size 4).
 - `quad_prefix_*`: a shuffle per lane of the quad, combined in lane order over the active lanes; the exclusive form's first lane is the identity: 0 or 1, and -0.0 for a float
   sum, as on Apple (`quad_ops.metal` compares signed zeros).
 - `quad_all`, `quad_any`, `quad_is_first`, `quad_ballot`, `quad_active_threads_mask`: `GroupNonUniformBallot`.
+
+The quad functions take `long` and `ulong` too (6.10.3); the simdgroup ones do not (6.10.2). A 64-bit operand of a group
+instruction needs `shaderSubgroupExtendedTypes`, which a host would have to enable, so a shuffle, broadcast or swap
+moves the two 32-bit halves separately (a literal lane included, without the Quad instructions), and `quad_sum`,
+`quad_product`, `quad_min`, `quad_max` and the bit reductions combine the four shuffled lanes over the active ones, as
+the scans do. They need `shaderInt64` and `GroupNonUniformShuffle`, and Ballot for the reductions and scans.
+`tests/diffcheck/kernel/quad_ops_long.metal` holds the values; it has not been compared with Apple's GPU:
+the Metal 4.0 compiler refuses `quad_shuffle` of a `ulong`, although the specification (4.1, 6.10.3) allows it.
+
+The quad base, `lane & ~3`, is 0 in a subgroup of four lanes (lavapipe on some hosts), so no value test there can show a
+wrong one; the probe `quad_shuffle_quad_base` pins it.
 
 `tests/diffcheck/kernel/quad_ops.metal` matched an Apple GPU on a quad of four threads (integers, floats of exact
 values, `short`, `uint2`), including the vote masks (`ushort(quad_ballot(..))` compiles on both) and scans, reductions,
@@ -296,17 +314,23 @@ measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts 
 
 `atomic_fetch_add/sub/and/or/xor/min/max`, `atomic_exchange`, `atomic_compare_exchange_weak`, `atomic_load` and
 `atomic_store` lower on an `access::read_write` texture of `int` or `uint` (texture1d, texture1d_array, texture2d,
-texture2d_array, texture3d and texture_buffer; not a depth, multisampled or cube kind, which Apple's library has no
-atomics for), as OpImageTexelPointer and an OpAtomic* on the first channel. Apple declares them only there, takes
-the value first in `atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
+texture2d_array, texture3d, texture_buffer, texturecube and texturecube_array; not a depth or multisampled kind), as
+OpImageTexelPointer and an OpAtomic* on the first channel. The cube kinds are Metal 4 (MSL 6.13 line 11303): they take
+`(coord, face [, array])` and address layer `face + 6 * array`; an older Apple compiler reports no such member, and
+their values have not been compared with Apple's GPU. Metal takes the value first in
+`atomic_store(value, coordinate [, layer])`, takes no memory order, and rejects a signed coordinate.
 They return `(old, 0, 0, 1)` and `compare_exchange_weak` keeps the other three channels of `expected`; both matched
 Apple on a `texture_buffer`.
 
 - Vulkan wants the image of an atomic to be R32ui or R32i, so a texture an atomic is called on is declared with that
   format (the other textures stay `Unknown`) and its reflection entry has `"storage_format": "R32ui"` or `"R32i"`. The
   host has to bind a view of that format; Apple takes whatever format the texture has.
-- Only an entry point's own texture parameter works: a texture passed to a helper function loses the format, and the
-  call is refused.
+- A texture handed to a helper function keeps the format, however it is named (by name, `&t`, `*p`, an alias, a member
+  of a struct of texture pointers, a helper that returns it), through template, member and nested helpers. Which
+  textures need it is found by emitting: only an atomic in a function the entry point reaches counts, and a helper is
+  emitted once per set of formats it is given. Refused: an atomic on a texture reached through an argument buffer, on an
+  element of a texture array, or in an exported helper, and an atomic texture passed to an imported helper. These hold for an atomic in
+  unreachable code of the helper too.
 - Values were compared against Apple's GPU on lavapipe for `texture_buffer` (`--grid 1`) and `texture2d`
   (`tests/diffcheck/kernel/texture_atomic_assign_order.metal`, `--grid 16`); `diffcheck` seeds a one-component
   R32 image (`uint1`/`int1`, with `MTLTextureUsageShaderAtomic` on Apple) for any writable texture declared `R32ui`
@@ -314,6 +338,18 @@ Apple on a `texture_buffer`.
   disassembly, not by values. Several threads that compare-exchange one texel race, and Apple's lockstep order is
   not reproduced.
 - A texture of 16-bit or 64-bit elements has no atomics in Apple's library either.
+- Metal 4.1's `(int coord [, array], int offset, ...)` atomics lower on texture2d, texture2d_array and texture3d (MSL
+  6.13 lines 11391 to 11399): the offset is added to the coordinate, a literal one outside -8 to 7 is refused, and the
+  sum is not clamped, since an atomic takes no sampler. What Apple does outside the texture has not been probed.
+
+## read with a sampler (Metal 4.1)
+
+`read(sampler, int coord [, face] [, array] [, offset] [, lod])` lowers as a fetch of `coord + offset` clamped to the
+edge of the level read (the face, array index and lod are not clamped). Refused: a sampler that is not a `constexpr`
+one with every address mode `clamp_to_edge`, since the text does not say what another mode does and a sampler
+argument's mode is the host's; multisampled textures; `sparse_read` and `block_read`. Not compared with Apple's GPU.
+The coordinate is the int vector the signature names, or an integer scalar of 16 bits or more on 1D, 1D array and texture_buffer. A scalar
+offset (`read(s, c, 0, 0u)`) is refused: whether Apple converts it to the `int2` of the signature is not probed (MS-10).
 
 ## Pointer locals: device, constant, thread and threadgroup
 
@@ -342,7 +378,7 @@ Not lowered, though Apple accepts them: an uninitialised thread/threadgroup poin
 function or a function template, indexing, stepping or reassigning a pointer to a single variable, reassigning or
 selecting between two different local arrays or variables, returning or storing a pointer local in a struct, a `thread`/`threadgroup` pointer into a `metal::array`,
 an array of pointers, a pointer to a pointer, `p - q` on buffer pointers, a
-comparison with `nullptr` or a null pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
+null thread or threadgroup pointer, `*p++` on a kernel buffer pointer parameter (a pointer local takes it),
 a `bool` pointee on a buffer pointer. A conditional of two buffer pointers runs only the chosen arm when
 either has a side effect or a load that could fault, and selects between them otherwise. The value of an assignment to a
 thread or threadgroup pointer local (`if ((p = a))`, `q = p = a`, `(p = a)[1]`) is not lowered either: C++ gives the pointer, which is true
@@ -357,12 +393,29 @@ pointer argument, `d.p = s.p`, `&s.p[i]`, `s.p + n` and comparisons. A pointer t
 SPIR-V struct and converted where it is used; its layout and reflection are those of any pointer member.
 
 Not lowered, though Apple accepts them: a pointer member to an argument buffer (textures, samplers or `[[id]]`
-members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a comparison with `nullptr`, a pointer member as an integer,
+members), `s.p++`, `s.p += n` (assign `d.p = s.p + n`), a pointer member as an integer,
 a pointer to a pointer, an array of pointers, a `thread` or `threadgroup` pointer member, and a reference bound
 behind a pointer member (`device Node& c = *n->l`). A struct with a pointer member is copied only whole from one
 buffer place to another (`d[i] = s[i]`, `*a->next = *b->next`): a local, a by-value argument or a return of one is
 refused, and so is a buffer struct that nests one or holds an array of them. Values are checked by disassembly only, since
 diffcheck cannot put a buffer's address in memory.
+## Null pointers (#546)
+
+A `device` or `constant` pointer is a 64-bit address and the null pointer is address 0. As a condition (`if`, `while`,
+`for`, `?:`, `!`, `&&`, `||`, `bool(p)`, `bool b = p`) and against `nullptr` or a literal 0 by `==` and `!=` it
+compares the address with 0. `nullptr` or 0 is taken by a pointer local, a pointer member, a helper's pointer argument
+and a conditional beside a pointer. Thread and threadgroup pointers, arrays and `&x` are true.
+
+The host has to write address 0 for an unbound buffer, or the test is true or reads a stale address. That includes an
+entry point argument whose `[[function_constant]]` is false: mslc keeps its member of the address block and does not
+force it to 0. On Apple (Metal 4.0) an unbound buffer tests as null, in every form above and as the address of a
+reference argument.
+
+Not lowered, though C++ accepts them: a null thread or threadgroup pointer; `nullptr` to a function template, or as a
+pointer returned by a helper (no helper returns a pointer); a default member initialiser or a braced local struct with
+a pointer member; `b = p`, a pointer returned or passed as a `bool`; `&x` of a reference, a builtin argument or a member
+of a buffer struct as a condition; `(p = q)` on a device pointer and `(i++, p)` as conditions; a literal 0, or a
+pointer beside a `bool` parameter, choosing among overloads; the form `thread uint *p(a)`. `NULL` is not declared, as with Apple's compiler.
 
 ## Casts to device and constant pointers (#483)
 
@@ -423,13 +476,22 @@ for an unordered float equality with the memory unchanged; that is not copied.
 `atomic_thread_fence(flags, order, scope)` lowers to `OpMemoryBarrier` over the memory the flags name, with Acquire,
 Release or AcquireRelease as the order says (Metal 4.1), and AcquireRelease for `memory_order_seq_cst` (Vulkan
 disallows SequentiallyConsistent). `memory_order_relaxed`, `mem_none` and `thread_scope_thread` order nothing and
-emit nothing. Flags and scopes held in a variable rather than named at the call are refused. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
+emit nothing. A scope held in a variable is refused; flags in a variable are taken as described below. `mem_threadgroup_imageblock` and `mem_object_data` are accepted by the fence and by both
 barriers and add no memory semantics, because a kernel has no such memory.
 
 The fence is accepted at any `-std`, where Apple declares it only from Metal 3.2 (mslc does not model the language
-version). A `mem_flags(...)` cast, a `const mem_flags f` variable (reported as an undeclared type), a `constant
-memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused; Apple takes the first
-three.
+version). A `constant memory_order` variable as the order and `atomic_thread_fence` as an arm of a `?:` are refused;
+Apple takes the first.
+
+`mem_flags` is a scoped enum with `|`, so it can be held in a constant, a local, a parameter or a member. A constant is
+folded. Vulkan takes constant memory semantics, so for a value held at run time a barrier, a fence or an atomic orders
+every memory `mem_flags` can name (buffers, threadgroup memory and textures), and a `threadgroup_barrier` without a
+scope argument has Device scope: stronger than asked, never weaker. Casts between `mem_flags` and another type are
+refused, since the specification gives the flags no values. For the same reason nothing an entry point takes or returns holds a `mem_flags` (buffers,
+threadgroup pointers, stage inputs and outputs, member pointers included), nor does the pointee of a pointer cast.
+
+Still refused with `mem_flags`: `auto f = ...`, a non-type template parameter of the type, deducing a type
+parameter from one, choosing among overloads by it, `|=` (write `f = f | g`), `&` and `~`.
 
 ## Missing math builtins found by the 2026-11-30 sweep
 
@@ -953,8 +1015,8 @@ supported).
 
 ## Atomic members of structs (#429)
 
-An `atomic_uint` or `atomic_int` member (or an array of them) of a struct is a plain 4-byte `uint` or `int` in the
-laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
+An `atomic_uint`, `atomic_int` or `atomic_bool` member (or an array of them) of a struct is a plain 4-byte `uint`
+or `int` in the laid-out struct, and `atomic_*_explicit(&s.n, ...)`, `&p->n`, `&p[i].n` and `&s.a[j]` take the access chain to it, in a
 device buffer or a threadgroup struct. Compared with Apple by value (diffcheck). Matching Apple, a plain read, write
 or compound assignment of the member is refused, and so is a copy of a struct that holds an atomic (a local, a
 by-value parameter or a return type): Apple deletes its default and copy constructors. A pointer to a device
@@ -1256,22 +1318,18 @@ candidate: Apple finds the candidate viable and errors if it wins, mslc refuses 
 Apple's compiler accepts `const constant char *p = "abc"`, `constant char *p = "x"`,
 `bool b = "x"`, `if ("x")`, `sizeof("abc")`, `"abc"[1]`, `"a" "b"`, `u8"abc"`, `R"(abc)"`, `L"x"` as a `bool`, in `sizeof` or as a `wchar_t` pointer
 (only `const constant char *s = L"x"` is rejected there), `static_assert(1, "msg")`,
-and accepts a kernel buffer pointer in a bool context (`bool b = p`, `if (p)`, `!p`; measured
-with `xcrun -sdk macosx metal`). mslc rejects all of them, deliberately. The decision is a
+measured with `xcrun -sdk macosx metal`. mslc rejects all of them, deliberately. The decision is a
 rejection with a clear diagnostic ("a string literal is not lowered; mslc has no string type,
 so char pointers, char arrays and bool-from-pointer are not lowered"; "a prefixed string
-literal ..."; "the buffer ... is used as a value (a comparison, a conversion to bool or a copy); mslc does not lower pointer values yet"), not an accident.
+literal ..."), not an accident.
 
-Why: no corpus shader uses a string literal; a char pointer to one has no SPIR-V
-representation without a constant char array plus a pointer into it; a pointer in a bool
-context would need a null test, and the Logical and PhysicalStorageBuffer addressing mslc
-emits give a pointer no meaningful null.
+Why: no corpus shader uses a string literal, and a char pointer to one has no SPIR-V
+representation without a constant char array plus a pointer into it.
 
 What accepting them would need: a constant char array lowering (a Private or UniformConstant
 variable with an initializer), a pointer type for `const constant char *` as a value, array
 decay and indexing of a literal, adjacent literal concatenation and `sizeof` folding in the
-parser, prefix and raw-string lexing, and an explicit pointer-to-bool rule for buffer
-pointers (a constant true, or an address compare against zero in PhysicalStorageBuffer64).
+parser, and prefix and raw-string lexing.
 Related and separate: a helper function taking a `constant char *` parameter is refused by
 the helper pointer-parameter limit, not by this one.
 
@@ -1804,8 +1862,15 @@ feature; mslc adds no bounds check.
 `get_height` and `get_depth` on access::write and access::read_write textures (a Vulkan storage image view
 is one level, so level 0 is the bound level). Any other level, or a non-literal, stays an error: Apple
 accepts it and the view has no other level to give. `get_num_mip_levels()` on those textures is the
-constant 1. This diverges from Apple, which answers the full level count of the bound texture; a shader
-that loops over it on a mipped storage texture sees one level.
+constant 1 by default. This diverges from Apple, which answers the full level count of the bound texture; a
+shader that loops over it on a mipped storage texture sees one level. With `--storage-mip-counts`
+(`MslcOptions::storageMipCounts`) it reads the count the host pushes (#520). Refused then, though Apple
+accepts them: the call on a helper function's texture parameter (which does not know its Metal index) or on
+an argument buffer member (which has none) or on an element of a texture array picked by a run-time index, and
+more textures than the push constants hold (8 in a vertex or
+fragment function, 16 in a kernel). A 1D texture or 1D texture array takes no count: the spec (6.13.1,
+6.13.2) says it always answers 0, which mslc gives for a storage one only with the option; without it a
+storage one gives 1, and a sampled or access::read one gives the image view's count, at least 1, either way.
 
 **Samplers.** `max_anisotropy(0)` records anisotropy 1. `lod_clamp(a, b)` with `a > b` records
 `lod_min = lod_max = b`: Apple computes `min(max(lod, a), b)` (measured on the Apple GPU: `lod_clamp(2, 1)`
@@ -1889,26 +1954,51 @@ same struct is passed by value elsewhere. A struct with a direct `[[id]]` member
 
 ## Argument buffers (#450)
 
-A `constant S&` or `device S&` entry point parameter whose struct has a texture or sampler member, or a member
-with `[[id(n)]]`, is flattened: each member is a binding of its own and the reflection's `ArgumentBuffer` entry
-says which `[[id]]` it is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
+A `constant S&`, `device S&`, `constant S*` or `device S*` entry point parameter whose struct has a texture or
+sampler member, or a member with `[[id(n)]]`, is an argument buffer: each texture and sampler is a binding of its
+own, a pointer or data member is read from the buffer's memory (and written where it is `device`), and the reflection's `ArgumentBuffer` entry says which
+`[[id]]` each member is (design: `docs/argument-buffers.md`). Tests: `tests/probes/argument_buffers/`.
 
-A struct of pointers only, with no `[[id]]`, is a plain buffer (its addresses are read from memory), though the
-specification calls it an argument buffer; one `[[id]]` flattens it (`docs/argument-buffers.md`).
+No host reads this entry today: a host has to provide the buffer and an encoder with this layout. Values are
+checked by disassembly only, since diffcheck's hosts do not encode argument buffers. The layout (the C layout with
+8-byte handles) is a choice, since the specification defines none, and has been compared with Apple's for handles,
+pointers and the data members of a few structs only.
 
-Apple accepts, and mslc refuses (each a loud error): a data member (scalar, vector, struct) in the argument
-buffer, an argument buffer nested in another or behind a pointer member (of the argument buffer or of a plain
-buffer struct), a pointer parameter (`constant S*`,
-Tier 2 indexing), taking it by value, passing or copying it as a whole, shadowing its name with a local, and an
-C array of textures or samplers (write `array<T, N>`), an array of pointers, and a literal index past the end.
+A struct of pointers only, with no `[[id]]`, is a plain buffer with no `ArgumentBuffer` entry, though the
+specification calls it an argument buffer. So is a struct whose only `[[id]]`s are in nested structs and which
+holds no texture or sampler. As a plain struct it is refused a pointer two structs deep
+(`struct P { device float* p; }; struct T { P a; P b; };`).
+
+A member's `alignas` raises the reported alignment and rounds the reported length up to it, also for a struct of
+textures and samplers only, which used to report 8 and the unrounded end. An `alignas` on the struct itself is not
+reported.
+
+A struct member of plain data is one `Data` entry at its first id: the ids 2.13 gives its own members are counted
+and not reflected. Other nested structs are one entry per member, named by path, up to 4096 entries (#571).
+
+Apple accepts, and mslc refuses (each a loud error): whatever a member of an ordinary buffer struct is refused for,
+an empty struct member, a union of textures or samplers, a texture or sampler in an array of structs indexed by
+anything but an integer literal, binding a reference or pointer local to an element chosen by such a value, such a local
+declared in a `for` initialiser, an `auto &` or `const auto &` local for a part of a `device` argument buffer (write
+the type), copying a nested struct that holds textures, samplers, pointers or `[[id]]` members,
+an argument buffer behind a pointer member (of the argument buffer or of a plain
+buffer struct, so also a texture in a struct reached through a pointer), indexing a pointer to an argument buffer
+past element 0 (Tier 2), taking it by value, copying it as a whole, passing it to anything but a `constant S&`
+parameter of a helper that is neither overloaded, a template nor a member (#571), storing into a texture or sampler
+member, a cast, pointer local or helper pointer parameter that points at a struct with textures or samplers other
+than a local bound to a place in an argument buffer, shadowing its name
+with a local, a member in a union or with `[[function_constant]]`, a C array of textures
+or samplers (write `array<T, N>`), an array of pointers, and a constant index outside the
+array, even in a branch that never runs (`constant int SLOT = 7; if (SLOT < 4) x = a.t[SLOT].read(...)`), which
+Metal accepts.
 
 `array<texture2d<float>, N>` and `array<sampler, N>` members are descriptor arrays with a descriptor count of N
-(#451). A non-literal index is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the
+(#451). An index that is not a constant is a non-uniform descriptor index: the module declares `ShaderNonUniform` and the
 `...ArrayDynamicIndexing` and `...ArrayNonUniformIndexing` capabilities of the resource kind, and the index, the
-access chain, the loads and the sampled image carry `NonUniform`. A literal index declares none. In a module with a descriptor array (a helper is emitted once, whichever entry point reaches it first), a helper's texture and sampler parameters
+access chain, the loads and the sampled image carry `NonUniform`. A constant index declares none. In a module with a descriptor array (a helper is emitted once, whichever entry point reaches it first), a helper's texture and sampler parameters
 load non-uniform too, since one emitted function cannot tell a uniform argument from a varying one. The host
 features and limits are listed in `docs/argument-buffers.md`. mslc does not decide uniformity: it treats every
-non-literal index as non-uniform, so a `uniform<T>` index costs nothing extra but gains nothing either. Value
+non-constant index as non-uniform, so a `uniform<T>` index costs nothing extra but gains nothing either. Value
 comparison against Apple's GPU is not done: diffcheck skips argument buffers until its hosts feed them.
 
 ## Pointers and references to textures and samplers
@@ -1923,6 +2013,36 @@ emitted. The module is the one the same shader written with plain names gives. T
 Apple accepts, and mslc refuses (each a loud error): reassigning a pointer, a pointer from a conditional, `p[n]` for
 n other than 0, a pointer-returning helper whose body is more than one return statement or that takes a value that is
 not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
+
+## Arrays of textures and samplers (#512)
+
+`array<texture2d<float>, N>` and `array<sampler, N>` are parameters of entry points and of helpers (by value or
+thread reference). An entry point's is one descriptor array with its own reflection kind
+(`docs/argument-buffers.md`). indium and darling-metal do not read those kinds yet, so such a function does not
+compile into a library until they do: darling-metal rejects a reflection with a kind it does not know, and with it
+every function of the library. Values are not compared with Apple's GPU: the diffcheck hosts bind no resource arrays.
+
+Apple accepts, and mslc refuses (each a loud error): an atomic on an element of a texture array, a function
+template deducing an array of them, `array_ref<T>` and `make_array_ref`, a local
+array of textures or samplers, and a program scope array of samplers.
+
+An array without an attribute takes the first run of N free indices. That is our reading of MSL 5.2.1; it has not
+been checked against Apple's compiler.
+
+A helper that writes a colour texture it was passed, or tests it with `is_null_texture`, takes the texture's Metal
+index as a further parameter and is emitted once per entry point, to read that entry point's flags. The index
+is missing in these cases (cristim/mslc#514):
+
+- an argument buffer member has no Metal index: a write to it is not sRGB encoded, in the entry point or in a
+  helper, and handing it to a helper that calls `is_null_texture` on it is refused;
+- an exported helper of a linkage object (`--compile-library`) keeps the signature its
+  importers declare, so it does not encode its writes, even when an entry point of the same file calls it, and
+  `is_null_texture` on its parameter keeps it from being exported.
+
+No sRGB write is compared with Apple's GPU by value: the diffcheck hosts make no sRGB texture and push no flags.
+
+A host also has to set the texture flag bits (null, sRGB write) of every element of an array, at
+`metal_index + j`; `is_null_texture(t[i])` reads the bit of the element picked.
 
 ## Static data members (#532)
 
@@ -1970,7 +2090,8 @@ file-scope `constant` array, a threadgroup local, `size()`, `max_size()`, `empty
 Apple accepts, and mslc refuses (each is a loud error):
 
 - `device`, `constant` or `threadgroup` pointers and references to an array (`device array<float,4>* b`), and any
-  `array<T,N>` entry point parameter: a buffer holds the array in a struct (which works).
+  `array<T,N>` entry point parameter of values: a buffer holds the array in a struct (which works). Arrays of
+  textures and samplers are parameters (next section).
 - `thread array<T,N>*` helper parameters, `array<T,N> a[2]` (an array of them), and a member of that kind.
 - `auto b = a;`, `a.data()`, `a.fill()` (Apple has none), `a == b` (Apple rejects it too), `array<T,0>` (Apple
   gives it the size of one element), a constant index past the end (Apple takes it, as undefined behaviour).
@@ -2300,8 +2421,20 @@ omitted `mem_flags` orders is open.
 
 Refused: `memory_order_seq_cst` on every atomic function (Vulkan disallows SequentiallyConsistent); any order but
 `relaxed` on the fetch functions, as 6.16.4.5 says, although 6.16.4.5 also gives them a `mem_flags` overload and
-Metal 4.1 may accept more (a Mac probe is open); `memory_order` arguments on `threadgroup_barrier` and `simdgroup_barrier` (6.10); and
-`mem_flags` held in a variable or written as a cast.
+Metal 4.1 may accept more (a Mac probe is open).
+
+`threadgroup_barrier` and `simdgroup_barrier` take the Metal 4.1 forms of 6.10.1, `(flags, order)` and
+`(flags, order, scope)`, at any `-std`. The execution scope is the function's own and the memory scope is the argument;
+`memory_order_seq_cst`, the default, is AcquireRelease; `memory_order_relaxed`, `mem_none` and `thread_scope_thread`
+leave an execution barrier with no memory semantics. Without a scope argument a `threadgroup_barrier` over device or
+texture memory keeps its Device memory scope, wider than the specification's default of `thread_scope_threadgroup`.
+An order or scope that is not an enumerator written at the call is refused. The specification names no invalid order
+for a barrier, so all five are taken; whether Apple does is not measured.
+
+`simdgroup_barrier` is also lowered in a fragment function (6.10), as a Subgroup `OpControlBarrier` that orders buffers
+and textures only: a fragment has no threadgroup memory, and `thread_scope_threadgroup` is refused there. The host
+needs subgroup operations in the fragment stage. `threadgroup_barrier` outside a kernel stays refused, and so is
+`simdgroup_barrier` in a vertex function.
 
 mslc accepts an order spelled as the enumerator, `metal::`, `memory_order::` or `metal::memory_order::` qualified,
 and rejects the rest, including `(memory_order)0`, `memory_order(0)` and a `constexpr memory_order` constant,
@@ -2426,13 +2559,22 @@ elements `&c[i]` the atomic functions take (`tests/diffcheck/kernel/atomic_threa
 refused, with a diagnostic: `atomic_ulong`, `atomic<ulong>` and `atomic<T>` of any other element type, and a
 two-dimensional threadgroup atomic array.
 
-`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup variables, arrays, and helper pointers and
-references to them: store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a uint holding 0 or 1,
-since SPIR-V has no atomic on OpTypeBool. The specification states no size for `atomic_bool`, so every form a host
-could see the layout of is refused, though Apple accepts it: a `device` pointer, reference or buffer, a
-`[[threadgroup(n)]]` argument (the host divides its byte length by the element size), a struct member, and
-`sizeof`/`alignof`. Apple's compiler gives 4 for both, and `struct { char; atomic_bool; char; }` has size 12;
-lowering them is cristim/mslc#544.
+`atomic_bool` and `atomic<bool>` (MSL 2.6) are lowered as threadgroup and device variables, pointers, references,
+arrays and struct members (#524, #544): store, load, exchange and compare_exchange_weak (6.16.4.1 to 6.16.4.4), on a
+uint holding 0 or 1, since SPIR-V has no atomic on OpTypeBool. It has size and alignment 4, as measured on Apple's
+compiler (Metal 4.0). `constant` ones are declared and no atomic function takes them, as for `atomic_uint`.
+
+A word other than 0 or 1 (which only the host or a write through another type can leave there) reads as true, as
+on Apple's GPU (Metal 4.0): load and exchange give true, and compare_exchange compares the word itself, so with
+`expected == true` it fails, leaves the word and leaves `expected` true. A loop that retries until it succeeds does
+not end on such a word.
+
+A kernel's own `device atomic_bool &c [[buffer(n)]]` parameter is declared, but the atomic functions do not take it
+(`&c` is refused), as for `atomic_uint`; take a pointer.
+
+Constructing or assigning an `atomic_bool` value, or a value of a struct that holds one, is refused: atomics are not
+copyable (MSL 2.6). The same on a struct that holds only other atomics is still accepted (`p[1] = p[0]`,
+`p[2] = S{...}` into a buffer element), though a copy into a local is refused.
 
 A device atomic pointer or reference is a helper parameter or a local (#517): it is the buffer address itself. A
 threadgroup one names a whole Workgroup variable, which the helper is emitted against, and for an array element an
@@ -2861,6 +3003,52 @@ function that is not constexpr is now an error.
 
 A constexpr function is not checked against [dcl.constexpr] where it is declared: a body that can never be a
 constant expression is accepted when it is only called at run time.
+
+## A sample option held in a variable (#526)
+
+`level l = level(2.0f); t.sample(s, c, l)` is refused, and so are `bias`, `gradient2d`, `gradient3d`, `gradientcube`
+and `min_lod_clamp` variables and helper parameters: `sample` matches its options as written calls (MSL 6.13), and
+none of these names is a declarable type. Declaring them needs built-in types that do not take the names from
+user code (`level` is a common variable name). Write the option in the call.
+
+## bfloat and its vectors are lowered in part (#521)
+
+A `bfloat` is lowered as a struct of one `ushort`, and a `bfloatN` as an array of N of them, so it needs no
+`SPV_KHR_bfloat16` and no float or vector instruction takes it by mistake. Arithmetic is done in float and rounded to
+nearest even, which is correctly rounded for one `+ - * /`. It does not follow that a chain is: each operator rounds,
+so `a * b + c` is not a fused `fma`. A float operation on bfloat subnormals is a float operation on float subnormals,
+which a driver may flush to zero (the loads, stores and conversions work on bits and keep them).
+
+A `bfloat` converts implicitly to `float`, and to `floatN` by replication; a `bfloatN` converts to nothing without a
+constructor, such as `float3(x)` (MSL 2.24). A `bfloatN` constructor of several arguments takes no float or half
+component, and a float or half does not splat into a `bfloatN`. Measured with Apple's compiler (Metal 4.0):
+`bfloat3(float, float, float)`, `bfloat3(f)` with a float and `bfloat3 v = { f, f, f }` are refused, while
+`bfloat3(int)`, `bfloat3(int, int, int)` and `bfloat3(bfloat2(float2), bfloat(float))` are accepted. Half components
+and the half splat are refused by 2.24 and were not measured, nor were `bfloat3(float3)` and `(bfloat3)f`.
+
+The relational functions (MSL 6.5: `isfinite`, `isinf`, `isnan`, `isnormal`, `isordered`, `isunordered`, `signbit`
+and `select`) take a bfloat or bfloatN. The specification lists no bfloat for the common and math functions (6.3 and
+6.6 say half or float). Measured with Apple's compiler (language version 3.1): `floor`, `sqrt`, `sign` and `exp` of a scalar
+`bfloat` give a float, and mslc lowers them so; `max`, `abs` and `clamp` of a scalar are ambiguous, and `max`, `abs`,
+`clamp`, `floor`, `sqrt`, `sign` and `exp` of a `bfloat4` have no matching function, both of which mslc refuses with
+its own message. The other math and common functions were not measured and are refused; convert with `float(x)` or
+`float3(x)`.
+
+Refused, each with a diagnostic:
+
+- bfloat matrices.
+- Every common, math, geometric, SIMD-group and quad-group function given a bfloat, `abs`, `min`, `clamp` and `dot`
+  among them, but for `floor`, `sqrt`, `sign` and `exp` of a scalar; a `metal::fast` or `metal::precise` call; and a relational call that mixes a bfloat with others.
+- A bfloat function constant, `numeric_limits<bfloat>`, a template constant parameter of the type and `as_type` of a
+  bfloat vector.
+- Not refused, though the call itself is: `sizeof` of such a call or constructor, as `sizeof(max(b, b))`,
+  `sizeof(floor(b3))` or `sizeof(bfloat3(f))`.
+- A `bfloatN` with a float or half scalar in an operator or in `sizeof`, since neither converts to `bfloat`.
+- `float4x4 * bfloat`, and without a cast `int i = b`, `bool t = b` and `i += b`.
+- A pointer local or pointer cast with a bfloat pointee, a bfloat array in a struct in a buffer, a bfloat member of
+  an anonymous union, a bfloat in stage input or output, texture element types and atomics.
+
+A `device` or `constant` bfloat pointer parameter of a helper function is refused too.
 
 ## References to arrays as parameters (#570)
 

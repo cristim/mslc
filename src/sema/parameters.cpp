@@ -220,6 +220,26 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 	return bound;
 }
 
+// Whether a value of this type would hold a mem_flags, directly, in a member or behind a member pointer.
+static bool holdsMemFlags(const TranslationUnit& unit, const Type& type, std::set<std::string>& seen) {
+	if (type.enumName == kMemFlagsType) {
+		return true;
+	}
+	const StructDecl* decl = type.namedType.empty() || !seen.insert(type.namedType).second
+		? nullptr : unit.findStruct(type.namedType);
+	return decl && std::any_of(decl->fields.begin(), decl->fields.end(),
+		[&](const StructField& field) { return holdsMemFlags(unit, field.type, seen); });
+}
+
+// The host or another stage would see mslc's own values of a mem_flags, which are not Apple's.
+void Emitter::requireNoMemFlags(const Type& type, const std::string& what) {
+	std::set<std::string> seen;
+	if (holdsMemFlags(_unit, type, seen)) {
+		throw CompileError(what + " cannot hold mem_flags, since the specification gives its values no representation "
+			"outside the shader");
+	}
+}
+
 // A device or constant pointer or reference parameter: a member of the binding-0 address block, and a
 // Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
 // own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
@@ -278,7 +298,7 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 		// { matrix m; }: the matrix is member 0, which carries its layout.
 		bufferPointee = _types.matrixReferenceStruct(pointeeType);
 	}
-	const bool boolReference = !parameter.type.isPointer && _types.isBool(pointeeType);
+	const bool boolReference = !parameter.type.isPointer && _types.hasStorageForm(pointeeType);
 	if (boolReference) {
 		bufferPointee = _types.boolStorage(pointeeType);
 	}
@@ -349,6 +369,11 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 // its own interface variable, and a buffer parameter is folded into a
 // member of the binding-0 address block once every one of them is seen.
 void Emitter::declareParameters() {
+	// Everything an entry point takes or returns: buffers, threadgroup memory, stage inputs and outputs.
+	for (const Parameter& parameter: _entryPoint->parameters) {
+		requireNoMemFlags(parameter.type, "parameter \"" + parameter.name + "\"");
+	}
+	requireNoMemFlags(_entryPoint->returnType, "the value \"" + _entryPoint->name + "\" returns");
 	const std::vector<const Parameter*> implicitlyBound = assignImplicitBindings(*_entryPoint);
 	std::vector<std::pair<size_t, const Parameter*>> resources;
 
@@ -1078,11 +1103,6 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 	}
 	Type element = parameter.type;
 	element.isPointer = false;
-	// The host computes the element count from element_size, which atomic_bool does not have (MSL 2.6).
-	if (element.isAtomic && element.scalar == ScalarKind::Bool) {
-		throw CompileError(what + " points at atomic_bool, whose size the host would have to know and the "
-			"specification does not state; declare a threadgroup atomic_bool in the kernel instead");
-	}
 	if (element.resource != ResourceKind::None || element.arrayLength
 		|| (element.scalar == ScalarKind::Void && element.namedType.empty())) {
 		throw CompileError(what + " has a pointee mslc cannot lay out in threadgroup memory; it takes a "

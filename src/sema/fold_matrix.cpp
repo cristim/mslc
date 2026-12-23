@@ -84,6 +84,11 @@ FoldedConstant Emitter::foldInitializer(const Type& type, const Expression& init
 				+ std::string(scalarKindName(type.scalar)));
 		}
 
+		if (isRefusedBFloatConversion(folded.scalar, type.scalar)) {
+			throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+				"only by a cast");
+		}
+
 		return convertConstant(folded, type.scalar);
 	}
 
@@ -168,6 +173,9 @@ double Emitter::foldMatrixScalar(const Expression& expression, ScalarKind kind, 
 	}
 	if (braced) {
 		requireNotNarrowing(folded, kind);
+		if (isRefusedBFloatConversion(folded.scalar, kind)) {
+			throw CompileError("a bfloat converts implicitly only to float");
+		}
 	}
 	return convertConstant(folded, kind).number;
 }
@@ -198,7 +206,12 @@ std::vector<FoldedConstant> Emitter::foldVectorConstructor(const Expression& exp
 			}
 		} else {
 			requireEnumValue("", *argument, "an argument of " + typeName(type));
-			pieces.push_back(convertScalarForConstruct(foldExpression(*argument), type.scalar));
+			const FoldedConstant piece = foldExpression(*argument);
+			if (type.scalar == ScalarKind::BFloat && isRefusedBFloatConversion(piece.scalar, type.scalar)) {
+				throw CompileError("a bfloat converts implicitly only to float, and a half or float converts to bfloat "
+					"only by a cast");
+			}
+			pieces.push_back(convertScalarForConstruct(piece, type.scalar));
 		}
 	}
 

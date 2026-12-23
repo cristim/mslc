@@ -694,7 +694,7 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 					+ std::to_string(expression.arguments.size()));
 			}
 			const bool packed = pointed->pointeeMsl.isPacked;
-			const bool bytes = _types.isBool(pointed->pointeeType);
+			const bool bytes = _types.hasStorageForm(pointed->pointeeType);
 			const Id stepped = elementStep(pointerValueOf(*pointed), *expression.arguments[0],
 				packed ? _types.packedStorage(pointed->pointeeMsl.scalar, pointed->pointeeMsl.vectorWidth)
 					: bytes ? _types.boolStorage(pointed->pointeeType)
@@ -770,7 +770,7 @@ Id Emitter::emitIndexValue(const Expression& expression, bool asAddress, bool al
 		}
 
 		const bool packed = binding.pointeeMsl.isPacked;
-		const bool bytes = _types.isBool(binding.pointeeType);
+		const bool bytes = _types.hasStorageForm(binding.pointeeType);
 		const Id resultType = _types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 			packed ? _types.packedStorage(binding.pointeeMsl.scalar, binding.pointeeMsl.vectorWidth)
 				: bytes ? _types.boolStorage(binding.pointeeType)
@@ -976,9 +976,19 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 		}
 
 		const ElementIndex index = elementIndex(*expression.arguments[0], _types.vectorWidth(type));
-		return index.constant
-			? _builder.emitTyped(spirv::OpCompositeExtract, component, { vector, *index.constant })
-			: _builder.emitTyped(spirv::OpVectorExtractDynamic, component, { vector, index.id });
+		if (index.constant) {
+			return _builder.emitTyped(spirv::OpCompositeExtract, component, { vector, *index.constant });
+		}
+		if (_types.isBFloatVector(type)) {
+			// An array has no run-time extract, so it goes through a variable.
+			const Id variable = _builder.emitDeclTyped(spirv::OpVariable,
+				_types.pointer(spirv::StorageClass::Function, type),
+				{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+			_builder.emit(spirv::OpStore, { variable, vector });
+			return loadFrom(_builder.emitTyped(spirv::OpAccessChain,
+				_types.pointer(spirv::StorageClass::Function, component), { variable, index.id }), component);
+		}
+		return _builder.emitTyped(spirv::OpVectorExtractDynamic, component, { vector, index.id });
 	}
 
 	if (base.kind == ExpressionKind::Member && !structOf(*base.left)) {
@@ -1017,11 +1027,12 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 
 	const ElementIndex index = elementIndex(*expression.arguments[0], _types.vectorWidth(vectorType));
 
-	// The lanes of a bool vector in a buffer are bytes of an array, so the lane is
-	// the byte's address, and a store through it still converts to a bool first.
+	// The lanes of a bool or bfloat vector in a buffer are bytes or ushorts of an array, so the lane is
+	// that element's address, and a load or store through it still converts.
 	if (_boolAddresses.count(address) > 0) {
 		return boolAddress(_builder.emitTyped(spirv::OpAccessChain,
-			_types.pointer(*storageClass, _types.scalar(ScalarKind::UChar)),
+			_types.pointer(*storageClass,
+				_types.scalar(_types.isBFloatVector(vectorType) ? ScalarKind::UShort : ScalarKind::UChar)),
 			{ address, index.constant ? constantU32(*index.constant) : index.id }), component);
 	}
 

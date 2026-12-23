@@ -461,6 +461,10 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 	for (const ExpressionPtr& argument: call.arguments) {
 		arguments.push_back(classifyArgument(*argument));
 	}
+	if (!patterns.empty() && std::any_of(arguments.begin(), arguments.end(),
+			[](const OverloadArgument& argument) { return argument.nullPointer; })) {
+		throw CompileError("nullptr as an argument to the function template \"" + name + "\" is not lowered");
+	}
 	// A template's signature before deduction still says what kind of argument each position takes.
 	std::vector<const std::vector<Parameter>*> lists;
 	for (const HelperFunction* entry: candidates) {

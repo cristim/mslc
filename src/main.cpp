@@ -75,6 +75,8 @@ namespace {
 			"      --local-size <x> <y> <z>  workgroup size for a kernel (default 1 1 1)\n"
 			"      --mask-grid-size  kernels without barriers skip threads outside a grid size set by\n"
 			"                        specialization constants (for non-uniform dispatches)\n"
+			"      --storage-mip-counts  get_num_mip_levels() on a write or read_write texture reads a\n"
+			"                        push constant named by the reflection, not 1\n"
 			"  -V, --validate        run spirv-val on the result\n"
 			"  -I <dir>              also search <dir> for a quoted #include (repeatable)\n"
 			"  -D <name>[=<value>]   define a macro before the source (repeatable); a name alone is 1\n"
@@ -150,6 +152,8 @@ int main(int argc, char** argv) {
 			localSizeGiven = true;
 		} else if (argument == "--mask-grid-size") {
 			options.maskGridSize = 1;
+		} else if (argument == "--storage-mip-counts") {
+			options.storageMipCounts = 1;
 		} else if (argument == "--compile-library") {
 			compileLibrary = true;
 		} else if (argument == "-V" || argument == "--validate") {

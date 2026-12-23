@@ -53,6 +53,7 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
 		if (parameter.isDeviceReference()
+			|| (i < helper.argumentReferences.size() && helper.argumentReferences[i])
 			|| (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant))
@@ -78,6 +79,13 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		}
 	}
 
+	std::vector<Id> textureIndices(values.size(), InvalidId);
+	if (!isExported(definition)) {
+		for (const size_t i: helper.flagParameters) {
+			textureIndices[i] = _builder.emitTyped(spirv::OpFunctionParameter, _uintType, { });
+		}
+	}
+
 	// A helper emitted to deduce its return type is emitted inside another's body, which keeps its own.
 	Prologue outer = std::exchange(_prologue, Prologue());
 	const Id entryBlock = _builder.nextId();
@@ -94,22 +102,41 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 
+		if (i < helper.argumentReferences.size() && helper.argumentReferences[i]) {
+			bindArgumentReference(parameter, *helper.argumentReferences[i], values[i]);
+			continue;
+		}
+
 		if (parameter.type.resource != ResourceKind::None) {
 			Binding bound;
 			bound.functionResource = true;
 			bound.id = values[i];
 			// A caller may pass an element picked by a non-uniform index, which a helper emitted once cannot
 			// tell from a uniform one, so with a descriptor array in the entry point what it loads is non-uniform.
-			if (hasResourceArrays()) {
+			if (hasResourceArrays() && !parameter.type.arrayLength) {
 				_nonUniformIds.insert(values[i]);
 			}
 			bound.isPointer = true;
-			bound.pointeeType = resourcePointee(parameter.type);
+			bound.atomicImage = i < helper.atomicImages.size() && helper.atomicImages[i];
+			bound.pointeeType = resourcePointee(parameter.type, bound.atomicImage);
 			bound.storageClass = spirv::StorageClass::UniformConstant;
 			bound.pointeeMsl = parameter.type;
 			bound.pointeeMsl.isPointer = false;
 			bound.pointeeMsl.addressSpace = AddressSpace::None;
+			bound.resourceArrayLength = parameter.type.arrayLength.value_or(0);
+			bound.pointeeMsl.arrayLength.reset();
+			bound.pointeeMsl.isStdArray = false;
 			bound.resourcePointer = parameter.type.isPointer;
+			// An exported helper's signature is fixed, so no call chooses its format.
+			if (parameter.type.isTexture() && !parameter.type.arrayLength && !isExported(definition)) {
+				bound.formatKey = imageFormatKey(definition, i);
+			}
+			if (parameter.type.isTexture()) {
+				bound.textureParameter = textureParameterKey(definition, i);
+				bound.metalIndexPassed = textureIndices[i] != InvalidId;
+				bound.hasMetalIndex = bound.metalIndexPassed;
+				bound.metalIndexOffset = textureIndices[i];
+			}
 			_bindings[parameter.name] = bound;
 			continue;
 		}
@@ -809,10 +836,24 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 		throw StageError(name + " is only available in fragment functions");
 	}
 
+	size_t bfloats = 0;
 	std::vector<Id> values;
 	for (const ExpressionPtr& argument: arguments) {
-		const Id value = emitNonComponent(*argument, name);
-		const Id type = _builder.typeOf(value);
+		Id value = emitNonComponent(*argument, name);
+		Id type = _builder.typeOf(value);
+		// The specification names bfloat for the relational functions (MSL 6.5) and for no math or common one
+		// (6.3, 6.6). A bfloat widens exactly, with float's exponent range, so they are answered on the float.
+		// Of the math functions, Apple takes a scalar bfloat only where its float overload wins, giving a float.
+		if (_types.holdsBFloat(type)) {
+			const bool asFloat = _types.isBFloat(type) && isBFloatToFloatBuiltin(builtin.name);
+			if (floatVariant || (builtin.shape != MathShape::Classify && !asFloat)) {
+				throw CompileError(std::string(name) + " of a bfloat is not lowered; convert the argument, "
+					"as float(x) or float3(x)");
+			}
+			value = widenBFloat(value);
+			type = _builder.typeOf(value);
+			++bfloats;
+		}
 		if (_types.matrixInfo(type)) {
 			throw CompileError(name + " takes scalars or vectors, not a matrix");
 		}
@@ -824,6 +865,9 @@ Id Emitter::emitMathBuiltin(const MathBuiltin& builtin,
 			throw CompileError(name + " takes numeric scalars or vectors");
 		}
 		values.push_back(floatVariant ? floatVariantResult(value, *floatVariant) : value);
+	}
+	if (bfloats != 0 && bfloats != values.size()) {
+		throw CompileError("the arguments of " + std::string(name) + " have to be all bfloat or none");
 	}
 
 	if (isDerivative) {

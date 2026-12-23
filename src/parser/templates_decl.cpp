@@ -34,7 +34,7 @@ void Parser::parseTemplateHeader(FunctionTemplate& declaration) {
 			if (!type.namedType.empty() || type.isVector() || type.isMatrix() || type.isPointer || type.arrayLength
 				|| type.resource != ResourceKind::None || !type.enumName.empty() || type.isAtomic || type.isPacked
 				|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Half || type.scalar == ScalarKind::Float
-				|| type.scalar == ScalarKind::Double) {
+				|| type.scalar == ScalarKind::Double || type.scalar == ScalarKind::BFloat) {
 				throw CompileError("a non-type template parameter of that type is not lowered; mslc takes an "
 					"integer or a bool");
 			}

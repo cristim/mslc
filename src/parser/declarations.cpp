@@ -577,6 +577,9 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		if (type.arrayLength || deduceLength) {
 			throw CompileError(what + " is an array, and mslc lowers scalar and vector function constants only");
 		}
+		if (type.scalar == ScalarKind::BFloat) {
+			throw CompileError("a function constant of bfloat is not lowered");
+		}
 		if (type.isPointer || type.isPacked || type.isMatrix() || !type.namedType.empty()
 			|| !type.enumName.empty() || type.resource != ResourceKind::None || type.isAtomic
 			|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Double) {
@@ -885,6 +888,17 @@ void Parser::seedStdlibEnums() {
 	_typedefs["metal::simd_vote::vote_t"] = voteType;
 	voteType.scalar = ScalarKind::UShort;
 	_typedefs["metal::quad_vote::vote_t"] = voteType;
+	// mem_flags (MSL Table 6.13), one bit per kind of memory so that | joins them. The specification gives no values;
+	// these are mslc's own, and emitConstruct refuses the casts that would show them.
+	_unit.scopedEnums.insert("metal::mem_flags");
+	_enumTypes["metal::mem_flags"] = "metal::mem_flags";
+	_enumUnderlying["metal::mem_flags"] = ScalarKind::UInt;
+	const std::pair<const char*, int64_t> flags[] = { { "mem_none", 0 }, { "mem_device", kMemDevice },
+		{ "mem_threadgroup", kMemThreadgroup }, { "mem_device_and_threadgroup", kMemDevice | kMemThreadgroup },
+		{ "mem_texture", kMemTexture }, { "mem_threadgroup_imageblock", 8 }, { "mem_object_data", 16 } };
+	for (const auto& [name, value]: flags) {
+		_enumConstants[std::string("metal::mem_flags::") + name] = { value, ScalarKind::UInt, "metal::mem_flags" };
+	}
 }
 
 } // namespace mslc

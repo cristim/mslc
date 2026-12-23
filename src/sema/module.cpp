@@ -278,6 +278,8 @@ bool Emitter::isExported(const FunctionDecl& helper) const {
 // or not anything in the unit calls it: another unit's call is what makes it live.
 void Emitter::emitLibraryHelpers() {
 	_entryPoint = &_libraryScope;
+	// The last entry point's push constants are not a library helper's.
+	_textureFlags = {};
 	// By index: emitting one can commit a template instance, which appends its lambdas' operator().
 	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
 		const FunctionDecl& helper = _unit.helpers[i];
@@ -465,6 +467,7 @@ std::string Emitter::run() {
 		_terminated = false;
 
 		emitEntryPoint(functionType);
+		finishPushBlock();
 
 		document += "\t\t{\n";
 		document += "\t\t\t\"name\": " + jsonString(_entryPoint->apiName()) + ",\n";
@@ -498,6 +501,7 @@ std::string Emitter::run() {
 			document += "\t\t\t\"function_constants\": [" + functionConstants + "\n\t\t\t],\n";
 		}
 		document += textureFlagsJson();
+		document += storageMipCountsJson();
 		document += "\t\t\t\"bindings\": [\n";
 		document += _reflection;
 		document += "\t\t\t],\n";
@@ -549,6 +553,41 @@ std::string Emitter::run() {
 	return document;
 }
 
+namespace {
+
+// Emits into a copy of the builder until no helper parameter is newly found to need a Metal index (most modules
+// need none, and are emitted once), nor a texture to need the image format of an atomic, and keeps the last copy. Returns
+// the reflection document.
+std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
+	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options, TextureFlagNeeds& needs,
+	bool lowerDeadCode = false, bool* sawDeadCode = nullptr) {
+	for (;;) {
+		spirv::Builder attempt = builder;
+		TypeTable types(attempt, unit);
+		TextureFlagNeeds found;
+		Emitter emitter(attempt, unit, entryPoints, options, types, needs, found);
+		if (lowerDeadCode) {
+			emitter.lowerDeadCode();
+		}
+		std::string document = emitter.run();
+		bool grew = false;
+		for (const auto& [parameter, testsNull]: found) {
+			const auto [known, added] = needs.emplace(parameter, testsNull);
+			grew = grew || added || (testsNull && !known->second);
+			known->second = known->second || testsNull;
+		}
+		if (!grew) {
+			if (sawDeadCode) {
+				*sawDeadCode = emitter.sawDeadCode();
+			}
+			builder = std::move(attempt);
+			return document;
+		}
+	}
+}
+
+} // namespace
+
 std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 	const std::vector<const FunctionDecl*>& entryPoints, const ModuleOptions& options) {
 	validateHelpers(unit, options.linkageObject);
@@ -568,10 +607,9 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 			ModuleOptions probe = options;
 			probe.exportOnly = std::set<std::string> { helper.name };
 			spirv::Builder scratch;
-			TypeTable scratchTypes(scratch, unit);
-			Emitter attempt(scratch, unit, none, probe, scratchTypes);
+			TextureFlagNeeds needs;
 			try {
-				attempt.run();
+				emitSettled(scratch, unit, none, probe, needs);
 				exportable.insert(helper.name);
 			} catch (const CompileError&) {
 				if (entryPoints.empty()) {
@@ -581,17 +619,14 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 		}
 		chosen.exportOnly = std::move(exportable);
 	}
-	TypeTable types(builder, unit);
-	Emitter emitter(builder, unit, entryPoints, chosen, types);
-	std::string result = emitter.run();
-	if (emitter.sawDeadCode()) {
+	TextureFlagNeeds needs;
+	bool sawDeadCode = false;
+	std::string result = emitSettled(builder, unit, entryPoints, chosen, needs, false, &sawDeadCode);
+	if (sawDeadCode) {
 		// Apple type-checks code after a return, but lowering it would put its types and
 		// capabilities in the module, so it is lowered once more in a module that is dropped.
 		spirv::Builder scratch;
-		TypeTable scratchTypes(scratch, unit);
-		Emitter check(scratch, unit, entryPoints, chosen, scratchTypes);
-		check.lowerDeadCode();
-		check.run();
+		emitSettled(scratch, unit, entryPoints, chosen, needs, true);
 	}
 	return result;
 }

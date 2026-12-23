@@ -37,6 +37,12 @@ std::optional<ScalarKind> integerKind(uint32_t bits, bool isSigned);
 std::optional<spirv::CapabilityValue> capabilityFor(ScalarMapping mapping);
 bool isFloatKind(ScalarKind kind);
 uint32_t halfBitsOf(double value);
+uint32_t bfloatBitsOf(double value);
+double bfloatValueOf(uint32_t bits);
+bool isRefusedBFloatConversion(ScalarKind from, ScalarKind to);
+// The math functions that Apple answers in float for a scalar bfloat.
+bool isBFloatToFloatBuiltin(const std::string& name);
+ScalarKind commonFloatKind(ScalarKind left, ScalarKind right);
 double halfValueOf(uint32_t bits);
 bool isIntegerKind(ScalarKind kind);
 uint64_t normalizeInteger(ScalarKind kind, uint64_t bits);
@@ -204,6 +210,11 @@ struct StdlibOperand {
 std::optional<StdlibOperand> stdlibOperand(const Parameter& parameter);
 bool isStdlibSignature(const std::string& name, const std::vector<std::optional<StdlibOperand>>& operands);
 
+// What a refusal of an enum without a cast advises: nothing for mem_flags, whose casts are refused too.
+inline std::string withoutCast(const std::string& enumName) {
+	return enumName == kMemFlagsType ? "" : " without a cast";
+}
+
 class StageError: public CompileError {
 public:
 	using CompileError::CompileError;
@@ -232,7 +243,16 @@ constexpr uint32_t kFunctionConstantVectorSpecializationID = 0x100000;
 // lowered only as an argument buffer or struct-of-resources parameter, argument_buffers.cpp), or with a member
 // bound by [[buffer]], [[texture]] or [[sampler]].
 void requireNoResourceMembers(const StructDecl& decl);
-bool isArgumentBufferStruct(const StructDecl& decl);
+bool isArgumentBufferStruct(const TranslationUnit& unit, const StructDecl& decl);
+// Whether "decl" or a struct it holds by value has a member of one of these sorts.
+constexpr unsigned kHoldsDescriptors = 1;
+constexpr unsigned kHoldsPointers = 2;
+constexpr unsigned kHoldsIds = 4;
+bool structHolds(const TranslationUnit& unit, const StructDecl& decl, unsigned what);
+// Whether "decl" is a member, at any depth by value, of an argument buffer struct.
+bool nestedInArgumentBuffer(const TranslationUnit& unit, const StructDecl& decl);
+const StructDecl* argumentReferenceStruct(const TranslationUnit& unit, const Parameter& parameter);
+std::string placePath(const Expression& expression);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 const Expression& writtenRoot(const Expression& target);
@@ -240,7 +260,6 @@ std::string unqualifiedName(const std::string& name);
 using ReferenceSlots = std::set<std::pair<std::string, size_t>>;
 void collectWritten(const Expression& expression, const ReferenceSlots& references, std::set<std::string>& names);
 void collectWritten(const Statement& statement, const ReferenceSlots& references, std::set<std::string>& names);
-std::set<std::string> atomicTextureReceivers(const Statement& body);
 bool callsFunction(const Expression& expression, const std::function<bool(const std::string&)>& wanted);
 bool callsFunction(const Statement& statement, const std::function<bool(const std::string&)>& wanted);
 // What <metal_simdgroup_matrix> calls around a load and a store (see emitBarrierCall).
@@ -269,7 +288,17 @@ struct FoldedConstant {
 struct Binding {
 	Id id = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
-	std::optional<ResourceIndex> metalIndex;
+	bool hasMetalIndex = false;
+	uint32_t metalIndex = 0;
+	// An element of a texture array picked at run time: a uint to add to metalIndex, which is the array's first.
+	spirv::Id metalIndexOffset = InvalidId;
+	// A helper's texture parameter, and what a helper derives from it: its key in TextureFlagNeeds.
+	std::string textureParameter;
+	// metalIndexOffset is that parameter's Metal index, which may be one no texture has (kNoMetalIndex).
+	bool metalIndexPassed = false;
+	// The index is a function constant's, so no Metal index is known here and the per-draw flags, which are found
+	// by it, are out of reach: hasMetalIndex stays false.
+	bool indexFromConstant = false;
 	bool isPointer = false;
 	spirv::Id pointeeType = InvalidId;
 	spirv::Id bufferPointeeType = InvalidId;
@@ -349,6 +378,11 @@ struct Binding {
 	bool resourceParameter = false;
 	// A texture or sampler parameter of a helper: an OpFunctionParameter, which no other function can name.
 	bool functionResource = false;
+	// A storage texture declared R32ui or R32i, as one an atomic reaches has to be.
+	bool atomicImage = false;
+	// The entry point's or helper's parameter the image comes from, under which its need for that format is
+	// recorded (imageFormatKey). Empty where the format cannot be chosen.
+	std::string formatKey;
 	std::optional<FoldedConstant> folded;
 };
 
@@ -531,8 +565,6 @@ inline bool isVoteType(const Type& type) {
 	return type.enumName == "metal::simd_vote" || type.enumName == "metal::quad_vote";
 }
 std::string builtinCalleeName(const std::string& name);
-void collectMemFlags(const Expression& flags, const std::string& function,
-	uint32_t& semantics, bool& crossesWorkgroup);
 bool isAsTypeCall(const Expression& call);
 std::string templateMarker(const TemplateParameter& parameter);
 bool isTemplateMarker(const Type& type);
