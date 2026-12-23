@@ -464,6 +464,24 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 		return binding && (argument.arrayElement ? 0 : binding->resourceArrayLength) == type.arrayLength.value_or(0)
 			&& sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
 	}
+	// A constant or device reference to an array<T, N> takes a place of that array in its space.
+	if (parameter.isReference && type.isStdArray && type.arrayLength && !type.isPointer
+		&& (type.addressSpace == AddressSpace::Constant || type.addressSpace == AddressSpace::Device)
+		&& argument.kind == OverloadArgument::Kind::Variable) {
+		const std::optional<Type> written = placeType(*argument.expression);
+		const bool constant = type.addressSpace == AddressSpace::Constant;
+		const Expression& root = storeRoot(*argument.expression);
+		const bool readOnly = !constant && (readOnlyRoot(root)
+			|| hasConstMember(*argument.expression) || (written && written->isConst));
+		const Binding* rootBinding = root.kind == ExpressionKind::Identifier ? findBinding(root)
+			: pointerForm(root) ? pointerRoot(root) : nullptr;
+		const bool coherentMismatch = !constant && !type.coherent && rootBinding && rootBinding->pointeeMsl.coherent;
+		if (!written || !sameArrayType(type, *written) || (constant ? !argument.inConstant : !argument.inDevice)
+			|| (!constant && !type.isConst && readOnly) || coherentMismatch) {
+			return none;
+		}
+		return exact(!constant && type.isConst && !readOnly ? 1 : 0);
+	}
 	if (parameter.isDeviceReference()) {
 		// It binds a device place of exactly its type; a non-const one cannot bind a const place.
 		if (argument.kind != OverloadArgument::Kind::Variable || !argument.inDevice
@@ -489,8 +507,9 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			const bool inThread = argument.binding->storageClass != spirv::StorageClass::Workgroup;
 			const bool readOnly = argument.binding->readOnly;
 			if (type.isPointer || !sameArrayType(type, argument.binding->pointeeMsl)
-				|| (parameter.isReference && (!inThread || type.addressSpace != AddressSpace::Thread))
-				|| (parameter.isMutableReference() && readOnly)) {
+				|| (parameter.isReference && type.addressSpace != (inThread ? AddressSpace::Thread
+					: AddressSpace::Threadgroup))
+				|| (parameter.isReference && !type.isConst && readOnly)) {
 				return none;
 			}
 			return exact(!parameter.isReference ? -1 : type.isConst && !readOnly ? 1 : 0);
@@ -1177,6 +1196,10 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 					resourcePointee(parameter.type, true)));
 			} else if (parameter.type.resource != ResourceKind::None) {
 				helper.parameterTypes.push_back(helperParameterType(parameter.type));
+			} else if (parameter.isMemoryArrayReference()) {
+				// A threadgroup one is the variable it was specialised on, and has no parameter.
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
+					laidOutArrayType(parameter.type)));
 			} else if (parameter.type.isPointer
 				&& (parameter.type.addressSpace == AddressSpace::Device
 					|| parameter.type.addressSpace == AddressSpace::Constant)) {
@@ -1463,6 +1486,11 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		if (parameter.type.isPointer) {
 			return helper.parameterTypes[first + i] != InvalidId
 				? std::optional<Id>(arrays[first + i]) : std::nullopt;
+		}
+		if (parameter.isMemoryArrayReference()) {
+			return helper.parameterTypes[first + i] != InvalidId
+				? std::optional<Id>(deviceArrayArgument(*call.arguments[i], parameter, definition.name, i + 1))
+				: std::nullopt;
 		}
 		if (parameter.isReference && parameter.type.addressSpace == AddressSpace::Constant) {
 			const Id value = constantReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1,
@@ -2462,6 +2490,54 @@ Id Emitter::pointerStep(const Binding& root, Id base, const Expression* offset, 
 	return stepped;
 }
 
+// The array<T, N> as a buffer lays it out: the type a struct member of it has there.
+Id Emitter::laidOutArrayType(const Type& type) {
+	const std::vector<uint32_t> strides = arrayStrides(type, &_unit);
+	std::vector<uint32_t> lengths { *type.arrayLength };
+	lengths.insert(lengths.end(), type.innerArrayLengths.begin(), type.innerArrayLengths.end());
+	Type element = type;
+	element.arrayLength.reset();
+	element.innerArrayLengths.clear();
+	Id id = !type.namedType.empty() ? _types.arrayElementStruct(type.namedType)
+		: element.isPacked ? _types.packedStorage(element.scalar, element.vectorWidth)
+		: element.scalar == ScalarKind::Bool ? _types.boolStorage(declaredTypeOf(element))
+		: declaredTypeOf(element);
+	for (size_t dimension = lengths.size(); dimension-- > 0;) {
+		id = _types.laidOutArray(id, lengths[dimension], strides[dimension]);
+	}
+	return id;
+}
+
+// What a "device array<T, N>&" parameter is passed: the address of the array the argument names.
+Id Emitter::deviceArrayArgument(const Expression& argument, const Parameter& parameter,
+	const std::string& function, size_t position) {
+	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + function + "\"";
+	const bool named = argument.kind == ExpressionKind::Identifier || argument.kind == ExpressionKind::Index
+		|| argument.kind == ExpressionKind::Member;
+	const std::optional<Type> written = named ? placeType(argument) : std::nullopt;
+	if (!written || !sameArrayType(parameter.type, *written)) {
+		throw CompileError(what + " is not an array of the type of parameter \"" + parameter.name + "\"");
+	}
+	const Id address = emitPlaceAddress(argument);
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer || inConstantSpace(argument)) {
+		throw CompileError(what + " is not in the device address space, and parameter \"" + parameter.name
+			+ "\" is a reference into it");
+	}
+	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
+		throw CompileError(what + " is const, and parameter \"" + parameter.name + "\" can change it");
+	}
+	if (const Expression& root = storeRoot(argument); !parameter.type.coherent) {
+		const Binding* from = root.kind == ExpressionKind::Identifier ? findBinding(root)
+			: pointerForm(root) ? pointerRoot(root) : nullptr;
+		if (from && from->pointeeMsl.coherent) {
+			throw CompileError(what + " is in coherent memory, and parameter \"" + parameter.name
+				+ "\" is not coherent-qualified; only a cast drops coherent");
+		}
+	}
+	return address;
+}
+
 // A thread pointer parameter takes a local array, a pointer into one or a whole
 // variable. Vulkan without VariablePointers cannot index a pointer to an element
 // by a run-time value, so the helper is emitted once per list of array lengths
@@ -2523,7 +2599,9 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 				anyAtomicImage = any = true;
 			}
 		}
-		if (!parameter.type.isPointer || parameter.type.resource != ResourceKind::None) {
+		const bool threadgroupArray = parameter.isMemoryArrayReference()
+			&& parameter.type.addressSpace == AddressSpace::Threadgroup;
+		if (!threadgroupArray && (!parameter.type.isPointer || parameter.type.resource != ResourceKind::None)) {
 			continue;
 		}
 		any = true;
@@ -2573,6 +2651,20 @@ Emitter::HelperFunction& Emitter::pointerSpecialisation(const Expression& call, 
 			continue;  // emitHelperCall copies it in once the other arguments are evaluated.
 		}
 		const Binding* binding = findBinding(argument);
+		if (threadgroupArray) {
+			if (!binding || binding->storageClass != storage) {
+				throw CompileError(what + " has to name a threadgroup local array, since parameter \""
+					+ parameter.name + "\" is a threadgroup reference");
+			}
+			if (!sameArrayType(parameter.type, binding->pointeeMsl)) {
+				throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\"");
+			}
+			if (binding->readOnly && !parameter.type.isConst) {
+				throw CompileError(what + " is const, and parameter \"" + parameter.name + "\" can change it");
+			}
+			variables[first + i] = binding->id;
+			continue;
+		}
 		// array<T, N> is a class: unlike T[N] it converts to no pointer.
 		std::optional<Type> given;
 		if (binding) {
@@ -3207,7 +3299,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 			if (e.kind == ExpressionKind::Call && e.left->kind == ExpressionKind::Identifier) {
 				const auto takesAddress = [](const HelperFunction& helper) {
 					return std::any_of(helper.definition->parameters.begin(), helper.definition->parameters.end(),
-						[](const Parameter& p) { return p.isMutableReference() || p.type.isPointer; });
+						[](const Parameter& p) { return p.isMutableReference() || p.isMemoryArrayReference() || p.type.isPointer; });
 				};
 				const auto overloads = _overloads.find(e.left->name);
 				const auto single = _helpers.find(e.left->name);
@@ -3318,7 +3410,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 							const bool takesPlace = std::any_of(methods.begin(), methods.end(), [](const HelperFunction* method) {
 								const std::vector<Parameter>& parameters = method->definition->parameters;
 								return std::any_of(parameters.begin() + 1, parameters.end(),
-									[](const Parameter& p) { return p.isMutableReference() || p.type.isPointer; }); });
+									[](const Parameter& p) { return p.isMutableReference() || p.isMemoryArrayReference() || p.type.isPointer; }); });
 							// One that cannot be named may write any place among its arguments.
 							const bool unnamedWrites = methods.empty() && std::any_of(part.arguments.begin(), part.arguments.end(),
 								[&](const ExpressionPtr& argument) {
@@ -3352,7 +3444,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 									|| !(isMSLBuiltinName(library) || findMathBuiltin(library))
 								: std::any_of(named.begin(), named.end(), [](const HelperFunction* helper) {
 									return std::any_of(helper->definition->parameters.begin(), helper->definition->parameters.end(),
-										[](const Parameter& p) { return p.isMutableReference() || p.type.isPointer; }); })) {
+										[](const Parameter& p) { return p.isMutableReference() || p.isMemoryArrayReference() || p.type.isPointer; }); })) {
 								return true;
 							}
 						}
@@ -3481,7 +3573,7 @@ void Emitter::rejectAliasedReferenceArguments(const Expression& call, const Func
 					});
 				}
 			}
-			if ((parameter.type.isPointer && sharesRoot) || mayWrite(mayWrite, *call.arguments[i])) {
+			if (((parameter.type.isPointer || parameter.isMemoryArrayReference()) && sharesRoot) || mayWrite(mayWrite, *call.arguments[i])) {
 				throw CompileError("the call to \"" + definition.name + "\" passes an element or member through "
 					"a reference parameter, and another argument reads or writes the same storage "
 					"(a pointer to it, or an expression with side effects); the reference is a copy "

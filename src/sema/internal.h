@@ -342,6 +342,11 @@ struct Binding {
 	bool unnormalizedSampler = false;
 	// The N of a buffer parameter written "T (&a)[N]".
 	uint32_t referencedLength = 0;
+	// A reference to an array<T, N> in device or constant memory: the address of the array, laid out.
+	bool isBufferArrayReference() const {
+		return isAddress && isPointer && storageClass == spirv::StorageClass::PhysicalStorageBuffer
+			&& pointeeMsl.isStdArray && pointeeMsl.arrayLength && !pointeeMsl.isPointer;
+	}
 	// A helper's pointer parameter, bound like the caller's array but a pointer all the same.
 	bool pointerParameter = false;
 	// The elements a "T (&a)[N]" parameter sees in this binding: N of such a parameter or an array's length. 0 for

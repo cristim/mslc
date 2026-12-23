@@ -606,6 +606,9 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 				elementIndex = step.index;
 				continue;
 			}
+			if (step.isDereference && current.isStdArray) {
+				throw CompileError(notAPointer(rootName));
+			}
 			// An element of an array member: one more step of the same chain, in
 			// whichever storage class the struct lives.
 			if (inMember && current.arrayLength) {
@@ -622,7 +625,8 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 			// struct reached directly is one value, whether through a reference
 			// or through the address a buffer of scalars put in a register.
 			// A local array is indexed by an access chain step into the array.
-			if (!fromBuffer && current.arrayLength && isLocalStorage(binding.storageClass)) {
+			if (!fromBuffer && current.arrayLength
+				&& (isLocalStorage(binding.storageClass) || binding.isBufferArrayReference())) {
 				if (const auto literal = literalIndex(*step.index); literal && *literal >= *current.arrayLength) {
 					throw CompileError("the index " + std::to_string(*literal) + " is outside the array \""
 						+ rootName + "\" of " + std::to_string(*current.arrayLength));
@@ -645,13 +649,17 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		}
 
 		// "p->m" on a pointer parameter bound to a local array names element zero.
-		if (!fromBuffer && !inMember && current.arrayLength && isLocalStorage(binding.storageClass)) {
-			if (!step.isArrow) {
-				throw CompileError("\"" + rootName + "\" is an array, so \"." + step.memberName
-					+ "\" needs an element: index it, as " + rootName + "[i]." + step.memberName);
-			}
+		if (!fromBuffer && !inMember && current.arrayLength && !current.isStdArray
+			&& isLocalStorage(binding.storageClass) && step.isArrow) {
 			operands.push_back(constantU32(0));
 			current.arrayLength.reset();
+		}
+		if (current.arrayLength) {
+			if (step.isArrow) {
+				throw CompileError(notAPointer(rootName));
+			}
+			throw CompileError("\"" + rootName + "\" is an array, so \"." + step.memberName
+				+ "\" needs an element: index it, as " + rootName + "[i]." + step.memberName);
 		}
 
 		const StructDecl* decl = current.namedType.empty()
@@ -709,14 +717,23 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		// A struct in a buffer holds its array with a stride, which is another type than the
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out
 		// struct is what the chain points at.
-		TypeTable::StructForm form;
-		if (!memberOwner || !_types.structForm(ownerAllBytes ? _types.arrayElementStruct(memberOwner->name, true)
-				: _types.namedStruct(memberOwner->name), form)) {
+		if (memberOwner) {
+			TypeTable::StructForm form;
+			if (!_types.structForm(ownerAllBytes ? _types.arrayElementStruct(memberOwner->name, true)
+					: _types.namedStruct(memberOwner->name), form)) {
+				throw CompileError("an array member in a buffer has no laid-out struct to take its type from");
+			}
+			outFieldType = form.declared[_types.storageLayoutFor(*memberOwner).memberOf[memberField]];
+			for (size_t dimension = memberOwner->fields[memberField].type.arrayRank(); dimension > current.arrayRank(); --dimension) {
+				outFieldType = _types.arrayElement(outFieldType);
+			}
+		} else if (binding.isBufferArrayReference()) {
+			outFieldType = binding.pointeeType;
+			for (size_t dimension = binding.pointeeMsl.arrayRank(); dimension > current.arrayRank(); --dimension) {
+				outFieldType = _types.arrayElement(outFieldType);
+			}
+		} else {
 			throw CompileError("an array member in a buffer has no laid-out struct to take its type from");
-		}
-		outFieldType = form.declared[_types.storageLayoutFor(*memberOwner).memberOf[memberField]];
-		for (size_t dimension = memberOwner->fields[memberField].type.arrayRank(); dimension > current.arrayRank(); --dimension) {
-			outFieldType = _types.arrayElement(outFieldType);
 		}
 	} else if (!current.namedType.empty() && !current.isPointer && arrayInBuffer) {
 		// A struct in a buffer, a member of another or an element of an array member, is the laid-out

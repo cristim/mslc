@@ -491,7 +491,8 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 				"and does not lower choosing another at run time");
 		}
 		if (named && named->pointeeMsl.arrayLength && !named->isBuffer
-			&& !(named->pointeeMsl.isStdArray && isLocalStorage(named->storageClass))) {
+			&& !(named->pointeeMsl.isStdArray
+				&& (isLocalStorage(named->storageClass) || named->isBufferArrayReference()))) {
 			const bool unsized = *named->pointeeMsl.arrayLength == UINT32_MAX;
 			throw CompileError(unsized ? "the threadgroup argument \"" + left.name + "\" is not assignable; assign through it"
 				: "array type " + typeName(named->pointeeMsl) + " is not assignable");
@@ -570,7 +571,9 @@ void Emitter::emitAssignment(const Expression& left, const Expression& right,
 		if (!target || !target->isStdArray || !target->arrayLength || target->isPointer) {
 			throw CompileError("assigning a braced list is lowered to an array<T, N> only");
 		}
-		value = emitInitListValue(*target, right);
+		Type valueType = *target;
+		valueType.addressSpace = AddressSpace::None;
+		value = emitInitListValue(valueType, right);
 	} else {
 		value = earlyValue != InvalidId ? earlyValue : emitExpression(right);
 	}

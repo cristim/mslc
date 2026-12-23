@@ -23,7 +23,7 @@ const Binding* Emitter::arrayRootBinding(const Expression& expression, size_t& d
 	}
 	const Binding& binding = *found;
 	const bool ownStorage = isLocalStorage(binding.storageClass);
-	return ownStorage && binding.isPointer && !binding.isBuffer && binding.bufferPointeeType == InvalidId
+	return (ownStorage || binding.isBufferArrayReference()) && binding.isPointer && !binding.isBuffer && binding.bufferPointeeType == InvalidId
 		&& binding.pointeeMsl.arrayRank() >= 2 && depth <= binding.pointeeMsl.arrayRank() ? &binding : nullptr;
 }
 
@@ -62,7 +62,11 @@ Id Emitter::emitLocalArrayIndex(const Expression& expression, bool asAddress) {
 
 	const Id address = _builder.emitTyped(spirv::OpAccessChain,
 		_types.pointer(binding.storageClass, type), operands);
-	return asAddress ? address : loadFrom(address, type);
+	if (asAddress) {
+		return address;
+	}
+	return binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer
+		? loadFromBuffer(address, type) : loadFrom(address, type);
 }
 
 std::optional<Type> Emitter::arrayExpressionType(const Expression& expression) {

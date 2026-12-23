@@ -665,6 +665,42 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 	if (pointee == InvalidId || !storageClass) {
 		throw CompileError("cannot determine what the reference \"" + declaration.name + "\" names");
 	}
+	// An array<T, N> in a buffer is laid out, a type of its own: it is the same array if the source spells it so.
+	if (*storageClass == spirv::StorageClass::PhysicalStorageBuffer) {
+		const std::optional<Type> written = placeType(place);
+		if (written && written->isStdArray && written->arrayLength && !written->isPointer
+			&& (declaration.type.isAuto || sameArrayType(declaration.type, *written))) {
+			const AddressSpace space = declaration.type.addressSpace;
+			if ((space != AddressSpace::Device && space != AddressSpace::Constant)
+				|| (space == AddressSpace::Constant) != inConstantSpace(place)) {
+				throw CompileError("the reference \"" + declaration.name + "\" is not in the address space of "
+					"the array it is bound to");
+			}
+			if (written->scalar == ScalarKind::Bool || written->isPacked || written->isMatrix()) {
+				throw CompileError("the reference \"" + declaration.name + "\" is to an array<T, N> of bool, "
+					"packed vectors or matrices in a buffer, which is not lowered");
+			}
+			const bool memberConst = written->isConst || hasConstMember(place);
+			if (memberConst && !constReference && declaration.bindings.empty()) {
+				throw CompileError("the reference \"" + declaration.name + "\" is not const but is bound to "
+					"constant memory or a const member");
+			}
+			Binding binding;
+			binding.id = address;
+			binding.isPointer = true;
+			binding.pointeeType = pointee;
+			binding.storageClass = *storageClass;
+			binding.pointeeMsl = *written;
+			binding.pointeeMsl.addressSpace = space;
+			binding.pointeeMsl.coherent = declaration.type.coherent || rootCoherent;
+			binding.pointeeMsl.isConst = declaration.type.isConst;
+			binding.structType = written->namedType.empty() ? nullptr : _unit.findStruct(written->namedType);
+			binding.readOnly = constReference || rootReadOnly || memberConst;
+			binding.isAddress = true;
+			_bindings[declaration.name] = binding;
+			return;
+		}
+	}
 	// A buffer lays an array out apart from a local one, and only indexing to a value of its own reads that.
 	if (cArray && *storageClass == spirv::StorageClass::PhysicalStorageBuffer && (type->arrayRank() != 1
 			|| !type->namedType.empty() || type->isPacked || type->scalar == ScalarKind::Bool)) {

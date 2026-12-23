@@ -368,13 +368,21 @@ struct Parameter {
 	// of it. A reference to const cannot change it, so it is passed as a copy.
 	bool isMutableReference() const {
 		return isReference && !type.isConst && type.resource == ResourceKind::None && !isDeviceReference()
+			&& !isMemoryArrayReference()
 			&& type.addressSpace != AddressSpace::Threadgroup && type.addressSpace != AddressSpace::Constant;
 	}
 
 	// "device T &": it names the caller's device memory itself, so it is passed as an address.
 	bool isDeviceReference() const {
-		return isReference && !type.isPointer && type.resource == ResourceKind::None
+		return isReference && !type.isPointer && !type.arrayLength && type.resource == ResourceKind::None
 			&& type.addressSpace == AddressSpace::Device;
+	}
+
+	// "device array<T, N>& r" or the threadgroup one: the callee reaches the caller's array where it is, with no
+	// copy in or out. A constant one is passed by value, as any constant reference.
+	bool isMemoryArrayReference() const {
+		return isReference && !type.isPointer && type.isStdArray && type.arrayLength
+			&& (type.addressSpace == AddressSpace::Device || type.addressSpace == AddressSpace::Threadgroup);
 	}
 };
 
