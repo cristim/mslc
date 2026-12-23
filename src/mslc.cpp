@@ -77,6 +77,7 @@ namespace {
 		mslc::addSimdgroupMatrixLibrary(preprocessed);
 		mslc::Parser parser(preprocessed.tokens);
 		parser.setSeeds(seeds);
+		// Not const: the emitter adds the closure types of lambdas to it.
 		mslc::TranslationUnit unit = [&]() {
 			try {
 				return parser.parse();

@@ -217,6 +217,7 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, u
 	binding.readOnly = parameter.type.isConst
 		|| parameter.type.addressSpace == AddressSpace::Constant;
 	binding.memberIndex = memberIndex;
+	binding.referencedLength = parameter.referencedLength;
 	_bindings[parameter.name] = binding;
 
 	// The Metal index says which buffer the app bound at that slot. Every
