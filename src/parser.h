@@ -917,6 +917,8 @@ private:
 	ExpressionPtr parseCast();
 	ExpressionPtr parseNamedCast();
 	ExpressionPtr parsePointerCast();
+	ExpressionPtr parseReinterpretCast();
+	void checkPointerCastTarget(const Type& target) const;
 
 	std::optional<Type> peekCastTargetName(size_t& nameTokens);
 	ExpressionPtr parseLogicalOr();

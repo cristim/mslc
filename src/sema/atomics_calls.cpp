@@ -50,7 +50,80 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
 
+// "(device atomic_uint *)&s.n": a cast of plain memory to an atomic pointer, as an atomic function's pointer
+// argument. The operand's own address is the atomic's; its memory has to hold a 32-bit scalar.
+Id Emitter::atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat) {
+	const Type& target = *cast.constructType;
+	const bool isFloatTarget = target.scalar == ScalarKind::Float;
+	if (target.scalar != ScalarKind::UInt && target.scalar != ScalarKind::Int && !(isFloatTarget && isFloat)) {
+		throw CompileError(function + " does not take a cast to " + typeName(target));
+	}
+	if (target.addressSpace == AddressSpace::Constant) {
+		throw CompileError(function + " takes a device or threadgroup atomic, not one in the constant address space");
+	}
+	if (target.isConst && function != "atomic_load_explicit") {
+		throw CompileError(function + " changes the atomic, and the cast makes it const; only "
+			"atomic_load_explicit reads it");
+	}
+	const bool threadgroup = target.addressSpace == AddressSpace::Threadgroup;
+	const Expression& operand = *cast.arguments[0];
+
+	Id address = InvalidId;
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& place = *operand.left;
+		if (inConstantSpace(place)) {
+			throw CompileError("a cast from a pointer in the constant address space to one in the "
+				+ std::string(addressSpaceName(target.addressSpace)) + " one converts between mismatching address "
+				"spaces, which Metal rejects");
+		}
+		address = emitPlaceAddress(place);
+	} else if (!threadgroup && pointerForm(operand)) {
+		const Binding& from = *pointerRoot(operand);
+		if (from.pointeeMsl.addressSpace != AddressSpace::Device) {
+			throw CompileError("a cast from a pointer in the " + std::string(addressSpaceName(from.pointeeMsl.addressSpace))
+				+ " address space to one in the device one converts between mismatching address spaces, which Metal "
+				"rejects");
+		}
+		Parameter source;
+		source.type = from.pointeeMsl;
+		source.type.isPointer = true;
+		source.type.isConst = true;
+		source.name = "cast operand";
+		address = bufferPointerArgument(operand, source, "the operand of a pointer cast");
+	} else {
+		throw CompileError(function + " takes a cast of &place or of a pointer into a buffer to an atomic pointer; "
+			"this operand is not one");
+	}
+
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	const auto wanted = threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::PhysicalStorageBuffer;
+	const std::optional<ScalarKind> held = _types.scalarKindOf(valueTypeAt(address));
+	if (!storage || *storage != wanted) {
+		throw CompileError("the operand of a cast to " + typeName(target) + " is not in the "
+			+ addressSpaceName(target.addressSpace) + " address space");
+	}
+	if (!held || (*held != ScalarKind::UInt && *held != ScalarKind::Int && *held != ScalarKind::Float)) {
+		throw CompileError(function + " takes a cast of a uint, int or float place to an atomic pointer");
+	}
+	isSigned = target.scalar == ScalarKind::Int;
+	if (isFloat) {
+		*isFloat = isFloatTarget;
+	}
+	if (*held == target.scalar) {
+		return address;
+	}
+	// A variable in Workgroup storage has no reinterpretation.
+	if (threadgroup) {
+		throw CompileError(function + " takes a cast of a threadgroup place of the atomic's own type only");
+	}
+	return _builder.emitTyped(spirv::OpBitcast,
+		_types.pointer(wanted, _types.scalar(target.scalar)), { address });
+}
+
 Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
+	if (argument.kind == ExpressionKind::Construct && argument.isPointerCast && argument.constructType->isAtomic) {
+		return atomicCastAddress(argument, function, isSigned, isFloat);
+	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;

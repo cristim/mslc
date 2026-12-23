@@ -101,6 +101,7 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		const Binding* local = root.kind == ExpressionKind::Identifier && !root.fileScope
 			? findResourceBinding(root.name) : nullptr;
 		argument.inConstant = inConstantSpace(expression);
+		argument.inDevice = inDeviceSpace(expression);
 		argument.inThread = local && !local->isBuffer && local->bufferPointeeType == InvalidId
 			&& local->storageClass == spirv::StorageClass::Function && !argument.inConstant;
 		argument.changeable = argument.inThread && !local->readOnly && !hasConstMember(expression);
@@ -355,6 +356,22 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 	if (type.resource != ResourceKind::None) {
 		const Binding* binding = argument.kind == OverloadArgument::Kind::Resource ? argument.binding : nullptr;
 		return binding && sameResourceType(binding->pointeeMsl, type) ? exact(-1) : none;
+	}
+	if (parameter.isDeviceReference()) {
+		// It binds a device place of exactly its type; a non-const one cannot bind a const place.
+		if (argument.kind != OverloadArgument::Kind::Variable || !argument.inDevice
+			|| isVectorComponent(*argument.expression)) {
+			return none;
+		}
+		const Id to = declaredTypeOf(type);
+		const Id from = _builder.typeOf(argument.value);
+		const std::string* named = !type.namedType.empty() ? _types.structNameOf(from, nullptr) : nullptr;
+		if (!type.isConst && readOnlyRoot(storeRoot(*argument.expression))) {
+			return none;
+		}
+		return (from == to || (named && *named == type.namedType))
+			&& type.enumName == (argument.tag ? *argument.tag : std::string())
+			? exact(type.isConst ? 1 : 0) : none;
 	}
 	if (type.isPointer || type.arrayLength) {
 		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
@@ -821,6 +838,39 @@ bool Emitter::isConstReferenceByPointer(const FunctionDecl& function, size_t ind
 	return false;
 }
 
+// The type a "device T &" parameter's address points at: T as a buffer holds it.
+Id Emitter::deviceReferentType(const Type& type) {
+	Type pointer = type;
+	pointer.isPointer = true;
+	return bufferParamTypes(pointer).first;
+}
+
+// The address a "device T &" parameter takes: the argument has to be a place in device memory of exactly T.
+Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter& parameter,
+	const std::string& callee, size_t position) {
+	const std::string what = "argument " + std::to_string(position) + " of the call to \"" + callee + "\"";
+	if ((argument.kind != ExpressionKind::Identifier && argument.kind != ExpressionKind::Index
+		&& argument.kind != ExpressionKind::Member) || !inDeviceSpace(argument) || isVectorComponent(argument)) {
+		throw CompileError(what + " has to be a variable, an element or a member in device memory, which "
+			"parameter \"" + parameter.name + "\" is a reference to");
+	}
+	rejectPlaceThroughConditional(argument, "binding a reference to");
+	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
+		throw CompileError(what + " is const, and parameter \"" + parameter.name
+			+ "\" is a reference that can change it");
+	}
+	const Id address = emitPlaceAddress(argument);
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
+		|| valueTypeAt(address) != deviceReferentType(parameter.type)) {
+		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
+			+ typeName(parameter.type) + "; a conversion would make a temporary");
+	}
+	// A buffer's own address has a pointer type without the parameter's decorations.
+	const Id wanted = _types.pointer(spirv::StorageClass::PhysicalStorageBuffer, deviceReferentType(parameter.type));
+	return _builder.typeOf(address) == wanted ? address : _builder.emitTyped(spirv::OpBitcast, wanted, { address });
+}
+
 // The variable of this function that an argument names whole, which is passed itself; otherwise InvalidId.
 Id Emitter::wholeVariable(const Expression& argument, Id type) {
 	const Binding* binding = argument.kind == ExpressionKind::Identifier ? findBinding(argument) : nullptr;
@@ -875,6 +925,9 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				const Id element = bufferParamTypes(parameter.type).first;
 				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 					_types.isBool(element) ? _types.boolStorage(element) : element));
+			} else if (parameter.isDeviceReference()) {
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
+					deviceReferentType(parameter.type)));
 			} else {
 				helper.parameterTypes.push_back(parameter.type.isPointer
 					? _types.pointer(spirv::StorageClass::Function,
@@ -1108,6 +1161,13 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 				argumentOperands[i] = stdlibArgumentOperand(_builder.typeOf(value));
 			}
 			return convertImplicit(value, helper.parameterTypes[first + i]);
+		}
+		if (parameter.isDeviceReference()) {
+			const Id address = deviceReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1);
+			if (parameter.type.enumName.empty()) {
+				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(address));
+			}
+			return address;
 		}
 		if (parameter.isMutableReference()) {
 			const Id ref = referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts);

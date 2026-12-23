@@ -747,7 +747,7 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool i
 		}
 		return base;
 	}
-	if (operand.kind != ExpressionKind::Identifier || (operand.templateDependent && !instanced)) {
+	if (operand.kind != ExpressionKind::Identifier) {
 		return std::nullopt;
 	}
 	if (_structBody) {
@@ -763,14 +763,14 @@ std::optional<Type> Parser::declaredObjectType(const Expression& operand, bool i
 				continue;
 			}
 			// A dependent name is sized by sema, except a reference to an array, which sema sees as a pointer.
-			if (operand.templateDependent && !scope->arrayReferences.count(operand.name)) {
+			if (operand.templateDependent && !instanced && !scope->arrayReferences.count(operand.name)) {
 				return std::nullopt;
 			}
 			const auto type = scope->objectTypes.find(operand.name);
 			return type == scope->objectTypes.end() ? std::nullopt : std::optional<Type>(type->second);
 		}
 	}
-	if (operand.templateDependent) {
+	if (operand.templateDependent && !instanced) {
 		return std::nullopt;
 	}
 	for (const VariableDeclaration& global: _unit.globals) {
