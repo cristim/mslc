@@ -605,6 +605,8 @@ struct VariableDeclaration {
 	// spells, and isReference says the list followed "&" or "&&" (isForwarding).
 	std::vector<std::string> bindings;
 	bool isForwarding = false;
+	// A static data member of a struct: a file-scope constant named "Struct::member".
+	bool isStaticMember = false;
 
 	// A sampler local: the state its options spell.
 	std::optional<SamplerState> sampler;
@@ -861,6 +863,9 @@ struct ClassInstanceSeed {
 	size_t notBefore = 0;
 };
 
+struct StructMember;
+using StructMembers = std::map<std::string, StructMember>;
+
 // A function template, kept as tokens and the parser's name state where it was declared, so
 // that each instantiation re-parses it with its arguments bound (see instantiateTemplate).
 struct FunctionTemplate {
@@ -923,6 +928,8 @@ struct FunctionTemplate {
 	// is resolved against an expansion of the template for one pack size, which names the template it is of.
 	std::optional<size_t> packAt;
 	const FunctionTemplate* packOrigin = nullptr;
+	// The member constants and types of every struct the file makes, which "T::name" in an instance reads.
+	std::shared_ptr<StructMembers> members;
 	// Set for a generic lambda's operator(), a member template of its closure: its captures, and the block
 	// scopes it is written in, which an instance is read in.
 	std::shared_ptr<LambdaInfo> lambda;

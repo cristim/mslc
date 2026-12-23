@@ -734,7 +734,8 @@ std::shared_ptr<const ClassTemplate> Parser::selectDefinition(const ClassTemplat
 // helpers named after it, are read where the template is used, and each distinct argument list is one
 // struct. A member function sees what the template's declaration sees: it counts as declared where the
 // template is, so a function written after the template is not one it can call.
-std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments) {
+std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
+	const std::string& member) {
 	const std::string quoted = "the class template \"" + declaration.name + "\"";
 	const std::vector<TemplateParameter>& parameters = declaration.parameters;
 	if (arguments.size() > parameters.size()) {
@@ -809,6 +810,15 @@ std::string Parser::instantiateClass(const ClassTemplate& declaration, std::vect
 		return instance;
 	}
 	if (_frozenClasses) {
+		// "Box<T>::k" needs only the member, which an instance made after this template's names were taken has too.
+		// A member type that names a struct or enum this parser does not have needs the instance, as any other name.
+		if (const auto found = member.empty() ? _structMembers->end() : _structMembers->find(instance + "::" + member);
+			found != _structMembers->end()) {
+			const std::optional<Type>& alias = found->second.alias;
+			if (!alias || (alias->enumName.empty() && (alias->namedType.empty() || _unit.findStruct(alias->namedType)))) {
+				return instance;
+			}
+		}
 		if (const auto seeded = _seedKeys.find(instance); seeded != _seedKeys.end() && seeded->second <= _frozenAt) {
 			throw ClassTemplateError("the instance \"" + instance + "\" of " + quoted + " is named inside a function "
 				"template, but its argument types are declared after the template; declare them above it");

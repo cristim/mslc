@@ -1509,7 +1509,7 @@ no value differed in those, but two shapes found by review differed and are now 
 below the template that rebinds a name, and a later overload found by argument-dependent lookup).
 
 - Refused, with a diagnostic naming the template and the arguments: partial and explicit specialisation,
-  `class` and `union` templates, a base list, a forward declaration, static data members (also refused in a
+  `class` and `union` templates, a base list, a forward declaration (also refused in a
   plain struct),
   instantiation deeper than 64 (Apple: 1024), and any error inside the instance.
 - An instance first named inside a function template or a member function template (`Box<T> b;` with T the
@@ -1827,6 +1827,25 @@ emitted. The module is the one the same shader written with plain names gives. T
 Apple accepts, and mslc refuses (each a loud error): reassigning a pointer, a pointer from a conditional, `p[n]` for
 n other than 0, a pointer-returning helper whose body is more than one return statement or that takes a value that is
 not a texture or sampler, an overloaded such helper, and a pointer to a pointer.
+
+## Static data members (#532)
+
+A `static constant` or `static constexpr constant` member with an initialiser in the class is the file-scope
+constant `S::k`, for class templates one per instance. `static constexpr T k` without `constant` is refused, as
+`constexpr T k` is at file scope. Valid source that is refused:
+
+- An initialiser that names a field of the struct where it is not evaluated, as in `sizeof(v)`.
+- A member that is not a constant, one without an initialiser, an out-of-class definition, and a member whose type
+  is the struct it is in.
+- `s.k` where the parser does not know the type of `s`: a call's result, an `auto` local, a conditional, a cast,
+  pointer arithmetic (`(s+1)->k`). Write `S::k`.
+- Every static member of a class template instance is evaluated when the instance is made, used or not, so one that
+  is ill-formed for those arguments (`10 / N` with `N` = 0, `T::nothing`) is refused; C++ takes it.
+- A member type `typename T::type` is found where `T` is bound to a struct; a member function `T::f()` and an
+  enumerator `T::e` are not (as before #532).
+
+`s.k` is a constant expression only when `s` is a name, a member or an element; otherwise the object is evaluated and
+the value is no longer constant. `__attribute__((aligned))` and `alignas` on a static member are refused.
 
 ## `metal::array<T, N>` (#362)
 

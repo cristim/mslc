@@ -6,6 +6,9 @@ namespace mslc {
 FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const std::vector<TemplateArgument>& arguments,
 	bool withBody) {
 	restoreNames(*namesAt(declaration));
+	if (declaration.members) {
+		_structMembers = declaration.members;
+	}
 	// A generic lambda's instance is read where the lambda is written, its captures in the innermost block.
 	LambdaFrame frame;
 	if (declaration.lambda) {
@@ -429,6 +432,9 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 	Parser parser(parameter.defaultTokens);
 	parser._frozenAt = declaration.endAt;
 	parser.restoreNames(*Parser::namesAt(declaration));
+	if (declaration.members) {
+		parser._structMembers = declaration.members;
+	}
 	const Parser::LocalScope scope(parser);
 	if (!declaration.memberOf.empty()) {
 		parser.bindMemberTypes(declaration.memberOf);

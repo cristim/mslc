@@ -230,7 +230,9 @@ TranslationUnit Parser::parse() {
 			spelled.erase(parameter.name);
 		}
 		for (const auto& [key, kind]: _declared) {
+			// A struct's member is reached through its struct, which the template does not spell.
 			if (kind != "function" && key.find('<') == std::string::npos && !declaration.declaredBefore.count(key)
+				&& !_structMembers->count(key)
 				&& spelled.count(unqualifiedName(key))) {
 				throw CompileError("the name \"" + key + "\" is declared after the class template \""
 					+ declaration.name + "\", whose instance \"" + _seeds[i].instance + "\" a function template "
@@ -266,6 +268,7 @@ TranslationUnit Parser::parse() {
 			for (FunctionTemplate& declaration: *list) {
 				declaration.file = file;
 				declaration.seeds = _seedList;
+				declaration.members = _structMembers;
 				for (const TemplateParameter& parameter: declaration.parameters) {
 					if (parameter.defaultFrom) {
 						parameter.defaultFrom->file = file;
@@ -277,6 +280,7 @@ TranslationUnit Parser::parse() {
 		for (ExplicitSpecialization& specialization: _unit.specializations) {
 			specialization.declaration.file = file;
 			specialization.declaration.seeds = _seedList;
+			specialization.declaration.members = _structMembers;
 		}
 	}
 	resolveEntryInstantiations();

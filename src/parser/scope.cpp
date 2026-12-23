@@ -502,9 +502,12 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 				try {
 					std::vector<TemplateArgument> arguments = self.parseTemplateArguments(named->name);
 					at = self._position - saved;
-					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments))
+					const std::string member = self.at(TokenKind::ColonColon) && self.lookahead().kind == TokenKind::Identifier
+						&& self.lookahead(2).kind != TokenKind::ColonColon ? std::string(self.lookahead().text) : std::string();
+					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments), member)
 						: self.instantiateAlias(*alias, std::move(arguments));
 					out.parts.back() = instance.substr(named->name.size() - named->spelled.size());
+					out.instance = declaration ? instance : std::string();
 				} catch (const ClassTemplateError&) {
 					self._position = saved;
 					throw;

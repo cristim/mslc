@@ -29,6 +29,24 @@ struct StdlibLookup {
 };
 StdlibLookup stdlibLookup(std::string_view scope, std::string_view name);
 
+struct ConstantInt {
+	int64_t value;
+	ScalarKind kind;
+};
+
+struct ConstantIntArray {
+	std::vector<int64_t> values;
+	ScalarKind kind;
+};
+
+// A struct's static data member or member type, for a template that reaches the struct through a parameter and so
+// may have been written, and have its names, before the struct was.
+struct StructMember {
+	std::optional<Type> alias;
+	std::optional<ConstantInt> value;
+	std::optional<ConstantIntArray> array;
+};
+
 // A template argument that makes a template's declaration ill-formed (an enable_if that is not
 // satisfied). During overload resolution it removes that template from the candidates, as in C++
 // (SFINAE); anywhere else it is an error like any other.
@@ -114,10 +132,6 @@ class Parser {
 
 	// A const or constexpr integer whose initialiser folded, so an array length may name it.
 	// File-scope ones are kept by qualified name, local ones in the block that declares them.
-	struct ConstantInt {
-		int64_t value;
-		ScalarKind kind;
-	};
 	std::map<std::string, ConstantInt> _constantInts;
 	// The file-scope constants that are or read a function constant, with the resource index each gives.
 	std::map<std::string, std::optional<FunctionConstantIndex>> _constantIndexes;
@@ -126,11 +140,12 @@ class Parser {
 	// A const or constexpr one-dimensional array of integers whose elements all folded, so a
 	// constant expression may index it (an attribute index written xlt_remap[0]). Kept like
 	// _constantInts: file-scope ones here, local ones in the block that declares them.
-	struct ConstantIntArray {
-		std::vector<int64_t> values;
-		ScalarKind kind;
-	};
 	std::map<std::string, ConstantIntArray> _constantIntArrays;
+	// By qualified name, shared with every function template of the file.
+	std::shared_ptr<StructMembers> _structMembers = std::make_shared<StructMembers>();
+	// Whether "Struct::name", a member of a type that depends on a template parameter, is a static data member or a
+	// member type, declaring it here if the names this parser started from are older than the struct.
+	bool findDependentMember(const std::string& name);
 	// The struct whose body is being parsed, so an array length can tell a member from a constant.
 	const StructDecl* _structBody = nullptr;
 	std::map<std::string, ScalarKind> _enumUnderlying; // tag or anonymous typedef name -> underlying type
@@ -271,7 +286,7 @@ private:
 	StructDecl parseStructDeclaration();
 	class LocalScope;
 	void parseStructBody(StructDecl& decl, uint32_t headAligned = 0);
-	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope);
+	void parseStructItem(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion = false);
 	bool atAnonymousAggregate() const;
 	void parseAnonymousAggregate(StructDecl& decl, std::optional<LocalScope>& memberScope, bool inUnion);
 	bool parseStructFunction(StructDecl& decl);
@@ -284,6 +299,14 @@ private:
 	bool atElaboratedStructLocal();
 	size_t attributeTokensAhead(size_t offset) const;
 	void parseStructMemberType(StructDecl& decl);
+	// "static constant T k = v;" in a body, from the first declarator on: the file-scope constant "Struct::k",
+	// bound to "k" as a member type is.
+	void parseStaticDataMembers(const StructDecl& decl, std::optional<LocalScope>& memberScope, const Type& shared,
+		const Type& base);
+	// Whether "Struct::member" is a static data member; "Struct" has to name a struct.
+	bool isStaticMember(const std::string& name) const;
+	// "s.k" and "p->k" naming a static data member, as that constant; null for any other member access.
+	ExpressionPtr staticMemberAccess(Expression& member);
 	void bindMemberTypes(const std::string& structName);
 	std::map<std::string, std::vector<std::pair<std::string, std::string>>> _memberTypeNames;
 	static std::string unqualifiedName(const std::string& name);
@@ -511,7 +534,9 @@ private:
 	std::string instantiateAlias(const AliasTemplate& alias, std::vector<TemplateArgument> arguments);
 	std::map<std::string, std::shared_ptr<const AliasTemplate>> _aliasTemplates;
 	// The qualified name of the instance, declared if it is new.
-	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments);
+	// member is the name that follows "::" after the arguments, when nothing follows that name.
+	std::string instantiateClass(const ClassTemplate& declaration, std::vector<TemplateArgument> arguments,
+		const std::string& member = {});
 	TemplateArgument parseTemplateArgument();
 	// Refuses a template parameter pack on a template that does not take one.
 	static void rejectPack(const std::vector<TemplateParameter>& parameters, const char* owner);
@@ -575,6 +600,8 @@ private:
 		std::vector<std::string> parts;
 		bool global = false;
 		size_t tokens = 0;
+		// The class template instance the last part with arguments names, in full: the part drops its namespaces.
+		std::string instance;
 	};
 
 	// A name as it is declared in the namespace the parser is in.
@@ -651,7 +678,8 @@ private:
 	// With "alternatives", a name that finds several functions is their overload set, not an
 	// ambiguity: they are returned there and the first is the result.
 	std::string resolveName(const QualifiedName& name, std::vector<std::string>* alternatives = nullptr) const;
-	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives) const;
+	std::string resolveNameUnchecked(const QualifiedName& name, std::vector<std::string>* alternatives,
+		bool& dependentMember) const;
 	// While an instance of a class template is read: the names its template was declared above.
 	const std::set<std::string>* _definedNames = nullptr;
 	// The declarations an unqualified name finds at the innermost namespace level that has
