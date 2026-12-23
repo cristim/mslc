@@ -853,7 +853,9 @@ bool Emitter::isConstReferenceByPointer(const FunctionDecl& function, size_t ind
 Id Emitter::deviceReferentType(const Type& type) {
 	Type pointer = type;
 	pointer.isPointer = true;
-	return bufferParamTypes(pointer).first;
+	const Id element = bufferParamTypes(pointer).first;
+	// A bool in memory is its stored byte; an OpTypeBool has no layout there.
+	return _types.isBool(element) ? _types.boolStorage(element) : element;
 }
 
 // The address a "device T &" parameter takes: the argument has to be a place in device memory of exactly T.
@@ -869,6 +871,12 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 	if (!parameter.type.isConst && (readOnlyRoot(storeRoot(argument)) || hasConstMember(argument))) {
 		throw CompileError(what + " is const, and parameter \"" + parameter.name
 			+ "\" is a reference that can change it");
+	}
+	// A packed vector and an unpacked one differ in size and alignment, and Apple binds neither to the other.
+	if (const std::optional<Type> place = placeType(argument);
+		place && !place->isPointer && place->namedType.empty() && place->isPacked != parameter.type.isPacked) {
+		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
+			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
 	Id address = preAddress;
 	if (parameter.type.isAtomic) {
@@ -889,12 +897,14 @@ Id Emitter::deviceReferenceArgument(const Expression& argument, const Parameter&
 		address = emitPlaceAddress(argument);
 	}
 	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	Type pointer = parameter.type;
+	pointer.isPointer = true;
 	// A buffer bound by reference is the Block form of its struct, laid out like the element form.
 	const Id referred = storage ? valueTypeAt(address) : InvalidId;
 	const std::string* named = referred != InvalidId && !parameter.type.namedType.empty()
 		? _types.structNameOf(referred, nullptr) : nullptr;
 	if (!storage || *storage != spirv::StorageClass::PhysicalStorageBuffer
-		|| (referred != deviceReferentType(parameter.type) && !(named && *named == parameter.type.namedType))) {
+		|| (referred != bufferParamTypes(pointer).first && !(named && *named == parameter.type.namedType))) {
 		throw CompileError(what + " is not the type of parameter \"" + parameter.name + "\", "
 			+ typeName(parameter.type) + "; a conversion would make a temporary");
 	}
