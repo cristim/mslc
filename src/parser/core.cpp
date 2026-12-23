@@ -166,7 +166,11 @@ size_t Parser::line() const {
 std::shared_ptr<const Parser::Names> Parser::namesAt(const FunctionTemplate& declaration) {
 	if (!declaration.names) {
 		Parser replay(*declaration.file);
+		if (declaration.functionCopies) {
+			replay._sharedHelpers = declaration.functionCopies;
+		}
 		replay._stopAt = declaration.endAt;
+		replay._typeNamedCoherent = declaresTypeCoherent(replay._tokens);
 		if (declaration.seeds) {
 			replay.setSeeds(*declaration.seeds);
 		}
@@ -192,6 +196,14 @@ void Parser::setSeeds(std::vector<ClassInstanceSeed> seeds) {
 }
 
 TranslationUnit Parser::parse() {
+	// Over the tokens, since a template's body is not parsed until it is instantiated.
+	_unit.deviceCoherence = spellsDeviceCoherence(_tokens);
+	_typeNamedCoherent = declaresTypeCoherent(_tokens);
+
+	_unit.namesPackedType = std::any_of(_tokens.begin(), _tokens.end(), [](const Token& token) {
+		Type type;
+		return token.text == "packed_vec" || isPackedVectorName(token.text, type);
+	});
 	while (!at(TokenKind::EndOfFile)) {
 		parseTopLevel();
 	}
@@ -225,7 +237,9 @@ TranslationUnit Parser::parse() {
 			spelled.erase(parameter.name);
 		}
 		for (const auto& [key, kind]: _declared) {
+			// A struct's member is reached through its struct, which the template does not spell.
 			if (kind != "function" && key.find('<') == std::string::npos && !declaration.declaredBefore.count(key)
+				&& !_structMembers->count(key)
 				&& spelled.count(unqualifiedName(key))) {
 				throw CompileError("the name \"" + key + "\" is declared after the class template \""
 					+ declaration.name + "\", whose instance \"" + _seeds[i].instance + "\" a function template "
@@ -257,21 +271,76 @@ TranslationUnit Parser::parse() {
 	}
 	if (!_unit.templates.empty() || !_unit.entryTemplates.empty() || !_unit.specializations.empty()) {
 		const auto file = std::make_shared<const std::vector<Token>>(_tokens);
-		for (FunctionTemplate& declaration: _unit.templates) {
-			declaration.file = file;
-			declaration.seeds = _seedList;
-		}
-		for (FunctionTemplate& declaration: _unit.entryTemplates) {
-			declaration.file = file;
-			declaration.seeds = _seedList;
+		for (std::deque<FunctionTemplate>* list: { &_unit.templates, &_unit.entryTemplates }) {
+			for (FunctionTemplate& declaration: *list) {
+				declaration.file = file;
+				declaration.seeds = _seedList;
+				declaration.members = _structMembers;
+				declaration.functionCopies = _sharedHelpers;
+				for (const TemplateParameter& parameter: declaration.parameters) {
+					if (parameter.defaultFrom) {
+						parameter.defaultFrom->file = file;
+						parameter.defaultFrom->seeds = _seedList;
+					}
+				}
+			}
 		}
 		for (ExplicitSpecialization& specialization: _unit.specializations) {
 			specialization.declaration.file = file;
 			specialization.declaration.seeds = _seedList;
+			specialization.declaration.members = _structMembers;
 		}
 	}
 	resolveEntryInstantiations();
+	// A definition spelled like its prototype has replaced it and taken its annotation, so one left here would be lost.
+	for (const FunctionTemplate& declaration: _unit.entryTemplates) {
+		const bool lost = !declaration.hasBody && declaration.userAnnotation && std::any_of(_unit.entryTemplates.begin(),
+			_unit.entryTemplates.end(), [&](const FunctionTemplate& other) {
+				return other.hasBody && other.name == declaration.name && other.userAnnotation != declaration.userAnnotation;
+			});
+		if (lost) {
+			throw CompileError("the entry-point template \"" + declaration.name + "\" is declared with "
+				"[[user_annotation]] and its definition, which is not spelled the same way (parameter names included), "
+				"has no such annotation; put the same one on the definition");
+		}
+	}
+	checkHostNames();
 	return std::move(_unit);
+}
+
+// MSL 5.1.10: a host tells entry points apart by host_name, or the source name without one, so those names differ,
+// whether or not a stage is selected. Entry points of one source name are C++ overloads, so their parameter types
+// differ too. An instantiation's name is the one a host sees, so it takes no part in the second rule.
+void Parser::checkHostNames() const {
+	std::set<size_t> instantiations;
+	for (const PendingEntryInstantiation& pending: _pendingEntryInstantiations) {
+		instantiations.insert(pending.slotIndex);
+	}
+	std::set<std::string> taken;
+	std::multimap<std::string, const FunctionDecl*> declared;
+	for (size_t i = 0; i < _unit.functions.size(); ++i) {
+		const FunctionDecl& function = _unit.functions[i];
+		if (!taken.insert(function.apiName()).second) {
+			throw CompileError("two entry points are named \"" + function.apiName()
+				+ "\"; entry points are identified by name, so the names must differ");
+		}
+		if (instantiations.count(i)) {
+			continue;
+		}
+		const auto [first, last] = declared.equal_range(function.name);
+		// sameParameterTypes also keys helpers, whose signatures leave volatile out, so it is compared here.
+		const auto redefines = [&](const auto& other) {
+			return sameParameterTypes(*other.second, function) && std::equal(function.parameters.begin(),
+				function.parameters.end(), other.second->parameters.begin(), [](const Parameter& a, const Parameter& b) {
+					return a.type.isVolatile == b.type.isVolatile || !(a.type.isPointer || a.isReference);
+				});
+		};
+		if (std::any_of(first, last, redefines)) {
+			throw CompileError("redefinition of \"" + function.name
+				+ "\": two entry points of this name take the same parameter types, whatever their host names");
+		}
+		declared.emplace(function.name, &function);
+	}
 }
 
 void Parser::parseDeclaration() {
@@ -387,6 +456,7 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	rejectDeductionGuide();
 	if (tryParseHelperFunction()) {
 		return;
 	}
@@ -423,7 +493,7 @@ bool Parser::atAttributedVariable() const {
 
 bool Parser::atFileScopeConstant() {
 	return libraryResourcePrefixTokens() || (at(TokenKind::Identifier)
-		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text)
+		&& (isTypeQualifier(current().text) || addressSpaceFor(current().text) || atCoherentQualifier(_position)
 			|| isResourceTypeName(current().text)
 			|| (current().text == "metal" && lookahead().kind == TokenKind::ColonColon
 				&& lookahead(2).kind == TokenKind::Identifier && isResourceTypeName(lookahead(2).text))));
@@ -581,6 +651,7 @@ void Parser::parseNamespaceAlias() {
 
 // The type a "using N = type;" names, up to the ";".
 Type Parser::parseAliasTarget() {
+	const size_t from = _position;
 	const Type target = parseType();
 	if (target.isPointer && target.arrayLength) {
 		throw CompileError("a type alias of an array of pointers is not supported");
@@ -588,7 +659,20 @@ Type Parser::parseAliasTarget() {
 	if (target.addressSpace != AddressSpace::None && !target.isPointer) {
 		throw CompileError("a type alias of a type with an address space is not supported");
 	}
-	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)) {
+	// "using U = T;" in an instance, T bound to a struct declared below the template: the target has to be spelled
+	// through a parameter or an alias in a block.
+	const auto spelledThroughBound = [&] {
+		for (size_t i = from; i < _position; ++i) {
+			const std::string* bound = _tokens[i].kind == TokenKind::Identifier
+				? blockName(std::string(_tokens[i].text)) : nullptr;
+			if (bound && (bound->rfind("<template ", 0) == 0 || bound->rfind("<alias ", 0) == 0)) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!target.namedType.empty() && !_unit.findStruct(target.namedType) && !isDeductionMarker(target)
+		&& !spelledThroughBound()) {
 		throw CompileError("unknown type name \"" + target.namedType + "\" in a type alias");
 	}
 	return target;
@@ -657,11 +741,9 @@ void Parser::parseUsing() {
 
 	// "using T = type;" is "typedef type T;".
 	if (at(TokenKind::Identifier) && (lookahead().kind == TokenKind::Assign || lookahead().kind == TokenKind::LBracket)) {
-		if (lookahead().kind == TokenKind::LBracket) {
-			throw CompileError("an attribute on a type alias is not supported");
-		}
 		const std::string spelled(advance().text);
-		advance();
+		skipStandardAttributes(AttributeTarget::Declaration);
+		expect(TokenKind::Assign, "after the name of a type alias");
 		// "using B = A;" where A is a struct that is declared and not yet defined, or a typedef that waits for one:
 		// B waits for the same struct.
 		if (_blocks.empty() && at(TokenKind::Identifier) && lookahead().kind == TokenKind::Semicolon) {
@@ -908,6 +990,31 @@ static void rejectParameterNames(const Expression& expression, const std::vector
 	}
 }
 
+size_t closingAngle(const std::vector<Token>& tokens, size_t less) {
+	int angles = 1;
+	int parentheses = 0;
+	size_t close = less + 1;
+	for (; close < tokens.size() && angles > 0; ++close) {
+		const TokenKind token = tokens[close].kind;
+		if (token == TokenKind::LParen) {
+			++parentheses;
+		} else if (token == TokenKind::RParen && --parentheses < 0) {
+			break;
+		} else if (token == TokenKind::EndOfFile) {
+			break;
+		} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
+			// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
+			break;
+		} else if (parentheses == 0) {
+			angles += token == TokenKind::Less ? 1 : 0;
+			angles -= token == TokenKind::Greater ? 1 : 0;
+			angles -= token == TokenKind::ShiftRight ? 2 : 0;
+		}
+	}
+	// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
+	return angles == 0 ? close - 1 : 0;
+}
+
 // "= value" after a helper's parameter. It is read here, where the declaration's names are in scope, and a call
 // that leaves the parameter out copies it. A function template's signature read to deduce its parameters has T
 // unbound, so the value is skipped and only the flag is kept.
@@ -917,10 +1024,19 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 	if (parameter.type.isPointer || parameter.type.arrayLength || parameter.type.resource != ResourceKind::None
 		|| parameter.isMutableReference()) {
 		throw CompileError("a default argument on the pointer, array, texture, sampler or non-const reference "
-			"parameter \"" + parameter.name + "\" of " + quoted + " is not lowered");
+			+ (parameter.name.empty() ? std::string("type of an unnamed parameter")
+				: "parameter \"" + parameter.name + "\"") + " of " + quoted + " is not lowered");
 	}
 	parameter.hasDefault = true;
+	// Refused where a call takes it, so it is kept as a name for that call to find.
+	if (!_skipDefaults && isRefusedDefault(current().text)) {
+		const size_t line = current().line;
+		parameter.defaultValue = std::shared_ptr<const Expression>(makeIdentifier(std::string(advance().text), line));
+		return;
+	}
 	if (!_skipDefaults) {
+		// A default argument is not part of the signature a candidate is removed for.
+		const RestoreFlag value(_signatureOnly, false);
 		parameter.defaultValue = std::shared_ptr<const Expression>(parseAssignment());
 		rejectParameterNames(*parameter.defaultValue, parameters, quoted);
 		return;
@@ -935,29 +1051,8 @@ void Parser::parseDefaultArgument(std::vector<Parameter>& parameters, const std:
 		} else if (at(TokenKind::RParen) || at(TokenKind::RBracket) || at(TokenKind::RBrace)) {
 			--depth;
 		} else if (at(TokenKind::Less) && previous == TokenKind::Identifier) {
-			int angles = 1;
-			int parentheses = 0;
-			size_t close = _position + 1;
-			for (; close < _tokens.size() && angles > 0; ++close) {
-				const TokenKind token = _tokens[close].kind;
-				if (token == TokenKind::LParen) {
-					++parentheses;
-				} else if (token == TokenKind::RParen && --parentheses < 0) {
-					break;
-				} else if (token == TokenKind::EndOfFile) {
-					break;
-				} else if (parentheses == 0 && (token == TokenKind::Assign || token == TokenKind::Semicolon)) {
-					// Template arguments hold no "=": this is the next parameter's default, so the "<" is an operator.
-					break;
-				} else if (parentheses == 0) {
-					angles += token == TokenKind::Less ? 1 : 0;
-					angles -= token == TokenKind::Greater ? 1 : 0;
-					angles -= token == TokenKind::ShiftRight ? 2 : 0;
-				}
-			}
-			// A ">>" that closes more than was opened ("N < M >> 1") is a shift.
-			if (angles == 0) {
-				_position = close - 1;
+			if (const size_t close = closingAngle(_tokens, _position)) {
+				_position = close;
 			}
 		}
 		previous = kind();
@@ -984,6 +1079,10 @@ void Parser::skipBalanced(TokenKind open, TokenKind close) {
 // Skips one statement without reading it: a block, a control statement with its body (and else), or tokens up
 // to the next ';' outside brackets. For the branch "if constexpr" discards, which is not instantiated.
 void Parser::skipStatement() {
+	// "[[likely]] {...}": without this the search for ";" below runs past the block into what follows it.
+	while (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		skipBalanced(TokenKind::LBracket, TokenKind::RBracket);
+	}
 	if (at(TokenKind::LBrace)) {
 		skipBalanced(TokenKind::LBrace, TokenKind::RBrace);
 		return;
@@ -1055,12 +1154,39 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->constructors = _constructors;
 	names->classTemplates = _classTemplates;
 	names->aliasTemplates = _aliasTemplates;
+	names->variableTemplates = _variableTemplates;
 	names->memberTypeNames = _memberTypeNames;
 	names->constantInts = _constantInts;
 	names->globalAlignments = _globalAlignments;
 	names->constantIntArrays = _constantIntArrays;
 	names->memberTemplateNames = _memberTemplateNames;
 	names->seedKeys = _seedKeys;
+	names->constantIndexes = _constantIndexes;
+	names->typeNamedCoherent = _typeNamedCoherent;
+	names->constantValues = _constantValues;
+	names->helpers = _carriedHelpers;
+	// Each function is copied once, also over the replays of the file that read the names at each template. A later
+	// declaration adds defaults to it, so the copy of one with another number of them is replaced, for the names read
+	// from there on. Nothing is kept while a class is read, which renames its members afterwards.
+	const auto defaults = [](const FunctionDecl& function) {
+		return std::count_if(function.parameters.begin(), function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
+	};
+	std::vector<std::shared_ptr<const FunctionDecl>>& copies = *_sharedHelpers;
+	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& helper = _unit.helpers[i];
+		const std::shared_ptr<const FunctionDecl> copy = i < copies.size() && defaults(*copies[i]) == defaults(helper)
+			? copies[i] : std::make_shared<const FunctionDecl>(helper);
+		if (_classDepth == 0) {
+			if (i < copies.size()) {
+				copies[i] = copy;
+			} else {
+				copies.push_back(copy);
+			}
+		}
+		names->helpers.push_back(copy);
+	}
+	names->constantSteps = _constantSteps;
 	return names;
 }
 
@@ -1083,12 +1209,19 @@ void Parser::restoreNames(const Names& names) {
 	_constructors = names.constructors;
 	_classTemplates = names.classTemplates;
 	_aliasTemplates = names.aliasTemplates;
+	_variableTemplates = names.variableTemplates;
 	_memberTypeNames = names.memberTypeNames;
 	_constantInts = names.constantInts;
 	_globalAlignments = names.globalAlignments;
 	_constantIntArrays = names.constantIntArrays;
 	_memberTemplateNames = names.memberTemplateNames;
 	_seedKeys = names.seedKeys;
+	_constantIndexes = names.constantIndexes;
+	_typeNamedCoherent = names.typeNamedCoherent;
+	_constantValues = names.constantValues;
+	_carriedHelpers = names.helpers;
+	_carriedIndex.clear();
+	_constantSteps = names.constantSteps;
 	_frozenClasses = true;
 }
 

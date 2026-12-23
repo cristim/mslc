@@ -29,6 +29,21 @@ Id Emitter::declaredTypeOf(const Type& type) {
 		return arrayTypeOf(type);
 	}
 
+	// SPIR-V has no atomic on OpTypeBool, so a threadgroup atomic_bool is a uint holding 0 or 1. MSL 2.6
+	// states no size for it, so it has no layout a host could see: device and constant ones are refused.
+	if (type.isAtomic && type.scalar == ScalarKind::Bool) {
+		if (type.addressSpace != AddressSpace::Threadgroup) {
+			throw CompileError("atomic_bool is lowered in threadgroup memory only: the specification does not "
+				"state its size (MSL 2.6), so mslc gives it no device or constant layout");
+		}
+		return _uintType;
+	}
+	// A threadgroup atomic_float is its bits in a uint: its add is a compare-exchange loop, which needs no
+	// float atomic feature, and Workgroup storage has no pointer bitcast to reach the float as a uint.
+	if (type.isAtomic && type.scalar == ScalarKind::Float && type.addressSpace == AddressSpace::Threadgroup) {
+		return _uintType;
+	}
+
 	if (!type.namedType.empty()) {
 		const Id id = _types.valueStruct(type.namedType);
 		if (id == InvalidId) {
@@ -313,6 +328,14 @@ Id Emitter::composeStruct(Id type, const std::vector<uint32_t>& parts) {
 		: _builder.emitTyped(spirv::OpCompositeConstruct, type, parts);
 }
 
+// For a use that takes a pixel data type neither as its ALU value nor as itself. convertImplicit is what
+// stores a value into one.
+void Emitter::refusePixel(Id type) {
+	if (const StructDecl* decl = pixelOf(type)) {
+		throw CompileError("this use of " + decl->name + " is not lowered");
+	}
+}
+
 Id Emitter::convert(Id value, Id fromType, Id toType) {
 	if (fromType == toType) {
 		return value;
@@ -330,9 +353,16 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 
 	TypeTable::StructForm fromForm;
 	TypeTable::StructForm toForm;
-	if (_types.structForm(fromType, fromForm) && _types.structForm(toType, toForm)) {
+	const bool fromStruct = _types.structForm(fromType, fromForm);
+	const bool toStruct = _types.structForm(toType, toForm);
+	if (fromStruct && toStruct) {
 		return convertStruct(value, fromForm, toForm, toType);
 	}
+	// A pixel data type is used as its ALU value; only convertImplicit stores one.
+	if (const StructDecl* from = pixelOf(fromType)) {
+		return convert(pixelLoad(value, *from), pixelAluType(*from), toType);
+	}
+	refusePixel(toType);
 
 	// A struct converts to another form of itself and to nothing else. A bool
 	// keeps its own diagnostic below.
@@ -464,6 +494,25 @@ Id Emitter::convert(Id value, Id fromType, Id toType) {
 // until it is written as one.
 Id Emitter::convertImplicit(Id value, Id toType) {
 	const Id fromType = _builder.typeOf(value);
+	// Where a value of another type is expected, a pixel data type is its ALU type T, and where a pixel
+	// data type is expected the value converts to T and is stored (MSL 2.7, chapter 8).
+	const StructDecl* from = pixelOf(fromType);
+	const StructDecl* to = pixelOf(toType);
+	if (to && from != to && (!from || pixelAluType(*from) == pixelAluType(*to))) {
+		const Id given = pixelValue(value);
+		const Id alu = pixelAluType(*to);
+		if (_types.vectorWidth(_builder.typeOf(given)) > 1 && _builder.typeOf(given) != alu) {
+			throw CompileError(to->name + " converts from its ALU type, not from another vector type");
+		}
+		return pixelStore(convertImplicit(given, alu), *to, toType);
+	}
+	TypeTable::StructForm form;
+	if (from && !to && !_types.structForm(toType, form)) {
+		if (_types.vectorWidth(toType) > 1 && toType != pixelAluType(*from)) {
+			throw CompileError(from->name + " converts to its ALU type, not to another vector type");
+		}
+		return convertImplicit(pixelLoad(value, *from), toType);
+	}
 	if (_types.vectorWidth(fromType) == 1 && _types.vectorWidth(toType) > 1
 		&& _types.bitWidth(fromType) != 0) {
 		return broadcast(value, toType);
@@ -558,7 +607,7 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 	}
 
 	if (binding.pointeeMsl.isStdArray && binding.pointeeMsl.arrayLength && binding.isPointer && !binding.isBuffer
-		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass) && !binding.isAddress) {
+		&& binding.bufferPointeeType == InvalidId && isLocalStorage(binding.storageClass)) {
 		return loadFrom(binding.id, binding.pointeeType);
 	}
 

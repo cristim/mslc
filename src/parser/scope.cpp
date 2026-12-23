@@ -5,11 +5,11 @@ namespace mslc {
 bool sameType(const Type& a, const Type& b) {
 	return a.scalar == b.scalar && a.vectorWidth == b.vectorWidth
 		&& a.vectorWidthParam == b.vectorWidthParam
-		&& a.matrixColumns == b.matrixColumns && a.isPacked == b.isPacked
+		&& a.matrixColumns == b.matrixColumns && a.matrixColumnsParam == b.matrixColumnsParam && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray;
+		&& a.isStdArray == b.isStdArray && a.coherent == b.coherent;
 }
 
 
@@ -65,9 +65,10 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 		return true;
 	}
 
-	if (builtin == "atomic_uint" || builtin == "atomic_int" || builtin == "atomic_float") {
+	if (builtin == "atomic_uint" || builtin == "atomic_int" || builtin == "atomic_float" || builtin == "atomic_bool") {
 		out.scalar = builtin == "atomic_uint" ? ScalarKind::UInt
-			: builtin == "atomic_float" ? ScalarKind::Float : ScalarKind::Int;
+			: builtin == "atomic_float" ? ScalarKind::Float
+			: builtin == "atomic_bool" ? ScalarKind::Bool : ScalarKind::Int;
 		out.vectorWidth = 0;
 		out.matrixColumns = 0;
 		out.isPacked = false;
@@ -103,6 +104,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.isDepth = alias->second.isDepth;
 	out.isMultisampled = alias->second.isMultisampled;
 	out.isConst = out.isConst || alias->second.isConst;
+	out.coherent = out.coherent || alias->second.coherent;
 	return true;
 }
 
@@ -501,9 +503,12 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 				try {
 					std::vector<TemplateArgument> arguments = self.parseTemplateArguments(named->name);
 					at = self._position - saved;
-					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments))
+					const std::string member = self.at(TokenKind::ColonColon) && self.lookahead().kind == TokenKind::Identifier
+						&& self.lookahead(2).kind != TokenKind::ColonColon ? std::string(self.lookahead().text) : std::string();
+					const std::string instance = declaration ? self.instantiateClass(*declaration, std::move(arguments), member)
 						: self.instantiateAlias(*alias, std::move(arguments));
 					out.parts.back() = instance.substr(named->name.size() - named->spelled.size());
+					out.instance = declaration ? instance : std::string();
 				} catch (const ClassTemplateError&) {
 					self._position = saved;
 					throw;
@@ -532,6 +537,10 @@ bool Parser::peekQualifiedName(QualifiedName& out) const {
 			break;
 		}
 		++at;
+		// "T::template f<int>": C++ requires the keyword where T is a template parameter.
+		if (lookahead(at).text == "template" && lookahead(at + 1).kind == TokenKind::Identifier) {
+			++at;
+		}
 	}
 	out.tokens = at;
 	return !out.parts.empty();

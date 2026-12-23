@@ -28,6 +28,80 @@ void Parser::parseAutoInitializer(VariableDeclaration& declaration) {
 	}
 }
 
+bool Parser::bindingAhead() {
+	const size_t saved = _position;
+	const Type type = parseType(true, true);
+	if (at(TokenKind::Ampersand) || at(TokenKind::AndAnd)) {
+		advance();
+	}
+	const bool binding = type.isAuto && at(TokenKind::LBracket) && lookahead().kind != TokenKind::LBracket;
+	_position = saved;
+	return binding;
+}
+
+void Parser::recordBindingTypes(const VariableDeclaration& declaration, const Type& whole) {
+	if (whole.isPointer) {
+		return;
+	}
+	const StructDecl* decl = whole.arrayLength ? nullptr : _unit.findStruct(whole.namedType);
+	for (size_t i = 0; i < declaration.bindings.size(); ++i) {
+		Type part = whole;
+		if (whole.isStdArray && whole.arrayLength) {
+			part.isStdArray = false;
+		} else if (whole.arrayLength) {
+			part.dropOuterDimension();
+		} else if (decl && i < decl->fields.size()) {
+			part = decl->fields[i].type;
+		} else if (whole.isVector() && !whole.isMatrix()) {
+			part.vectorWidth = 0;
+			part.isPacked = false;
+		} else {
+			continue;
+		}
+		recordObjectType(declaration.bindings[i], part, 0);
+	}
+}
+
+VariableDeclaration Parser::parseBindingDeclaration() {
+	VariableDeclaration declaration;
+	declaration.type = parseType(true, true);
+	declaration.isForwarding = match(TokenKind::AndAnd);
+	declaration.isReference = declaration.isForwarding || match(TokenKind::Ampersand);
+	rejectLocalQualifiers(declaration.type, declaration.isReference, true);
+	// Apple's rule and wording; a plain reference local is still taken without one.
+	if (declaration.isReference && declaration.type.addressSpace == AddressSpace::None) {
+		throw CompileError("reference type must have explicit address space qualifier");
+	}
+	// parseType has refused static, as for any local.
+	if (declaration.type.isConstexpr) {
+		throw CompileError("a structured binding cannot be declared constexpr");
+	}
+	if (declaration.type.isPointer) {
+		throw CompileError("a structured binding is declared with auto, not a pointer to it");
+	}
+	expect(TokenKind::LBracket, "to open the names of a structured binding");
+	declaration.name = "[";
+	do {
+		if (kind() != TokenKind::Identifier) {
+			throw CompileError("expected a name in a structured binding, found " + std::string(tokenKindName(kind())));
+		}
+		const std::string name(advance().text);
+		declareLocal(name);
+		_localIndependent = false;
+		declaration.name += (declaration.bindings.empty() ? "" : ", ") + name;
+		declaration.bindings.push_back(name);
+	} while (match(TokenKind::Comma));
+	expect(TokenKind::RBracket, "to close the names of a structured binding");
+	declaration.name += "]";
+	parseAutoInitializer(declaration);
+	// Where the declarations give the type being taken apart, they give each name's too, which sizeof and a
+	// range-based for read. A wrong number of names is left to lowering to report.
+	if (const std::optional<Type> whole = declaredPartType(*declaration.initializer)) {
+		recordBindingTypes(declaration, *whole);
+	}
+	return declaration;
+}
+
 // True when the parenthesised list ahead reads as the parameters of a function
 // declaration: every comma group is a type, then "(", an optional name and ")"
 // ("float(a)"), as C++ resolves "float3 v(float(a));". Empty parentheses are
@@ -47,7 +121,8 @@ bool Parser::parensDeclareFunction() {
 		const bool localHidesStruct = kind() == TokenKind::Identifier && lookahead().kind != TokenKind::ColonColon
 			&& isLocal(name);
 		if (!named || objectHidesTag(name)
-			|| !(resolveTypeName(name, probe) || (_unit.findStruct(name) != nullptr && !localHidesStruct))
+			|| !(resolveTypeName(name, probe)
+				|| ((_unit.findStruct(name) != nullptr || _classTemplates.count(name)) && !localHidesStruct))
 			|| lookahead(typeTokens).kind != TokenKind::LParen) {
 			declares = false;
 			break;
@@ -112,6 +187,10 @@ void Parser::parseLocalInitializer(VariableDeclaration& declaration) {
 		parseAutoInitializer(declaration);
 		return;
 	}
+	if (isDeducedClass(declaration.type)) {
+		parseDeducedInitializer(declaration);
+		return;
+	}
 
 	if (declaration.type.isConst && !declaration.type.isPointer && !at(TokenKind::Assign)
 		&& !at(TokenKind::LParen) && !at(TokenKind::LBracket) && !at(TokenKind::LBrace)) {
@@ -120,8 +199,11 @@ void Parser::parseLocalInitializer(VariableDeclaration& declaration) {
 
 	if (match(TokenKind::Assign)) {
 		declaration.initializer = parseInitializer();
+		if (declaration.initializer->kind == ExpressionKind::InitList && !declaration.initializer->constructType) {
+			declaration.initializer = constructFromList(declaration.type, std::move(declaration.initializer), true);
+		}
 	} else if (at(TokenKind::LBrace)) {
-		declaration.initializer = parseInitializerList();
+		declaration.initializer = constructFromList(declaration.type, parseInitializerList(), false);
 	} else if (at(TokenKind::LParen)) {
 		// Direct initialisation, float3 specularTerm(0); . The name comes
 		// first here, so the list after it constructs the variable's own
@@ -285,6 +367,7 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("expected the name of a typedef, found " + std::string(tokenKindName(kind())));
 		}
 		const std::string spelled(advance().text);
+		skipStandardAttributes(AttributeTarget::Declaration);
 		expect(TokenKind::Semicolon, "after a typedef");
 		declareAlias(spelled, target);
 		statement->kind = StatementKind::ExpressionStatement;
@@ -381,6 +464,60 @@ StatementPtr Parser::parseStatement() {
 		return statement;
 	}
 
+	// [[likely]], [[unroll]] and their like are hints on a statement, which Apple takes: read and dropped.
+	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
+		std::vector<std::pair<size_t, size_t>> items;
+		const size_t end = attributeItems(_position, items);
+		std::string hint;
+		for (size_t i = items.size() == 1 ? items[0].first : end; i < end && i < items[0].second
+			&& _tokens[i].kind != TokenKind::LParen; ++i) {
+			hint += std::string(_tokens[i].text);
+		}
+		const bool loopUnroll = hint == "clang::loop_unroll";
+		const bool unroll = hint == "unroll" || loopUnroll;
+		if (unroll || hint == "likely" || hint == "unlikely") {
+			// likely takes no argument, unroll none or a count, loop_unroll a mode or a count.
+			_position = items[0].first + (loopUnroll ? 3 : 1);
+			const bool argument = match(TokenKind::LParen);
+			if (argument ? !unroll : loopUnroll) {
+				throw CompileError("[[" + hint + "]] takes " + (unroll ? "one argument" : "no argument"));
+			}
+			if (argument) {
+				const std::string_view mode = current().text;
+				if (loopUnroll && (mode == "enable" || mode == "disable" || mode == "full")) {
+					advance();
+				} else if (at(TokenKind::RParen) || parseConstantIndex("attribute \"" + hint + "\"") < 1) {
+					throw CompileError("[[" + hint + "]] takes a positive integer constant");
+				}
+				expect(TokenKind::RParen, "to close the argument of an unroll hint");
+			}
+			if (_position != items[0].second) {
+				throw CompileError("expected , or ] after the attribute [[" + hint + "]]");
+			}
+			_position = end;
+			// "[[unroll]] [[likely]] for": the loop may follow further lists.
+			size_t lists = 0;
+			while (const size_t list = attributeTokensAhead(lists)) {
+				lists += list;
+			}
+			const std::string_view next = lookahead(lists).text;
+			const bool loop = next == "for" || next == "while" || next == "do";
+			StatementPtr hinted = parseStatement();
+			if (hinted->kind == StatementKind::DeclarationStatement || (unroll && !loop)) {
+				throw CompileError("the attribute [[" + hint + "]] applies to a " + (unroll ? "loop" : "statement"));
+			}
+			return hinted;
+		}
+	}
+
+	// "[[maybe_unused]] uint x;": only a declaration takes an attribute here.
+	const bool lists = at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket;
+	const std::string attributed = skipDeclarationAttributes();
+	// A local typedef is read above, and "[[]]" says nothing about what follows it.
+	if (lists && (attributed.empty() || atKeyword("typedef"))) {
+		return parseStatement();
+	}
+
 	// A declaration statement starts with a type. Distinguish it from an
 	// expression by looking for a bare type name, a type qualifier or a known
 	// address space before anything that could begin an expression. A struct
@@ -408,12 +545,15 @@ StatementPtr Parser::parseStatement() {
 				|| (resolveTypeName(name, typedefOf) && _unit.findStruct(typedefOf.namedType) != nullptr));
 		size_t arrayTokens = 0;
 		const bool stdArrayType = (kind() == TokenKind::Identifier || at(TokenKind::ColonColon))
-			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atTraitType(arrayTokens));
+			&& !isLocal(name) && (atStdArray(arrayTokens) || atLibraryVec(arrayTokens) || atLibraryAtomic(arrayTokens) || atInterpolant(arrayTokens) || atTraitType(arrayTokens));
 		const bool looksLikeType = !bracedTemporary &&
 			((kind() == TokenKind::Identifier || at(TokenKind::ColonColon)) && !objectHidesTag(name) && (resolveTypeName(name, probe)
-				|| isTypeQualifier(name) || isResourceTypeName(name)
+				|| isTypeQualifier(name) || isResourceTypeName(name) || atCoherentQualifier(_position)
 				|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
 			|| stdArrayType
+			// "P p(...)" of a class template, whose arguments the initialiser gives.
+			|| (kind() == TokenKind::Identifier && !isLocal(name) && _classTemplates.count(name)
+				&& lookahead(nameTokens).kind == TokenKind::Identifier)
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
 			|| atKeyword("threadgroup") || atKeyword("thread") || atKeyword("decltype") || atElaboratedStructLocal();
@@ -422,8 +562,18 @@ StatementPtr Parser::parseStatement() {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)
 				+ "\" does not start one");
 		}
+		if (!attributed.empty() && (!looksLikeType || (!atKeyword("decltype") && castExpressionAhead()))) {
+			throw CompileError("the attribute [[" + attributed + "]] applies to a declaration here, not to a statement "
+				"or an expression");
+		}
 		if (looksLikeType && !leadingAlignment && !leadingAligned && !atKeyword("decltype") && castExpressionAhead()) {
 			// Falls through to the expression statement below.
+		} else if (looksLikeType && bindingAhead()) {
+			// An alignas ahead of the list aligns the hidden object, which changes no layout.
+			statement->kind = StatementKind::DeclarationStatement;
+			statement->declaration = parseBindingDeclaration();
+			expect(TokenKind::Semicolon, "after a structured binding");
+			return statement;
 		} else if (looksLikeType) {
 			statement->kind = StatementKind::DeclarationStatement;
 			VariableDeclaration declaration;
@@ -438,6 +588,8 @@ StatementPtr Parser::parseStatement() {
 			leadingAligned = std::max(leadingAligned, parseGnuAlignedList());
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
+			// The arguments that are deduced may depend on a template parameter.
+			_localIndependent = _localIndependent && !isDeducedClass(declaration.type);
 			// An array alias ends in its name; written brackets end in "]".
 			if (declaration.type.arrayLength && !declaration.type.isStdArray && _tokens[_position - 1].kind == TokenKind::RBracket) {
 				throw CompileError("brackets are not allowed here; write the array length after the name, as float v[N]");
@@ -475,6 +627,7 @@ StatementPtr Parser::parseStatement() {
 				}
 				deduceLength = parseArrayDimensions(declaration.type, &declaration.deferredLengths);
 				declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
+				skipStandardAttributes(AttributeTarget::None);
 				if (deduceLength && !at(TokenKind::Assign) && !at(TokenKind::LBrace)) {
 					throw CompileError("the array \"" + declaration.name + "\" has no size and needs an initialiser list");
 				}
@@ -513,6 +666,10 @@ StatementPtr Parser::parseStatement() {
 				if (declaration.type.isAuto) {
 					throw CompileError("several declarators after auto are not lowered yet; Apple requires each to "
 						"deduce the same type, so declare each variable on its own line");
+				}
+				if (isDeducedClass(base)) {
+					throw CompileError("several declarators after a class template without arguments are not lowered; "
+						"declare each variable on its own line");
 				}
 				advance();
 				auto next = std::make_unique<Statement>();
@@ -612,6 +769,7 @@ VariableDeclaration Parser::parseNextLocalDeclarator(const Type& base, std::opti
 		}
 		deduceLength = parseArrayDimensions(another.type, &another.deferredLengths);
 		another.gnuAligned = std::max(another.gnuAligned, parseGnuAlignedList());
+		skipStandardAttributes(AttributeTarget::None);
 	}
 	parseLocalInitializer(another);
 	if (deduceLength) {

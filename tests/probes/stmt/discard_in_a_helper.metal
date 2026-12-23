@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-MATCH: OpKill
+// DISASM-MATCH: OpDemoteToHelperInvocation
 // discard_fragment() in a helper drops the fragment of the fragment function that calls it
 // (lavapipe readback of a 16x16 target: the discarded half keeps its clear value, the rest is
 // written). Apple accepts the helper.

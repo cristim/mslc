@@ -1,14 +1,16 @@
 // EXPECT: valid
-// DISASM: OpDecorate %gl_HelperInvocation BuiltIn HelperInvocation
-// DISASM: OpLoad %bool %gl_HelperInvocation
+// DISASM: OpCapability DemoteToHelperInvocation
+// DISASM: OpExtension "SPV_EXT_demote_to_helper_invocation"
+// DISASM-MATCH: OpIsHelperInvocationEXT %bool
+// DISASM-NOT: BuiltIn HelperInvocation
 // DISASM: OpConstantFalse
-// DISASM-ENTRY-BUILTINS: fs1 FragCoord, HelperInvocation
-// DISASM-ENTRY-BUILTINS: fs2 FragCoord, HelperInvocation
-// DISASM-ENTRY-BUILTINS: fs_tmpl FragCoord, HelperInvocation
+// DISASM-ENTRY-BUILTINS: fs1 FragCoord
+// DISASM-ENTRY-BUILTINS: fs2 FragCoord
+// DISASM-ENTRY-BUILTINS: fs_tmpl FragCoord
 // DISASM-ENTRY-BUILTINS: fs_unused FragCoord
 // DISASM-ENTRY-BUILTINS: vs Position
-// Two fragment entry points sharing a helper (and a template helper) share one HelperInvocation interface variable;
-// an unrelated fragment entry point does not declare it, and vertex lowers the shared helper to constant false.
+// Two fragment entry points sharing a helper (and a template helper) declare one capability and extension, no
+// entry point lists a HelperInvocation input, and vertex lowers the shared helper to constant false.
 #include <metal_stdlib>
 using namespace metal;
 static bool helperOrNot() { return quad_is_helper_thread(); }

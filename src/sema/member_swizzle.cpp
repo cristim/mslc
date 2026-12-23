@@ -2,6 +2,18 @@
 
 namespace mslc {
 
+// The parser reads "s.k" as the static member k where it knows the type of s; here it did not.
+static CompileError noMember(const TranslationUnit& unit, const std::string& structName, const std::string& member) {
+	const std::string name = structName + "::" + member;
+	for (const VariableDeclaration& global: unit.globals) {
+		if (global.isStaticMember && global.name == name) {
+			return CompileError("the static member \"" + name + "\" is not lowered through this object expression; "
+				"write " + name);
+		}
+	}
+	return CompileError("struct \"" + structName + "\" has no member \"" + member + "\"");
+}
+
 size_t fieldIndexOf(const StructDecl& decl, const std::string& member, std::string& outDeclName) {
 	for (size_t i = 0; i < decl.fields.size(); ++i) {
 		if (decl.fields[i].name == member) {
@@ -479,8 +491,7 @@ Id Emitter::emitMember(const Expression& expression) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*decl, expression.memberName, declName);
 		if (field == decl->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ expression.memberName + "\"");
+			throw noMember(_unit, declName, expression.memberName);
 		}
 		const Id value = emitExpression(*expression.left);
 		const Type& fieldType = decl->fields[field].type;
@@ -495,8 +506,7 @@ Id Emitter::emitMember(const Expression& expression) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*constant->structType, expression.memberName, declName);
 		if (field == constant->structType->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ expression.memberName + "\"");
+			throw noMember(_unit, declName, expression.memberName);
 		}
 
 		// A file-scope constant is a value rather than a place, so there is no
@@ -537,7 +547,7 @@ Id Emitter::emitMember(const Expression& expression) {
 // is two steps in: into the member, then into the array. A struct reached
 // directly is the buffer itself, so its first step is a field index with no
 // member in front of it.
-Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
+Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bool wholeArray) {
 	std::string rootName;
 	std::vector<AccessStep> steps;
 	const Expression* rootExpr = accessChain(expression, rootName, steps, pointerTailResolver());
@@ -597,7 +607,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 					throw CompileError("the index " + std::to_string(*literal) + " is outside the array member of "
 						+ std::to_string(*current.arrayLength));
 				}
-				operands.push_back(stepIndex(*step.index, "array element"));
+				operands.push_back(stepIndex(*step.index, "array element", *current.arrayLength));
 				current.dropOuterDimension();
 				continue;
 			}
@@ -611,7 +621,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 					throw CompileError("the index " + std::to_string(*literal) + " is outside the array \""
 						+ rootName + "\" of " + std::to_string(*current.arrayLength));
 				}
-				operands.push_back(stepIndex(*step.index, "array element"));
+				operands.push_back(stepIndex(*step.index, "array element", *current.arrayLength));
 				current.dropOuterDimension();
 				continue;
 			}
@@ -648,8 +658,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 		std::string declName;
 		const size_t field = fieldIndexOf(*decl, step.memberName, declName);
 		if (field == decl->fields.size()) {
-			throw CompileError("struct \"" + declName + "\" has no member \""
-				+ step.memberName + "\"");
+			throw noMember(_unit, declName, step.memberName);
 		}
 
 		if (decl->fields[field].unionId != 0) {
@@ -671,7 +680,7 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	if (current.namedType.empty() && steps.back().isIndex && !inMember) {
 		throw CompileError("a member access has to end at a struct field");
 	}
-	if (current.arrayLength && !current.isStdArray) {
+	if (current.arrayLength && !current.isStdArray && !wholeArray) {
 		throw CompileError("an array member is used as a whole value, "
 			"which mslc does not lower; index it down to an element");
 	}
@@ -679,7 +688,9 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType) {
 	const bool arrayInBuffer = fromBuffer || binding.storageClass == spirv::StorageClass::PhysicalStorageBuffer;
 	// A pointer member in a buffer takes its type from the laid-out struct below: its pointee may have no
 	// value form, as a struct that holds pointers has none.
-	outFieldType = current.isPointer && arrayInBuffer ? InvalidId : declaredTypeOf(current);
+	// declaredTypeOf answers a C array with its element's type, which is not what the address points at.
+	outFieldType = current.isPointer && arrayInBuffer ? InvalidId
+		: current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);
 	if ((current.arrayLength || current.isPointer) && arrayInBuffer) {
 		// A struct in a buffer holds its array with a stride, which is another type than the
 		// local's, and a pointer as a buffer pointer; the member's type in the laid-out
