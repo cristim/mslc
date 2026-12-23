@@ -32,13 +32,15 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 		throw CompileError(function + " takes a device atomic, and this member is in the constant address space");
 	}
 	const Expression& root = storeRoot(element);
-	const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root) : nullptr;
+	// The root is a variable, or a pointer member whose pointee holds the atomic (&s.p->n).
+	const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root)
+		: isBufferPointerMember(root) ? pointerRoot(root) : nullptr;
 	if (!binding) {
 		throw CompileError(function + " takes the address of an atomic member of a buffer or a threadgroup struct, "
 			"and this one is not");
 	}
 	if (binding->readOnly && function != "atomic_load_explicit") {
-		throw CompileError(function + " changes the atomic, and \"" + root.name
+		throw CompileError(function + " changes the atomic, and \"" + (root.name.empty() ? root.memberName : root.name)
 			+ "\" is const; only atomic_load_explicit reads it");
 	}
 	const bool inBuffer = binding->bufferPointeeType != InvalidId;
@@ -54,10 +56,9 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 
 // "(device atomic_uint *)&s.n": a cast of plain memory to an atomic pointer, as an atomic function's pointer
 // argument. The operand's own address is the atomic's; its memory has to hold a 32-bit scalar.
-Id Emitter::atomicCastAddress(const Expression& cast, const std::string& function, bool& isSigned, bool* isFloat) {
+Id Emitter::atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held) {
 	const Type& target = *cast.constructType;
-	const bool isFloatTarget = target.scalar == ScalarKind::Float;
-	if (target.scalar != ScalarKind::UInt && target.scalar != ScalarKind::Int && !(isFloatTarget && isFloat)) {
+	if (target.scalar != ScalarKind::UInt && target.scalar != ScalarKind::Int && target.scalar != ScalarKind::Float) {
 		throw CompileError(function + " does not take a cast to " + typeName(target));
 	}
 	if (target.addressSpace == AddressSpace::Constant) {
@@ -68,6 +69,11 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 			"atomic_load_explicit reads it");
 	}
 	const bool threadgroup = target.addressSpace == AddressSpace::Threadgroup;
+	if (threadgroup && target.scalar == ScalarKind::Float) {
+		// Threadgroup atomic_float operations run on uint bits, and Workgroup storage has no pointer reinterpretation.
+		throw CompileError(function + " takes a cast of a threadgroup uint or int place to an atomic pointer, not "
+			+ typeName(target));
+	}
 	const Expression& operand = *cast.arguments[0];
 
 	Id address = InvalidId;
@@ -99,19 +105,16 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 
 	const auto storage = _types.storageClassOf(_builder.typeOf(address));
 	const auto wanted = threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::PhysicalStorageBuffer;
-	const std::optional<ScalarKind> held = _types.scalarKindOf(valueTypeAt(address));
+	const std::optional<ScalarKind> stored = _types.scalarKindOf(valueTypeAt(address));
 	if (!storage || *storage != wanted) {
 		throw CompileError("the operand of a cast to " + typeName(target) + " is not in the "
 			+ addressSpaceName(target.addressSpace) + " address space");
 	}
-	if (!held || (*held != ScalarKind::UInt && *held != ScalarKind::Int && *held != ScalarKind::Float)) {
+	if (!stored || (*stored != ScalarKind::UInt && *stored != ScalarKind::Int && *stored != ScalarKind::Float)) {
 		throw CompileError(function + " takes a cast of a uint, int or float place to an atomic pointer");
 	}
-	isSigned = target.scalar == ScalarKind::Int;
-	if (isFloat) {
-		*isFloat = isFloatTarget;
-	}
-	if (*held == target.scalar) {
+	held = target.scalar;
+	if (*stored == target.scalar) {
 		return address;
 	}
 	// A variable in Workgroup storage has no reinterpretation.
@@ -124,12 +127,19 @@ Id Emitter::atomicCastAddress(const Expression& cast, const std::string& functio
 		_types.pointer(wanted, _types.scalar(target.scalar)), { integer });
 }
 
-Id Emitter::atomicAddress(const Expression& argument, const std::string& function, bool& isSigned, bool* isFloat) {
+Id Emitter::atomicAddress(const Expression& given, const std::string& function, ScalarKind& held) {
+	if (given.kind == ExpressionKind::Identifier) {
+		if (const Binding* named = findBinding(given); named && named->atomicReference) {
+			throw CompileError(function + " takes the address of the atomic reference \"" + given.name
+				+ "\", as &" + given.name);
+		}
+	}
+	const Expression& argument = withoutReference(given);
 	const auto isAtomicCast = [](const Expression& e) {
 		return e.kind == ExpressionKind::Construct && e.isPointerCast && e.constructType->isAtomic;
 	};
 	if (isAtomicCast(argument)) {
-		return atomicCastAddress(argument, function, isSigned, isFloat);
+		return atomicCastAddress(argument, function, held);
 	}
 	// &((device atomic_int*)p)[i], (device atomic_int*)p + i + j and i + the cast: steps of atomics from the cast.
 	std::vector<std::pair<const Expression*, bool>> steps;
@@ -160,7 +170,7 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 		if (cast->constructType->addressSpace == AddressSpace::Threadgroup) {
 			throw CompileError(function + " takes a step from a cast to a device atomic pointer only");
 		}
-		const Id address = atomicCastAddress(*cast, function, isSigned, isFloat);
+		const Id address = atomicCastAddress(*cast, function, held);
 		const Id longType = _types.scalar(ScalarKind::Long);
 		const Id ulongType = _types.scalar(ScalarKind::ULong);
 		Id integer = _builder.emitTyped(spirv::OpConvertPtrToU, ulongType, { address });
@@ -177,6 +187,51 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 		}
 		return _builder.emitTyped(spirv::OpConvertUToPtr, _builder.typeOf(address), { integer });
 	}
+	// A device atomic pointer that is a value: a pointer parameter or local, one element of it, or a step from a
+	// buffer. It is the address itself.
+	if (pointerForm(argument)) {
+		const Binding* root = pointerRoot(argument);
+		if (root && root->pointeeMsl.isAtomic && (root->elementPointer
+				|| argument.kind == ExpressionKind::Binary || argument.kind == ExpressionKind::Conditional)) {
+			if (root->pointeeMsl.addressSpace == AddressSpace::Constant) {
+				throw CompileError(function + " takes a device atomic, and this pointer is in the constant "
+					"address space");
+			}
+			if (root->readOnly && function != "atomic_load_explicit") {
+				throw CompileError(function + " changes the atomic, and this pointer is to const; only "
+					"atomic_load_explicit reads it");
+			}
+			Parameter target;
+			target.type = root->pointeeMsl;
+			target.type.isPointer = true;
+			target.type.isConst = root->readOnly;
+			target.name = function;
+			held = root->pointeeMsl.scalar;
+			return bufferPointerArgument(argument, target, "the pointer given to " + function);
+		}
+	}
+	// A threadgroup pointer: to a whole atomic variable, or an array and an element offset.
+	if (const Binding* pointed = arrayPointerBinding(argument); pointed && pointed->pointeeMsl.isAtomic
+		&& (!pointed->pointerBase.empty() || argument.kind == ExpressionKind::Binary
+			|| argument.kind == ExpressionKind::Conditional)) {
+		const auto value = arrayPointerValue(argument, true);
+		if (!value) {
+			throw CompileError(function + " takes a threadgroup atomic pointer mslc does not lower");
+		}
+		const Binding& base = _bindings.at(value->base);
+		if (value->readOnly && function != "atomic_load_explicit") {
+			throw CompileError(function + " changes the atomic, and this pointer is to const; only "
+				"atomic_load_explicit reads it");
+		}
+		held = base.pointeeMsl.scalar;
+		if (!value->offset) {
+			return base.id;
+		}
+		const Id offset = convertImplicit(emitExpression(*value->offset), _types.scalar(ScalarKind::Int));
+		return _builder.emitTyped(spirv::OpAccessChain,
+			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(base.pointeeType)),
+			{ base.id, offset });
+	}
 	const Expression* pointer = &argument;
 	const Expression* index = nullptr;
 	bool addressOfLocal = false;
@@ -192,7 +247,10 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 		} else if (element.kind == ExpressionKind::Member
 			|| (element.kind == ExpressionKind::Index && !element.isDereference
 				&& element.left->kind != ExpressionKind::Identifier)) {
-			return atomicMemberAddress(element, function, isSigned);
+			bool isSigned = false;
+			const Id address = atomicMemberAddress(element, function, isSigned);
+			held = isSigned ? ScalarKind::Int : ScalarKind::UInt;
+			return address;
 		} else {
 			throw CompileError(function + " takes &local for a threadgroup atomic, &counters[i] for an atomic buffer, "
 				"or &s.member for an atomic member of a struct");
@@ -211,10 +269,7 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			throw CompileError(function + " changes the atomic, and \"" + pointer->name
 				+ "\" is a const reference; only atomic_load_explicit reads it");
 		}
-		isSigned = found->pointeeMsl.scalar == ScalarKind::Int;
-		if (isFloat) {
-			*isFloat = found->pointeeMsl.scalar == ScalarKind::Float;
-		}
+		held = found->pointeeMsl.scalar;
 		return found->id;
 	}
 	if (!found || !found->pointeeMsl.isAtomic
@@ -238,7 +293,7 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 			throw CompileError(function + " changes the atomic, and \"" + pointer->name
 				+ "\" points at a const one; Apple has no overload that takes it");
 		}
-		isSigned = binding.pointeeMsl.scalar == ScalarKind::Int;
+		held = binding.pointeeMsl.scalar;
 		return _builder.emitTyped(spirv::OpAccessChain,
 			_types.pointer(spirv::StorageClass::Workgroup, _types.arrayElement(binding.pointeeType)),
 			{ binding.id, index ? stepIndex(*index, "threadgroup element") : constantU32(0) });
@@ -257,10 +312,7 @@ Id Emitter::atomicAddress(const Expression& argument, const std::string& functio
 		throw CompileError(function + " changes the atomic, and \"" + pointer->name
 			+ "\" points at a constant or const one; only atomic_load_explicit reads it");
 	}
-	isSigned = binding.pointeeMsl.scalar == ScalarKind::Int;
-	if (isFloat) {
-		*isFloat = binding.pointeeMsl.scalar == ScalarKind::Float;
-	}
+	held = binding.pointeeMsl.scalar;
 	if (binding.storageClass == spirv::StorageClass::Workgroup) {
 		return binding.id;
 	}
@@ -302,15 +354,73 @@ std::string builtinCalleeName(const std::string& name) {
 	return name;
 }
 
-// Apple accepts the one enumerator of metal::memory_order under any of its qualified spellings (the
-// enumeration's own name included) and rejects every other argument, a non-constant one among them.
-// A file-scope constant of the same qualified name shadows the enumerator, and Apple then rejects the
-// call. Implementation limit: a constant cast to memory_order, such as (memory_order)0, is rejected.
-static bool isRelaxedOrder(const Expression& order, bool shadowed) {
-	return order.kind == ExpressionKind::Identifier && !shadowed
-		&& (order.name == "memory_order_relaxed" || order.name == "metal::memory_order_relaxed"
-			|| order.name == "memory_order::memory_order_relaxed"
-			|| order.name == "metal::memory_order::memory_order_relaxed");
+// The bare enumerator an argument names, under any of the spellings Apple takes: bare, qualified
+// by metal::, and by its enum (memory_order::memory_order_seq_cst). Empty for anything else.
+static std::string enumeratorOf(const Expression& argument, const std::string& enumName) {
+	if (argument.kind != ExpressionKind::Identifier) {
+		return std::string();
+	}
+	std::string name = argument.name;
+	for (const std::string& prefix: { std::string("metal::"), enumName + "::" }) {
+		if (name.rfind(prefix, 0) == 0) {
+			name = name.substr(prefix.size());
+		}
+	}
+	return name;
+}
+
+// The memory order an argument names, as the SPIR-V semantics bits of its ordering. Only an enumerator of
+// metal::memory_order under one of its qualified spellings is one (a file-scope constant of the same name
+// shadows it, and Apple then rejects the call). A cast to memory_order, such as (memory_order)0, is not.
+static constexpr uint32_t kRelaxed = 0;
+static constexpr uint32_t kAcquire = 2;
+static constexpr uint32_t kRelease = 4;
+static constexpr uint32_t kAcquireRelease = 8;
+static constexpr uint32_t kSequentiallyConsistent = 16;
+
+static std::optional<uint32_t> memoryOrder(const Expression& order, bool shadowed) {
+	if (shadowed) {
+		return std::nullopt;
+	}
+	const std::string name = enumeratorOf(order, "memory_order");
+	if (name == "memory_order_relaxed") return kRelaxed;
+	if (name == "memory_order_acquire") return kAcquire;
+	if (name == "memory_order_release") return kRelease;
+	if (name == "memory_order_acq_rel") return kAcquireRelease;
+	if (name == "memory_order_seq_cst") return kSequentiallyConsistent;
+	return std::nullopt;
+}
+
+// The order of an atomic function's argument, which has to be relaxed or one of allowed: acquire is an
+// operation of a load and release of a store (MSL 6.16.1, Table 6.26), the fetch functions take relaxed only
+// (6.16.4.5), and Vulkan has no SequentiallyConsistent.
+static uint32_t atomicOrder(const Expression& order, bool shadowed, const std::string& function,
+	const std::vector<uint32_t>& allowed, const std::string& role = "") {
+	const std::optional<uint32_t> named = memoryOrder(order, shadowed);
+	if (named && (*named == kRelaxed || std::find(allowed.begin(), allowed.end(), *named) != allowed.end())) {
+		return *named;
+	}
+	std::string takes = "memory_order_relaxed";
+	for (size_t i = 0; i < allowed.size(); ++i) {
+		takes += std::string(i + 1 == allowed.size() ? " or " : ", ") + (allowed[i] == kAcquire ? "memory_order_acquire"
+			: allowed[i] == kRelease ? "memory_order_release" : "memory_order_acq_rel");
+	}
+	throw CompileError(function + " takes " + takes + role + (named == kSequentiallyConsistent
+		? "; memory_order_seq_cst is refused because Vulkan disallows SequentiallyConsistent semantics" : ""));
+}
+
+// An order over the memory the mem_flags name (MSL 6.16.4, Metal 4.1). Without mem_flags the order covers all
+// the memory the thread wrote (6.16.1.2): buffers, threadgroup memory and textures. A relaxed operation, or
+// flags that name no memory, order nothing.
+Id Emitter::atomicSemantics(uint32_t order, const Expression* flags, const std::string& function) {
+	uint32_t memory = 0;
+	if (flags) {
+		bool crossesWorkgroup = false;
+		collectMemFlags(*flags, function, memory, crossesWorkgroup);
+	} else {
+		memory = 64 | 256 | 2048;  // UniformMemory, WorkgroupMemory, ImageMemory
+	}
+	return constantU32(order == kRelaxed || memory == 0 ? 0 : order | memory | availabilitySemantics(order));
 }
 
 Id Emitter::emitAtomicCall(const Expression& expression) {
@@ -326,37 +436,55 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	}
 
 	const size_t expected = isLoad ? 2 : 3;
-	if (expression.arguments.size() != expected) {
+	const size_t count = expression.arguments.size();
+	if (count != expected && count != expected + 1) {
 		throw CompileError(name + " takes " + std::to_string(expected) + " arguments: the pointer, "
-			+ (isLoad ? "" : "the value, ") + "and memory_order_relaxed");
+			+ (isLoad ? "" : "the value, ") + "and the memory_order, and optionally the mem_flags");
 	}
-	const Expression& order = *expression.arguments.back();
-	if (!isRelaxedOrder(order, _constants.count(order.name) > 0)) {
-		throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
-	}
+	const Expression& order = *expression.arguments[expected - 1];
+	const std::vector<uint32_t> allowed = isLoad ? std::vector<uint32_t>{ kAcquire }
+		: isStore ? std::vector<uint32_t>{ kRelease }
+		: name == "atomic_exchange_explicit" ? std::vector<uint32_t>{ kAcquire, kRelease, kAcquireRelease }
+		: std::vector<uint32_t>{};
+	const uint32_t ordering = atomicOrder(order, _constants.count(order.name) > 0, name, allowed);
 
-	bool isSigned = false;
-	bool isFloat = false;
-	const Id address = atomicAddress(*expression.arguments[0], name, isSigned, &isFloat);
-	const Id type = isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
-	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
-	const Id semantics = constantU32(0);  // Relaxed
+	ScalarKind held = ScalarKind::UInt;
+	const Id address = atomicAddress(*expression.arguments[0], name, held);
+	const bool isSigned = held == ScalarKind::Int;
+	const bool isFloat = held == ScalarKind::Float;
+	const bool isBool = held == ScalarKind::Bool;
+	// The tables give atomic_bool store, load, exchange and compare_exchange_weak (MSL 6.16.4.1 to 6.16.4.4),
+	// and fetch functions to atomic_int, atomic_uint and atomic_float only (MSL 6.16.4.5).
+	if (isBool && !isLoad && !isStore && name != "atomic_exchange_explicit") {
+		throw CompileError(name + " does not take an atomic_bool; Metal has load, store, exchange and "
+			"compare_exchange_weak for it");
+	}
+	const Id type = isBool ? _boolType : isFloat ? _types.scalar(ScalarKind::Float) : isSigned ? _intType : _uintType;
+	// A threadgroup atomic_float is a uint already (declaredTypeOf); a device one is a float.
+	const bool inWorkgroup = _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup;
+	if (isFloat && inWorkgroup && (isLoad || isStore)) {
+		throw CompileError(name + " takes an atomic_float in device memory only (MSL 6.16.4.1 and 6.16.4.2); a "
+			"threadgroup one has exchange, compare_exchange_weak, fetch_add and fetch_sub");
+	}
+	const Id scope = constantU32(inWorkgroup ? 2 : 1);
+	const Id semantics = atomicSemantics(ordering, count > expected ? expression.arguments.back().get() : nullptr,
+		name);
 
 	// Load, store and exchange of an atomic_float run on its bits as a uint, so they need no float
-	// atomic feature; only the add does (atomicFloatOperation).
-	const bool onBits = isFloat && (isLoad || isStore || name == "atomic_exchange_explicit");
-	const Id bitsAddress = onBits
+	// atomic feature; only the add does (atomicFloatOperation). An atomic_bool is already a uint.
+	const bool onBits = isBool || (isFloat && (isLoad || isStore || name == "atomic_exchange_explicit"));
+	const Id bitsAddress = onBits && isFloat && !inWorkgroup
 		? _builder.emitTyped(spirv::OpBitcast,
 			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address })
 		: address;
 	if (isLoad) {
 		const Id loaded = _builder.emitTyped(spirv::OpAtomicLoad, onBits ? _uintType : type,
 			{ bitsAddress, scope, semantics });
-		return onBits ? _builder.emitTyped(spirv::OpBitcast, type, { loaded }) : loaded;
+		return onBits ? atomicFromBits(loaded, type) : loaded;
 	}
 
 	const Id value = convertImplicit(emitNonComponent(*expression.arguments[1], name), type);
-	const Id bits = onBits ? _builder.emitTyped(spirv::OpBitcast, _uintType, { value }) : value;
+	const Id bits = onBits ? atomicToBits(value) : value;
 	if (isStore) {
 		_builder.emit(spirv::OpAtomicStore, { bitsAddress, scope, semantics, bits });
 		return InvalidId;
@@ -364,7 +492,7 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	if (onBits) {
 		const Id old = _builder.emitTyped(spirv::OpAtomicExchange, _uintType,
 			{ bitsAddress, scope, semantics, bits });
-		return _builder.emitTyped(spirv::OpBitcast, type, { old });
+		return atomicFromBits(old, type);
 	}
 
 	if (isFloat) {
@@ -381,14 +509,33 @@ Id Emitter::emitAtomicCall(const Expression& expression) {
 	return _builder.emitTyped(opcode, type, { address, scope, semantics, value });
 }
 
-// The read-modify-write functions of an atomic_float that need a float atomic: add and sub. Add is
-// OpAtomicFAddEXT (VK_EXT_shader_atomic_float, shaderBufferFloat32AtomicAdd), sub the add of the negated
-// value. Apple does not declare min, max, and, or or xor for it.
+// A bool or a float as the uint its atomic operation runs on, and back.
+Id Emitter::atomicToBits(Id value) {
+	return _builder.typeOf(value) == _boolType
+		? _builder.emitTyped(spirv::OpSelect, _uintType, { value, constantU32(1), constantU32(0) })
+		: _builder.emitTyped(spirv::OpBitcast, _uintType, { value });
+}
+
+Id Emitter::atomicFromBits(Id bits, Id type) {
+	return type == _boolType
+		? _builder.emitTyped(spirv::OpINotEqual, _boolType, { bits, constantU32(0) })
+		: _builder.emitTyped(spirv::OpBitcast, type, { bits });
+}
+
+// The read-modify-write functions of an atomic_float: add and sub, the only ones Metal has (MSL 6.16.4.5).
+// Sub is the add of the negated value. A device one is OpAtomicFAddEXT (VK_EXT_shader_atomic_float,
+// shaderBufferFloat32AtomicAdd). A threadgroup one would need shaderSharedFloat32AtomicAdd, so it is a
+// compare-exchange loop on the bits instead, which needs no feature.
 Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, Id semantics, Id value) {
 	const Id type = _types.scalar(ScalarKind::Float);
 	if (name != "atomic_fetch_add_explicit" && name != "atomic_fetch_sub_explicit") {
 		throw CompileError(name + " does not take an atomic_float; Metal 3 has load, store, exchange, "
 			"compare_exchange_weak, fetch_add and fetch_sub for it");
+	}
+	const Id added = name == "atomic_fetch_sub_explicit"
+		? _builder.emitTyped(spirv::OpFNegate, type, { value }) : value;
+	if (_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup) {
+		return atomicFloatAddLoop(address, scope, semantics, added);
 	}
 	if (!_atomicFloatAddDeclared) {
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::AtomicFloat32AddEXT) });
@@ -397,34 +544,67 @@ Id Emitter::atomicFloatOperation(const std::string& name, Id address, Id scope, 
 		_builder.emit(spirv::OpExtension, extension);
 		_atomicFloatAddDeclared = true;
 	}
-	const Id added = name == "atomic_fetch_sub_explicit"
-		? _builder.emitTyped(spirv::OpFNegate, type, { value }) : value;
 	return _builder.emitTyped(spirv::OpAtomicFAddEXT, type, { address, scope, semantics, added });
 }
 
-// bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, relaxed, relaxed).
+// Loads the bits, and exchanges them for those of the sum until no other thread changed them in between.
+// Returns the float the atomic held.
+Id Emitter::atomicFloatAddLoop(Id address, Id scope, Id semantics, Id added) {
+	const Id type = _types.scalar(ScalarKind::Float);
+	const Id header = _builder.nextId();
+	const Id body = _builder.nextId();
+	const Id next = _builder.nextId();
+	const Id merge = _builder.nextId();
+	terminate(spirv::OpBranch, { header });
+	beginBlock(header);
+	_builder.emit(spirv::OpLoopMerge, { merge, next, kLoopControlNone });
+	terminate(spirv::OpBranch, { body });
+	beginBlock(body);
+	const Id held = _builder.emitTyped(spirv::OpAtomicLoad, _uintType, { address, scope, semantics });
+	const Id old = _builder.emitTyped(spirv::OpBitcast, type, { held });
+	const Id sum = _builder.emitTyped(spirv::OpBitcast, _uintType,
+		{ _builder.emitTyped(spirv::OpFAdd, type, { old, added }) });
+	const Id seen = _builder.emitTyped(spirv::OpAtomicCompareExchange, _uintType,
+		{ address, scope, semantics, semantics, sum, held });
+	terminate(spirv::OpBranchConditional,
+		{ _builder.emitTyped(spirv::OpIEqual, _boolType, { seen, held }), merge, next });
+	beginBlock(next);
+	terminate(spirv::OpBranch, { header });
+	beginBlock(merge);
+	return old;
+}
+
+// bool atomic_compare_exchange_weak_explicit(pointer, &expected, desired, success, failure [, mem_flags]).
 // OpAtomicCompareExchange returns what the atomic held; that equals expected exactly when
 // the exchange happened, and expected takes it otherwise, so storing it back unconditionally
 // is the same as Metal's write on failure.
 Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	const std::string name = "atomic_compare_exchange_weak_explicit";
-	if (expression.arguments.size() != 5) {
-		throw CompileError(name + " takes 5 arguments: the pointer, &expected, the desired value, and "
-			"memory_order_relaxed twice");
+	if (expression.arguments.size() != 5 && expression.arguments.size() != 6) {
+		throw CompileError(name + " takes 5 arguments: the pointer, &expected, the desired value, and the success "
+			"and failure memory_order, and optionally the mem_flags");
 	}
-	for (size_t i = 3; i < 5; ++i) {
-		const Expression& order = *expression.arguments[i];
-		if (!isRelaxedOrder(order, _constants.count(order.name) > 0)) {
-			throw CompileError(name + " takes memory_order_relaxed, the only memory order Metal has");
-		}
+	const Expression& success = *expression.arguments[3];
+	const Expression& failure = *expression.arguments[4];
+	uint32_t onSuccess = atomicOrder(success, _constants.count(success.name) > 0, name,
+		{ kAcquire, kRelease, kAcquireRelease }, " as its success order");
+	// A failed exchange only loads, so it has no release (C++17, which MSL 6.16 takes its atomics from).
+	const uint32_t onFailure = atomicOrder(failure, _constants.count(failure.name) > 0, name, { kAcquire },
+		" as its failure order");
+	// SPIR-V does not allow the failure order to be stronger than the success one; a stronger success is safe.
+	if (onFailure == kAcquire && onSuccess != kAcquire) {
+		onSuccess = onSuccess == kRelaxed ? kAcquire : kAcquireRelease;
 	}
 
-	bool isSigned = false;
-	bool isFloat = false;
-	Id address = atomicAddress(*expression.arguments[0], name, isSigned, &isFloat);
-	const Id type = isSigned ? _intType : _uintType;
-	const Id valueType = isFloat ? _types.scalar(ScalarKind::Float) : type;
-	if (isFloat) {
+	ScalarKind held = ScalarKind::UInt;
+	Id address = atomicAddress(*expression.arguments[0], name, held);
+	const bool isFloat = held == ScalarKind::Float;
+	const bool isBool = held == ScalarKind::Bool;
+	const Id type = held == ScalarKind::Int ? _intType : _uintType;
+	const Id valueType = isFloat ? _types.scalar(ScalarKind::Float) : isBool ? _boolType : type;
+	const std::string heldName = isFloat ? "float" : isBool ? "bool" : held == ScalarKind::Int ? "int" : "uint";
+	const bool inWorkgroup = _types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup;
+	if (isFloat && !inWorkgroup) {
 		// Metal compares an atomic_float with memcpy, so the exchange is on its bits.
 		address = _builder.emitTyped(spirv::OpBitcast,
 			_types.pointer(*_types.storageClassOf(_builder.typeOf(address)), _uintType), { address });
@@ -451,22 +631,24 @@ Id Emitter::emitAtomicCompareExchange(const Expression& expression) {
 	}
 	if (expectedType.isAtomic || expectedType.isPointer || !expectedType.isScalar() || expectedType.isMatrix()
 		|| !expectedType.namedType.empty() || !expectedType.enumName.empty() || expectedType.arrayLength
-		|| expectedType.scalar != (isFloat ? ScalarKind::Float : isSigned ? ScalarKind::Int : ScalarKind::UInt)) {
-		throw CompileError(name + " takes &expected of the type the atomic holds, " + (isFloat ? "float" : isSigned ? "int" : "uint")
+		|| expectedType.scalar != held) {
+		throw CompileError(name + " takes &expected of the type the atomic holds, " + heldName
 			+ ", and \"" + expected->name + "\" is not one");
 	}
 
 	const auto bits = [&](Id value) {
-		return isFloat ? _builder.emitTyped(spirv::OpBitcast, _uintType, { value }) : value;
+		return isFloat || isBool ? atomicToBits(value) : value;
 	};
 	const Id desired = bits(convertImplicit(emitNonComponent(*expression.arguments[2], name), valueType));
 	const Id comparator = bits(emitExpression(*expected));
-	const Id scope = constantU32(_types.storageClassOf(_builder.typeOf(address)) == spirv::StorageClass::Workgroup ? 2 : 1);
-	const Id semantics = constantU32(0);  // Relaxed
+	const Id scope = constantU32(inWorkgroup ? 2 : 1);
+	const Expression* flags = expression.arguments.size() == 6 ? expression.arguments.back().get() : nullptr;
+	const Id equal = atomicSemantics(onSuccess, flags, name);
+	const Id unequal = atomicSemantics(onFailure, flags, name);
 	const Id old = _builder.emitTyped(spirv::OpAtomicCompareExchange, type,
-		{ address, scope, semantics, semantics, desired, comparator });
+		{ address, scope, equal, unequal, desired, comparator });
 	_builder.emit(spirv::OpStore, { found->id,
-		isFloat ? _builder.emitTyped(spirv::OpBitcast, valueType, { old }) : old });
+		isFloat || isBool ? atomicFromBits(old, valueType) : old });
 	return _builder.emitTyped(spirv::OpIEqual, _boolType, { old, comparator });
 }
 
@@ -532,7 +714,7 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), name, semantics, crossesWorkgroup);
 	if (semantics != 0) {
-		semantics |= 8;  // AcquireRelease
+		semantics |= 8 | availabilitySemantics();  // AcquireRelease
 	}
 	if (isMatrix) {
 		// Apple orders the 32 threads of a simdgroup. A subgroup that wide is ordered by its own barrier, whatever
@@ -562,35 +744,20 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 		constantU32(semantics) });
 }
 
-// The bare enumerator an argument names, under any of the spellings Apple takes: bare, qualified
-// by metal::, and by its enum (memory_order::memory_order_seq_cst). Empty for anything else.
-static std::string enumeratorOf(const Expression& argument, const std::string& enumName) {
-	if (argument.kind != ExpressionKind::Identifier) {
-		return std::string();
-	}
-	std::string name = argument.name;
-	for (const std::string& prefix: { std::string("metal::"), enumName + "::" }) {
-		if (name.rfind(prefix, 0) == 0) {
-			name = name.substr(prefix.size());
-		}
-	}
-	return name;
-}
-
-// atomic_thread_fence(flags, order, scope = thread_scope_device), Metal 3.2. Apple declares only
-// memory_order_relaxed and memory_order_seq_cst. A relaxed fence orders nothing, so it emits
-// nothing, as does thread_scope_thread; a seq_cst one is OpMemoryBarrier with AcquireRelease, since Vulkan disallows
-// SequentiallyConsistent, over the memory the flags name.
+// atomic_thread_fence(flags, order, scope = thread_scope_device), MSL 6.16.3; acquire, release and acq_rel are
+// Metal 4.1. A relaxed fence orders nothing, so it emits nothing, as does thread_scope_thread. The others are an
+// OpMemoryBarrier over the memory the flags name; seq_cst is AcquireRelease, since Vulkan disallows
+// SequentiallyConsistent.
 void Emitter::emitFenceCall(const Expression& expression) {
 	const size_t count = expression.arguments.size();
 	if (count < 2 || count > 3) {
 		throw CompileError("atomic_thread_fence takes the mem_flags, a memory_order and optionally a "
 			"thread_scope");
 	}
-	const std::string order = enumeratorOf(*expression.arguments[1], "memory_order");
-	if (order != "memory_order_relaxed" && order != "memory_order_seq_cst") {
-		throw CompileError("atomic_thread_fence takes memory_order_relaxed or memory_order_seq_cst, the "
-			"two memory orders Metal declares");
+	const Expression& named = *expression.arguments[1];
+	const std::optional<uint32_t> order = memoryOrder(named, _constants.count(named.name) > 0);
+	if (!order) {
+		throw CompileError("atomic_thread_fence takes a memory_order enumerator as its order");
 	}
 	uint32_t scope = 1;  // Device
 	bool singleThread = false;
@@ -607,8 +774,10 @@ void Emitter::emitFenceCall(const Expression& expression) {
 	bool crossesWorkgroup = false;
 	collectMemFlags(*expression.arguments.front(), "atomic_thread_fence", semantics, crossesWorkgroup);
 	// A fence over one thread orders nothing, and Vulkan allows only Relaxed at Invocation scope.
-	if (semantics != 0 && order == "memory_order_seq_cst" && !singleThread) {
-		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope), constantU32(semantics | 8) });
+	if (semantics != 0 && *order != kRelaxed && !singleThread) {
+		const uint32_t ordering = *order == kSequentiallyConsistent ? kAcquireRelease : *order;
+		_builder.emit(spirv::OpMemoryBarrier, { constantU32(scope),
+			constantU32(semantics | ordering | availabilitySemantics(ordering)) });
 	}
 }
 
@@ -624,6 +793,13 @@ Id Emitter::emitCall(const Expression& expression) {
 	}
 	if (isAsTypeCall(expression)) {
 		return emitAsType(expression);
+	}
+	if (const StructDecl* interpolant = interpolantReceiver(expression)) {
+		return emitInterpolation(expression, *interpolant);
+	}
+	if (const Expression* source = impliedCopy(expression)) {
+		rejectAtomicStructCopy(*expression.constructType, "a copy of \"" + expression.constructType->namedType + "\"");
+		return convertImplicit(emitExpression(*source), declaredTypeOf(*expression.constructType));
 	}
 	const Expression* receiver = nullptr;
 	std::vector<Id> prepared;
@@ -697,6 +873,9 @@ Id Emitter::emitCall(const Expression& expression) {
 		return emitMatrixCall(expression, name);
 	}
 
+	if (name == "interleave" || name == "deinterleave") {
+		return emitInterleaveBuiltin(name, expression.arguments);
+	}
 	if (const FieldPackBuiltin* pack = findFieldPackBuiltin(name)) {
 		return emitFieldPackBuiltin(*pack, expression.arguments);
 	}
@@ -886,17 +1065,12 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				ownerName = *owner;
 			}
 		}
-		if (const auto overloads = _overloads.find(ownerName + suffix); !ownerName.empty() && overloads != _overloads.end()) {
-			receiver = calledOn;
-			return resolveOverload(call, overloads->second, {}, {}, prepared, receiver);
-		}
+		const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
+		const std::vector<HelperFunction*> plain = ownerName.empty()
+			? std::vector<HelperFunction*>() : helpersNamed(ownerName + suffix);
 		const auto found = ownerName.empty() ? _helpers.end() : _helpers.find(ownerName + suffix);
-		if (const std::vector<const FunctionTemplate*> templates = memberTemplatesOf(ownerName, member.memberName);
-			!templates.empty()) {
-			if (found != _helpers.end()) {
-				throw CompileError("\"" + ownerName + suffix + "\" is both a member function and a member function "
-					"template, which Apple takes as one overload set and mslc does not lower yet");
-			}
+		if (!templates.empty()) {
+			requireInferableMix(ownerName + suffix, plain, templates, member.templateArguments);
 			if (std::any_of(templates.begin(), templates.end(), [](const FunctionTemplate* declaration) {
 					return declaration->staticMember;
 				})) {
@@ -910,10 +1084,12 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 					"in device, constant or threadgroup memory, which Apple rejects (a member function is for a "
 					"thread object); copy the object to a local first");
 			}
-			receiver = calledOn;
-			return resolveOverload(call, {}, templates, {}, prepared, receiver);
 		}
-		if (found != _helpers.end() && !member.templateArguments.empty()) {
+		if (!templates.empty() || (!ownerName.empty() && _overloads.count(ownerName + suffix))) {
+			receiver = calledOn;
+			return resolveOverload(call, plain, templates, {}, prepared, receiver);
+		}
+		if (found != _helpers.end() && member.hasTemplateArguments) {
 			throw CompileError("\"" + found->first + "\" is not a template, and the call gives it explicit template "
 				"arguments, which Apple rejects (another struct declares a member template of that name)");
 		}
@@ -955,7 +1131,7 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		set.insert(set.end(), named.begin(), named.end());
 	}
 	// A template is an overload of a helper of its name, so the arguments choose between them.
-	const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl);
+	const std::vector<const FunctionTemplate*> templates = visibleTemplates(names, adl, call);
 	// Apple binds a call that does not depend on the template's parameters where the template is declared,
 	// so a function declared below it, found only by the end-of-file lookup, must not take such a call.
 	if (!_callerOrderOverride && isInstance(_helper) && !adl.empty() && !dependsOnTemplate(call)) {
@@ -970,6 +1146,23 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 				"where the template is declared, which is not lowered yet");
 		}
 	}
+	if (call.constructorCall) {
+		if (set.empty() && templates.empty()) {
+			throw CompileError("no constructor of \"" + call.constructType->namedType + "\" takes "
+				+ std::to_string(call.arguments.size()) + " arguments");
+		}
+		HelperFunction* chosen = resolveOverload(call, set, templates, adl, prepared);
+		const FunctionDecl& definition = *chosen->definition;
+		if (definition.isDeleted) {
+			throw CompileError("call to the deleted constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\"");
+		}
+		if (call.copyListInit && definition.isExplicit) {
+			throw CompileError("\"= {...}\" chooses the explicit constructor \"" + definition.name + "("
+				+ parameterSignature(definition) + ")\", which C++ does not allow");
+		}
+		return chosen;
+	}
 	// validateHelpers checked the calls of a plain helper by name (arity, declared above, defined);
 	// an instance's calls, default-argument calls, and non-operator calls skipped because of using-alternatives
 	// or ADL, are checked by resolving them.
@@ -979,6 +1172,154 @@ Emitter::HelperFunction* Emitter::findHelper(const Expression& call, const Expre
 		return resolveOverload(call, set, templates, adl, prepared);
 	}
 	return set.empty() ? nullptr : names.size() > 1 ? definedHelper(set.front()) : set.front();
+}
+
+bool Emitter::typedOnlyByEmission(const Expression& expression) {
+	if (const Expression* op = operatorCall(expression)) {
+		return typedOnlyByEmission(*op);
+	}
+	switch (expression.kind) {
+		case ExpressionKind::Comma: return typedOnlyByEmission(*expression.right);
+		case ExpressionKind::Conditional:
+			return typedOnlyByEmission(*expression.arguments.at(0)) || typedOnlyByEmission(*expression.arguments.at(1));
+		// A call of a function template or of an overloaded function; a member call may be either.
+		case ExpressionKind::Call:
+			return !expression.constructorCall && (expression.left->kind != ExpressionKind::Identifier
+				|| !templatesCalled(expression).empty() || helpersCalled(expression).size() > 1);
+		default: return false;
+	}
+}
+
+// The class of an expression, evaluating it on trial where only that tells.
+const StructDecl* Emitter::classOf(const Expression& expression) {
+	const StructDecl* found = nullptr;
+	try {
+		found = adlStructOf(expression);
+	} catch (const CompileError&) {
+		// The overloads of a call in it differ in what they return.
+	}
+	if (!found && typedOnlyByEmission(expression)) {
+		Id value = InvalidId;
+		discardLifted([&] { value = emitExpression(expression); });
+		const std::string* source = value == InvalidId ? nullptr : _types.structNameOf(_builder.typeOf(value), nullptr);
+		found = source ? _unit.findStruct(*source) : nullptr;
+	}
+	return found;
+}
+
+const Expression* Emitter::impliedCopy(const Expression& call) {
+	if (!call.constructorCall || call.arguments.size() != 1) {
+		return nullptr;
+	}
+	const Expression& argument = *call.arguments.front();
+	// An array, a pointer, a texture or a bare list is no object of the class, and has no value to look at.
+	if (argument.kind == ExpressionKind::InitList && !argument.constructType) {
+		return nullptr;
+	}
+	const OverloadArgument form = classifyArgument(argument);
+	if (form.kind == OverloadArgument::Kind::Array || form.kind == OverloadArgument::Kind::Resource
+		|| form.pointerLike || form.resourceStruct) {
+		return nullptr;
+	}
+	const std::string& type = call.constructType->namedType;
+	const StructDecl* found = classOf(argument);
+	if (!found || found->name != type) {
+		return nullptr;
+	}
+	const auto isDeclaredCopy = [](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); };
+	const std::vector<HelperFunction*> declared = helpersCalled(call);
+	const bool declaredCopy = std::any_of(declared.begin(), declared.end(), isDeclaredCopy);
+	// The implicit copy wins against a template that takes U or const U&, and loses to one that takes U&.
+	bool templateWins = false;
+	for (const FunctionTemplate* declaration: templatesCalled(call)) {
+		std::vector<TemplateArgument> given;
+		const FunctionDecl* pattern = templatePattern(*declaration, {}, given);
+		templateWins = templateWins || (pattern && !pattern->parameters.empty()
+			&& pattern->parameters.front().isMutableReference());
+	}
+	const bool memberCopy = !declaredCopy && declaresCopy(type);
+	// With no constructor to run, a copy and the object itself hold the same value.
+	if (!declaredCopy && !templateWins && !memberCopy) {
+		return &argument;
+	}
+	// A prvalue of the class is the object itself: C++17 runs no copy constructor for it.
+	const std::optional<bool> prvalue = isPrvalue(argument);
+	if (!prvalue) {
+		throw CompileError("a copy of \"" + type + "\" from an expression that may or may not be a temporary "
+			"is not lowered yet");
+	}
+	if (*prvalue) {
+		return &argument;
+	}
+	if (declaredCopy || templateWins) {
+		return nullptr;
+	}
+	throw CompileError("a copy of \"" + type + "\", a member of which declares a copy constructor, is not "
+		"lowered yet");
+}
+
+// Whether a copy of a struct runs a declared copy constructor, its own or a member's.
+bool Emitter::declaresCopy(const std::string& type) {
+	const StructDecl* decl = _unit.findStruct(type);
+	if (!decl) {
+		return false;
+	}
+	const size_t tail = type.rfind("::");
+	const std::vector<HelperFunction*> own = helpersNamed(type + "::"
+		+ (tail == std::string::npos ? type : type.substr(tail + 2)));
+	return std::any_of(own.begin(), own.end(),
+			[](const HelperFunction* entry) { return isCopyConstructor(*entry->definition); })
+		|| std::any_of(decl->fields.begin(), decl->fields.end(), [this](const StructField& field) {
+			return !field.type.namedType.empty() && !field.type.isPointer && declaresCopy(field.type.namedType);
+		});
+}
+
+// Whether an expression of class type is a prvalue; nothing where that is not known.
+std::optional<bool> Emitter::isPrvalue(const Expression& expression) {
+	switch (expression.kind) {
+		case ExpressionKind::InitList: return true;
+		// A member of a temporary is an xvalue, which is copied like an lvalue.
+		case ExpressionKind::Identifier:
+		case ExpressionKind::Member: return false;
+		case ExpressionKind::Comma: return isPrvalue(*expression.right);
+		case ExpressionKind::Conditional: {
+			const std::optional<bool> first = isPrvalue(*expression.arguments[0]);
+			const std::optional<bool> second = isPrvalue(*expression.arguments[1]);
+			return first == second ? first : std::nullopt;
+		}
+		case ExpressionKind::Index: {
+			const StructDecl* owner = indexOperatorOwner(expression);
+			if (!owner) {
+				return false;
+			}
+			const HelperFunction* chosen = nullptr;
+			discardLifted([&] {
+				std::vector<Id> prepared;
+				chosen = resolveIndexOverload(expression, *owner, prepared, true);
+			});
+			return chosen ? std::optional<bool>(!chosen->definition->returnsReference) : std::nullopt;
+		}
+		case ExpressionKind::Call:
+		case ExpressionKind::Binary:
+		case ExpressionKind::Unary:
+		case ExpressionKind::Assign: {
+			if (expression.constructorCall) {
+				return true;
+			}
+			const Expression* overload = operatorCall(expression);
+			// A built-in operator that yields a class names an object: "*p", "a = b".
+			if (!overload && expression.kind != ExpressionKind::Call) {
+				return false;
+			}
+			const Id savedObject = std::exchange(_pendingObject, InvalidId);
+			const Id savedAddress = std::exchange(_pendingAddress, InvalidId);
+			discardLifted([&] { emitExpression(expression); });
+			_pendingObject = savedObject;
+			_pendingAddress = savedAddress;
+			return !_referenceCalls.count(&expression) && !(overload && _referenceCalls.count(overload));
+		}
+		default: return std::nullopt;
+	}
 }
 
 // A function a call selects has to have a body here, or be one the unit imports.

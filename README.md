@@ -31,7 +31,7 @@ That compiles a small compute kernel (`tests/compute_buffer_clear.metal`), runs 
 | `-o`, `--output <path>` | Where to write the SPIR-V (default: next to the input) |
 | `--reflect <path>` | Also write reflection JSON |
 | `--stage <stage>` | `kernel`, `vertex` or `fragment`, inferred when omitted |
-| `--local-size <x> <y> <z>` | Workgroup size for a kernel (default 1 1 1) |
+| `--local-size <x> <y> <z>` | Workgroup size for a kernel without `[[required_threads_per_threadgroup]]` (default 1 1 1) |
 | `--mask-grid-size` | Kernels without barriers skip threads outside a grid size set by specialization constants, for non-uniform dispatches |
 | `-I <dir>` | Extra search directory for quoted `#include`, repeatable |
 | `-D <name>[=<value>]` | Define a macro before the source, repeatable; a name alone is 1 |

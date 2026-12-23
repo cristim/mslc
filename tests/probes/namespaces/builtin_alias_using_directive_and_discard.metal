@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 // DISASM: NClamp
 // "using namespace Q;" of an alias chain to metal brings the library's names in, and
 // Q::discard_fragment() still discards.

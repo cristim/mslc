@@ -282,6 +282,85 @@ void Builder::appendString(std::vector<uint32_t>& words, const std::string& text
 	std::memcpy(bytes, text.data(), text.size());
 }
 
+// Under the Vulkan memory model a barrier orders only non-private accesses, and the Coherent decoration is
+// not allowed, so device coherence is said on each access.
+bool Builder::makeDeviceCoherent(Id deviceScope) {
+	std::map<Id, uint32_t> pointerStorage;
+	for (const Instruction& instruction: _sections[Section::TypesGlobals]) {
+		if (instruction.opcode == OpTypePointer) {
+			pointerStorage[instruction.words[0]] = instruction.words[1];
+		}
+	}
+
+	for (Instruction& instruction: _sections[Section::Functions]) {
+		std::vector<uint32_t>& words = instruction.words;
+		switch (instruction.opcode) {
+			case OpLoad:
+			case OpStore: {
+				const bool load = instruction.opcode == OpLoad;
+				const auto storage = pointerStorage.find(typeOf(words[load ? 2 : 0]));
+				if (storage == pointerStorage.end()) {
+					return false;
+				}
+				const bool buffer = storage->second == static_cast<uint32_t>(StorageClass::PhysicalStorageBuffer);
+				if (!buffer && storage->second != static_cast<uint32_t>(StorageClass::Workgroup)) {
+					break;
+				}
+				const size_t mask = load ? 3 : 2;
+				if (words.size() == mask) {
+					words.push_back(0);
+				}
+				words[mask] |= static_cast<uint32_t>(MemoryAccess::NonPrivatePointer);
+				if (buffer) {
+					words[mask] |= static_cast<uint32_t>(load
+						? MemoryAccess::MakePointerVisible : MemoryAccess::MakePointerAvailable);
+					// Operands follow in bit order, and only Aligned's literal can be there already.
+					words.push_back(deviceScope);
+				}
+				break;
+			}
+			// Every instruction that reads or writes a texel is non-private, so that barriers order it. A
+			// storage image read or write is also visible or available itself; a fetch, sample or gather
+			// cannot be: the barrier that orders it is all SPIR-V has for one.
+			case OpImageRead:
+			case OpImageWrite:
+			case OpImageFetch:
+			case OpImageSampleImplicitLod:
+			case OpImageSampleExplicitLod:
+			case OpImageSampleDrefImplicitLod:
+			case OpImageSampleDrefExplicitLod:
+			case OpImageGather:
+			case OpImageDrefGather: {
+				// Where the optional image operands mask is, after the fixed operands.
+				const size_t mask = instruction.opcode == OpImageWrite ? 3
+					: instruction.opcode == OpImageSampleDrefImplicitLod
+						|| instruction.opcode == OpImageSampleDrefExplicitLod
+						|| instruction.opcode == OpImageGather || instruction.opcode == OpImageDrefGather ? 5 : 4;
+				if (words.size() == mask) {
+					words.push_back(0);
+				}
+				words[mask] |= 0x400;  // NonPrivateTexel
+				if (instruction.opcode == OpImageRead || instruction.opcode == OpImageWrite) {
+					// MakeTexelVisible or MakeTexelAvailable, whose scope follows the other operands.
+					words[mask] |= instruction.opcode == OpImageRead ? 0x200 : 0x100;
+					words.push_back(deviceScope);
+				}
+				break;
+			}
+			case OpCopyMemory:
+			case OpCopyMemorySized:
+			case OpImageSparseRead:
+			case OpImageSparseFetch:
+			case OpImageSparseSampleImplicitLod:
+			case OpImageSparseSampleExplicitLod:
+				return false;
+			default:
+				break;
+		}
+	}
+	return true;
+}
+
 bool Builder::finalize(std::vector<uint8_t>& out) const {
 	if (!hasEntryPoint()) {
 		return false;

@@ -35,6 +35,10 @@ bool Parser::deducedReturnAhead(const std::string& quoted) {
 	if (lookahead().kind == TokenKind::Identifier && lookahead(2).kind == TokenKind::LParen) {
 		return true;
 	}
+	const size_t list = lookahead().kind == TokenKind::Ampersand || lookahead().kind == TokenKind::AndAnd ? 2 : 1;
+	if (lookahead(list).kind == TokenKind::LBracket) {
+		throw CompileError("a structured binding at program scope is not lowered; declare it in a function");
+	}
 	throw CompileError("the return type of " + quoted + " starts with auto and is not a plain auto, which mslc "
 		"reads only as \"auto f(...)\" (not auto& or auto*)");
 }
@@ -63,13 +67,19 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 			const std::string scope = kind() == TokenKind::Identifier ? std::string(advance().text) : std::string();
 			throw CompileError("an attribute namespace ("
 				+ (scope.empty() ? std::string("using") : "using " + scope + ":")
-				+ ") in [[...]] is not lowered; only [[maybe_unused]] is accepted and dropped");
+				+ ") in [[...]] is not lowered");
 		}
 		for (;;) {
 			if (kind() != TokenKind::Identifier || atKeyword("using")) {
 				throw CompileError("expected an attribute name in [[...]]");
 			}
 			std::string name(advance().text);
+			if (dropStandardAttribute(name, AttributeTarget::FunctionOrType)) {
+				if (!match(TokenKind::Comma)) {
+					break;
+				}
+				continue;
+			}
 			if (at(TokenKind::ColonColon)) {
 				if (forTemplateInstance) {
 					_position = start;
@@ -82,15 +92,15 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 					name += "::" + std::string(advance().text);
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used and [[maybe_unused]] are accepted and dropped");
+					"noinline, unused, used and the standard attributes are accepted and dropped");
 			}
-			if (name != "maybe_unused" && name != "visible" && name != "stitchable") {
+			if (name != "visible" && name != "stitchable") {
 				if (forTemplateInstance) {
 					_position = start;
 					return false;
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used, [[maybe_unused]], [[visible]] and [[stitchable]] are accepted and dropped");
+					"noinline, unused, used, [[visible]], [[stitchable]] and the standard attributes are accepted and dropped");
 			}
 			if (at(TokenKind::LParen)) {
 				throw CompileError("[[" + name + "]] takes no argument");
@@ -113,6 +123,9 @@ bool Parser::tryParseAttributedEntryPoint() {
 	std::string problem;
 	bool early = false;
 	std::optional<uint32_t> maxThreads;
+	std::optional<std::string> hostName;
+	std::optional<std::string> annotation;
+	std::optional<std::array<uint32_t, 3>> requiredThreads;
 	const auto stageName = [](Stage stage) {
 		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
 	};
@@ -127,10 +140,11 @@ bool Parser::tryParseAttributedEntryPoint() {
 				const std::string_view text = _tokens[i].text;
 				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
 					|| text == "fragment" || text == "early_fragment_tests"
-					|| text == "max_total_threads_per_threadgroup"));
+					|| text == "max_total_threads_per_threadgroup" || text == "host_name"
+					|| text == "user_annotation" || text == "required_threads_per_threadgroup"));
 			}
 			std::set<std::string> seen;
-			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string&) {
+			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
 				const bool isStage = name == "kernel" || name == "vertex" || name == "fragment";
 				if ((isStage || name == "early_fragment_tests") && argument) {
 					problem = "'" + name + "' attribute takes no arguments";
@@ -148,14 +162,33 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "invalid value for 'max_total_threads_per_threadgroup' attribute";
 					}
 					maxThreads = argument.value_or(1);
-				} else if (name == "maybe_unused") {
-					if (argument) {
-						problem = "[[maybe_unused]] takes no argument";
+				} else if (name == "host_name") {
+					if (hostName) {
+						problem = "attribute \"host_name\" cannot appear more than once on a declaration";
+					} else if (text.empty()) {
+						problem = "[[host_name]] needs a string literal argument";
 					}
+					hostName = text;
+				} else if (name == "user_annotation") {
+					if (annotation) {
+						problem = "attribute \"user_annotation\" cannot appear more than once on a declaration";
+					} else if (text.empty()) {
+						problem = "[[user_annotation]] needs a string literal argument";
+					}
+					annotation = text;
+				} else if (name == "required_threads_per_threadgroup") {
+					if (requiredThreads) {
+						problem = "attribute 'required_threads_per_threadgroup' cannot appear more than once on a declaration";
+					} else if (!argument) {
+						problem = "'required_threads_per_threadgroup' attribute requires three arguments";
+					} else if (std::count(_threadgroupSize.begin(), _threadgroupSize.end(), 0u) != 0) {
+						problem = "invalid value for 'required_threads_per_threadgroup' attribute";
+					}
+					requiredThreads = _threadgroupSize;
 				} else if (unknown.empty()) {
 					unknown = name;
 				}
-			});
+			}, AttributeTarget::FunctionOrType);
 		}
 	} catch (const CompileError&) {
 		if (mine) {
@@ -175,6 +208,14 @@ bool Parser::tryParseAttributedEntryPoint() {
 			throw CompileError(std::string("the attribute \"") + (early ? "early_fragment_tests" : "max_total_threads_per_threadgroup")
 				+ "\" only applies to " + (early ? "fragment" : "kernel") + " functions");
 		}
+		if (hostName || annotation) {
+			throw CompileError(std::string("[[") + (hostName ? "host_name" : "user_annotation") + "]] is lowered only "
+				"on a kernel, vertex or fragment function and on an explicit instantiation of one; a visible function "
+				"gets no MTLFunction");
+		}
+		if (requiredThreads) {
+			throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
+		}
 		_position = start;
 		return false;
 	}
@@ -190,7 +231,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 	}
 	if (!unknown.empty()) {
 		throw CompileError("the function attribute \"" + unknown + "\" is not lowered on an entry point; only [[kernel]], "
-			"[[vertex]], [[fragment]], [[early_fragment_tests]] and [[max_total_threads_per_threadgroup]] are accepted");
+			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]], [[user_annotation]], "
+			"[[max_total_threads_per_threadgroup]] and [[required_threads_per_threadgroup]] are accepted");
 	}
 	if (early && stage != Stage::Fragment) {
 		throw CompileError("the attribute \"early_fragment_tests\" only applies to fragment functions");
@@ -198,11 +240,17 @@ bool Parser::tryParseAttributedEntryPoint() {
 	if (maxThreads && stage != Stage::Kernel) {
 		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions");
 	}
+	if (requiredThreads && stage != Stage::Kernel) {
+		throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
+	}
 	if (atKeyword(stageName(stage))) {
 		advance();
 	}
 	_unit.functions.push_back(parseFunctionDeclaration(stage));
 	_unit.functions.back().earlyFragmentTests = early;
+	_unit.functions.back().hostName = std::move(hostName);
+	_unit.functions.back().userAnnotation = std::move(annotation);
+	_unit.functions.back().requiredThreads = requiredThreads;
 	return true;
 }
 
@@ -235,6 +283,7 @@ bool Parser::tryParseHelperFunction() {
 			sawStandardAttribute = true;
 		} else if (atKeyword("inline") || atKeyword("static") || atKeyword("constexpr")) {
 			decl.isLocal = true;
+			decl.isConstexpr = decl.isConstexpr || atKeyword("constexpr");
 			advance();
 		} else {
 			break;
@@ -274,17 +323,39 @@ bool Parser::tryParseHelperFunction() {
 			throw;
 		}
 	}
+	// "uint f [[maybe_unused]] (uint x)".
+	size_t lists = 0;
+	while (const size_t list = attributeTokensAhead(lists)) {
+		lists += list;
+	}
+	if (!decl.name.empty() && !isHelper && at(TokenKind::LBracket) && lists != 0 && lookahead(lists).kind == TokenKind::LParen) {
+		skipStandardAttributes(AttributeTarget::FunctionOrType);
+		isHelper = true;
+	}
 	if (!isHelper) {
-		if (sawStandardAttribute) {
-			throw CompileError("[[maybe_unused]] at file or namespace scope is only lowered ahead of a helper function");
-		}
 		_position = start;
-		return false;
+		if (!sawStandardAttribute) {
+			return false;
+		}
+		skipStandardAttributes(AttributeTarget::Declaration);
+		if (matchIdentifier("typedef")) {
+			parseTypedef();
+			return true;
+		}
+		const StructHead leading = parseAlignmentSpecifiers();
+		if (atFileScopeConstant()) {
+			parseGlobalDeclaration(leading.requested, leading.aligned);
+		} else {
+			throw CompileError("an attribute at file or namespace scope goes ahead of a function, a constant or a "
+				"typedef; a struct or an enum takes it after its keyword");
+		}
+		return true;
 	}
 
 	advance();
 	decl.order = _functionOrder++;
 	decl.globalsBefore = _unit.globals.size();
+	decl.isConstexpr = decl.isConstexpr || decl.returnType.isConstexpr;
 
 	const std::string quoted = "helper function \"" + decl.name + "\"";
 	if (referenceReturn) {
@@ -429,12 +500,17 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 		throw CompileError("expected a variable name, found " + std::string(tokenKindName(kind())));
 	}
 
+	if (kind() == TokenKind::Identifier && lookahead().kind == TokenKind::ColonColon) {
+		throw CompileError("a qualified name (\"" + std::string(current().text) + "::\") in a declaration, such as the "
+			"definition of a static data member outside its class, is not lowered; give the value in the class");
+	}
 	declaration.name = qualify(parseDeclaratorName());
 	declareName(declaration.name, "variable");
 	parseVariableAlignment(declaration, leadingAlignment, leadingAligned);
 
 	_unit.globals.push_back(parseGlobalDeclarator(std::move(declaration)));
 	recordConstant(_unit.globals.back(), false);
+	recordConstantIndex(_unit.globals.back());
 	recordGlobalAlignment(_unit.globals.back());
 
 	// "constant float a = 1, b = a;" : the stars and brackets of the first name
@@ -452,6 +528,7 @@ void Parser::parseGlobalDeclaration(std::optional<uint32_t> leadingAlignment, ui
 		parseVariableAlignment(another, leadingAlignment, ownAligned);
 		_unit.globals.push_back(parseGlobalDeclarator(std::move(another)));
 		recordConstant(_unit.globals.back(), false);
+		recordConstantIndex(_unit.globals.back());
 		recordGlobalAlignment(_unit.globals.back());
 	}
 
@@ -475,8 +552,11 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 		}
 		deduceLength = parseArrayDimensions(declaration.type);
 		declaration.gnuAligned = std::max(declaration.gnuAligned, parseGnuAlignedList());
+		skipStandardAttributes(AttributeTarget::None, true);
 	}
 
+	// What is left is a function constant's list.
+	skipStandardAttributes(AttributeTarget::Declaration, true);
 	if (at(TokenKind::LBracket) && lookahead().kind == TokenKind::LBracket) {
 		const std::string what = "the function constant \"" + declaration.name + "\"";
 		std::set<std::string> seen;
@@ -489,18 +569,19 @@ VariableDeclaration Parser::parseGlobalDeclarator(VariableDeclaration declaratio
 			}
 			declaration.functionConstantIndex = *argument;
 		});
+		skipStandardAttributes(AttributeTarget::Declaration);
 		const StructHead trailing = parseAlignmentSpecifiers();
 		declaration.alignment = std::max(declaration.alignment, trailing.requested.value_or(0));
 		declaration.gnuAligned = std::max(declaration.gnuAligned, trailing.aligned);
 		const Type& type = declaration.type;
 		if (type.arrayLength || deduceLength) {
-			throw CompileError(what + " is an array, and mslc lowers scalar function constants only");
+			throw CompileError(what + " is an array, and mslc lowers scalar and vector function constants only");
 		}
-		if (type.isPointer || type.vectorWidth > 1 || type.isMatrix() || !type.namedType.empty()
+		if (type.isPointer || type.isPacked || type.isMatrix() || !type.namedType.empty()
 			|| !type.enumName.empty() || type.resource != ResourceKind::None || type.isAtomic
 			|| type.scalar == ScalarKind::Void || type.scalar == ScalarKind::Double) {
-			throw CompileError(what + " has the type " + typeName(type) + ", and mslc lowers scalar function "
-				"constants only");
+			throw CompileError(what + " has the type " + typeName(type) + ", and mslc lowers scalar and vector "
+				"function constants only, none of them packed");
 		}
 		if (at(TokenKind::Assign) || at(TokenKind::LBrace)) {
 			throw CompileError(what + " has an initialiser, but its value is given when a function is made");
@@ -671,6 +752,7 @@ void Parser::parseTypedef() {
 	}
 
 	const std::string name = qualify(std::string(advance().text));
+	skipStandardAttributes(AttributeTarget::Declaration);
 	aligned = std::max(aligned, parseGnuAlignedList());
 	if (aligned) {
 		if (definedStruct) {
@@ -695,6 +777,12 @@ void Parser::parseTypedef() {
 		_enumTypes[name] = name;
 		_enumUnderlying[name] = _lastEnumUnderlying;
 		_enumAligned[name] = target.aligned;
+		// [dcl.typedef]/9: the first typedef name of an unnamed enum is its name, so its enumerators have it too.
+		for (auto& [enumerator, constant]: _enumConstants) {
+			if (constant.owner == _lastEnumOwner) {
+				constant.owner = name;
+			}
+		}
 		return;
 	}
 

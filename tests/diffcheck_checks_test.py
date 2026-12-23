@@ -96,6 +96,7 @@ class ControlHolds(unittest.TestCase):
         buf = {0: bytearray(b"\x00\x00\x80\x3f"), 1: bytearray(b"\x00\x00\x80\x3f")}
         self.assertTrue(checks.control_holds([good, good2], buf, buf))
         self.assertFalse(checks.control_holds([good, truncated], buf, buf))
+        self.assertTrue(checks.control_holds([{0: dict(LAYOUT, access="read"), 1: LAYOUT}], buf, buf))
         self.assertFalse(checks.control_holds([], buf, buf))
         self.assertFalse(checks.control_holds([{0: dict(LAYOUT, access="read")}], buf, buf))
 

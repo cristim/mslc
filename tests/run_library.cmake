@@ -502,6 +502,13 @@ expect_contains("${output}" "stage of the entry point" "bias_export")
 expect_library_refused(min_lod_clamp_export
 	"float4 look(texture2d<float> t, sampler s, float2 uv) { return t.sample(s, uv, min_lod_clamp(1.0)); }\n" "cannot be exported")
 expect_contains("${output}" "stage of the entry point" "min_lod_clamp_export")
+# Linked modules share one memory model, so coherent device memory is not lowered, in a helper alone either.
+expect_library_refused(coherent_helper
+	"uint g(uint x) { return x; }\nstatic void h(coherent device uint *p) { p[0] = 1; }\n"
+	"coherent device memory is not lowered in a library compile")
+expect_library_refused(coherent_texture_helper
+	"float4 f(texture2d<float, access::read_write, memory_coherence_device> t) { return t.read(uint2(0)); }\n"
+	"coherent device memory is not lowered in a library compile")
 expect_library_refused(barrier_export "void sync() { threadgroup_barrier(mem_flags::mem_none); }\n" "cannot be exported")
 expect_library_refused(discard_export "void kill() { discard_fragment(); }\n" "cannot be exported")
 expect_contains("${output}" "discard_fragment() drops a fragment, which only a fragment function has" "discard_export")

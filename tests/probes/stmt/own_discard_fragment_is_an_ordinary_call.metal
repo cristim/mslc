@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %void
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 //
 // <metal_stdlib> declares discard_fragment inside namespace metal, so a
 // file-scope function of the same name is legal, and a bare call without
