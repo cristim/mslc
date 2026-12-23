@@ -50,6 +50,77 @@ Id Emitter::atomicMemberAddress(const Expression& element, const std::string& fu
 	return element.kind == ExpressionKind::Member ? emitMemberAddress(element, fieldType) : emitIndex(element, true);
 }
 
+// "(device atomic_uint *)&s.n": a cast of plain memory to an atomic pointer, as an atomic function's pointer
+// argument. The operand's own address is the atomic's; its memory has to hold a 32-bit scalar.
+Id Emitter::atomicCastAddress(const Expression& cast, const std::string& function, ScalarKind& held) {
+	const Type& target = *cast.constructType;
+	if (target.scalar != ScalarKind::UInt && target.scalar != ScalarKind::Int && target.scalar != ScalarKind::Float) {
+		throw CompileError(function + " does not take a cast to " + typeName(target));
+	}
+	if (target.addressSpace == AddressSpace::Constant) {
+		throw CompileError(function + " takes a device or threadgroup atomic, not one in the constant address space");
+	}
+	if (target.isConst && function != "atomic_load_explicit") {
+		throw CompileError(function + " changes the atomic, and the cast makes it const; only "
+			"atomic_load_explicit reads it");
+	}
+	const bool threadgroup = target.addressSpace == AddressSpace::Threadgroup;
+	if (threadgroup && target.scalar == ScalarKind::Float) {
+		// Threadgroup atomic_float operations run on uint bits, and Workgroup storage has no pointer reinterpretation.
+		throw CompileError(function + " takes a cast of a threadgroup uint or int place to an atomic pointer, not "
+			+ typeName(target));
+	}
+	const Expression& operand = *cast.arguments[0];
+
+	Id address = InvalidId;
+	if (operand.kind == ExpressionKind::Unary && operand.unaryOperator == UnaryOperator::AddressOf) {
+		const Expression& place = *operand.left;
+		if (inConstantSpace(place)) {
+			throw CompileError("a cast from a pointer in the constant address space to one in the "
+				+ std::string(addressSpaceName(target.addressSpace)) + " one converts between mismatching address "
+				"spaces, which Metal rejects");
+		}
+		address = emitPlaceAddress(place);
+	} else if (!threadgroup && pointerForm(operand)) {
+		const Binding& from = *pointerRoot(operand);
+		if (from.pointeeMsl.addressSpace != AddressSpace::Device) {
+			throw CompileError("a cast from a pointer in the " + std::string(addressSpaceName(from.pointeeMsl.addressSpace))
+				+ " address space to one in the device one converts between mismatching address spaces, which Metal "
+				"rejects");
+		}
+		Parameter source;
+		source.type = from.pointeeMsl;
+		source.type.isPointer = true;
+		source.type.isConst = true;
+		source.name = "cast operand";
+		address = bufferPointerArgument(operand, source, "the operand of a pointer cast");
+	} else {
+		throw CompileError(function + " takes a cast of &place or of a pointer into a buffer to an atomic pointer; "
+			"this operand is not one");
+	}
+
+	const auto storage = _types.storageClassOf(_builder.typeOf(address));
+	const auto wanted = threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::PhysicalStorageBuffer;
+	const std::optional<ScalarKind> stored = _types.scalarKindOf(valueTypeAt(address));
+	if (!storage || *storage != wanted) {
+		throw CompileError("the operand of a cast to " + typeName(target) + " is not in the "
+			+ addressSpaceName(target.addressSpace) + " address space");
+	}
+	if (!stored || (*stored != ScalarKind::UInt && *stored != ScalarKind::Int && *stored != ScalarKind::Float)) {
+		throw CompileError(function + " takes a cast of a uint, int or float place to an atomic pointer");
+	}
+	held = target.scalar;
+	if (*stored == target.scalar) {
+		return address;
+	}
+	// A variable in Workgroup storage has no reinterpretation.
+	if (threadgroup) {
+		throw CompileError(function + " takes a cast of a threadgroup place of the atomic's own type only");
+	}
+	return _builder.emitTyped(spirv::OpBitcast,
+		_types.pointer(wanted, _types.scalar(target.scalar)), { address });
+}
+
 Id Emitter::atomicAddress(const Expression& given, const std::string& function, ScalarKind& held) {
 	if (given.kind == ExpressionKind::Identifier) {
 		if (const Binding* named = findBinding(given); named && named->atomicReference) {
@@ -58,6 +129,9 @@ Id Emitter::atomicAddress(const Expression& given, const std::string& function, 
 		}
 	}
 	const Expression& argument = withoutReference(given);
+	if (argument.kind == ExpressionKind::Construct && argument.isPointerCast && argument.constructType->isAtomic) {
+		return atomicCastAddress(argument, function, held);
+	}
 	// A device atomic pointer that is a value: a pointer parameter or local, one element of it, or a step from a
 	// buffer. It is the address itself.
 	if (pointerForm(argument)) {

@@ -122,6 +122,10 @@ const Expression* accessChain(const Expression& expression, std::string& outName
 
 
 const StructDecl* Emitter::structOf(const Expression& expression) {
+	// A cast to an atomic pointer names no struct, and only an atomic function takes it.
+	if (expression.kind == ExpressionKind::Construct && expression.isPointerCast && expression.constructType->isAtomic) {
+		return nullptr;
+	}
 	if ((expression.kind == ExpressionKind::Binary || expression.kind == ExpressionKind::Unary
 			|| expression.kind == ExpressionKind::Construct)
 		&& pointerForm(expression)) {
