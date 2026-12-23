@@ -630,6 +630,9 @@ Id Emitter::emitInitListValue(const Type& target, const Expression& list) {
 	const std::string spelled = typeName(target);
 	if (!target.namedType.empty()) {
 		const StructDecl& decl = *_unit.findStruct(target.namedType);
+		if (decl.lambda && list.constructType && list.constructType->namedType == target.namedType) {
+			return emitLambda(list);
+		}
 		if (decl.pixel) {
 			// As Apple has it: nothing is zero bits and one value converts; a list of components is refused.
 			if (list.elements.empty()) {
