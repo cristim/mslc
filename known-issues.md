@@ -929,6 +929,13 @@ through "this" and a class template instance. What is not lowered:
 `struct S { float a; float b; float m(thread float &x) const { x = 7.0f; return a; } };` and `s.m(s.a)` return 7
 in Apple and 1 in mslc: the receiver is passed by value, so it is not the object the reference names.
 
+## The address of a member or element
+
+`&s.m`, `&s.a[i]`, `&p->m` and `&r` of a device or constant reference are pointer values when the place is in
+device or constant memory. Apple accepts, and mslc refuses (each a loud error): the address of a packed, `bool`,
+atomic or array place outside an atomic function's argument, and of a place in `thread` or `threadgroup` memory
+(`&s.b` of a local struct).
+
 ## Device reference parameters of helpers: what is not lowered
 
 A `device T &` or `const device T &` helper parameter is passed as the address of the argument, which has to be a
@@ -1647,8 +1654,8 @@ Apple accepts, and mslc refuses (each is a loud error):
   of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
   member of a temporary indexed (`mk().a[i]`).
 - A matrix element of an array of matrices written through (`c[1][0][0] = x`, as for a C array).
-- A pointer or reference to a matrix column (`device float4 *c = &o[i][1];`): Apple takes it, mslc stops at
-  "& of something that is not a whole buffer or one of its elements". Stores to an element or a column
+- A reference to a matrix column (`device float4 &c = o[i][1];`) is not lowered; a pointer to one
+  (`&o[i][1]` in device memory) is. Stores to an element or a column
   of a buffer, struct-member or threadgroup matrix (`o[i][1][2] = x`, `o[i][3] = v`, `.xy`, compound, `++`) are lowered.
 - `alignof(array<...>)`; `f().size()`, `f().back()` and the other member calls on anything but a declared
   object (the parser folds only a declared name, element or member); `array<A,2> n = {a, b}` (arrays as

@@ -1453,11 +1453,7 @@ bool Emitter::pointerForm(const Expression& expression) {
 	}
 	if (expression.kind == ExpressionKind::Unary
 		&& expression.unaryOperator == UnaryOperator::AddressOf) {
-		const Expression& element = *expression.left;
-		return element.kind == ExpressionKind::Index && !element.isDereference
-			&& element.left->kind == ExpressionKind::Identifier
-			&& element.arguments.size() == 1
-			&& pointerForm(*element.left);
+		return isBufferElement(*expression.left) || placeAddressRoot(expression);
 	}
 	if (expression.kind == ExpressionKind::Unary && isStep(expression.unaryOperator)) {
 		// p++, ++p, p-- and --p on a pointer local: the value is the pointer before or after the step.
@@ -1481,6 +1477,57 @@ bool Emitter::pointerForm(const Expression& expression) {
 	return false;
 }
 
+// b[i] of a buffer or a pointer named b.
+bool Emitter::isBufferElement(const Expression& element) {
+	return element.kind == ExpressionKind::Index && !element.isDereference
+		&& element.left->kind == ExpressionKind::Identifier && element.arguments.size() == 1
+		&& pointerForm(*element.left);
+}
+
+const Binding* Emitter::placeAddressRoot(const Expression& addressOf) {
+	const Expression& place = *addressOf.left;
+	if ((place.kind != ExpressionKind::Identifier && place.kind != ExpressionKind::Member
+			&& place.kind != ExpressionKind::Index) || isBufferElement(place) || isComputedValue(place)
+		|| isVectorComponent(place)) {
+		return nullptr;
+	}
+	const Expression& root = storeRoot(place);
+	if (root.kind == ExpressionKind::Identifier) {
+		const auto binding = root.fileScope ? _bindings.end() : _bindings.find(root.name);
+		if (binding == _bindings.end()
+			|| binding->second.storageClass != spirv::StorageClass::PhysicalStorageBuffer) {
+			return nullptr;
+		}
+		// A name of its own has to be a reference; a buffer or pointer is a pointer already.
+		if (place.kind == ExpressionKind::Identifier && (binding->second.elementPointer || binding->second.isBuffer
+				|| (!binding->second.isAddress && binding->second.bufferPointeeType == InvalidId))) {
+			return nullptr;
+		}
+	}
+	const bool device = inDeviceSpace(place);
+	if (!device && !inConstantSpace(place)) {
+		return nullptr;
+	}
+	std::optional<Type> type = placeType(place);
+	// An element of a buffer pointer's element, as in s.p[i].m, has the type the pointer names.
+	if (!type || type->isPointer || type->arrayLength || type->isAtomic || type->isPacked || type->isMatrix()
+		|| type->resource != ResourceKind::None
+		|| (type->namedType.empty() ? type->scalar == ScalarKind::Bool : !_unit.findStruct(type->namedType))) {
+		return nullptr;
+	}
+	Binding bound;
+	bound.pointeeType = bufferParamTypes(*type).first;
+	bound.isPointer = true;
+	bound.storageClass = spirv::StorageClass::PhysicalStorageBuffer;
+	bound.structType = type->namedType.empty() ? nullptr : _unit.findStruct(type->namedType);
+	bound.elementPointer = true;
+	bound.readOnly = !device || type->isConst || readOnlyRoot(root) || hasConstMember(place);
+	bound.pointeeMsl = *type;
+	bound.pointeeMsl.isConst = false;
+	bound.pointeeMsl.addressSpace = device ? AddressSpace::Device : AddressSpace::Constant;
+	return &(_castRoots[&addressOf] = std::move(bound));
+}
+
 // The buffer or pointer binding a pointer expression starts from.
 const Binding* Emitter::pointerRoot(const Expression& expression) {
 	switch (expression.kind) {
@@ -1490,7 +1537,8 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 		}
 		case ExpressionKind::Unary:
 			return isStep(expression.unaryOperator) ? pointerRoot(*expression.left)
-				: pointerRoot(*expression.left->left);
+				: isBufferElement(*expression.left) ? pointerRoot(*expression.left->left)
+				: placeAddressRoot(expression);
 		case ExpressionKind::Conditional:
 			return pointerRoot(*expression.arguments[0]);
 		case ExpressionKind::Construct:
@@ -1590,10 +1638,9 @@ static std::string packingNote(const Type& given, const Type& wanted) {
 
 // A device or constant pointer argument is a pointer to one element the
 // helper can index: a whole buffer named by an entry point's parameter or by
-// the calling helper's own pointer parameter, &b[i], or pointer arithmetic
-// p + n, n + p and p - n over one of those. Pointer values copied, compared
-// or kept in a local, and pointers to members (&b[i].m), are not names the
-// helper's parameter can hold, so each is refused.
+// the calling helper's own pointer parameter, &b[i], the address of a member
+// or element in device or constant memory, or pointer arithmetic p + n, n + p
+// and p - n over one of those.
 Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& parameter,
 	const std::string& what) {
 	const std::string space = addressSpaceName(parameter.type.addressSpace);
@@ -1694,16 +1741,21 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 		}
 		if (expression.kind == ExpressionKind::Unary
 			&& expression.unaryOperator == UnaryOperator::AddressOf) {
-			// &b[i]: the address of one element of a whole buffer. A pointer to a
-			// member (&b[i].m) has no stride of its own to walk later, and &p on a
-			// pointer is a pointer to a pointer, so neither is lowered.
+			// &b[i]: the address of one element of a whole buffer; a step from it walks
+			// the buffer. Any other place is a pointer of its own type, as &s.m is. &p on
+			// a pointer is a pointer to a pointer, which is not lowered.
 			const Expression& element = *expression.left;
-			if (element.kind != ExpressionKind::Index || element.isDereference
-				|| element.left->kind != ExpressionKind::Identifier
-				|| element.arguments.size() != 1) {
-				throw CompileError(what + " is & of something that is not a whole buffer or one "
-					+ "of its elements; &b[i] is the form a pointer argument takes, and &b[i].m "
-					+ "is not lowered yet");
+			if (!isBufferElement(element)) {
+				const Binding* member = placeAddressRoot(expression);
+				if (!member) {
+					throw CompileError(what + " is & of something whose address is not lowered: a member or an "
+						"element in device or constant memory that is not packed, bool, atomic or an array is");
+				}
+				const Id address = emitPlaceAddress(element);
+				base = _builder.emitTyped(spirv::OpBitcast,
+					_types.pointer(spirv::StorageClass::PhysicalStorageBuffer, member->pointeeType), { address });
+				root = member;
+				return;
 			}
 			resolve(*element.left);
 			if (offset) {
