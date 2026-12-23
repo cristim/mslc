@@ -112,6 +112,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		param.isReference = true;
 	}
 	param.isReference = param.isReference || match(TokenKind::Ampersand);
+	// "thread const texture2d<float> t" spells out the space a by-value parameter is in anyway.
+	if (helper && !param.isReference && !param.type.isPointer && param.type.resource != ResourceKind::None
+		&& param.type.addressSpace == AddressSpace::Thread) {
+		param.type.addressSpace = AddressSpace::None;
+	}
 
 	// "T (&a)[N]", a reference to an array, lowers to the pointer "T *a"; the length is checked at each call and
 	// sizeof reads the array's.
@@ -206,7 +211,12 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		if (constantReference) {
 			param.type.isConst = true;
 		}
+		// "device T &" is passed as the address of the caller's place. A bool or packed element is stored
+		// differently from its value, which is not lowered.
+		const bool deviceReference = param.isDeviceReference()
+			&& !param.type.arrayLength;
 		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
+			&& !deviceReference
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
 			&& !threadPointer && !isResourcePointer(param.type)) {
 			throw CompileError(what + "is in the " + addressSpaceName(param.type.addressSpace)
