@@ -1029,7 +1029,7 @@ void Parser::finishStructFunctions(StructDecl& decl) {
 }
 
 
-bool Parser::skipMemberSpecifiers(bool& isStatic) {
+bool Parser::skipMemberSpecifiers(bool& isStatic, bool* isConstexpr) {
 	bool isExplicit = false;
 	// The attributes that steer inlining are dropped, as ahead of a helper function; any other is refused.
 	for (;;) {
@@ -1040,6 +1040,9 @@ bool Parser::skipMemberSpecifiers(bool& isStatic) {
 		} else if (atKeyword("explicit") || atKeyword("inline") || atKeyword("constexpr") || atKeyword("static")) {
 			isStatic = isStatic || atKeyword("static");
 			isExplicit = isExplicit || atKeyword("explicit");
+			if (isConstexpr && atKeyword("constexpr")) {
+				*isConstexpr = true;
+			}
 			advance();
 		} else {
 			return isExplicit;
@@ -1103,9 +1106,9 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	_position = start;
 	const std::string tag = unqualifiedName(decl.name);
 	bool isStatic = false;
-	const bool isExplicit = skipMemberSpecifiers(isStatic);
-
 	FunctionDecl fn;
+	const bool isExplicit = skipMemberSpecifiers(isStatic, &fn.isConstexpr);
+
 	fn.line = line();
 	Type self;
 	self.namedType = decl.name;
@@ -1276,14 +1279,20 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 
 	// The same test noteConstructor made: "{}" with no parameters and no initialiser.
 	const bool emptyBody = at(TokenKind::LBrace) && lookahead().kind == TokenKind::RBrace;
-	if (!fn.isDeleted) {
+	StatementPtr body;
+	if (fn.isDeleted) {
+		body = std::make_unique<Statement>();
+		body->kind = StatementKind::Compound;
+		body->line = fn.line;
+	} else {
 		// Put back: a class template instance is read in the middle of the body that first names it.
 		const size_t outerBodyOrder = std::exchange(_bodyOrder, fn.order);
-		fn.body = parseCompoundStatement(true);
+		body = parseCompoundStatement(true);
 		_bodyOrder = outerBodyOrder;
 	}
 	fn.isLocal = true;
 	if (!isConstructor) {
+		fn.body = std::move(body);
 		_unit.helpers.push_back(std::move(fn));
 		return;
 	}
@@ -1309,7 +1318,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 		}
 		for (StatementPtr& child: s.switchPreamble) { self(self, *child); }
 	};
-	rewriteReturn(rewriteReturn, *fn.body);
+	rewriteReturn(rewriteReturn, *body);
 
 	auto wrapper = std::make_unique<Statement>();
 	wrapper->kind = StatementKind::Compound;
@@ -1345,7 +1354,7 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 			wrapper->children.push_back(std::move(statement));
 		}
 	}
-	wrapper->children.push_back(std::move(fn.body));
+	wrapper->children.push_back(std::move(body));
 	auto result = std::make_unique<Statement>();
 	result->kind = StatementKind::Return;
 	result->line = fn.line;

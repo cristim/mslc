@@ -123,6 +123,9 @@ void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& de
 // worked out from the declarations before it is folded; anything else is
 // reported, since a constant has to be constant.
 FoldedConstant Emitter::foldExpression(const Expression& expression) {
+	if (expression.constantValue) {
+		return foldExpression(*expression.constantValue);
+	}
 	FoldedConstant folded;
 
 	switch (expression.kind) {
@@ -330,15 +333,7 @@ FoldedConstant Emitter::foldConditional(const Expression& expression) {
 	FoldedConstant result = arms[taken ? 0 : 1];
 	const ScalarKind first = arms[0].scalar;
 	const ScalarKind second = arms[1].scalar;
-	ScalarKind common = first;
-	if (first != second) {
-		if (isFloatKind(first) || isFloatKind(second)) {
-			common = first == ScalarKind::Float || second == ScalarKind::Float ? ScalarKind::Float : ScalarKind::Half;
-		} else {
-			const auto promote = [](ScalarKind kind) { return kind == ScalarKind::Bool ? ScalarKind::Int : promotedKind(kind); };
-			common = commonIntegerKind(promote(first), promote(second));
-		}
-	}
+	const ScalarKind common = first == second ? first : arithmeticKind(first, second);
 	if (result.scalar == ScalarKind::Bool && common != ScalarKind::Bool) {
 		result.integer = result.boolean ? 1 : 0;
 		result.scalar = ScalarKind::Int;
@@ -360,10 +355,14 @@ FoldedConstant Emitter::foldScalarConstruct(const Expression& expression) {
 	return convertScalarForConstruct(foldExpression(*expression.arguments.front()), type->scalar);
 }
 
+FoldedConstant Emitter::convertScalarForConstruct(FoldedConstant folded, ScalarKind to) {
+	return foldScalarConversion(folded, to, _foldDomainError);
+}
+
 // The value of a constant converted to the scalar type a constructor names. A float does not
 // become an integer unless it fits: a value outside the range is undefined, and mslc folds
 // none of those.
-FoldedConstant Emitter::convertScalarForConstruct(FoldedConstant folded, ScalarKind to) {
+FoldedConstant foldScalarConversion(FoldedConstant folded, ScalarKind to, bool& domainError) {
 	if (folded.isComposite) {
 		throw CompileError("a composite constant cannot be converted to a scalar");
 	}
@@ -388,7 +387,7 @@ FoldedConstant Emitter::convertScalarForConstruct(FoldedConstant folded, ScalarK
 		const double limit = std::ldexp(1.0, isSignedInteger(to) ? width - 1 : width);
 		const double lowest = isSignedInteger(to) ? -limit : 0.0;
 		if (!(truncated >= lowest && truncated < limit)) {
-			_foldDomainError = true;
+			domainError = true;
 			throw CompileError("a float whose value does not fit " + std::string(cxxTypeName(to))
 				+ " cannot be converted to it in a constant");
 		}
@@ -408,17 +407,8 @@ static FoldedConstant promotedBool(const FoldedConstant& value) {
 	return promoted;
 }
 
-FoldedConstant Emitter::foldUnary(const Expression& expression) {
-	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
-		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
-	}
-	FoldedConstant operand = foldExpression(*expression.left);
-
-	if (operand.isComposite) {
-		throw CompileError("a composite constant cannot have a unary operator applied to it");
-	}
-
-	const UnaryOperator op = expression.unaryOperator;
+// A unary operator on a scalar constant, with the promotions and the wrapping of the instruction the lowering emits.
+FoldedConstant foldScalarUnary(UnaryOperator op, FoldedConstant operand, bool& domainError) {
 	const bool isBool = operand.scalar == ScalarKind::Bool;
 	const bool isFloat = isFloatKind(operand.scalar);
 
@@ -456,7 +446,7 @@ FoldedConstant Emitter::foldUnary(const Expression& expression) {
 	if (op == UnaryOperator::Negate) {
 		if (isSignedInteger(operand.scalar)
 			&& operand.integer == normalizeInteger(operand.scalar, uint64_t{ 1 } << (mappingFor(operand.scalar).width - 1))) {
-			_foldDomainError = true;
+			domainError = true;
 		}
 		operand.integer = normalizeInteger(operand.scalar, uint64_t{ 0 } - operand.integer);
 	} else if (op == UnaryOperator::BitNot) {
@@ -468,7 +458,7 @@ FoldedConstant Emitter::foldUnary(const Expression& expression) {
 
 // A comparison of two scalar constants. A bool is an int 0 or 1 here, as at
 // run time, and the operands meet in the usual arithmetic conversions.
-FoldedConstant Emitter::foldComparison(BinaryOperator op, FoldedConstant left, FoldedConstant right) {
+static FoldedConstant foldComparison(BinaryOperator op, FoldedConstant left, FoldedConstant right) {
 	for (FoldedConstant* operand: { &left, &right }) {
 		if (operand->scalar == ScalarKind::Bool) {
 			operand->scalar = ScalarKind::Int;
@@ -508,37 +498,8 @@ FoldedConstant Emitter::foldComparison(BinaryOperator op, FoldedConstant left, F
 	return folded;
 }
 
-FoldedConstant Emitter::foldBinary(const Expression& expression) {
-	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
-	// && and || do not evaluate the right operand once the left decides the
-	// result, so an operation in it that no constant expression holds is not
-	// reached either.
-	if (expression.binaryOperator == BinaryOperator::LogicalAnd
-		|| expression.binaryOperator == BinaryOperator::LogicalOr) {
-		const auto truth = [](const FoldedConstant& value) {
-			if (value.isComposite) {
-				throw CompileError("a composite constant cannot be an operand of a binary operator");
-			}
-			return value.scalar == ScalarKind::Bool ? value.boolean
-				: isFloatKind(value.scalar) ? value.number != 0.0 : value.integer != 0;
-		};
-		const bool isAnd = expression.binaryOperator == BinaryOperator::LogicalAnd;
-		const bool decided = truth(foldExpression(*expression.left)) != isAnd;
-		FoldedConstant folded;
-		folded.scalar = ScalarKind::Bool;
-		folded.boolean = decided ? !isAnd : truth(foldExpression(*expression.right));
-		return folded;
-	}
-
-	FoldedConstant left = foldExpression(*expression.left);
-	FoldedConstant right = foldExpression(*expression.right);
-
-	if (left.isComposite || right.isComposite) {
-		throw CompileError("a composite constant cannot be an operand of a binary operator");
-	}
-
-	const BinaryOperator op = expression.binaryOperator;
-
+// A binary operator other than && and || on two scalar constants.
+FoldedConstant foldScalarBinary(BinaryOperator op, FoldedConstant left, FoldedConstant right, bool& domainError) {
 	if (isComparisonOperator(op)) {
 		return foldComparison(op, left, right);
 	}
@@ -570,14 +531,14 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 			// A float division by zero is infinity, which is what the language
 			// says, so it is not treated as a mistake here.
 			case BinaryOperator::Divide:
-				if (r == 0.0) { _foldDomainError = true; }
+				if (r == 0.0) { domainError = true; }
 				folded.number = l / r;
 				break;
 			default:
 				throw CompileError("this operator is recognised but not folded yet");
 		}
 
-		if (std::isnan(folded.number)) { _foldDomainError = true; }
+		if (std::isnan(folded.number)) { domainError = true; }
 		folded.number = roundedToKind(folded.scalar, folded.number);
 		return folded;
 	}
@@ -592,7 +553,7 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 		const uint32_t width = mappingFor(folded.scalar).width;
 		const bool negative = isSignedInteger(right.scalar) && static_cast<int64_t>(right.integer) < 0;
 		if (negative || right.integer >= width) {
-			_foldDomainError = true;
+			domainError = true;
 			throw CompileError("a shift of a constant is by a count outside 0 to "
 				+ std::to_string(width - 1));
 		}
@@ -607,7 +568,7 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 				? ((static_cast<unsigned __int128>(value) << count) >> width) != 0
 				: (value << count) >> count != value;
 			if (leftNegative || overflows) {
-				_foldDomainError = true;
+				domainError = true;
 				throw CompileError("a left shift of a constant overflows");
 			}
 		}
@@ -644,7 +605,7 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 			const int64_t most = (int64_t{ 1 } << (width - 1)) - 1;
 			overflow = exact > most || exact < -most - 1;
 		}
-		if (overflow) { _foldDomainError = true; }
+		if (overflow) { domainError = true; }
 	}
 	switch (op) {
 		case BinaryOperator::Add: value = l + r; break;
@@ -653,7 +614,7 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 		case BinaryOperator::Modulo:
 		case BinaryOperator::Divide:
 			if (r == 0) {
-				_foldDomainError = true;
+				domainError = true;
 				throw CompileError("an integer constant divides by zero");
 			}
 
@@ -665,7 +626,7 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 				const uint64_t most = normalizeInteger(folded.scalar,
 					uint64_t{ 1 } << (mappingFor(folded.scalar).width - 1));
 				const bool overflows = sr == -1 && l == most;
-				if (overflows) { _foldDomainError = true; }
+				if (overflows) { domainError = true; }
 				value = overflows ? (op == BinaryOperator::Divide ? l : 0)
 					: static_cast<uint64_t>(op == BinaryOperator::Divide ? sl / sr : sl % sr);
 			} else {
@@ -681,6 +642,51 @@ FoldedConstant Emitter::foldBinary(const Expression& expression) {
 
 	folded.integer = normalizeInteger(folded.scalar, value);
 	return folded;
+}
+
+FoldedConstant Emitter::foldUnary(const Expression& expression) {
+	if (const std::string scoped = scopedEnumOf(*expression.left); !scoped.empty()) {
+		throw CompileError("unary operator does not accept a value of scoped enum " + scoped + " without a cast");
+	}
+	const FoldedConstant operand = foldExpression(*expression.left);
+
+	if (operand.isComposite) {
+		throw CompileError("a composite constant cannot have a unary operator applied to it");
+	}
+
+	return foldScalarUnary(expression.unaryOperator, operand, _foldDomainError);
+}
+
+FoldedConstant Emitter::foldBinary(const Expression& expression) {
+	checkBinaryComponentOperands(expression.binaryOperator, *expression.left, *expression.right);
+	// && and || do not evaluate the right operand once the left decides the
+	// result, so an operation in it that no constant expression holds is not
+	// reached either.
+	if (expression.binaryOperator == BinaryOperator::LogicalAnd
+		|| expression.binaryOperator == BinaryOperator::LogicalOr) {
+		const auto truth = [](const FoldedConstant& value) {
+			if (value.isComposite) {
+				throw CompileError("a composite constant cannot be an operand of a binary operator");
+			}
+			return value.scalar == ScalarKind::Bool ? value.boolean
+				: isFloatKind(value.scalar) ? value.number != 0.0 : value.integer != 0;
+		};
+		const bool isAnd = expression.binaryOperator == BinaryOperator::LogicalAnd;
+		const bool decided = truth(foldExpression(*expression.left)) != isAnd;
+		FoldedConstant folded;
+		folded.scalar = ScalarKind::Bool;
+		folded.boolean = decided ? !isAnd : truth(foldExpression(*expression.right));
+		return folded;
+	}
+
+	FoldedConstant left = foldExpression(*expression.left);
+	FoldedConstant right = foldExpression(*expression.right);
+
+	if (left.isComposite || right.isComposite) {
+		throw CompileError("a composite constant cannot be an operand of a binary operator");
+	}
+
+	return foldScalarBinary(expression.binaryOperator, left, right, _foldDomainError);
 }
 
 } // namespace mslc

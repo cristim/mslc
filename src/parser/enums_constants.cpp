@@ -181,6 +181,9 @@ static bool isUnsignedKind(ScalarKind kind) {
 // unsigned template parameter, or an operation one of them makes unsigned). The evaluator works in signed
 // arithmetic and refuses the operations whose unsigned result would differ.
 bool Parser::containsUnsigned(const Expression& expression) const {
+	if (mentionsCall(expression)) {
+		return isUnsignedKind(callKind(expression));
+	}
 	return isUnsignedKind(constantKind(expression));
 }
 
@@ -275,6 +278,9 @@ bool integerRange(ScalarKind kind, int64_t& low, int64_t& high) {
 // is refused too, which is narrower than Apple's, as is mixing an unsigned operand
 // with a negative one: unsigned wrapping is not modelled.
 int64_t Parser::evaluateConstant(const Expression& expression, bool nested, bool attribute) const {
+	if (mentionsCall(expression)) {
+		return evaluateCall(expression, attribute);
+	}
 	const auto overflow = [] {
 		return CompileError("an integer constant expression overflows an int");
 	};
@@ -610,6 +616,11 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 	if (elements.size() > *type.arrayLength) {
 		return;
 	}
+	// A const local array is not evaluated ahead of a use, so one with calls gives no constants.
+	const auto calls = [&](const InitializerElement& element) { return element.value && mentionsCall(*element.value); };
+	if (local && !type.isConstexpr && std::any_of(elements.begin(), elements.end(), calls)) {
+		return;
+	}
 	ConstantIntArray array;
 	array.kind = type.scalar;
 	array.values.assign(*type.arrayLength, 0);
@@ -638,6 +649,7 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 // An integer declared const or constexpr (or at file scope) with a constant initialiser may be
 // named by a later array length; a value its own type cannot hold is left out.
 void Parser::recordConstant(const VariableDeclaration& declaration, bool local) {
+	noteConstexprValue(declaration, local);
 	const Type& type = declaration.type;
 	if (type.arrayLength) {
 		recordConstantArray(declaration, local);
@@ -663,6 +675,10 @@ void Parser::recordConstant(const VariableDeclaration& declaration, bool local) 
 		default: return;
 	}
 
+	// A const local's calls are evaluated only when a constant expression reads it.
+	if (local && !type.isConstexpr && mentionsCall(*declaration.initializer)) {
+		return;
+	}
 	const Expression* initializer = declaration.initializer.get();
 	while (initializer->kind == ExpressionKind::InitList && !initializer->constructType
 		&& initializer->elements.size() == 1 && initializer->elements.front().fieldName.empty()) {

@@ -132,6 +132,10 @@ bool fitsInKind(const FoldedConstant& constant, ScalarKind to) {
 
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out) {
+	// An expression with its constant value is emitted as that value, so nothing in it is called.
+	if (expression.constantValue) {
+		return;
+	}
 	if (expression.kind == ExpressionKind::Call) {
 		out.push_back(&expression);
 	}
@@ -292,6 +296,7 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 	}
 
 	std::map<std::string, std::set<std::string>> calls;
+	std::set<std::string> entryCallees;
 	const auto checkCalls = [&](const FunctionDecl& caller, const std::vector<const Expression*>& found, size_t atOrder) {
 		for (const Expression* call: found) {
 			if (call->left->kind != ExpressionKind::Identifier) {
@@ -339,6 +344,8 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 
 			if (caller.isHelper()) {
 				calls[caller.name].insert(name);
+			} else {
+				entryCallees.insert(name);
 			}
 		}
 	};
@@ -390,8 +397,15 @@ void validateHelpers(const TranslationUnit& unit, bool allowImports) {
 		path.pop_back();
 		state[name] = Visit::Done;
 	};
+	// A constexpr function is emitted only where a call of it was not folded, so its recursion matters only when
+	// what is emitted reaches it; an entry point template's calls are checked as they are lowered.
 	for (const auto& [key, definition]: defined) {
-		visit(visit, definition->name);
+		if (!definition->isConstexpr) {
+			visit(visit, definition->name);
+		}
+	}
+	for (const std::string& name: entryCallees) {
+		visit(visit, name);
 	}
 }
 

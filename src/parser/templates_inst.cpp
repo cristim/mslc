@@ -80,6 +80,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				break;
 			}
 			if (atKeyword("inline") || atKeyword("static") || atKeyword("constexpr")) {
+				decl.isConstexpr = decl.isConstexpr || atKeyword("constexpr");
 				advance();
 				continue;
 			}
@@ -310,7 +311,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 	}
 	const size_t structsBefore = _unit.structs.size();
 	_inInstanceBody = true;
-	decl.body = parseCompoundStatement(true);
+	StatementPtr body = parseCompoundStatement(true);
 	for (size_t i = structsBefore; i < _unit.structs.size(); ++i) {
 		if (_unit.structs[i].lambda) {
 			if (!decl.lambdas) {
@@ -347,7 +348,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 			}
 			for (StatementPtr& child: s.switchPreamble) { self(self, *child); }
 		};
-		rewriteReturn(rewriteReturn, *decl.body);
+		rewriteReturn(rewriteReturn, *body);
 		auto wrapper = std::make_unique<Statement>();
 		wrapper->kind = StatementKind::Compound;
 		wrapper->line = decl.line;
@@ -389,7 +390,7 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 				wrapper->children.push_back(std::move(statement));
 			}
 		}
-		wrapper->children.push_back(std::move(decl.body));
+		wrapper->children.push_back(std::move(body));
 		auto result = std::make_unique<Statement>();
 		result->kind = StatementKind::Return;
 		result->line = decl.line;
@@ -398,8 +399,9 @@ FunctionDecl Parser::parseInstance(const FunctionTemplate& declaration, const st
 		result->expression->line = decl.line;
 		result->expression->name = "this";
 		wrapper->children.push_back(std::move(result));
-		decl.body = std::move(wrapper);
+		body = std::move(wrapper);
 	}
+	decl.body = std::move(body);
 	return decl;
 }
 

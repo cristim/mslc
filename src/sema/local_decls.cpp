@@ -80,6 +80,7 @@ static void rejectSelfReadingList(const VariableDeclaration& declaration) {
 // store. Used to refuse such an initialiser on a constexpr; a form that is
 // not recognised as runtime is left to the lowering, which folds what it can.
 bool Emitter::readsRuntimeValue(const Expression& expression) const {
+	if (expression.constantValue) { return false; }
 	switch (expression.kind) {
 		case ExpressionKind::IntLiteral:
 		case ExpressionKind::FloatLiteral:

@@ -164,6 +164,9 @@ static bool hasIndex(const Expression& left) {
 }
 
 Id Emitter::emitExpression(const Expression& expression) {
+	if (expression.constantValue) {
+		return emitExpression(*expression.constantValue);
+	}
 	if (const Expression* lowered = lowerArrayPointers(expression)) {
 		return emitExpression(*lowered);
 	}

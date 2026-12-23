@@ -166,6 +166,9 @@ size_t Parser::line() const {
 std::shared_ptr<const Parser::Names> Parser::namesAt(const FunctionTemplate& declaration) {
 	if (!declaration.names) {
 		Parser replay(*declaration.file);
+		if (declaration.functionCopies) {
+			replay._sharedHelpers = declaration.functionCopies;
+		}
 		replay._stopAt = declaration.endAt;
 		replay._typeNamedCoherent = declaresTypeCoherent(replay._tokens);
 		if (declaration.seeds) {
@@ -269,6 +272,7 @@ TranslationUnit Parser::parse() {
 				declaration.file = file;
 				declaration.seeds = _seedList;
 				declaration.members = _structMembers;
+				declaration.functionCopies = _sharedHelpers;
 				for (const TemplateParameter& parameter: declaration.parameters) {
 					if (parameter.defaultFrom) {
 						parameter.defaultFrom->file = file;
@@ -1153,6 +1157,30 @@ std::shared_ptr<const Parser::Names> Parser::captureNames() const {
 	names->seedKeys = _seedKeys;
 	names->constantIndexes = _constantIndexes;
 	names->typeNamedCoherent = _typeNamedCoherent;
+	names->constantValues = _constantValues;
+	names->helpers = _carriedHelpers;
+	// Each function is copied once, also over the replays of the file that read the names at each template. A later
+	// declaration adds defaults to it, so the copy of one with another number of them is replaced, for the names read
+	// from there on. Nothing is kept while a class is read, which renames its members afterwards.
+	const auto defaults = [](const FunctionDecl& function) {
+		return std::count_if(function.parameters.begin(), function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
+	};
+	std::vector<std::shared_ptr<const FunctionDecl>>& copies = *_sharedHelpers;
+	for (size_t i = 0; i < _unit.helpers.size(); ++i) {
+		const FunctionDecl& helper = _unit.helpers[i];
+		const std::shared_ptr<const FunctionDecl> copy = i < copies.size() && defaults(*copies[i]) == defaults(helper)
+			? copies[i] : std::make_shared<const FunctionDecl>(helper);
+		if (_classDepth == 0) {
+			if (i < copies.size()) {
+				copies[i] = copy;
+			} else {
+				copies.push_back(copy);
+			}
+		}
+		names->helpers.push_back(copy);
+	}
+	names->constantSteps = _constantSteps;
 	return names;
 }
 
@@ -1183,6 +1211,10 @@ void Parser::restoreNames(const Names& names) {
 	_seedKeys = names.seedKeys;
 	_constantIndexes = names.constantIndexes;
 	_typeNamedCoherent = names.typeNamedCoherent;
+	_constantValues = names.constantValues;
+	_carriedHelpers = names.helpers;
+	_carriedIndex.clear();
+	_constantSteps = names.constantSteps;
 	_frozenClasses = true;
 }
 

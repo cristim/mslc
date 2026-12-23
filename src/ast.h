@@ -518,6 +518,10 @@ struct Expression {
 	// Of a call: the return type of the function it was last lowered to, unset for a built-in. The sizeof walk reads it.
 	mutable std::optional<Type> calledType;
 
+	// The value of an expression with a constexpr call, as a literal: what constant folding reads. The
+	// expression itself is still what runs.
+	std::shared_ptr<const Expression> constantValue;
+
 	// Line the expression started on, for diagnostics.
 	size_t line = 0;
 
@@ -908,6 +912,8 @@ struct FunctionTemplate {
 	mutable std::shared_ptr<const void> names;
 	// The instances the file was parsed with, which the name state rebuilt at endAt has to make too.
 	std::shared_ptr<const std::vector<ClassInstanceSeed>> seeds;
+	// The copies of the file's functions for constant evaluation, shared by the parsers that read it again.
+	std::shared_ptr<std::vector<std::shared_ptr<const struct FunctionDecl>>> functionCopies;
 
 	// A member function template of a struct: its name (the struct's), the fields and member functions
 	// the struct has (a bare name in the body means this.field or this.f(...)), and, for a member of a
@@ -1013,8 +1019,9 @@ struct FunctionDecl {
 	Type returnType;
 	std::string name;
 	std::vector<Parameter> parameters;
-	// Null for a prototype, which declares a helper function and defines nothing.
-	StatementPtr body;
+	// Null for a prototype, which declares a helper function and defines nothing. Shared so that the parser of a
+	// template's instance can evaluate a constexpr function.
+	std::shared_ptr<Statement> body;
 	size_t line = 0;
 
 	// How many of the unit's globals the source declares above this function: the
@@ -1038,6 +1045,8 @@ struct FunctionDecl {
 	bool isConstructor = false;
 	bool isExplicit = false;
 	bool isDeleted = false;
+	// Declared constexpr: a call with constant arguments is a constant expression.
+	bool isConstexpr = false;
 
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.

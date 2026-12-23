@@ -142,6 +142,29 @@ class Parser {
 	std::map<std::string, std::string> _pendingTypedefs;
 	std::map<std::string, EnumConstant> _enumConstants;
 
+	// A scalar value in constant evaluation; an integer or a bool in "integer", a float or a half in "number".
+	struct ScalarValue {
+		ScalarKind kind = ScalarKind::Void;
+		uint64_t integer = 0;
+		double number = 0.0;
+		std::string enumName;
+	};
+
+	// A scalar constexpr, const integer or program-scope constant, which constant evaluation evaluates when it
+	// first reads it.
+	struct NamedConstant {
+		ScalarKind kind = ScalarKind::Void;
+		std::string enumName;
+		bool isAuto = false;
+		// Whether only the constexpr evaluator folds the initialiser.
+		bool calls = false;
+		std::shared_ptr<const Expression> initializer;
+		// The names of blocks the initialiser reads, as they were at the declaration; null for one that is no
+		// constant.
+		std::map<std::string, std::shared_ptr<NamedConstant>> locals;
+		std::optional<ScalarValue> value;
+	};
+
 	// A const or constexpr integer whose initialiser folded, so an array length may name it.
 	// File-scope ones are kept by qualified name, local ones in the block that declares them.
 	std::map<std::string, ConstantInt> _constantInts;
@@ -205,6 +228,7 @@ class Parser {
 		std::map<std::string, std::string> aliases;
 		std::map<std::string, ConstantInt> constants;
 		std::map<std::string, ConstantIntArray> constantArrays;
+		std::map<std::string, std::shared_ptr<NamedConstant>> values;
 		// The declared type of each object whose type is final and sizeof can use; a name this block
 		// declares without an entry here is one whose type is not known (auto, a resource).
 		std::map<std::string, Type> objectTypes;
@@ -343,7 +367,7 @@ private:
 	};
 	void noteConstructor(const StructDecl& decl, size_t start);
 	// The attributes and specifiers ahead of a member function; true if one is "explicit".
-	bool skipMemberSpecifiers(bool& isStatic);
+	bool skipMemberSpecifiers(bool& isStatic, bool* isConstexpr = nullptr);
 	// A braced list for a struct that has constructors becomes a call of one; any other list is returned as it is.
 	ExpressionPtr constructFromList(const Type& type, ExpressionPtr list, bool copyList);
 	// "(value)" or "{list}" after a member's name in a constructor's initialiser list.
@@ -379,6 +403,9 @@ private:
 		std::map<std::string, size_t> seedKeys;
 		std::map<std::string, std::optional<FunctionConstantIndex>> constantIndexes;
 		bool typeNamedCoherent = false;
+		std::map<std::string, std::shared_ptr<NamedConstant>> constantValues;
+		std::vector<std::shared_ptr<const FunctionDecl>> helpers;
+		std::shared_ptr<uint32_t> constantSteps;
 	};
 	std::shared_ptr<const Names> captureNames() const;
 	void restoreNames(const Names& names);
@@ -751,6 +778,40 @@ private:
 	int64_t namedConstantValue(const Expression& identifier, bool nested, bool attribute) const;
 	const ConstantInt* findConstantInt(const Expression& identifier) const;
 	bool containsUnsigned(const Expression& expression) const;
+	class ConstexprEvaluator;
+	// The scalar constants of the file that a constant expression can read, by qualified name.
+	std::map<std::string, std::shared_ptr<NamedConstant>> _constantValues;
+	// In a parser of a template's instance, the functions of the file it was declared in.
+	std::vector<std::shared_ptr<const FunctionDecl>> _carriedHelpers;
+	// Indexes by name of _carriedHelpers and of the first _indexedHelpers of _unit.helpers, and the copies of the
+	// latter that instance parsers share.
+	mutable std::map<std::string, std::vector<const FunctionDecl*>> _carriedIndex;
+	mutable std::map<std::string, std::vector<size_t>> _helperIndex;
+	mutable size_t _indexedHelpers = 0;
+	std::shared_ptr<std::vector<std::shared_ptr<const FunctionDecl>>> _sharedHelpers =
+		std::make_shared<std::vector<std::shared_ptr<const FunctionDecl>>>();
+	// What constant evaluation has spent of its step limit, over the whole file.
+	std::shared_ptr<uint32_t> _constantSteps = std::make_shared<uint32_t>(0);
+	std::vector<const FunctionDecl*> functionsNamed(const std::string& name) const;
+	// Whether a function or a function template of this unqualified name is declared under a name not listed.
+	bool declaresElsewhere(const std::string& name, const std::vector<std::string>& listed) const;
+	// The named constant an identifier stands for where it is written, or null.
+	const NamedConstant* findNamed(const Expression& identifier) const;
+	// The function template instances constant evaluation has read, by template and arguments.
+	mutable std::map<std::string, std::shared_ptr<const FunctionDecl>> _evaluatorInstances;
+	// Whether a constant expression calls a function the file declares, or reads a constant that does: only the
+	// constexpr evaluator folds it.
+	bool mentionsCall(const Expression& expression) const;
+	// evaluateConstant and constantKind of such an expression.
+	int64_t evaluateCall(const Expression& expression, bool attribute) const;
+	ScalarKind callKind(const Expression& expression) const;
+	// For an expression the language needs as a constant: sets constantValue on each part of it that calls a
+	// function and evaluates to a scalar. A failure is an error, except, unless required, where mslc only cannot
+	// evaluate the form, which is then left as it is.
+	void annotateConstant(Expression& expression, bool required);
+	// For a declaration: annotateConstant where its initialiser has to be constant, and the named constant later
+	// constant evaluation reads.
+	void noteConstexprValue(const VariableDeclaration& declaration, bool local);
 	ScalarKind constantKind(const Expression& expression) const;
 	int64_t constantArrayElement(const Expression& index, bool nested, bool attribute) const;
 	void recordConstantArray(const VariableDeclaration& declaration, bool local);
