@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 // Zero, denormals, infinities, NaN and exponents far past float's range: frexp's exponent select for
-// inf/NaN and the zero flush each make this fail when removed, and so does ldexp's infinity select.
+// inf/NaN and the denormal decomposition each make this fail when removed, and so does ldexp's infinity select.
 // RUN: grid=16 local=8 seed=1 cases=1
 kernel void k(device float* ldexp_f [[buffer(0)]], device float* frexp_m [[buffer(1)]], device int* frexp_e [[buffer(2)]],
 	device float* modf_f [[buffer(3)]], device float* modf_i [[buffer(4)]], uint i [[thread_position_in_grid]]) {
