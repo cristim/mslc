@@ -89,6 +89,18 @@ typedef struct {
 	 * those outside the grid too, and the host has to allow for what they write. A function template counts
 	 * whether it is used or not, and so does a function that a library declares and another one defines. */
 	uint32_t maskGridSize;
+
+	/* Non-zero makes get_num_mip_levels() on an access::write or access::read_write texture read the count
+	 * from a push constant; zero leaves it the constant 1. For each entry point the reflection's
+	 * "storage_mip_counts" lists { "metal_index", "push_constant_offset" }: before each draw or dispatch the
+	 * host writes there, as a uint32, the mipmapLevelCount of the texture bound at that Metal index. The
+	 * offsets are 64 to 95 (vertex), 96 to 127 (fragment) and 64 to 127 (compute). A 1D texture answers 0 and
+	 * takes no offset. The same shader block holds the "texture_flags" words when the entry point has them. A
+	 * simple legal way to use both is one push constant range of bytes 0 to 127 naming every stage of the
+	 * pipeline, and every vkCmdPushConstants call passing those same stage flags. A count asked for on a helper
+	 * function's texture parameter or an argument buffer member, or more counts than fit, is an error. A
+	 * linkage object (mslc_compile_library) has no reflection, so the option is of no use there. */
+	uint32_t storageMipCounts;
 } MslcOptions;
 
 /* Fills options with the defaults: stage inferred, local size 1/1/1, combined

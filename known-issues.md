@@ -1844,8 +1844,15 @@ feature; mslc adds no bounds check.
 `get_height` and `get_depth` on access::write and access::read_write textures (a Vulkan storage image view
 is one level, so level 0 is the bound level). Any other level, or a non-literal, stays an error: Apple
 accepts it and the view has no other level to give. `get_num_mip_levels()` on those textures is the
-constant 1. This diverges from Apple, which answers the full level count of the bound texture; a shader
-that loops over it on a mipped storage texture sees one level.
+constant 1 by default. This diverges from Apple, which answers the full level count of the bound texture; a
+shader that loops over it on a mipped storage texture sees one level. With `--storage-mip-counts`
+(`MslcOptions::storageMipCounts`) it reads the count the host pushes (#520). Refused then, though Apple
+accepts them: the call on a helper function's texture parameter (which does not know its Metal index) or on
+an argument buffer member (which has none) or on an element of a texture array picked by a run-time index, and
+more textures than the push constants hold (8 in a vertex or
+fragment function, 16 in a kernel). A 1D texture or 1D texture array takes no count: the spec (6.13.1,
+6.13.2) says it always answers 0, which mslc gives for a storage one only with the option; without it a
+storage one gives 1, and a sampled or access::read one gives the image view's count, at least 1, either way.
 
 **Samplers.** `max_anisotropy(0)` records anisotropy 1. `lod_clamp(a, b)` with `a > b` records
 `lod_min = lod_max = b`: Apple computes `min(max(lod, a), b)` (measured on the Apple GPU: `lod_clamp(2, 1)`

@@ -195,7 +195,11 @@ Id Emitter::emitTextureCall(const Expression& call) {
 		}
 		if (texture.pointeeMsl.isStorageTexture()) {
 			// OpImageQueryLevels needs a sampled image; the storage view is one level.
-			return constantU32(1);
+			if (!_options.storageMipCounts) {
+				return constantU32(1);
+			}
+			// MSL 6.13.1 and 6.13.2: a 1D texture has no mipmaps and answers 0, so it takes no count.
+			return isOneDimensional(kind) ? constantU32(0) : emitStorageMipCount(texture);
 		}
 		if (!_imageQueryDeclared) {
 			_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::ImageQuery) });
