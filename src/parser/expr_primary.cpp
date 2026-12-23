@@ -334,7 +334,10 @@ ExpressionPtr Parser::parsePrimary() {
 		if (atKeyword("static_cast")) {
 			return parseNamedCast();
 		}
-		if (atKeyword("reinterpret_cast") || atKeyword("const_cast")) {
+		if (atKeyword("reinterpret_cast")) {
+			return parseReinterpretCast();
+		}
+		if (atKeyword("const_cast")) {
 			throw CompileError(std::string(current().text) + " is not supported; "
 				"use static_cast or a functional cast for a value conversion");
 		}
