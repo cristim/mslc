@@ -835,7 +835,8 @@ Emitter::HelperFunction* Emitter::resolveOverload(const Expression& call, const 
 						"the array's"
 					: std::string("; a metal::array is a class and converts to no pointer, so ")
 						+ (argument.binding->storageClass == spirv::StorageClass::Workgroup
-							? "pass a built-in threadgroup array" : "pass a built-in array");
+							? "pass a built-in threadgroup array"
+							: "take it by thread array<T, N> & reference, or pass a built-in array");
 			}
 		}
 		throw CompileError("no matching function for call to \"" + name + "\"; candidates: "

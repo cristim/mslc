@@ -1250,10 +1250,11 @@ Each of these is a diagnostic, not a silent pick, except where it says "approxim
   a namespace shares is refused (argument-dependent lookup would need the struct). Assign the result to a
   variable first.
 - Approximated: a value whose type is not read from the declarations deduces the unpacked vector, so `sizeof(T)`
-  there can be 16 where Apple's is 12 and a pointer overload of the unpacked vector wins: a shift or a braced sum of
-  packed vectors, the result of a template called with one, and the outer call of `m[i][j]` where `m[i]` is itself an
-  `operator[]`. A helper call, once lowered, has its callee's return type, also inside operators, swizzles,
-  conditionals and built-ins.
+  there can be 16 where Apple's is 12 and a pointer overload of the unpacked vector wins: a shift (`<<`, `>>`, `<<=`),
+  a braced sum (`p + packed_uint3{1, 2, 3}`), and standard library math built-ins (`normalize`, `max`, `min`,
+  `clamp`, `abs`, `select`) on packed vectors. A helper call, once lowered, has its callee's return type, also
+  inside operators, swizzles and conditionals (and built-ins no longer reject packed call results, though they
+  deduce unpacked).
 - Deduction from an enum, from a pointer that is not a local array, and from a texture is refused.
 - Not lowered: `vec<T, N>` and other template-id types in a signature, `typename T::type`,
   default function arguments, enum-typed non-type parameters.

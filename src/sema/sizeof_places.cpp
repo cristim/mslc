@@ -281,9 +281,12 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 	// taken only with every argument typed: a T deduced from an untyped one may have lost its packing.
 	const auto built = _operatorCalls.find(&expression);
 	const Expression& call = built == _operatorCalls.end() ? expression : *built->second->call;
-	if (call.calledType && (call.calledType->isPacked || std::all_of(call.arguments.begin(), call.arguments.end(),
-			[&](const ExpressionPtr& argument) { return sizeofExpressionType(*argument).has_value(); }))) {
-		return call.calledType;
+	if (call.calledType) {
+		if (call.calledType->isPacked || std::all_of(call.arguments.begin(), call.arguments.end(),
+				[&](const ExpressionPtr& argument) { return sizeofExpressionType(*argument).has_value(); })) {
+			return call.calledType;
+		}
+		return std::nullopt;
 	}
 	// The integer promotions: anything narrower than an int, a bool included, is an int.
 	const auto promoted = [&](Type type) {
@@ -709,6 +712,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 				// A lambda's call: its type is the one the call produces, read from code that is dropped.
 				if (const StructDecl* owner = structValueOf(*expression.left); owner && owner->lambda) {
 					std::optional<Type> type;
+					const std::optional<Type> savedCalledType = expression.calledType;
 					discardLifted([&] {
 						const Id value = emitExpression(expression);
 						// Not deducedTypeOf, which asks for the type of this very call.
@@ -716,6 +720,7 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 							type = deducedShapeOf(expression, value, "sizeof of a lambda's call");
 						}
 					});
+					expression.calledType = savedCalledType;
 					// A 3-component result may be packed, which the value does not tell.
 					if (type && type->vectorWidth == 3 && !type->isMatrix()) {
 						return std::nullopt;
