@@ -92,13 +92,14 @@ Id Emitter::textureFlagBit(const Binding& texture, bool srgbVector) {
 	};
 	Id loaded = InvalidId;
 	Id bit = InvalidId;
+	const uint32_t metalIndex = std::get<uint32_t>(*texture.metalIndex);
 	if (texture.metalIndexOffset == InvalidId) {
-		loaded = load(base + texture.metalIndex / 32);
-		bit = constantU32(1u << (texture.metalIndex % 32));
+		loaded = load(base + metalIndex / 32);
+		bit = constantU32(1u << (metalIndex % 32));
 	} else {
 		// The block's words are struct members, which only a constant selects, so the four are gathered first.
 		const Id index = _builder.emitTyped(spirv::OpIAdd, _uintType,
-			{ texture.metalIndexOffset, constantU32(texture.metalIndex) });
+			{ texture.metalIndexOffset, constantU32(metalIndex) });
 		const Id words = _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::UInt, 4),
 			{ load(base), load(base + 1), load(base + 2), load(base + 3) });
 		loaded = _builder.emitTyped(spirv::OpVectorExtractDynamic, _uintType,
@@ -122,9 +123,14 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 	if (!resolved || !resolved->binding.pointeeMsl.isTexture()) {
 		throw CompileError("the argument of is_null_texture is not a texture parameter");
 	}
-	if (!resolved->binding.hasMetalIndex || _textureFlags.variable == InvalidId) {
+	if (!resolved->binding.metalIndex || _textureFlags.variable == InvalidId) {
 		throw CompileError("is_null_texture is lowered on a texture parameter of the entry point itself, not on one "
 			"handed to a helper function or reached through an argument buffer");
+	}
+	const auto* metalIndex = std::get_if<uint32_t>(&*resolved->binding.metalIndex);
+	if (!metalIndex) {
+		throw CompileError("is_null_texture is not lowered on a texture whose [[texture]] index is a function "
+			"constant: its flag bit is found by the Metal index");
 	}
 	return textureFlagBit(resolved->binding, false);
 }
@@ -132,8 +138,13 @@ Id Emitter::emitIsNullTexture(const Expression& call) {
 // The value a write stores into a float or half colour texture: unchanged when the texture is not sRGB, and
 // with the red, green and blue channels encoded from linear when the host says the bound texture is sRGB.
 Id Emitter::encodeSrgbWrite(Id texel, const Binding& texture) {
-	if (!texture.hasMetalIndex || _textureFlags.variable == InvalidId) {
+	if (!texture.metalIndex || _textureFlags.variable == InvalidId) {
 		return texel;
+	}
+	const auto* metalIndex = std::get_if<uint32_t>(&*texture.metalIndex);
+	if (!metalIndex) {
+		throw CompileError("a write to a float or half colour texture whose [[texture]] index is a function "
+			"constant is not lowered: the flag that says it is sRGB is found by the Metal index");
 	}
 	constexpr uint32_t kPow = 26;
 	constexpr uint32_t kNClamp = 81;

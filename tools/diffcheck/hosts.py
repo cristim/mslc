@@ -142,6 +142,10 @@ def mslc_failure(error):
     return "skipped", error
 
 
+def _quoted_include(source):
+    return re.search(r'^\s*#\s*include\s*"|__has_include\s*\(\s*"', hostenv.read_text(source), re.M)
+
+
 def apple_source_lines(source, work, includes, std, contract=False):
     """Manifest lines that make the Apple side compile `source`.
 
@@ -152,8 +156,7 @@ def apple_source_lines(source, work, includes, std, contract=False):
     A quoted #include or __has_include("...") cannot be resolved from an in-memory source, so such a file is built
     with `xcrun metal` (same compiler, same flags) into a metallib instead.
     """
-    text = hostenv.read_text(source)
-    if not re.search(r'^\s*#\s*include\s*"|__has_include\s*\(\s*"', text, re.M):
+    if not _quoted_include(source):
         return ["source " + source, "contract " + ("on" if contract else "off")] + (["std " + std] if std else [])
     air, lib = os.path.join(work, "apple.air"), os.path.join(work, "apple.metallib")
     cmd = ["xcrun", "metal", "-c", "-fmetal-math-mode=safe", "-ffp-contract=" + ("on" if contract else "off"),
@@ -167,6 +170,25 @@ def apple_source_lines(source, work, includes, std, contract=False):
     if r.returncode != 0:
         raise HostError("apple: " + (r.stderr.strip().splitlines() or ["xcrun metal failed"])[0])
     return ["metallib " + lib]
+
+
+def apple_has_metal(binary, version, kernel, work, std):
+    """Whether Apple's compiler, as `std` selects it, compiles as Metal `version` (major, minor) or newer. The
+    compiler asked is the one that will build `kernel`: xcrun metal for a quoted #include."""
+    source = os.path.join(work, "needs-metal.metal")
+    include = ""
+    if _quoted_include(kernel):
+        hostenv.write_text(os.path.join(work, "needs-metal.h"), "")
+        include = '#include "needs-metal.h"\n'
+    hostenv.write_text(source, include + "#if __METAL_VERSION__ < %d%d0\n#error NEEDS-METAL\n#endif\n" % version +
+                       "kernel void needs_metal(device uint* o [[buffer(0)]]) { o[0] = 0u; }\n")
+    try:
+        apple_reflection(binary, apple_source_lines(source, work, [], std), "needs_metal", work)
+    except HostError as e:
+        if "error: NEEDS-METAL" in str(e):
+            return False
+        raise
+    return True
 
 
 def apple_reflection(binary, source_lines, entry, work):

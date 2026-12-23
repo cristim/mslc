@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM: OpKill
+// DISASM: OpDemoteToHelperInvocation
 // DISASM-ENTRY-STORES-PER-RETURN: f SampleMask
 #include <metal_stdlib>
 using namespace metal;
