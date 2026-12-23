@@ -101,7 +101,9 @@ bool Emitter::isByteStorage(Id type) const {
 Id Emitter::scalarFromBytes(Id bytes, Id type) {
 	const Id byteType = _types.scalar(ScalarKind::UChar);
 	const uint32_t count = _types.byteSlotBytes(_builder.typeOf(bytes));
-	if (count == 0 || count * 8 != _types.bitWidth(type) || _types.vectorWidth(type) != 1) {
+	const bool bfloat = _types.isBFloat(type);
+	const uint32_t bits = bfloat ? 16u : _types.bitWidth(type);
+	if (count == 0 || count * 8 != bits || _types.vectorWidth(type) != 1) {
 		throw CompileError("the bytes of an unaligned member are read as a value of another size");
 	}
 	std::vector<uint32_t> parts;
@@ -119,12 +121,16 @@ Id Emitter::scalarFromBytes(Id bytes, Id type) {
 			_types.vector(ScalarKind::UInt, 2), { _builder.emitTyped(spirv::OpBitcast, _uintType, { low }),
 				_builder.emitTyped(spirv::OpBitcast, _uintType, { high }) }) });
 	}
-	return _builder.emitTyped(spirv::OpBitcast, type,
+	const Id raw = _builder.emitTyped(spirv::OpBitcast, bfloat ? _types.scalar(ScalarKind::UShort) : type,
 		{ _builder.emitTyped(spirv::OpCompositeConstruct, _types.vector(ScalarKind::UChar, count), parts) });
+	return bfloat ? bfloatFromBits(raw) : raw;
 }
 
 Id Emitter::scalarToBytes(Id value, Id slotType) {
 	const Id byteType = _types.scalar(ScalarKind::UChar);
+	if (_types.isBFloat(_builder.typeOf(value))) {
+		value = bfloatBits(value);
+	}
 	const Id type = _builder.typeOf(value);
 	const uint32_t count = _types.byteSlotBytes(slotType);
 	if (count == 0 || count * 8 != _types.bitWidth(type) || _types.vectorWidth(type) != 1) {
