@@ -26,7 +26,7 @@ template <typename T, int N>
 struct TVec {
     T d[N];
     T operator[](int i) const { return d[i] + T(1); }
-    thread T& operator[](int i) { d[i] += T(2); return d[i]; }
+    thread T& operator[](int i) thread { d[i] += T(2); return d[i]; }
 };
 
 struct PickF {

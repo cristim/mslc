@@ -413,10 +413,10 @@ float atomic feature (#524). The loop compares bits, so it ends for a NaN too; w
 device's. `atomic_load_explicit` and `atomic_store_explicit` on it are refused: 6.16.4.1 and 6.16.4.2 support
 `atomic_float` only in device memory. A Mac probe of whether Apple accepts them at `-std=metal4.1` is open.
 
-`atomic_compare_exchange_weak_explicit` on an `atomic_float` follows Apple: the desired value is written only when
-the bits match, and success is reported by an unordered float equality of the old value and expected, so `+0`
-against `-0` and a stored NaN report success with the memory unchanged (`tests/diffcheck/kernel/atomic_float_compare.metal`
-compares every pair of special values with an Apple GPU).
+`atomic_compare_exchange_weak_explicit` on an `atomic_float` compares bits, as C++ does: `+0` does not equal `-0`, and
+a NaN equals the same NaN. An Apple M2 on macOS 27 does this (`tests/diffcheck/kernel/atomic_float_compare.metal`
+compares every pair of special values). An earlier measurement on other Apple hardware or OS saw success reported
+for an unordered float equality with the memory unchanged; that is not copied.
 
 ## atomic_thread_fence (#494)
 
@@ -474,8 +474,9 @@ about 1e-7 absolute, but the oracle's `sinh` (lavapipe; Vulkan only requires the
 `ilogb`, `divide` (also `fast::` and `precise::`), the alternative operator tokens (`not`, `and`, `or`, `xor`,
 `bitand`, `bitor`, `compl`, `not_eq`, `and_eq`, `or_eq`, `xor_eq`: `not(x)` is `!x`, not a function) and the unorm10a2
 and unorm565 pack and unpack functions now lower, each agreeing with an Apple GPU in `tests/diffcheck/kernel`
-(`ilogb`, `divide`, `pack_unorm10a2_565`). `ilogb` of a zero, a float denormal and a NaN is INT_MIN and of an
-infinity INT_MAX, as Apple has it. `divide` is an exact `OpFDiv` where Apple's is the fast quotient, which differs by
+(`ilogb`, `divide`, `pack_unorm10a2_565`). `ilogb` of a zero and a NaN is INT_MIN and of an
+infinity INT_MAX, and a float denormal has its true exponent, as `frexp` of one does its true parts (Apple M2,
+macOS 27; comparisons and arithmetic may still flush a denormal). `divide` is an exact `OpFDiv` where Apple's is the fast quotient, which differs by
 a unit in the last place and is undefined for an infinity or a huge operand, so diffcheck holds it to 3 ULP and the
 kernel compares the moderate and wide profiles only. The `unpack_unorm565_*` functions multiply by 1 / max as Apple
 does, one ULP away from the correctly rounded quotient that most unpack functions give. `pack_*_to_snorm10a2` and

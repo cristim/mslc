@@ -1,6 +1,6 @@
 // EXPECT: valid
-// DISASM-MATCH: OpBitwiseAnd.*OpSRem
-// DISASM-NO-MATCH: OpSRem.*OpBitwiseAnd
+// DISASM-MATCH: OpBitwiseAnd.*OpSDiv
+// DISASM-NO-MATCH: OpSDiv.*OpBitwiseAnd
 // The indexes of a range are evaluated once and from left to right, as in Apple: "c++ & 1" is ahead of "c++ % 3".
 kernel void range_for_indexes_evaluated_in_order(device int *out [[buffer(0)]], uint g [[thread_position_in_grid]])
 {

@@ -595,8 +595,15 @@ Id Emitter::emitArithmetic(BinaryOperator op, Id left, Id right) {
 				width > 1 ? _types.vector(ScalarKind::Bool, width) : _boolType, { rightOperand, _types.zero(type) });
 			rightOperand = _builder.emitTyped(spirv::OpSelect, type, { zero, _types.one(type), rightOperand });
 		}
-		return _builder.emitTyped(arithmeticOpcode(op, _types.isFloat(type),
-			_types.isSignedInt(type)), type, { leftOperand, rightOperand });
+		const uint16_t opcode = arithmeticOpcode(op, _types.isFloat(type), _types.isSignedInt(type));
+		// Vulkan leaves OpSRem undefined for a negative operand (NVIDIA answers 2 for -2 % 3), so the
+		// remainder is what C defines it by: a - b * (a / b), with the quotient truncated by OpSDiv.
+		if (opcode == spirv::OpSRem) {
+			const Id quotient = _builder.emitTyped(spirv::OpSDiv, type, { leftOperand, rightOperand });
+			const Id product = _builder.emitTyped(spirv::OpIMul, type, { rightOperand, quotient });
+			return _builder.emitTyped(spirv::OpISub, type, { leftOperand, product });
+		}
+		return _builder.emitTyped(opcode, type, { leftOperand, rightOperand });
 	};
 
 	if (leftWidth > 1 && rightWidth > 1) {
