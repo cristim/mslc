@@ -794,15 +794,15 @@ void Parser::parseUsing() {
 }
 
 // "thread T&" after a function's return type: the function returns a reference, which is read as a T. Apple requires
-// the address space; mslc lowers a thread one only, since a pointer is not a value a SPIR-V function returns here.
+// the address space. A reference in another space is read the same way; a pointer is not returned here.
 void takeReferenceReturn(FunctionDecl& decl, const std::string& quoted) {
 	if (decl.returnType.addressSpace == AddressSpace::None) {
 		throw CompileError(quoted + " returns a reference without an address space, which MSL requires");
 	}
-	if (decl.returnType.addressSpace != AddressSpace::Thread || decl.returnType.isPointer) {
-		throw CompileError(quoted + " returns a reference to " + std::string(addressSpaceName(decl.returnType.addressSpace))
-			+ " memory or to a pointer, which is not lowered yet; mslc lowers a thread reference");
+	if (decl.returnType.isPointer) {
+		throw CompileError(quoted + " returns a reference to a pointer, which is not lowered yet");
 	}
+	decl.referenceSpace = decl.returnType.addressSpace;
 	decl.returnType.addressSpace = AddressSpace::None;
 	decl.returnsReference = true;
 }
