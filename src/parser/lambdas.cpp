@@ -319,9 +319,9 @@ ExpressionPtr Parser::parseLambda() {
 	call.parameters.push_back(std::move(object));
 
 	// The body has no enclosing switch, declaration or member function.
-	const std::set<std::string>* outerFields = _memberFields;
+	const std::map<std::string, Type>* outerFields = _memberFields;
 	const std::map<std::string, bool> outerFunctions = _memberFunctions;
-	const std::set<std::string>* outerLambdaFields = _lambdaMemberFields;
+	const std::map<std::string, Type>* outerLambdaFields = _lambdaMemberFields;
 	const std::map<std::string, bool> outerLambdaFunctions = _lambdaMemberFunctions;
 	const int outerSwitchDepth = _switchDepth;
 	std::vector<StatementPtr> outerTail = std::move(_declaratorTail);
