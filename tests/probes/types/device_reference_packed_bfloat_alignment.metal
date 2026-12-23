@@ -1,8 +1,8 @@
 // MSL 2.5: a device packed_bfloat3& helper parameter loads and stores with Aligned 2, not Aligned 4.
 // EXPECT: valid
-// DISASM-MATCH: OpLoad %_arr_ushort_uint_3 %[0-9]+ Aligned 2
+// DISASM-MATCH: OpLoad %_arr_ushort_uint_3(_[0-9]+)? %[0-9]+ Aligned 2
 // DISASM-MATCH: OpStore %[0-9]+ %[0-9]+ Aligned 2
-// DISASM-NO-MATCH: OpLoad %_arr_ushort_uint_3 %[0-9]+ Aligned 4
+// DISASM-NO-MATCH: OpLoad %_arr_ushort_uint_3(_[0-9]+)? %[0-9]+ Aligned 4
 // DISASM-NO-MATCH: OpStore %[0-9]+ %[0-9]+ Aligned 4
 #include <metal_stdlib>
 using namespace metal;

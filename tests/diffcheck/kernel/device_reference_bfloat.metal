@@ -9,11 +9,11 @@ struct S { bfloat b; bfloat3 v; packed_bfloat3 p; float r; };
 static void add_one(device bfloat& x) { x = bfloat(float(x) + 1.0f); }
 static void forward_add(device bfloat& x) { add_one(x); }
 static void bump_v(device bfloat3& v) {
-    v = bfloat3(float(v.x) + 1.0f, float(v.y) + 2.0f, float(v.z) + 3.0f);
+    v = bfloat3(bfloat(float(v.x) + 1.0f), bfloat(float(v.y) + 2.0f), bfloat(float(v.z) + 3.0f));
     v.y = bfloat(float(v.y) + 4.0f);
 }
 static void bump_p(device packed_bfloat3& p) {
-    p = bfloat3(float(p.x) + 0.5f, float(p.y) + 1.5f, float(p.z) + 2.5f);
+    p = bfloat3(bfloat(float(p.x) + 0.5f), bfloat(float(p.y) + 1.5f), bfloat(float(p.z) + 2.5f));
     p[1] = bfloat(float(p[1]) + 2.0f);
 }
 static float rd_p(const device packed_bfloat3& p) {
@@ -28,8 +28,8 @@ kernel void device_reference_bfloat(
     float base = float((in[i] & 15) + 1);
     device S* s = (device S*)out;
     s[i].b = bfloat(base);
-    s[i].v = bfloat3(base, base + 1.0f, base + 2.0f);
-    s[i].p = bfloat3(base + 0.5f, base + 1.5f, base + 2.5f);
+    s[i].v = bfloat3(bfloat(base), bfloat(base + 1.0f), bfloat(base + 2.0f));
+    s[i].p = bfloat3(bfloat(base + 0.5f), bfloat(base + 1.5f), bfloat(base + 2.5f));
     forward_add(s[i].b);
     bump_v(s[i].v);
     bump_p(s[i].p);
