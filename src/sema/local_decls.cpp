@@ -12,6 +12,69 @@ static void checkDeclarationAlignment(const VariableDeclaration& declaration, ui
 	}
 }
 
+// The values a braced list holds, those of its nested lists included. A designator counts one more, since it
+// leaves the elements ahead of it to be zeroed. An empty nested list stores zeros, so it counts as a value.
+static size_t listedValues(const Expression& value) {
+	if (value.kind != ExpressionKind::InitList || value.elements.empty()) {
+		return 1;
+	}
+	size_t count = 0;
+	for (const InitializerElement& element: value.elements) {
+		count += listedValues(*element.value) + (element.fieldName.empty() ? 0 : 1);
+	}
+	return count;
+}
+
+// Unlike callsFunction, keeps namespaces and file-scope "::" so metal::max or ::p do not match a local.
+static bool callsUnqualified(const Expression& expression, const std::string& name) {
+	if (expression.kind == ExpressionKind::Call && expression.left
+		&& expression.left->kind == ExpressionKind::Identifier
+		&& !expression.left->fileScope && expression.left->name == name) {
+		return true;
+	}
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child && callsUnqualified(*child, name)) return true;
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		if (callsUnqualified(*argument, name)) return true;
+	}
+	for (const InitializerElement& element: expression.elements) {
+		if (callsUnqualified(*element.value, name)) return true;
+	}
+	return false;
+}
+
+static void checkSelfReadingList(const Expression& expression, const std::string& name) {
+	if (expression.kind == ExpressionKind::InitList && listedValues(expression) >= 2) {
+		std::set<std::string> names;
+		collectIdentifiers(expression, names, false);
+		// "p()" calls the object, and is no identifier to the walk above.
+		if (names.count(name) || callsUnqualified(expression, name)) {
+			throw CompileError("the braced list of \"" + name + "\" reads it while initialising it, which "
+				"is not lowered; assign that element after the declaration");
+		}
+		return;
+	}
+	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
+		if (child) checkSelfReadingList(*child, name);
+	}
+	for (const ExpressionPtr& argument: expression.arguments) {
+		checkSelfReadingList(*argument, name);
+	}
+	for (const InitializerElement& element: expression.elements) {
+		checkSelfReadingList(*element.value, name);
+	}
+}
+
+// C++ initialises element by element, so a later one reads what an earlier one stored; here the variable is
+// stored whole, after every element. C++17 (MSL 4+) elides the temporary of a typed "P{..}", so it is checked too.
+static void rejectSelfReadingList(const VariableDeclaration& declaration) {
+	if (!declaration.initializer) {
+		return;
+	}
+	checkSelfReadingList(*declaration.initializer, declaration.name);
+}
+
 // True when the expression reads something only known when the shader runs: a
 // parameter, a local that is not a constant, an element of a buffer, or a
 // store. Used to refuse such an initialiser on a constexpr; a form that is
@@ -798,6 +861,7 @@ void Emitter::emitValueDeclaration(const VariableDeclaration& declaration, const
 			}
 		}
 	} keepAlignment { *this, declaration };
+	rejectSelfReadingList(declaration);
 	if (declaration.alignment != 0) {
 		checkDeclarationAlignment(declaration, alignofType(type, _unit));
 	}
