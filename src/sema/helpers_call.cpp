@@ -69,12 +69,16 @@ Emitter::OverloadArgument Emitter::classifyArgument(const Expression& expression
 		argument.pointerLike = true;
 		argument.binding = pointerForm(expression) ? pointerRoot(expression) : nullptr;
 		argument.offsetPointer = argument.binding != nullptr;
+	} else if (&decayed(expression) != &expression && pointerForm(decayed(expression))) {
+		argument.pointerLike = true;
+		argument.binding = pointerRoot(decayed(expression));
+		argument.offsetPointer = true;
 	} else if (expression.kind == ExpressionKind::Binary && pointerForm(expression)) {
 		// a + n and a - n point into what a points at: the same pointer type chooses the overload.
 		// (c ? a : b) + n has the arms' common type, which one root does not give: it stays unranked.
 		const Expression* base = &expression;
 		while (base->kind == ExpressionKind::Binary) {
-			base = pointerForm(*base->left) ? base->left.get() : base->right.get();
+			base = pointerForm(decayed(*base->left)) ? base->left.get() : base->right.get();
 		}
 		argument.pointerLike = true;
 		argument.binding = base->kind == ExpressionKind::Conditional ? nullptr : pointerRoot(expression);
@@ -1520,14 +1524,47 @@ bool Emitter::pointerForm(const Expression& expression) {
 	if (expression.kind == ExpressionKind::Binary
 		&& (expression.binaryOperator == BinaryOperator::Add
 			|| expression.binaryOperator == BinaryOperator::Subtract)) {
-		return (pointerForm(*expression.left) && !pointerForm(*expression.right))
-			|| (expression.binaryOperator == BinaryOperator::Add
-				&& pointerForm(*expression.right) && !pointerForm(*expression.left));
+		const bool left = pointerForm(decayed(*expression.left));
+		const bool right = pointerForm(decayed(*expression.right));
+		return (left && !right) || (expression.binaryOperator == BinaryOperator::Add && right && !left);
 	}
 	if (expression.kind == ExpressionKind::Conditional) {
 		return pointerForm(*expression.arguments[0]) && pointerForm(*expression.arguments[1]);
 	}
 	return false;
+}
+
+// A member array in device or constant memory, such as s.v or p->v, where a pointer is taken: &s.v[0].
+// Kept like the other rewritten nodes. Anything else is the expression itself.
+const Expression& Emitter::decayed(const Expression& expression) {
+	if (expression.kind != ExpressionKind::Member || isComputedValue(expression) || isVectorComponent(expression)
+		|| (!inDeviceSpace(expression) && !inConstantSpace(expression))) {
+		return expression;
+	}
+	const std::optional<Type> type = placeType(expression);
+	if (!type || !type->arrayLength || type->isStdArray || type->isPointer || !type->innerArrayLengths.empty()) {
+		return expression;
+	}
+	const auto known = _decayed.find(&expression);
+	if (known != _decayed.end()) {
+		return *known->second;
+	}
+	auto zero = std::make_unique<Expression>();
+	zero->kind = ExpressionKind::IntLiteral;
+	zero->line = expression.line;
+	auto element = std::make_unique<Expression>();
+	element->kind = ExpressionKind::Index;
+	element->line = expression.line;
+	element->left = cloneExpression(expression);
+	element->arguments.push_back(std::move(zero));
+	_pointerTemps.emplace_back();
+	Expression& address = _pointerTemps.back();
+	address.kind = ExpressionKind::Unary;
+	address.unaryOperator = UnaryOperator::AddressOf;
+	address.line = expression.line;
+	address.left = std::move(element);
+	_decayed[&expression] = &address;
+	return address;
 }
 
 // b[i] of a buffer or a pointer named b.
@@ -1597,7 +1634,7 @@ const Binding* Emitter::pointerRoot(const Expression& expression) {
 		case ExpressionKind::Construct:
 			return expression.isPointerCast ? castRoot(expression) : nullptr;
 		case ExpressionKind::Binary:
-			return pointerRoot(pointerForm(*expression.left) ? *expression.left : *expression.right);
+			return pointerRoot(decayed(pointerForm(decayed(*expression.left)) ? *expression.left : *expression.right));
 		default:
 			return nullptr;
 	}
@@ -1734,8 +1771,12 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 	const Expression* offset = nullptr;
 	Id base = InvalidId;
 	bool negate = false;
-	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(expression); };
+	const auto isPointerForm = [this](const Expression& expression) { return pointerForm(decayed(expression)); };
 	std::function<void(const Expression&)> resolve = [&](const Expression& expression) {
+		if (const Expression& address = decayed(expression); &address != &expression) {
+			resolve(address);
+			return;
+		}
 		if (expression.kind == ExpressionKind::Identifier) {
 			if (expression.fileScope) {
 				// A file-scope object is a constant, a sampler or a struct, never a
@@ -1827,8 +1868,7 @@ Id Emitter::bufferPointerArgument(const Expression& argument, const Parameter& p
 					+ "a pointer plus or minus an integer is the form that is lowered");
 			}
 			const bool leftIsPointer = isPointerForm(*expression.left);
-			const Expression* pointerSide = leftIsPointer
-				? expression.left.get() : expression.right.get();
+			const Expression* pointerSide = &decayed(leftIsPointer ? *expression.left : *expression.right);
 			const Expression* integerSide = leftIsPointer
 				? expression.right.get() : expression.left.get();
 			if (!leftIsPointer
