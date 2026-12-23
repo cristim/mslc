@@ -329,6 +329,9 @@ struct Parameter {
 	Type type;
 	std::string name;
 	ParameterAttributes attributes;
+	// A helper's "device atomic_int& r" or threadgroup one: parsed as a pointer (type.isPointer), so the
+	// argument is a place whose address is passed.
+	bool atomicReference = false;
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;

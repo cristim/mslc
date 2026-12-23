@@ -19,6 +19,24 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 	_builder.emitDeclTypedAt(spirv::OpFunction, helper.returnType, function,
 		{ kFunctionControlNone, helper.type });
 
+	// Two Function memory objects a function declares are assumed distinct unless decorated Aliased, and one
+	// variable or array can reach a thread pointer, or a const reference passed by pointer, and a second pointer
+	// or reference parameter. Mutable references alone are left undecorated.
+	const auto threadPointer = [](const Parameter& p) {
+		return p.type.isPointer && p.type.addressSpace == AddressSpace::Thread && p.type.resource == ResourceKind::None;
+	};
+	size_t threadObjects = 0;
+	bool sharesObject = false;
+	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
+		const Parameter& parameter = definition.parameters[i];
+		if (helper.parameterTypes[i] != InvalidId) {
+			const bool shares = threadPointer(parameter) || isConstReferenceByPointer(definition, i);
+			sharesObject = sharesObject || shares;
+			threadObjects += shares || parameter.isMutableReference();
+		}
+	}
+	const bool mayAlias = sharesObject && threadObjects > 1;
+
 	std::vector<Id> values;
 	for (size_t i = 0; i < helper.parameterTypes.size(); ++i) {
 		if (helper.parameterTypes[i] == InvalidId) {
@@ -34,9 +52,12 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		// pointer parameter. Metal pointers may alias (f(out, out) is legal), so a
 		// driver must not assume otherwise.
 		const Parameter& parameter = definition.parameters[i];
-		if (parameter.isDeviceReference() || (parameter.type.isPointer
-			&& (parameter.type.addressSpace == AddressSpace::Device
-				|| parameter.type.addressSpace == AddressSpace::Constant))) {
+		if (parameter.isDeviceReference()
+			|| (parameter.type.isPointer
+				&& (parameter.type.addressSpace == AddressSpace::Device
+					|| parameter.type.addressSpace == AddressSpace::Constant))
+			|| (mayAlias && (threadPointer(parameter) || parameter.isMutableReference()
+				|| isConstReferenceByPointer(definition, i)))) {
 			_builder.emit(spirv::OpDecorate, { values.back(), static_cast<uint32_t>(spirv::Decoration::Aliased) });
 		}
 	}
@@ -47,6 +68,13 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 		linkageAttributes(function, linkageName(definition), kLinkageImport);
 		_helper = nullptr;
 		return;
+	}
+
+	std::vector<Id> offsets(values.size(), InvalidId);
+	for (size_t i = 0; i < helper.offsetParameters.size(); ++i) {
+		if (helper.offsetParameters[i]) {
+			offsets[i] = _builder.emitTyped(spirv::OpFunctionParameter, _types.scalar(ScalarKind::Int), { });
+		}
 	}
 
 	// A helper emitted to deduce its return type is emitted inside another's body, which keeps its own.
@@ -99,6 +127,8 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				bound.structType = parameter.type.namedType.empty()
 					? nullptr : _unit.findStruct(parameter.type.namedType);
 				bound.elementPointer = true;
+				bound.atomicReference = parameter.atomicReference;
+				bound.pointerConst = parameter.atomicReference;
 				bound.referencedLength = parameter.referencedLength;
 				bound.readOnly = parameter.type.isConst
 					|| parameter.type.addressSpace == AddressSpace::Constant;
@@ -108,10 +138,24 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 				_bindings[parameter.name] = bound;
 				continue;
 			}
-			const Type array = boundArray(parameter.type, helper.arrayLengths[i]);
-			bindLocal(parameter.name, values[i], arrayTypeOf(array), array,
-				parameter.type.addressSpace == AddressSpace::Threadgroup
-					? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			// An array, or (no length) one variable. A pointer that starts elsewhere in the array, or points
+			// at a variable, is bound as a pointer local over it.
+			const uint32_t length = helper.arrayLengths[i];
+			Type pointee = length ? boundArray(parameter.type, length) : parameter.type;
+			pointee.isPointer = false;
+			const bool direct = length && offsets[i] == InvalidId;
+			const std::string base = direct ? parameter.name : "<pointee of " + parameter.name + ">";
+			const bool threadgroup = parameter.type.addressSpace == AddressSpace::Threadgroup;
+			bindLocal(base, values[i], threadgroup ? helper.threadgroupTypes[i]
+					: length ? arrayTypeOf(pointee) : declaredTypeOf(pointee), pointee,
+				threadgroup ? spirv::StorageClass::Workgroup : spirv::StorageClass::Function);
+			if (!direct) {
+				Type element = pointee;
+				element.dropOuterDimension();
+				bindPointer(parameter.name, base, element, offsets[i], _bindings.at(base).readOnly,
+					parameter.type.isPointerConst || parameter.atomicReference);
+				_bindings[parameter.name].atomicReference = parameter.atomicReference;
+			}
 			_bindings[parameter.name].pointerParameter = !parameter.referencedLength;
 			_bindings[parameter.name].referencedLength = parameter.referencedLength;
 			continue;

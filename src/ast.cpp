@@ -387,6 +387,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
+			|| a.parameters[i].atomicReference != b.parameters[i].atomicReference
 			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
 			|| x.innerArrayLengths != y.innerArrayLengths) {
 			return false;
@@ -447,7 +448,8 @@ std::string parameterSignature(const Parameter& parameter) {
 		return name + " (&)[" + (marker.empty() ? std::to_string(parameter.referencedLength)
 			: marker.substr(10, marker.size() - 11)) + "]";
 	}
-	return parameter.isReference ? name + "&" : name;
+	// "device atomic_uint&" is passed as a pointer and stays a different signature from "device atomic_uint*".
+	return parameter.isReference || parameter.atomicReference ? name + "&" : name;
 }
 
 std::string parameterSignature(const FunctionDecl& function) {
