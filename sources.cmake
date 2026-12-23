@@ -25,7 +25,12 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/expr.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/ast.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/simdgroup_matrix.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_calls.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_expr.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_fold.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_stmts.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/core.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/declarations.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/enums_constants.cpp
@@ -39,14 +44,19 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/stmt_control.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/stmt_decl.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/structs.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_argument_type.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_class.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_decl.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_deduce.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_inst.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_pack.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/parser/templates_var.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/layout.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/argument_buffers.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/array_pointers.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/atomics_calls.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/bindings.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/simd_calls.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/texture_atomics.cpp
@@ -55,6 +65,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/construct_init.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/bfloat.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/convert.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/interpolation.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/fold_matrix.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/fold_scalar.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/globals_expr.cpp
@@ -69,6 +80,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resources_samplers.cpp

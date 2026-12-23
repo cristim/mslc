@@ -79,31 +79,35 @@ std::string typeName(const Type& type) {
 			? type.namedType.substr(1, type.namedType.size() - 2) : std::string(scalarKindName(type.scalar));
 		const TextureAccess defaultAccess = type.isMultisampled ? TextureAccess::Read : TextureAccess::Sample;
 		return kindName + "<" + sampled
-			+ (type.textureAccess == defaultAccess ? std::string(">")
-				: std::string(", access::") + textureAccessName(type.textureAccess) + ">");
+			+ (type.textureAccess == defaultAccess ? std::string()
+				: std::string(", access::") + textureAccessName(type.textureAccess))
+			+ (type.coherent ? ", memory_coherence_device>" : ">");
 	}
 
 	std::string name = type.isAuto ? std::string("auto")
 		: type.namedType.empty() ? std::string(scalarKindName(type.scalar))
 		: type.namedType;
 
-	if (type.namedType.empty() && type.isMatrix()) {
+	// vec<T, N>, packed_vec<T, N> or matrix<T, C, R> of an element or a size still to deduce.
+	const bool marker = type.namedType.size() > 2 && type.namedType.front() == '<' && type.namedType.back() == '>';
+	if (type.hasSizeParam() || (marker && type.vectorWidth > 1)) {
+		const auto size = [](const std::string& param, uint32_t count) {
+			if (param.empty()) {
+				return std::to_string(count);
+			}
+			return param.rfind("<template ", 0) == 0 && param.size() > 11 ? param.substr(10, param.size() - 11) : param;
+		};
+		const std::string elem = marker ? type.namedType.substr(1, type.namedType.size() - 2) : std::string(scalarKindName(type.scalar));
+		name = std::string(type.isMatrix() ? "matrix<" : type.isPacked ? "packed_vec<" : "vec<") + elem + ", "
+			+ (type.isMatrix() ? size(type.matrixColumnsParam, type.matrixColumns) + ", " : std::string())
+			+ size(type.vectorWidthParam, type.vectorWidth) + ">";
+	} else if (type.namedType.empty() && type.isMatrix()) {
 		name += std::to_string(type.matrixColumns) + "x" + std::to_string(type.vectorWidth);
 	} else if (type.namedType.empty() && type.vectorWidth > 1) {
 		name += std::to_string(type.vectorWidth);
 		if (type.isPacked) {
 			name = "packed_" + name;
 		}
-	} else if (type.vectorWidth > 1 && type.namedType.size() > 2 && type.namedType.front() == '<'
-		&& type.namedType.back() == '>') {
-		// vec<T, N> of a template parameter still to deduce, whose marker is "<T>".
-		name = "vec<" + type.namedType.substr(1, type.namedType.size() - 2) + ", " + std::to_string(type.vectorWidth) + ">";
-	} else if (!type.vectorWidthParam.empty()) {
-		const std::string elem = type.namedType.size() > 2 && type.namedType.front() == '<'
-			? type.namedType.substr(1, type.namedType.size() - 2) : name;
-		const std::string count = type.vectorWidthParam.rfind("<template ", 0) == 0 && type.vectorWidthParam.size() > 11
-			? type.vectorWidthParam.substr(10, type.vectorWidthParam.size() - 11) : type.vectorWidthParam;
-		name = "vec<" + elem + ", " + count + ">";
 	}
 	if (type.isAtomic) {
 		name = "atomic_" + name;
@@ -119,6 +123,9 @@ std::string typeName(const Type& type) {
 	}
 	if (type.isConst) {
 		name = "const " + name;
+	}
+	if (type.coherent) {
+		name = "coherent " + name;
 	}
 
 	return name;
@@ -217,16 +224,6 @@ const FunctionDecl* TranslationUnit::findFunction(const std::string& name) const
 	return nullptr;
 }
 
-bool TranslationUnit::sameClassTemplate(const std::string& caller, const std::string& callee) const {
-	const auto owner = [&](const std::string& function) {
-		const size_t tail = function.rfind("::");
-		const StructDecl* made = tail == std::string::npos ? nullptr : findStruct(function.substr(0, tail));
-		return made ? made->classTemplate : std::string();
-	};
-	const std::string first = owner(caller);
-	return !first.empty() && first == owner(callee);
-}
-
 bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
 	if (decl.hasConstructors && !decl.trivialDefault) {
 		return false;
@@ -242,6 +239,53 @@ bool TranslationUnit::defaultConstructsTrivially(const StructDecl& decl) const {
 	});
 }
 
+std::string interpolantName(const Type& value, bool noPerspective) {
+	return "metal::interpolant<" + typeName(value) + ", interpolation::"
+		+ (noPerspective ? "no_perspective>" : "perspective>");
+}
+
+const StructDecl* interpolantStruct(const std::string& name) {
+	static const std::vector<StructDecl> all = [] {
+		std::vector<StructDecl> made;
+		for (const ScalarKind scalar: { ScalarKind::Float, ScalarKind::Half }) {
+			for (const uint32_t width: { 0u, 2u, 3u, 4u }) {
+				for (const bool noPerspective: { false, true }) {
+					StructDecl decl;
+					decl.interpolant = Type { scalar, width };
+					decl.noPerspective = noPerspective;
+					decl.name = interpolantName(*decl.interpolant, noPerspective);
+					StructField input;
+					input.type = Type { ScalarKind::UInt };
+					input.name = "interpolant input";   // no source can spell it
+					decl.fields.push_back(std::move(input));
+					made.push_back(std::move(decl));
+				}
+			}
+		}
+		return made;
+	}();
+	for (const StructDecl& decl: all) {
+		if (decl.name == name) {
+			return &decl;
+		}
+	}
+	return nullptr;
+}
+
+bool TranslationUnit::holdsInterpolant(const std::string& name, int depth) const {
+	const StructDecl* decl = name.empty() || depth > 16 ? nullptr : findStruct(name);
+	return decl && (decl->interpolant || std::any_of(decl->fields.begin(), decl->fields.end(), [&](const StructField& field) {
+		return !field.type.isPointer && holdsInterpolant(field.type.namedType, depth + 1);
+	}));
+}
+
+bool TranslationUnit::runsConstructor(const Type& type) const {
+	const StructDecl* decl = type.namedType.empty() || type.isPointer ? nullptr : findStruct(type.namedType);
+	return decl && ((decl->hasConstructors && !decl->trivialDefault)
+		|| std::any_of(decl->fields.begin(), decl->fields.end(),
+			[this](const StructField& field) { return runsConstructor(field.type); }));
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {
@@ -249,7 +293,20 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 		}
 	}
 
-	return nullptr;
+	if (const StructDecl* pixel = findPixelStruct(name)) {
+		return pixel;
+	}
+	return interpolantStruct(name);
+}
+
+bool isCopyConstructor(const FunctionDecl& function) {
+	if (!function.isConstructor || function.parameters.empty()) {
+		return false;
+	}
+	const Type& first = function.parameters.front().type;
+	return first.namedType == function.returnType.namedType && !first.isPointer && !first.arrayLength
+		&& std::all_of(function.parameters.begin() + 1, function.parameters.end(),
+			[](const Parameter& parameter) { return parameter.hasDefault; });
 }
 
 bool acceptsArgumentCount(const std::vector<Parameter>& parameters, size_t count, size_t atOrder) {
@@ -288,10 +345,15 @@ ExpressionPtr cloneExpression(const Expression& expression) {
 	copy->templateDependent = expression.templateDependent;
 	copy->templateKeyword = expression.templateKeyword;
 	copy->namesConcreteStruct = expression.namesConcreteStruct;
+	copy->constructorCall = expression.constructorCall;
+	copy->listInit = expression.listInit;
+	copy->copyListInit = expression.copyListInit;
+	copy->initialises = expression.initialises;
 	copy->binaryOperator = expression.binaryOperator;
 	copy->compoundOperator = expression.compoundOperator;
 	copy->unaryOperator = expression.unaryOperator;
 	copy->constructType = expression.constructType;
+	copy->constantValue = expression.constantValue;
 	copy->line = expression.line;
 	copy->height = expression.height;
 	for (const ExpressionPtr& argument: expression.arguments) {
@@ -328,6 +390,7 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const bool pointerY = y.isPointer || (y.arrayLength && !y.isStdArray);
 		const bool referenceX = a.parameters[i].isReference;
 		if (referenceX != b.parameters[i].isReference || pointerX != pointerY
+			|| a.parameters[i].atomicReference != b.parameters[i].atomicReference
 			|| a.parameters[i].referencedLength != b.parameters[i].referencedLength
 			|| x.innerArrayLengths != y.innerArrayLengths) {
 			return false;
@@ -336,9 +399,9 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 			return false;
 		}
 		if (x.scalar != y.scalar || x.vectorWidth != y.vectorWidth || x.vectorWidthParam != y.vectorWidthParam
-			|| x.matrixColumns != y.matrixColumns || x.isPacked != y.isPacked
+			|| x.matrixColumns != y.matrixColumns || x.matrixColumnsParam != y.matrixColumnsParam || x.isPacked != y.isPacked
 			|| x.namedType != y.namedType || x.enumName != y.enumName || x.isAtomic != y.isAtomic
-			|| x.resource != y.resource || x.textureAccess != y.textureAccess
+			|| x.resource != y.resource || x.textureAccess != y.textureAccess || x.coherent != y.coherent
 			|| x.isDepth != y.isDepth || x.isMultisampled != y.isMultisampled) {
 			return false;
 		}
@@ -388,7 +451,8 @@ std::string parameterSignature(const Parameter& parameter) {
 		return name + " (&)[" + (marker.empty() ? std::to_string(parameter.referencedLength)
 			: marker.substr(10, marker.size() - 11)) + "]";
 	}
-	return parameter.isReference ? name + "&" : name;
+	// "device atomic_uint&" is passed as a pointer and stays a different signature from "device atomic_uint*".
+	return parameter.isReference || parameter.atomicReference ? name + "&" : name;
 }
 
 std::string parameterSignature(const FunctionDecl& function) {
