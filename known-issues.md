@@ -203,12 +203,16 @@ votes and broadcasts under divergent control flow, where the scans and reduction
 compared: the shuffles, rotates and fills that read a lane that is inactive (Apple and Vulkan both leave that
 undefined) and the float quad scans' rounding (the adds run in lane order, which Apple's may not).
 
-`quad_is_helper_thread` and `simd_is_helper_thread` lower to the fragment stage's `HelperInvocation` input builtin (needing no subgroup
-capability) and constant `false` in vertex and kernel functions, matching Apple (`tests/diffcheck/graphics/quad_is_helper_thread.metal`, `simd_is_helper_thread.metal`,
-`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`). After `discard_fragment()`, Apple demotes the
-fragment to a helper thread so `quad_is_helper_thread()` returns `true` for it; `mslc` lowers `discard_fragment()`
-to `OpKill`, and `BuiltIn HelperInvocation` reflects entry status rather than `OpIsHelperInvocationEXT`, so
-`quad_is_helper_thread()` (and `simd_is_helper_thread()`) after `discard_fragment()` in a quad does not match Apple.
+`quad_is_helper_thread` and `simd_is_helper_thread` lower to `OpIsHelperInvocationEXT` in a fragment function (needing no
+subgroup capability) and constant `false` in vertex and kernel functions, matching Apple
+(`tests/diffcheck/graphics/quad_is_helper_thread.metal`, `simd_is_helper_thread.metal`, `discard_fragment.metal`,
+`tests/diffcheck/kernel/quad_is_helper_thread_compute.metal`).
+
+`discard_fragment()` lowers to `OpDemoteToHelperInvocation`: the fragment runs on as a helper and its later stores and atomics
+have no effect. Vulkan leaves the value an atomic returns to a helper undefined, so a loop that only an atomic result can end
+(a compare-exchange retry loop) may not terminate if it runs after `discard_fragment()`; what Apple returns there is not measured.
+A loop whose only exit was the discard does not exit. A helper function that runs off its end after a discard returns
+zero.
 
 `simd_vote` and `quad_vote` are lowered as enum-like tags over `ulong` and `ushort` (`.all()` and `.any()` follow Apple's
 measured values, `tests/diffcheck/kernel/simd_quad_vote.metal`). `mslc` accepts some conversions Apple rejects (`ulong(quad_vote)`,

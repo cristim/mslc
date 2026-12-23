@@ -421,7 +421,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	// what the lifted code reads is not read
 	const auto functionConstantReads = _functionConstantReads;
 	const auto numSamplesReaders = _numSamplesReaders;
-	const auto helperInvocationReaders = _helperInvocationReaders;
 	const auto builtinReads = _builtinReads;
 	const auto pointerTempOf = _pointerTempOf;
 	const auto deducedBefore = _deducedReturns;
@@ -433,7 +432,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	// its body aside), and it is not emitted again: what it reads stays read.
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;
 	std::set<const FunctionDecl*> keptReaders;
-	std::set<const FunctionDecl*> keptHelperReaders;
 	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> keptBuiltinReads;
 	for (const auto& [function, type]: _deducedReturns) {
 		if (deducedBefore.count(function)) {
@@ -445,9 +443,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		if (_numSamplesReaders.count(function)) {
 			keptReaders.insert(function);
 		}
-		if (_helperInvocationReaders.count(function)) {
-			keptHelperReaders.insert(function);
-		}
 		for (const auto& [key, reads]: _builtinReads) {
 			if (key.second == function) {
 				keptBuiltinReads.emplace(key, reads);
@@ -456,7 +451,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	}
 	_functionConstantReads = functionConstantReads;
 	_numSamplesReaders = numSamplesReaders;
-	_helperInvocationReaders = helperInvocationReaders;
 	_builtinReads = builtinReads;
 	for (const auto& [key, reads]: keptBuiltinReads) {
 		_builtinReads[key].insert(reads.begin(), reads.end());
@@ -465,7 +459,6 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());
 	}
 	_numSamplesReaders.insert(keptReaders.begin(), keptReaders.end());
-	_helperInvocationReaders.insert(keptHelperReaders.begin(), keptHelperReaders.end());
 	// A short-circuit or ?: inside the element moved these to a label that the lift removed.
 	_currentBlock = block;
 	_terminated = terminated;

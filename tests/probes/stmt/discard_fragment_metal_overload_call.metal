@@ -1,6 +1,6 @@
 // EXPECT: valid
 // DISASM-MATCH: OpFunctionCall %void
-// DISASM-NOT: OpKill
+// DISASM-NOT: OpDemoteToHelperInvocation
 #include <metal_stdlib>
 namespace metal { void discard_fragment(int) { } }
 fragment metal::float4 discard_fragment_metal_overload_call()

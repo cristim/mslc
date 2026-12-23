@@ -923,11 +923,11 @@ void Emitter::emitStatement(const Statement& statement) {
 			throw CompileError("'continue' statement not in loop statement");
 		}
 
-		// OpKill ends the block for good, so what follows in the same source
-		// block is unreachable, as after a return.
+		// Metal keeps executing the fragment after discard_fragment(), only dropping what it writes from then on
+		// (MSL 6.11.1.3), which is a demotion to a helper invocation: not a terminator.
 		case StatementKind::Discard:
 			// A helper is emitted once for each entry point that calls it, so the
-			// stage here is the caller's: OpKill in it drops that caller's fragment,
+			// stage here is the caller's: the demotion drops that caller's fragment,
 			// and a helper called from a vertex or kernel function is refused below.
 			if (_entryPoint == &_libraryScope) {
 				throw StageError("discard_fragment() drops a fragment, which only a fragment function has");
@@ -937,7 +937,8 @@ void Emitter::emitStatement(const Statement& statement) {
 					+ (_entryPoint->stage == Stage::Vertex ? "vertex" : "kernel")
 					+ " function: it drops the fragment, and this function has none");
 			}
-			terminate(spirv::OpKill, {});
+			requireDemoteToHelper();
+			_builder.emitNoResult(spirv::OpDemoteToHelperInvocation, {});
 			return;
 		case StatementKind::Switch: {
 			// A local declared under one label is visible under the ones after

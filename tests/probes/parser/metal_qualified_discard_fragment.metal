@@ -1,5 +1,5 @@
 // EXPECT: valid
-// DISASM-MATCH: OpKill
+// DISASM-MATCH: OpDemoteToHelperInvocation
 //
 // metal::discard_fragment() is the name in <metal_stdlib>, and Apple takes it
 // qualified as well as through using namespace metal. mslc takes the metal::
