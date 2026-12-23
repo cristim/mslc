@@ -15,6 +15,11 @@ const FunctionDecl* Parser::ConstexprEvaluator::instance(size_t index, const std
 	if (given.size() > declaration.parameters.size()) {
 		return nullptr;
 	}
+	for (const TemplateArgument& argument: given) {
+		if (!argument.isType && argument.unbound) {
+			return nullptr;
+		}
+	}
 	// A template learns the file it was declared in at the end of the parse; one evaluated before that reads
 	// the names at its declaration from the tokens so far, which a class template instance does not have.
 	if (!declaration.names && !declaration.file) {

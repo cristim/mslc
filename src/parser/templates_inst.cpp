@@ -516,7 +516,7 @@ TemplateArgument templateDefault(const FunctionTemplate& declaration, size_t ind
 
 // One explicit template argument: a type, or an integer constant that stops at the "," or ">"
 // that ends it (a larger expression needs parentheses, as in C++).
-TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
+TemplateArgument Parser::parseTemplateArgument(bool allowStdArray, bool allowUnbound) {
 	TemplateArgument argument;
 	Type probe;
 	size_t nameTokens = 0;
@@ -555,7 +555,7 @@ TemplateArgument Parser::parseTemplateArgument(bool allowStdArray) {
 		throw CompileError("this template argument is not lowered: a constant that is more than an arithmetic "
 			"expression needs parentheses");
 	}
-	if (_deducingSignature && _position == valueAt + 1 && value->kind == ExpressionKind::Identifier && !value->fileScope
+	if (allowUnbound && _deducingSignature && _position == valueAt + 1 && value->kind == ExpressionKind::Identifier && !value->fileScope
 		&& value->name.rfind("<template ", 0) == 0 && !_enumConstants.count(value->name)) {
 		argument.unbound = true;
 		argument.valueParam = value->name;

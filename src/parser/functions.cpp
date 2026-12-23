@@ -1207,6 +1207,10 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 			if (!made || made->classTemplate != expected.classTemplate || made->classArguments.size() != expected.arguments.size()) { return false; }
 			for (size_t k = 0; k < expected.arguments.size(); ++k) {
 				const TemplateArgument& want = expected.arguments[k], &got = made->classArguments[k];
+				if (want.unbound) {
+					throw DependentClassInstance("an instance of the class template \"" + expected.classTemplate
+						+ "\" that depends on a constant template parameter of an entry-point template is not lowered yet");
+				}
 				if (want.isType != got.isType || (!want.isType && want.value != got.value)
 					|| (want.isType && !self(self, want.type, got.type, true, true))) { return false; }
 			}
