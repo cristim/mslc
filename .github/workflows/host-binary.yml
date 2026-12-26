@@ -1,0 +1,23 @@
+name: mslc-host-binary
+on: push
+concurrency:
+  group: mslc-host-binary
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+          cmake --build build --target mslc -j"$(nproc)"
+          strip build/mslc
+          sha256sum build/mslc; ls -l build/mslc; ldd build/mslc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mslc
+          path: build/mslc
+          retention-days: 3
