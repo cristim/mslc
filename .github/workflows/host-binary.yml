@@ -13,7 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
-          cmake --build build --target mslc -j"$(nproc)"
+          cmake --build build --target mslc-cli -j"$(nproc)"
+          cp build/mslc-cli build/mslc 2>/dev/null || true
           strip build/mslc
           sha256sum build/mslc; ls -l build/mslc; ldd build/mslc
       - uses: actions/upload-artifact@v4
