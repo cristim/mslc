@@ -1949,7 +1949,8 @@ nested struct or a fixed array of them) is a variable of its own, and the other 
 of resources only (textures, samplers, device and constant pointers) the pointers are variables too, as they are
 separate parameters when such a struct is passed. A struct of device and constant pointers and data is an ordinary
 value. Helpers may copy, pass, assign member by member and return these structs; `tests/probes/opaque_members/`.
-A struct may be passed with a thread pointer that was never assigned, which then names a variable nothing else uses;
+A struct may be passed with a pointer that was never assigned: a thread one then names a variable nothing else uses,
+and a device or constant one (a leaf in a struct of resources only) is null;
 an unassigned texture, sampler or threadgroup pointer is refused, and so is an unassigned thread pointer to an atomic
 or to a struct whose default constructor is not trivial (Apple accepts the latter).
 
