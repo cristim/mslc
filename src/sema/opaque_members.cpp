@@ -16,6 +16,7 @@
 #include "sema.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -336,6 +337,8 @@ private:
 		_calls.clear();
 		// Left over from an entry point that failed.
 		_pending.clear();
+		_unset.clear();
+		_unsetDeclarations.clear();
 		_depth = 0;
 		_current = nullptr;
 		if (const auto found = _signatures.find(function.name); found != _signatures.end()) {
@@ -401,6 +404,10 @@ private:
 		}
 		if (function.body) {
 			statement(*function.body);
+			// At the top of the function, so that a call in a loop's condition finds them.
+			std::vector<StatementPtr>& statements = function.body->children;
+			statements.insert(statements.begin(), std::make_move_iterator(_unsetDeclarations.begin()),
+				std::make_move_iterator(_unsetDeclarations.end()));
 		}
 		if (_current && _current->result) {
 			function.returnType = _current->result->rest;
@@ -659,7 +666,18 @@ private:
 			} else if (value.rest && value.rest->kind == ExpressionKind::Call) {
 				throw CompileError("assign the result of a call to a variable before passing it on");
 			}
-			for (const auto& [path, name]: value.leaves) {
+			std::vector<std::pair<std::string, const Shape*>> paths;
+			leafPaths(*shape, "", paths);
+			if (value.leaves.size() != paths.size()) {
+				throw CompileError("argument " + std::to_string(i + 1) + " of the call to \"" + chosen->function->name
+					+ "\" is an array of another length");
+			}
+			for (size_t leaf = 0; leaf < paths.size(); ++leaf) {
+				const std::string& path = paths[leaf].first;
+				std::string name = value.leaves[leaf].second;
+				if (name.empty()) {
+					name = unsetPointer(*paths[leaf].second);
+				}
 				if (name.empty()) {
 					throw CompileError("argument " + std::to_string(i + 1) + " of the call to \""
 						+ chosen->function->name + "\": its member \"" + path + "\" is not assigned");
@@ -669,6 +687,37 @@ private:
 		}
 		node.arguments = std::move(expanded);
 		_calls[&node] = chosen;
+	}
+
+	// A struct may be passed with a thread pointer nothing was assigned to, as long as nothing reads it: it points at
+	// a variable of its own. Empty where nothing can stand in for the leaf.
+	std::map<const Shape*, std::string> _unset;
+	std::vector<StatementPtr> _unsetDeclarations;
+	std::string unsetPointer(const Shape& leaf) {
+		const Type& type = leaf.type;
+		const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
+		if (type.resource != ResourceKind::None || type.addressSpace != AddressSpace::Thread || type.isAtomic
+			|| (decl && !_unit.defaultConstructsTrivially(*decl))) {
+			return std::string();
+		}
+		std::string& name = _unset[&leaf];
+		if (!name.empty()) {
+			return name;
+		}
+		Type pointee = type;
+		pointee.isPointer = false;
+		pointee.isConst = false;
+		pointee.addressSpace = AddressSpace::None;
+		auto address = std::make_unique<Expression>();
+		address->kind = ExpressionKind::Unary;
+		address->unaryOperator = UnaryOperator::AddressOf;
+		address->left = identifier(declare(freshName("$unset"), pointee, nullptr, _unsetDeclarations), 0);
+		name = declare(freshName("$leaf"), type, std::move(address), _unsetDeclarations);
+		return name;
+	}
+
+	bool standsIn(const std::string& name) const {
+		return std::any_of(_unset.begin(), _unset.end(), [&](const auto& entry) { return entry.second == name; });
 	}
 
 	static ExpressionPtr emptyList(const Type& type, size_t line) {
@@ -732,7 +781,9 @@ private:
 					throw CompileError("\"" + signature->function->name + "\" returns one of its parameters in a "
 						"texture, sampler or pointer member, so the call has to name it");
 				}
-				result.leaves.emplace_back(paths[i].first, found->second->name);
+				const std::string& name = found->second->name;
+				// What stood in for an unassigned pointer is not a value the caller may read.
+				result.leaves.emplace_back(paths[i].first, standsIn(name) ? std::string() : name);
 			}
 			result.rest = std::move(node);
 			return result;
