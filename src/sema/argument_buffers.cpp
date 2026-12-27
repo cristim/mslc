@@ -1227,6 +1227,10 @@ void refuseUnexpandable(TranslationUnit& unit, ResourceCallees& callees, Resourc
 			}
 		}
 		for (FunctionDecl& function: unit.functions) {
+			if (!function.expansionError.empty()) {
+				// An earlier pass gave up on it and left its body in pieces.
+				continue;
+			}
 			std::set<std::string> mismatched;
 			try {
 				expandFunction(unit, function, callees, refused, &mismatched);
@@ -1250,6 +1254,9 @@ void expandResourceParameters(TranslationUnit& unit) {
 	findResourceCallees(unit, callees, refused);
 	refuseUnexpandable(unit, callees, refused);
 	for (FunctionDecl& function: unit.functions) {
+		if (!function.expansionError.empty()) {
+			continue;
+		}
 		try {
 			expandFunction(unit, function, callees, refused, nullptr);
 		} catch (const CompileError& error) {

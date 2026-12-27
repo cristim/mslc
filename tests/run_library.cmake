@@ -644,3 +644,11 @@ foreach(case IN ITEMS "${TEST_DIR}/library/link_caller.metal" "${OUT_DIR}/mask_d
 		message(FATAL_ERROR "--mask-grid-size on ${case}: wrong decision:\n${disassembly}")
 	endif()
 endforeach()
+
+# 14. An entry point that could not be taken apart is refused by its error, not walked half rewritten.
+run_mslc(output 1 --compile-library -o "${OUT_DIR}/failed_entry.spv"
+	"${TEST_DIR}/probes/opaque_members/unset_texture_member_rejected.metal")
+string(FIND "${output}" "is not assigned" at)
+if(at EQUAL -1)
+	message(FATAL_ERROR "expected the unassigned texture to be named, got:\n${output}")
+endif()
