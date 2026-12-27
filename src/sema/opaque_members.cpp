@@ -334,6 +334,8 @@ private:
 		_parameterNames.clear();
 		_origins.clear();
 		_calls.clear();
+		// Left over from an entry point that failed.
+		_pending.clear();
 		_depth = 0;
 		_current = nullptr;
 		if (const auto found = _signatures.find(function.name); found != _signatures.end()) {

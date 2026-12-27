@@ -236,6 +236,10 @@ void Emitter::emitImports() {
 		if (!seen.insert(function).second) {
 			continue;
 		}
+		if (!function->expansionError.empty()) {
+			// Its body was left in pieces.
+			throw CompileError(function->expansionError);
+		}
 		std::vector<const Expression*> calls;
 		collectCalls(*function->body, calls);
 		for (const Expression* call: calls) {
