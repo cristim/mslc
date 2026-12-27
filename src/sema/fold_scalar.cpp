@@ -121,8 +121,13 @@ void Emitter::foldStructInitializer(FoldedConstant& folded, const StructDecl& de
 				+ element.fieldName + "\" where \"" + decl.fields[i].name + "\" goes");
 		}
 
-		folded.parts.push_back(emitConstant(
-			foldInitializer(decl.fields[i].type, *element.value, true)));
+		const Type& field = decl.fields[i].type;
+		const Id part = emitConstant(foldInitializer(field, *element.value, true));
+		if (field.arrayLength && _builder.typeOf(part) != arrayTypeOf(field)) {
+			throw CompileError("brace elision into the array member " + decl.fields[i].name + " of the constant struct "
+				+ decl.name + " is not lowered yet; add the braces");
+		}
+		folded.parts.push_back(part);
 	}
 }
 
