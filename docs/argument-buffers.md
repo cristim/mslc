@@ -176,11 +176,11 @@ whole library's reflection, not only that function):
   "param_index": 2, "name": "s" }
 ```
 
-What a host has to do (indium and darling-metal do not yet): read the two kinds and `array_length`; declare
-the binding with `descriptorCount` N and `VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT`; write element `j` with the
+What a host has to do: read the two kinds and `array_length`; declare the binding with `descriptorCount` N and
+`VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT`; write element `j` with the
 texture or sampler set at index `metal_index + j`; set the `texture_flags` bits of each of those indices, when the
 function has the block; and count N descriptors in the pool and in the per-stage limits. A texture buffer array has
-the kind `TextureBufferArray` and a `descriptor_type`.
+the kind `TextureBufferArray` and a `descriptor_type`. Indium and Darling's Metal use this mapping.
 
 ## (c) Refused, each with an error naming the construct
 
