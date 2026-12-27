@@ -1363,6 +1363,8 @@ Also recorded under this entry, all measured against Apple and all pre-existing:
 
 Refusals, not miscompiles; each fails with a diagnostic.
 
+- In a struct that also holds a texture, a sampler or a pointer variable, the members that are structs or arrays need
+  their braces: `S{tex, 1.0f}` for `struct S { texture2d<float> tex; In i; };`, `S{1, 2, tex}` for an `int a[2]`.
 - A designator over a struct member with a bare value, `Outer o{.p = 1.0f, .c = 3.0f}`: Apple elides
   under the designator (p.a = 1, p.b = 0); mslc reports "a struct converts to another form of itself only".
 - A member with a user constructor, `struct OC { Ctor k; float c; }; OC o{1.0f, 2.0f};`: Apple calls

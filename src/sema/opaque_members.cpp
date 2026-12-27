@@ -835,15 +835,19 @@ private:
 				throw CompileError("excess or unknown elements in the initializer of " + describe(shape));
 			}
 			const Shape& child = *shape.children[next];
-			step = shape.kind == Shape::Kind::Struct ? "." + shape.decl->fields[next].name
-				: "[" + std::to_string(next) + "]";
+			InitializerElement kept;
+			if (shape.kind == Shape::Kind::Struct) {
+				// By name: the rest has fewer fields, so the position says nothing there.
+				kept.fieldName = shape.decl->fields[next].name;
+				step = "." + kept.fieldName;
+			} else {
+				step = "[" + std::to_string(next) + "]";
+			}
 			++next;
 			if (child.kind == Shape::Kind::Leaf) {
 				assigned[step] = leafValue(element.value, child);
 				continue;
 			}
-			InitializerElement kept;
-			kept.fieldName = element.fieldName;
 			if (child.splits()) {
 				Aggregate inner = aggregate(element.value, child);
 				for (const auto& [path, name]: inner.leaves) {
