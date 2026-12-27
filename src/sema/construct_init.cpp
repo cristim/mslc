@@ -579,12 +579,19 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 			throw CompileError("excess elements in " + spelled + " initializer");
 		}
 		const Type& field = decl.fields[next].type;
-		if (field.arrayLength && element.value->kind != ExpressionKind::InitList) {
-			throw CompileError("brace elision into the array member " + decl.fields[next].name + " of " + spelled
-				+ " is not lowered yet; add the braces");
-		}
 		InitSlot slot;
 		slot.index = cursor;
+		if (field.arrayLength && (element.value->kind != ExpressionKind::InitList || (element.value->constructType
+				&& element.value->constructType->arrayRank() < field.arrayRank()))) {
+			if (field.arrayRank() > 1 || !element.fieldName.empty()) {
+				throw CompileError("brace elision into the array member " + decl.fields[next].name + " of " + spelled
+					+ " is not lowered yet; add the braces");
+			}
+			slot.elided = &elements;
+			// The last one is counted below.
+			for (uint32_t taken = 1; taken < *field.arrayLength && cursor + 1 < elements.size()
+					&& elements[cursor + 1].fieldName.empty(); ++taken) { ++cursor; }
+		}
 		const StructDecl* fieldDecl = field.namedType.empty() || field.isPointer || field.arrayLength.has_value()
 			|| element.value->kind == ExpressionKind::InitList || !element.fieldName.empty()
 			? nullptr : _unit.findStruct(field.namedType);
@@ -600,11 +607,6 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 			if (!(sourceName && *sourceName == field.namedType)) {
 				if (fieldDecl->fields.empty()) {
 					throw CompileError("initializer for " + typeName(field) + ", which has no members, requires explicit braces");
-				}
-				if (std::any_of(fieldDecl->fields.begin(), fieldDecl->fields.end(),
-						[](const StructField& member) { return member.type.arrayLength.has_value(); })) {
-					throw CompileError("brace elision into " + typeName(field) + ", which has an array member, "
-						"is not lowered yet; add the braces");
 				}
 				slot.group = std::make_shared<InitPlan>();
 				planStructElements(*fieldDecl, elements, cursor, values, true, *slot.group, dropped);
@@ -624,6 +626,7 @@ void Emitter::planStructElements(const StructDecl& decl, const std::vector<Initi
 
 Id Emitter::emitInitSlot(const Type& field, const InitSlot& slot, std::vector<std::optional<Id>>& values) {
 	if (slot.group) { return emitInitPlan(field, *slot.group, values); }
+	if (slot.elided) { return emitArrayElements(field, *slot.elided, slot.index, false, &values); }
 	const Expression& expression = *slot.element->value;
 	if (field.isPointer && !field.arrayLength) { return emitPointerMemberValue(field, expression); }
 	if (expression.kind == ExpressionKind::InitList) { return emitInitListValue(field, expression); }

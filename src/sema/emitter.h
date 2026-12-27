@@ -791,6 +791,8 @@ uint32_t descriptorSet() const {
 	Id emitArrayInit(const Type& type, const std::vector<InitializerElement>& entries, size_t& position,
 		bool braced, const ArrayLeaves& leaves);
 	Id emitArrayListValue(const Type& type, const Expression& list);
+	Id emitArrayElements(const Type& type, const std::vector<InitializerElement>& elements, size_t position,
+		bool braced, const std::vector<std::optional<Id>>* values);
 	Id emitLocalArrayIndex(const Expression& expression, bool asAddress);
 	const Binding* arrayRootBinding(const Expression& expression, size_t& depth) const;
 	void declareFileScopeArray(const VariableDeclaration& declaration, size_t visibleFrom);
@@ -1291,6 +1293,8 @@ uint32_t descriptorSet() const {
 		size_t index = 0;
 		const InitializerElement* element = nullptr;
 		std::shared_ptr<InitPlan> group;
+		// An array member without braces of its own: the list its elements are in, from index on.
+		const std::vector<InitializerElement>* elided = nullptr;
 	};
 	struct InitPlan {
 		const StructDecl* decl = nullptr;

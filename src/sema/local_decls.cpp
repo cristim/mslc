@@ -569,6 +569,14 @@ Id Emitter::emitArrayInit(const Type& type, const std::vector<InitializerElement
 // The value of an array built from a braced list, in the function's own storage.
 Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 	requireArrayElementMatch(type, list);
+	return emitArrayElements(type, list.elements, 0, true, nullptr);
+}
+
+// The same from the elements at position on, which are not in braces of their own where braced is false. An element
+// that was already evaluated is in values.
+Id Emitter::emitArrayElements(const Type& type, const std::vector<InitializerElement>& elements, size_t position,
+	bool braced, const std::vector<std::optional<Id>>* values) {
+	size_t next = position;
 	Expression none;
 	none.kind = ExpressionKind::InitList;
 	ArrayLeaves leaves;
@@ -576,13 +584,14 @@ Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 		if (!entry) {
 			return emitInitListValue(leaf, none);
 		}
+		const std::optional<Id> known = values ? (*values)[next++] : std::nullopt;
 		if (entry->kind == ExpressionKind::InitList) {
 			return emitInitListValue(leaf, *entry);
 		}
 		if (!leaf.isPointer && !leaf.arrayLength) {
 			requireEnumValue(leaf.enumName, *entry, "an element of the initializer list");
 		}
-		const Id value = emitExpression(*entry);
+		const Id value = known ? *known : emitExpression(*entry);
 		refuseUnrunCopy(*entry, leaf, value, "an array element");
 		return leaf.namedType.empty() && leaf.isScalar()
 			? convertListScalar(value, leaf, *entry)
@@ -591,8 +600,7 @@ Id Emitter::emitArrayListValue(const Type& type, const Expression& list) {
 	leaves.compose = [&](Id composite, const std::vector<uint32_t>& parts) {
 		return composeStruct(composite, parts);
 	};
-	size_t position = 0;
-	return emitArrayInit(type, list.elements, position, true, leaves);
+	return emitArrayInit(type, elements, position, braced, leaves);
 }
 
 // A fixed-length array in the function's own storage: float a[4], float a[2][3],
