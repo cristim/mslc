@@ -487,6 +487,7 @@ Id Emitter::emitIndexOperatorAddress(const Expression& expression, const StructD
 	std::vector<Id> prepared;
 	HelperFunction* op = resolveIndexOverload(expression, owner, prepared, false);
 	const FunctionDecl& definition = *op->definition;
+	requireLowerableBody(definition);
 	const AddressSpace objectSpace = definition.parameters[0].type.addressSpace;
 	const bool elsewhere = objectSpace == AddressSpace::Device || objectSpace == AddressSpace::Threadgroup;
 	if (!definition.returnsReference || (!reading && (definition.returnType.isConst
@@ -1047,6 +1048,7 @@ Id Emitter::emitElementAccess(const Expression& expression, bool asAddress) {
 // to be statements then one final return, taking its parameters by value.
 Id Emitter::emitThreadgroupMemberCall(const Expression& call, const FunctionDecl& definition,
 	const Expression& receiver, const std::vector<Id>& prepared) {
+	requireLowerableBody(definition);
 	const std::string quoted = "\"" + definition.name + "\"";
 	const auto unsupported = [&](const std::string& why) {
 		return CompileError(quoted + " is marked threadgroup, which is lowered only when its body is statements "
@@ -1198,6 +1200,7 @@ bool Emitter::throughReferenceCall(const Expression& place) {
 // are values, device or constant pointers, and device or thread references.
 Id Emitter::emitReferenceCallAddress(const Expression& call, HelperFunction& helper, Type& referenced) {
 	const FunctionDecl& definition = *helper.definition;
+	requireLowerableBody(definition);
 	const std::string quoted = "\"" + definition.name + "\"";
 	const auto unsupported = [&](const std::string& why) {
 		return CompileError("writing through the reference " + quoted + " returns is lowered only when its body is "

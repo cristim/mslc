@@ -254,6 +254,8 @@ std::string placePath(const Expression& expression);
 void collectIdentifiers(const Expression& expression, std::set<std::string>& names, bool includeFileScope = true);
 void collectIdentifiers(const Statement& statement, std::set<std::string>& names, bool includeFileScope = true);
 bool usedOutsideCast(const Statement& statement, const std::string& name);
+// Called wherever a function's body is emitted, inlined or not.
+void requireLowerableBody(const FunctionDecl& definition);
 const Expression& writtenRoot(const Expression& target);
 std::string unqualifiedName(const std::string& name);
 using ReferenceSlots = std::set<std::pair<std::string, size_t>>;

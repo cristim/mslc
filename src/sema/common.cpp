@@ -689,6 +689,12 @@ bool usedOutsideCast(const Statement& statement, const std::string& name) {
 	return uses != casts;
 }
 
+void requireLowerableBody(const FunctionDecl& definition) {
+	if (!definition.refusedBody.empty()) {
+		throw CompileError("in \"" + definition.name + "\": " + definition.refusedBody);
+	}
+}
+
 // The variables an expression or statement stores to or binds a reference to: the head of an assignment's
 // target, of an increment's or decrement's operand, and of a reference's initialiser.
 const Expression& writtenRoot(const Expression& target) {
