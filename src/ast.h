@@ -1095,6 +1095,8 @@ struct FunctionDecl {
 	bool isDeleted = false;
 	// Declared constexpr: a call with constant arguments is a constant expression.
 	bool isConstexpr = false;
+	// Why the body cannot be lowered, reported when it is emitted: a helper that nothing calls may hold it.
+	std::string refusedBody;
 
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.

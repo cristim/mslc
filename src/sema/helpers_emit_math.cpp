@@ -7,6 +7,9 @@ namespace mslc {
 // helper's own and the body reads and writes that.
 void Emitter::emitHelper(const HelperFunction& helper) {
 	const FunctionDecl& definition = *helper.definition;
+	if (!definition.refusedBody.empty()) {
+		throw CompileError("in \"" + definition.name + "\": " + definition.refusedBody);
+	}
 
 	_helper = &definition;
 	_bindings.clear();

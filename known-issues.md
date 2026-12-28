@@ -442,7 +442,8 @@ integer operand is checked by its disassembly, since the harness has no buffer a
 A load or store through a cast at a misaligned address (`*(device const ushort*)(r + 1)`) is emitted with the
 target's natural alignment. It is undefined in the source: Apple aligns the address down, lavapipe reads the true bytes.
 
-Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer (`(threadgroup float*)shmem`
+Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` pointer in a function
+that is emitted, which a plain helper nothing calls is not (`(threadgroup float*)shmem`
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
 a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to

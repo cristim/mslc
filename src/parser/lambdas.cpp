@@ -377,7 +377,9 @@ ExpressionPtr Parser::parseLambda() {
 		}
 		if (!generic) {
 			parseTrailingReturnType(call, quoted, false);
+			std::string* const enclosing = std::exchange(_refusedBody, nullptr);
 			call.body = parseCompoundStatement(true);
+			_refusedBody = enclosing;
 		}
 	}
 	// An exception skips this and ends the parse, except where a caller backtracks over a type, which
