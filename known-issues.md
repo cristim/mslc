@@ -1363,11 +1363,12 @@ Also recorded under this entry, all measured against Apple and all pre-existing:
 
 Refusals, not miscompiles; each fails with a diagnostic.
 
+- In a struct that also holds a texture, a sampler or a pointer variable, the members that are structs or arrays need
+  their braces: `S{tex, 1.0f}` for `struct S { texture2d<float> tex; In i; };`, `S{1, 2, tex}` for an `int a[2]`.
 - A designator over a struct member with a bare value, `Outer o{.p = 1.0f, .c = 3.0f}`: Apple elides
   under the designator (p.a = 1, p.b = 0); mslc reports "a struct converts to another form of itself only".
 - A member with a user constructor, `struct OC { Ctor k; float c; }; OC o{1.0f, 2.0f};`: Apple calls
   `Ctor(float)`; mslc rejects brace initialisation involving declared constructors.
-- A member struct with an array member reached by elision is rejected as not lowered (arrays: #131).
 - An empty brace initialiser with a deduced length (`float d[]{};`, `float d[] = {};`) is refused ("has no size and needs an
   initialiser list"). Apple accepts it as a zero-length array; mslc has no zero-length array type.
 - Other deduced-length brace forms Apple accepts and mslc refuses loudly: brace elision (`float m[][2]{1,2,3,4}`,
@@ -1451,7 +1452,9 @@ Apple accepts the first five, which are refused loudly. It also rejects the last
   helper parameter (as `float a[4]` there). A local of a pointer alias is the existing "a local pointer" refusal.
   `typedef S T; T{1,2}` works, at statement start too.
 - A struct with an array member is brace-initialised with the array in its own braces (`A x{{1,2},3}`, designators
-  included). Still refused where Apple accepts: brace elision into the array member (`A x{1,2,3}`),
+  included) or without them (`A x{1,2,3}`). Still refused where Apple accepts: those braces left out for an array of
+  arrays, under a designator (`A x{.a = 1}`), before a designator (`A x{1, .b = 3}`), for an array of structs given as
+  their members' values, and for an `array<T, N>` member given as one (`A x{y, 3}`, y an `array<int, 2>`),
   indexing a temporary (`S{{1,2},3}.a[1]`), and the
   parenthesised copy `A z(A{{1},2})` ("constructing a A is not lowered yet", as for any struct).
 - File-scope `constant` structs now take an ordered list (`constant P g = {1, 4};`, `P{...}`, nested and arrays of structs,
@@ -1949,7 +1952,8 @@ nested struct or a fixed array of them) is a variable of its own, and the other 
 of resources only (textures, samplers, device and constant pointers) the pointers are variables too, as they are
 separate parameters when such a struct is passed. A struct of device and constant pointers and data is an ordinary
 value. Helpers may copy, pass, assign member by member and return these structs; `tests/probes/opaque_members/`.
-A struct may be passed with a thread pointer that was never assigned, which then names a variable nothing else uses;
+A struct may be passed with a pointer that was never assigned: a thread one then names a variable nothing else uses,
+and a device or constant one (a leaf in a struct of resources only) is null;
 an unassigned texture, sampler or threadgroup pointer is refused, and so is an unassigned thread pointer to an atomic
 or to a struct whose default constructor is not trivial (Apple accepts the latter).
 
@@ -2133,7 +2137,7 @@ Apple accepts, and mslc refuses (each is a loud error):
   with T or N to deduce, an array of
   textures or samplers, and an explicit specialization or a default argument naming an array.
 - An array
-  of structs as a member of a struct, brace elision into the array member of a struct (`W w = {1,2}`), and a
+  of structs as a member of a struct, and a
   member of a temporary indexed (`mk().a[i]`).
 - A reference to an `array<T, N>` in device or constant memory is lowered as a local and as a helper parameter,
   and `threadgroup` as a helper parameter (#576). A `constant` parameter takes a copy, which only its address could
@@ -2819,8 +2823,8 @@ mslc is stricter than Apple, each with a loud error:
   typedef as a template argument, a row of a two-dimensional array passed to a `V` parameter (`f(u[1])`), and a
   member of one initialised in a constructor's list (`S() : v{1, 2} {}`).
 - Compound literals (#504 lowers `(T){...}` of a struct, scalar, vector, enum and array, also as a sizeof or alignof
-  operand): `(float[]){...}` without a length, one of a pointer, one of a struct with constructors, an array one
-  passed to a pointer parameter, and brace elision into an array member (`(S){3, 4}` for `struct S { int a[2]; }`).
+  operand): `(float[]){...}` without a length, one of a pointer, one of a struct with constructors, and an array one
+  passed to a pointer parameter.
 - A file-scope struct constant with an array member is folded (#504) and read as a whole; an element of that member
   (`g.a[1]`, `g.a[i]`, `g.m[1].y`) is not lowered ("g is not a parameter or local"). Copy the constant to a local
   first. An empty `{}` for a vector or matrix member of a struct constant is refused ("a float4 constant takes 4

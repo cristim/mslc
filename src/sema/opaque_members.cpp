@@ -689,19 +689,26 @@ private:
 		_calls[&node] = chosen;
 	}
 
-	// A struct may be passed with a thread pointer nothing was assigned to, as long as nothing reads it: it points at
-	// a variable of its own. Empty where nothing can stand in for the leaf.
+	// A struct may be passed with a pointer nothing was assigned to, as long as nothing reads it: a thread one points
+	// at a variable of its own, a device or constant one is null. Empty where nothing can stand in for the leaf.
 	std::map<const Shape*, std::string> _unset;
 	std::vector<StatementPtr> _unsetDeclarations;
 	std::string unsetPointer(const Shape& leaf) {
 		const Type& type = leaf.type;
 		const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType);
-		if (type.resource != ResourceKind::None || type.addressSpace != AddressSpace::Thread || type.isAtomic
-			|| (decl && !_unit.defaultConstructsTrivially(*decl))) {
+		const bool buffer = isBufferPointer(type);
+		if (!buffer && (type.resource != ResourceKind::None || type.addressSpace != AddressSpace::Thread || type.isAtomic
+			|| (decl && !_unit.defaultConstructsTrivially(*decl)))) {
 			return std::string();
 		}
 		std::string& name = _unset[&leaf];
 		if (!name.empty()) {
+			return name;
+		}
+		if (buffer) {
+			auto null = std::make_unique<Expression>();
+			null->kind = ExpressionKind::InitList;
+			name = declare(freshName("$leaf"), type, std::move(null), _unsetDeclarations);
 			return name;
 		}
 		Type pointee = type;
@@ -828,15 +835,19 @@ private:
 				throw CompileError("excess or unknown elements in the initializer of " + describe(shape));
 			}
 			const Shape& child = *shape.children[next];
-			step = shape.kind == Shape::Kind::Struct ? "." + shape.decl->fields[next].name
-				: "[" + std::to_string(next) + "]";
+			InitializerElement kept;
+			if (shape.kind == Shape::Kind::Struct) {
+				// By name: the rest has fewer fields, so the position says nothing there.
+				kept.fieldName = shape.decl->fields[next].name;
+				step = "." + kept.fieldName;
+			} else {
+				step = "[" + std::to_string(next) + "]";
+			}
 			++next;
 			if (child.kind == Shape::Kind::Leaf) {
 				assigned[step] = leafValue(element.value, child);
 				continue;
 			}
-			InitializerElement kept;
-			kept.fieldName = element.fieldName;
 			if (child.splits()) {
 				Aggregate inner = aggregate(element.value, child);
 				for (const auto& [path, name]: inner.leaves) {
