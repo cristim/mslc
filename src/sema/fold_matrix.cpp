@@ -142,6 +142,16 @@ FoldedConstant Emitter::foldInitializer(const Type& type, const Expression& init
 	if (type.isVector()) {
 		// A vector's components are positional, so the list is the vector in
 		// order and each element is the vector's own component type.
+		Type component = type;
+		component.vectorWidth = 0;
+
+		// {} is all zeros: each component takes the empty list itself.
+		if (initializer.elements.empty()) {
+			const Id zero = emitConstant(foldInitializer(component, initializer, true));
+			folded.parts.assign(type.vectorWidth, zero);
+			return folded;
+		}
+
 		if (initializer.elements.size() != type.vectorWidth) {
 			throw CompileError("a " + std::string(scalarKindName(type.scalar))
 				+ std::to_string(type.vectorWidth) + " constant takes "
@@ -155,8 +165,6 @@ FoldedConstant Emitter::foldInitializer(const Type& type, const Expression& init
 					+ element.fieldName + "\" names one");
 			}
 
-			Type component = type;
-			component.vectorWidth = 0;
 			folded.parts.push_back(emitConstant(foldInitializer(component, *element.value, true)));
 		}
 
