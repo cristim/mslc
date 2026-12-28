@@ -286,6 +286,38 @@ bool TranslationUnit::runsConstructor(const Type& type) const {
 			[this](const StructField& field) { return runsConstructor(field.type); }));
 }
 
+// The arguments of an indirect draw or dispatch, which the Metal library declares (Metal documentation,
+// "MTLDrawPrimitivesIndirectArguments" and the others).
+static const StructDecl* indirectArgumentsStruct(const std::string& name) {
+	static const std::vector<StructDecl> all = [] {
+		const Type uint { ScalarKind::UInt };
+		const Type sint { ScalarKind::Int };
+		Type grid = uint;
+		grid.arrayLength = 3;
+		const auto made = [](const char* name, std::initializer_list<std::pair<const char*, Type>> fields) {
+			StructDecl decl;
+			decl.name = name;
+			for (const auto& [field, type]: fields) {
+				decl.fields.emplace_back();
+				decl.fields.back().name = field;
+				decl.fields.back().type = type;
+			}
+			return decl;
+		};
+		return std::vector<StructDecl> {
+			made("MTLDrawPrimitivesIndirectArguments", { { "vertexCount", uint }, { "instanceCount", uint },
+				{ "vertexStart", uint }, { "baseInstance", uint } }),
+			made("MTLDrawIndexedPrimitivesIndirectArguments", { { "indexCount", uint }, { "instanceCount", uint },
+				{ "indexStart", uint }, { "baseVertex", sint }, { "baseInstance", uint } }),
+			made("MTLDrawPatchIndirectArguments", { { "patchCount", uint }, { "instanceCount", uint },
+				{ "patchStart", uint }, { "baseInstance", uint } }),
+			made("MTLDispatchThreadgroupsIndirectArguments", { { "threadgroupsPerGrid", grid } }),
+		};
+	}();
+	const auto found = std::find_if(all.begin(), all.end(), [&](const StructDecl& decl) { return decl.name == name; });
+	return found == all.end() ? nullptr : &*found;
+}
+
 const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	for (const auto& decl: structs) {
 		if (decl.name == name) {
@@ -296,7 +328,10 @@ const StructDecl* TranslationUnit::findStruct(const std::string& name) const {
 	if (const StructDecl* pixel = findPixelStruct(name)) {
 		return pixel;
 	}
-	return interpolantStruct(name);
+	if (const StructDecl* interpolant = interpolantStruct(name)) {
+		return interpolant;
+	}
+	return indirectArgumentsStruct(name);
 }
 
 bool isCopyConstructor(const FunctionDecl& function) {

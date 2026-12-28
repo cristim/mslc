@@ -80,6 +80,15 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 				}
 				continue;
 			}
+			// It only holds back the optimiser: SPIRV-Cross marks its exact float operations with it.
+			if (name == "clang" && at(TokenKind::ColonColon) && lookahead().text == "optnone") {
+				advance();
+				advance();
+				if (!match(TokenKind::Comma)) {
+					break;
+				}
+				continue;
+			}
 			if (at(TokenKind::ColonColon)) {
 				if (forTemplateInstance) {
 					_position = start;
@@ -92,7 +101,7 @@ bool Parser::skipStandardFunctionAttribute(bool forTemplateInstance) {
 					name += "::" + std::string(advance().text);
 				}
 				throw CompileError("the function attribute \"" + name + "\" is not lowered; only always_inline, "
-					"noinline, unused, used and the standard attributes are accepted and dropped");
+					"noinline, unused, used, clang::optnone and the standard attributes are accepted and dropped");
 			}
 			if (name != "visible" && name != "stitchable") {
 				if (forTemplateInstance) {
@@ -449,7 +458,9 @@ bool Parser::tryParseHelperFunction() {
 	}
 
 	_bodyOrder = decl.order;
+	_refusedBody = &decl.refusedBody;
 	decl.body = parseCompoundStatement(true);
+	_refusedBody = nullptr;
 	_unit.helpers.push_back(std::move(decl));
 	return true;
 }
@@ -792,6 +803,9 @@ void Parser::parseTypedef() {
 		_enumTypes[name] = name;
 		_enumUnderlying[name] = _lastEnumUnderlying;
 		_enumAligned[name] = target.aligned;
+		if (_unit.fixedEnums.count(_lastEnumOwner)) {
+			_unit.fixedEnums.insert(name);
+		}
 		// [dcl.typedef]/9: the first typedef name of an unnamed enum is its name, so its enumerators have it too.
 		for (auto& [enumerator, constant]: _enumConstants) {
 			if (constant.owner == _lastEnumOwner) {

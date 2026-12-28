@@ -347,6 +347,8 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// An entry point's "device void* p": the type says uchar, and the body may only cast it.
+	bool isVoidPointer = false;
 	// "T (&a)[N]": lowered as the pointer "T *a" (type says so), with N kept here for a call to check. A template's
 	// signature read to deduce N has the constant's marker instead.
 	uint32_t referencedLength = 0;
@@ -1093,6 +1095,8 @@ struct FunctionDecl {
 	bool isDeleted = false;
 	// Declared constexpr: a call with constant arguments is a constant expression.
 	bool isConstexpr = false;
+	// Why the body cannot be lowered, reported when it is emitted: a helper that nothing calls may hold it.
+	std::string refusedBody;
 
 	// Declared to return a thread reference ("thread T& f(...)"). The call is lowered as a value of T: reading the
 	// result reads the referred object as it is at the return, which nothing changes before the caller reads it.

@@ -1984,7 +1984,8 @@ const Expression& Emitter::decayed(const Expression& expression) {
 // b[i] of a buffer or a pointer named b (or a device/constant pointer member).
 bool Emitter::isBufferElement(const Expression& element) {
 	return element.kind == ExpressionKind::Index && !element.isDereference
-		&& (element.left->kind == ExpressionKind::Identifier || isBufferPointerMember(*element.left))
+		&& (element.left->kind == ExpressionKind::Identifier || isBufferPointerMember(*element.left)
+			|| (element.left->kind == ExpressionKind::Construct && element.left->isPointerCast))
 		&& element.arguments.size() == 1
 		&& pointerForm(*element.left);
 }

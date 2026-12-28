@@ -620,7 +620,11 @@ ExpressionPtr Parser::parseCast() {
 void Parser::checkPointerCastTarget(const Type& target) const {
 	if (target.addressSpace != AddressSpace::Device && target.addressSpace != AddressSpace::Constant
 		&& !(target.isAtomic && target.addressSpace == AddressSpace::Threadgroup)) {
-		throw CompileError("a cast to a pointer is lowered in the device and constant address spaces only");
+		const std::string refusal = "a cast to a pointer is lowered in the device and constant address spaces only";
+		if (!_refusedBody) {
+			throw CompileError(refusal);
+		}
+		*_refusedBody = refusal;
 	}
 	if (target.arrayLength || target.isAuto || target.resource != ResourceKind::None
 		|| (target.scalar == ScalarKind::Void && target.namedType.empty())) {

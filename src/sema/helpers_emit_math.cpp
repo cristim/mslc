@@ -7,6 +7,7 @@ namespace mslc {
 // helper's own and the body reads and writes that.
 void Emitter::emitHelper(const HelperFunction& helper) {
 	const FunctionDecl& definition = *helper.definition;
+	requireLowerableBody(definition);
 
 	_helper = &definition;
 	_bindings.clear();

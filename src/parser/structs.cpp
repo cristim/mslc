@@ -1415,8 +1415,10 @@ void Parser::parseStructMember(const StructDecl& decl, size_t start) {
 	} else {
 		// Put back: a class template instance is read in the middle of the body that first names it.
 		const size_t outerBodyOrder = std::exchange(_bodyOrder, fn.order);
+		std::string* const outerRefusedBody = std::exchange(_refusedBody, nullptr);
 		body = parseCompoundStatement(true);
 		_bodyOrder = outerBodyOrder;
+		_refusedBody = outerRefusedBody;
 	}
 	fn.isLocal = true;
 	if (!isConstructor) {

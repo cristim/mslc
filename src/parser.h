@@ -986,6 +986,8 @@ private:
 	bool _inInstanceBody = false;
 	// The order of the function whose body is being read, which a lambda in it takes.
 	size_t _bodyOrder = 0;
+	// Where a plain helper being read keeps why its body cannot be lowered (FunctionDecl::refusedBody).
+	std::string* _refusedBody = nullptr;
 	LambdaFrame* _lambdaFrame = nullptr;
 	// Inside a lambda's body: the members of the enclosing member function.
 	const std::map<std::string, Type>* _lambdaMemberFields = nullptr;

@@ -603,9 +603,6 @@ StatementPtr Parser::parseStatement() {
 			// The arguments that are deduced may depend on a template parameter.
 			_localIndependent = _localIndependent && !isDeducedClass(declaration.type);
 			rejectBracketsBeforeName(declaration.type);
-			if (declaration.type.isAuto && declaration.type.isPointer) {
-				throw CompileError("a local pointer declared with auto is not lowered yet");
-			}
 			declaration.isReference = at(TokenKind::Ampersand);
 			rejectLocalQualifiers(declaration.type, declaration.isReference, true);
 			if (declaration.isReference) {
