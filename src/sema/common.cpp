@@ -598,22 +598,29 @@ bool isStdlibSignature(const std::string& name, const std::vector<std::optional<
 }
 
 template <typename Visit>
-void visitExpressionIdentifiers(const Expression& expression, const Visit& visit) {
-	if (expression.kind == ExpressionKind::Identifier) {
-		visit(expression);
-	}
+void visitExpressions(const Expression& expression, const Visit& visit) {
+	visit(expression);
 	for (const Expression* child: { expression.left.get(), expression.right.get() }) {
 		if (child && !(expression.kind == ExpressionKind::Call && child == expression.left.get()
 			&& child->kind == ExpressionKind::Identifier)) {
-			visitExpressionIdentifiers(*child, visit);
+			visitExpressions(*child, visit);
 		}
 	}
 	for (const ExpressionPtr& argument: expression.arguments) {
-		visitExpressionIdentifiers(*argument, visit);
+		visitExpressions(*argument, visit);
 	}
 	for (const InitializerElement& element: expression.elements) {
-		visitExpressionIdentifiers(*element.value, visit);
+		visitExpressions(*element.value, visit);
 	}
+}
+
+template <typename Visit>
+void visitExpressionIdentifiers(const Expression& expression, const Visit& visit) {
+	visitExpressions(expression, [&](const Expression& node) {
+		if (node.kind == ExpressionKind::Identifier) {
+			visit(node);
+		}
+	});
 }
 
 // Every name an expression or statement refers to. A constexpr sampler nothing
@@ -629,33 +636,57 @@ void collectIdentifiers(const Expression& expression, std::set<std::string>& nam
 	});
 }
 
-void collectIdentifiers(const Statement& statement, std::set<std::string>& names,
-	bool includeFileScope) {
+template <typename Visit>
+void visitStatementExpressions(const Statement& statement, const Visit& visit) {
 	for (const Expression* expression: { statement.expression.get(), statement.forCondition.get(),
 		statement.forIncrement.get(), statement.whileCondition.get() }) {
-		if (expression) collectIdentifiers(*expression, names, includeFileScope);
+		if (expression) visitExpressions(*expression, visit);
 	}
 	for (const std::optional<VariableDeclaration>* declaration: { &statement.declaration, &statement.forInitializer }) {
 		if (*declaration && (*declaration)->initializer) {
-			collectIdentifiers(*(*declaration)->initializer, names, includeFileScope);
+			visitExpressions(*(*declaration)->initializer, visit);
 		}
 	}
 	for (const StatementPtr& child: statement.children) {
-		collectIdentifiers(*child, names, includeFileScope);
+		visitStatementExpressions(*child, visit);
 	}
 	for (const Statement* nested: { statement.thenBranch.get(), statement.elseBranch.get(),
 		statement.forBody.get(), statement.whileBody.get() }) {
-		if (nested) collectIdentifiers(*nested, names, includeFileScope);
+		if (nested) visitStatementExpressions(*nested, visit);
 	}
 	for (const SwitchCase& kase: statement.switchCases) {
-		if (kase.value) collectIdentifiers(*kase.value, names, includeFileScope);
+		if (kase.value) visitExpressions(*kase.value, visit);
 		for (const StatementPtr& child: kase.body) {
-			collectIdentifiers(*child, names, includeFileScope);
+			visitStatementExpressions(*child, visit);
 		}
 	}
 	for (const StatementPtr& child: statement.switchPreamble) {
-		collectIdentifiers(*child, names, includeFileScope);
+		visitStatementExpressions(*child, visit);
 	}
+}
+
+void collectIdentifiers(const Statement& statement, std::set<std::string>& names,
+	bool includeFileScope) {
+	visitStatementExpressions(statement, [&](const Expression& node) {
+		if (node.kind == ExpressionKind::Identifier && (includeFileScope || !node.fileScope)) {
+			names.insert(node.name);
+		}
+	});
+}
+
+// Whether a statement uses the name other than as the operand of a pointer cast, "(device T*)name".
+bool usedOutsideCast(const Statement& statement, const std::string& name) {
+	const auto names = [&](const Expression& node) {
+		return node.kind == ExpressionKind::Identifier && !node.fileScope && node.name == name;
+	};
+	size_t uses = 0;
+	size_t casts = 0;
+	visitStatementExpressions(statement, [&](const Expression& node) {
+		uses += names(node) ? 1 : 0;
+		casts += node.kind == ExpressionKind::Construct && node.isPointerCast && node.arguments.size() == 1
+			&& names(*node.arguments.front()) ? 1 : 0;
+	});
+	return uses != casts;
 }
 
 // The variables an expression or statement stores to or binds a reference to: the head of an assignment's

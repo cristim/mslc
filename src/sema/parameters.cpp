@@ -993,6 +993,12 @@ void Emitter::declareParameters() {
 	rewriteArgumentBufferUses();
 	std::set<std::string> used;
 	collectIdentifiers(*_entryPoint->body, used, false);
+	for (const Parameter& parameter: _entryPoint->parameters) {
+		if (parameter.isVoidPointer && usedOutsideCast(*_entryPoint->body, parameter.name)) {
+			throw CompileError("the void pointer \"" + parameter.name + "\" is only lowered as the operand "
+				"of a pointer cast");
+		}
+	}
 	reserveLocalSamplers(*_entryPoint->body, used);
 	_threadgroupLocals.clear();
 	reserveThreadgroupLocals(*_entryPoint->body);

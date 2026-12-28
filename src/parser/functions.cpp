@@ -97,10 +97,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		throw CompileError(std::string("a parameter cannot be ") + (param.type.isStatic ? "static" : "constexpr"));
 	}
 
-	// "device void* p" of an entry point is only good for a cast; its bytes are what it is lowered as.
+	// "device void* p" of an entry point is lowered as its bytes.
 	if (!helper && param.type.isPointer && param.type.scalar == ScalarKind::Void && param.type.namedType.empty()
 		&& (param.type.addressSpace == AddressSpace::Device || param.type.addressSpace == AddressSpace::Constant)) {
 		param.type.scalar = ScalarKind::UChar;
+		param.isVoidPointer = true;
 	}
 
 	// "constant BufferClearParams &params" and "constant BufferClearParams

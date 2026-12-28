@@ -379,6 +379,13 @@ std::optional<std::string> Emitter::enumOf(const Expression& expression) {
 				resolved && !resolved->isPointer && !resolved->arrayLength) {
 				return resolved->enumName;
 			}
+			// *(p + 1) and ((device E*)p)[i].
+			if (pointerForm(*expression.left)) {
+				const Type& pointee = pointerRoot(*expression.left)->pointeeMsl;
+				if (!pointee.arrayLength && pointee.innerArrayLengths.empty()) {
+					return pointee.enumName;
+				}
+			}
 			return std::nullopt;
 		}
 		default:
@@ -814,11 +821,9 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 			"list is not lowered yet");
 	}
 	const std::optional<std::string> given = enumOf(initializer);
-	// A vote is an enum-like tag over an integer, so an auto takes both: the value's type and the tag.
-	const bool vote = given && (*given == "metal::simd_vote" || *given == "metal::quad_vote");
-	if (given && !given->empty() && !vote) {
+	if (given && isUnnamedEnum(*given)) {
 		throw CompileError("the auto variable \"" + declaration.name + "\" would have the enum type "
-			+ (isUnnamedEnum(*given) ? std::string("of an unnamed enum") : *given) + ", which is not lowered yet; write the enum type");
+			"of an unnamed enum, which is not lowered yet; write the enum type");
 	}
 
 	std::set<std::string> names;
@@ -872,7 +877,7 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 			const Binding* from = pointerRoot(arm);
 			return from && from->pointeeMsl.coherent;
 		};
-		pointer.coherent = coherent(initializer);
+		pointer.coherent = declaration.type.coherent || coherent(initializer);
 		checkDeclarationAlignment(declaration, 8);
 		declarePointerLocal(declaration, pointer);
 		return;
@@ -899,7 +904,8 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 	if (type.arrayLength) {
 		refuseUnrunCopy(initializer, type, value, "the array \"" + declaration.name + "\"");
 	}
-	if (vote) {
+	// An enum or a vote is a tag over an integer, so an auto takes both: the value's type and the tag.
+	if (given) {
 		type.enumName = *given;
 	}
 	const bool packedUnknown = readWrittenPacking(type, initializer);

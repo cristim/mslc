@@ -347,6 +347,8 @@ struct Parameter {
 	// Declared with "&". On an entry point only a [[stage_in]] parameter reads
 	// it; a helper's non-const reference is the caller's variable.
 	bool isReference = false;
+	// An entry point's "device void* p": the type says uchar, and the body may only cast it.
+	bool isVoidPointer = false;
 	// "T (&a)[N]": lowered as the pointer "T *a" (type says so), with N kept here for a call to check. A template's
 	// signature read to deduce N has the constant's marker instead.
 	uint32_t referencedLength = 0;

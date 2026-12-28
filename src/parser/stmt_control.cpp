@@ -516,8 +516,8 @@ StatementPtr Parser::parseForStatement() {
 			_localIndependent = typeTokensIndependent(typeFrom);
 			_localInjected = namesInjectedClass(typeFrom);
 			rejectLocalQualifiers(declaration.type, at(TokenKind::Ampersand));
-			if (declaration.type.isAuto && (declaration.type.isPointer || declaration.type.arrayLength)) {
-				throw CompileError("a pointer or an array declared with auto is not lowered yet");
+			if (declaration.type.isAuto && declaration.type.arrayLength) {
+				throw CompileError("an array declared with auto is not lowered yet");
 			}
 			if (kind() != TokenKind::Identifier && !atParenthesizedDeclarator()) {
 				throw CompileError("expected a loop variable name in a for initialiser");

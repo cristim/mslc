@@ -447,8 +447,9 @@ over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vul
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
 a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to
 anything but a device or constant pointer, and `const_cast<device T*>(p)`. A `device void*` or `constant void*`
-parameter of an entry point is lowered as a pointer to uchar, so `p[0]`, which Apple refuses, is read as a byte;
-a helper's `void*` parameter is refused. Apple refuses a cast between address spaces and
+parameter of an entry point may only be the operand of a cast: anything else Apple takes (`p == nullptr`, an argument
+of a helper, a copy, `(void)p`, a use in a lambda) is refused, and so is a local of the same name used otherwise, as is
+a helper's `void*` parameter. Apple refuses a cast between address spaces and
 from a float; so does mslc.
 
 A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
@@ -713,7 +714,8 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
-- Only integer underlying types are taken. An enum without a body cannot name one.
+- Only integer underlying types are taken. An enum without a body cannot name one, nor can an unscoped enum that is a
+  member of a struct.
 - A negative enumerator of a scoped enum with an int or long underlying type, named `S::n`, is refused as a unary
   operator on a scoped enum (char and short ones are not).
 - An `E*` or an array of `E` passed where overloads take the underlying type's pointer (`uint*`) is not told apart
@@ -1071,6 +1073,11 @@ Checked against Apple by name over `tests/**/*.metal` (a capped sweep that stopp
 away and is skipped): before the fix the only mismatches were the new `buffer_implicit_*` probes
 (8 buffers); after it, none. A byte-compare of reflection and SPIR-V over all `tests/**/*.metal`
 against the previous build changed only those probes.
+
+## auto and enums
+
+An `auto` local of a named enum keeps the enum. Refused: an `auto` local of an unnamed one, an `auto&` to an enum, and
+a function or lambda whose return type is deduced from an enum.
 
 ## An anonymous enum's enumerator converts to a named enum (#261)
 

@@ -635,6 +635,12 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 			+ addressSpaceName(declaration.type.addressSpace) + " address space and bound to "
 			+ addressSpaceName(rootBinding->pointeeMsl.addressSpace) + " memory");
 	}
+	// A packed vector and a plain one are two types with one type of value.
+	if (throughPointer && place.kind == ExpressionKind::Index && place.left.get() == &root && !declaration.type.isAuto
+		&& declaration.type.isVector() && declaration.type.isPacked != rootBinding->pointeeMsl.isPacked) {
+		throw CompileError("the reference \"" + declaration.name + "\" is not the type of the place "
+			"it is bound to: one is a packed vector");
+	}
 	const bool rootReadOnly = (rootBinding && rootBinding->readOnly)
 		|| (!rootBinding && _constants.count(root.name));
 	const bool constReference = onlyRead || declaration.type.isConst
