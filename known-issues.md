@@ -1078,9 +1078,10 @@ against the previous build changed only those probes.
 ## auto and enums
 
 An `auto` local of a named enum keeps the enum. Refused: an `auto` local of an unnamed one, an `auto&` to an enum, and
-a function or lambda whose return type is deduced from an enum. An `auto` initialised from `E{A}`, from a member
-`operator()` or from an overloaded operator that returns an enum still loses it, so a call with it can take the overload
-for the underlying type.
+a function or lambda whose return type is deduced from an enum, and an init-capture of one. An `auto` initialised from
+`E{A}`, from a member `operator()` or from an overloaded operator that returns an enum still loses it, so a call with it
+can take the overload for the underlying type and an integer can be assigned to it. `f(x + x)` with such an operator
+takes that overload too.
 
 ## An anonymous enum's enumerator converts to a named enum (#261)
 
