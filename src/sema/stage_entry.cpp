@@ -622,11 +622,19 @@ void Emitter::emitReferenceDeclaration(const VariableDeclaration& declaration, c
 	rejectPlaceThroughConditional(place, "binding a reference to");
 
 	const Expression& root = storeRoot(place);
-	if (root.kind != ExpressionKind::Identifier || isComputedValue(place)) {
+	// *(device T*)p and *(p + 1): the place is reached from a pointer value, whose address is taken here once.
+	const bool throughPointer = root.kind != ExpressionKind::Identifier && pointerForm(root);
+	if ((root.kind != ExpressionKind::Identifier && !throughPointer) || isComputedValue(place)) {
 		throw CompileError("the reference \"" + declaration.name + "\" is bound to a place mslc "
 			"cannot name");
 	}
-	const Binding* rootBinding = findBinding(root);
+	const Binding* rootBinding = throughPointer ? pointerRoot(root) : findBinding(root);
+	if (throughPointer && declaration.type.addressSpace != AddressSpace::None
+		&& declaration.type.addressSpace != rootBinding->pointeeMsl.addressSpace) {
+		throw CompileError("the reference \"" + declaration.name + "\" is declared in the "
+			+ addressSpaceName(declaration.type.addressSpace) + " address space and bound to "
+			+ addressSpaceName(rootBinding->pointeeMsl.addressSpace) + " memory");
+	}
 	const bool rootReadOnly = (rootBinding && rootBinding->readOnly)
 		|| (!rootBinding && _constants.count(root.name));
 	const bool constReference = onlyRead || declaration.type.isConst

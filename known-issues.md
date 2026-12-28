@@ -378,8 +378,8 @@ on buffer pointers and into one local or file-scope constant array. A `constant 
 Apple accepts them: a row of a 2D constant array, a member array or `&` of a scalar at file scope as a pointer,
 a conditional of a constant array and a buffer, `t == p` of a constant array and a buffer pointer, a difference of
 two helper parameters given one array, `*t` and `*(t + n)` on an array name where no pointer local is declared,
-`const auto *q` without an address space, `sizeof(q - p)` of a pointer local, and a call with a constant array name
-that overload resolution has to choose for.
+`const auto *q` without an address space, `thread auto *q` and `threadgroup auto *q`, `sizeof(q - p)` of a pointer
+local, and a call with a constant array name that overload resolution has to choose for.
 Among overloads, an atomic member passed to an atomic reference parameter (`f(c->n)`, `f(c->lanes[i])`) is
 refused.
 A `const thread T&` parameter beside one that can write a `thread T` is a pointer (#574), but a member or an element
@@ -446,7 +446,9 @@ Not lowered, though Apple accepts them: a cast to a `thread` or `threadgroup` po
 over a `[[threadgroup(0)]]` char argument, `(const thread char*)&local + 8`; Vulkan has no reinterpretation of
 Workgroup or Function storage), a pointer cast used as anything but a pointer (`(ulong)ptr`, a comparison with an integer),
 a bool, atomic or matrix pointee, a cast to `void*` or to a reference (`(device S&)*p`), `reinterpret_cast` to
-anything but a device or constant pointer, and `const_cast<device T*>(p)`. Apple refuses a cast between address spaces and
+anything but a device or constant pointer, and `const_cast<device T*>(p)`. A `device void*` or `constant void*`
+parameter of an entry point is lowered as a pointer to uchar, so `p[0]`, which Apple refuses, is read as a byte;
+a helper's `void*` parameter is refused. Apple refuses a cast between address spaces and
 from a float; so does mslc.
 
 A cast to an atomic pointer (`(device atomic_uint*)&s.n`, also `threadgroup`) is lowered as the pointer argument of an
@@ -711,7 +713,7 @@ indices, another enumerator's initialiser) does not read a scoped enumerator, ev
 
 - `float a[static_cast<int>(E::B)]` and `[[buffer(static_cast<int>(E::B))]]` are refused with "not an integer constant expression".
 - Inside the enum body an enumerator cannot be named bare (`enum class E { A = 1, B = static_cast<int>(A) + 1 }`).
-- Only integer underlying types are taken. An anonymous enum and an enum without a body cannot name one.
+- Only integer underlying types are taken. An enum without a body cannot name one.
 - A negative enumerator of a scoped enum with an int or long underlying type, named `S::n`, is refused as a unary
   operator on a scoped enum (char and short ones are not).
 - An `E*` or an array of `E` passed where overloads take the underlying type's pointer (`uint*`) is not told apart
@@ -1563,7 +1565,7 @@ measured with `xcrun metal` and `mslc` on the same source.
 - A trait of a struct declared after the template that uses it, inside a namespace, is "not a type mslc
   knows" (an error, no wrong value).
 - A function attribute ahead of a helper's return type is dropped for `always_inline`, `noinline`, `unused` and
-  `used` (METAL_FUNC) and refused for any other, on a template when it is instantiated.
+  `used` (METAL_FUNC) and for `[[clang::optnone]]`, and refused for any other, on a template when it is instantiated.
 
 ## Function template instantiation: what is refused or approximated (#341, slice 2)
 

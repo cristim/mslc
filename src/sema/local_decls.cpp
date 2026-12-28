@@ -837,7 +837,9 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		}
 	}
 
-	if (arrayPointerValue(initializer, true)) {
+	// "device auto* p = e;": e has to be a pointer, and what is written around the auto holds for p too.
+	const bool written = declaration.type.isPointer;
+	if (!written && arrayPointerValue(initializer, true)) {
 		Type pointer = declaration.type;
 		pointer.isPointer = true;
 		pointer.isPointerConst = declaration.type.isConst;
@@ -853,6 +855,15 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		pointer.isPointer = true;
 		pointer.isConst = root->pointeeMsl.isConst || root->readOnly;
 		pointer.isPointerConst = declaration.type.isConst;
+		if (written) {
+			if (declaration.type.addressSpace != pointer.addressSpace) {
+				throw CompileError("the pointer \"" + declaration.name + "\" is declared in the "
+					+ addressSpaceName(declaration.type.addressSpace) + " address space and given a pointer to "
+					+ addressSpaceName(pointer.addressSpace) + " memory");
+			}
+			pointer.isConst = pointer.isConst || declaration.type.isConst;
+			pointer.isPointerConst = declaration.type.isPointerConst;
+		}
 		// A conditional of a plain and a coherent pointer is a coherent one.
 		const std::function<bool(const Expression&)> coherent = [&](const Expression& arm) {
 			if (arm.kind == ExpressionKind::Conditional) {
@@ -865,6 +876,10 @@ void Emitter::emitAutoDeclaration(const VariableDeclaration& declaration) {
 		checkDeclarationAlignment(declaration, 8);
 		declarePointerLocal(declaration, pointer);
 		return;
+	}
+	if (written) {
+		throw CompileError("the pointer \"" + declaration.name + "\" declared with auto is only lowered for a pointer "
+			"into a device or constant buffer");
 	}
 	// Only a unit with a copy constructor needs the class before the value.
 	const StructDecl* source = std::any_of(_unit.helpers.begin(), _unit.helpers.end(), isCopyConstructor)
