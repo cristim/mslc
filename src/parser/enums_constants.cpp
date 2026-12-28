@@ -31,10 +31,6 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	ScalarKind fixedUnderlying = ScalarKind::Int;
 	const bool fixed = scoped || at(TokenKind::Colon);
 	if (at(TokenKind::Colon)) {
-		// (Nothing tells one anonymous enum from another, or from one without a fixed type.)
-		if (tag.empty()) {
-			throw CompileError("an anonymous enum with a fixed underlying type is not supported");
-		}
 		advance();
 		Type fixed;
 		int64_t low = 0;
@@ -71,8 +67,6 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 		_enumUnderlying[tag] = fixedUnderlying;
 		if (scoped) {
 			_unit.scopedEnums.insert(tag);
-		} else if (fixed) {
-			_unit.fixedEnums.insert(tag);
 		}
 	}
 
@@ -90,6 +84,9 @@ std::string Parser::parseEnumDeclaration(bool& hadBody, const std::string& scope
 	int64_t highest = 0;
 	std::vector<std::string> names;
 	const std::string owner = tag.empty() ? declared(kUnnamedEnum + std::to_string(keyword) + ">") : tag;
+	if (fixed && !scoped) {
+		_unit.fixedEnums.insert(owner);
+	}
 	while (!at(TokenKind::RBrace) && !at(TokenKind::EndOfFile)) {
 		if (kind() != TokenKind::Identifier) {
 			throw CompileError("expected an enumerator name, found " + std::string(tokenKindName(kind())));
