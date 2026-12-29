@@ -189,7 +189,8 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 	StageVariable input;
 	input.valueType = declaredTypeOf(type);
 	input.arrayOfOne = builtin == Builtin::SampleMask;
-	const bool floating = builtin == Builtin::FrontFacing || builtin == Builtin::PointCoord;
+	const bool floating = builtin == Builtin::FrontFacing || builtin == Builtin::PointCoord
+		|| builtin == Builtin::BarycentricCoord;
 	input.interfaceType = builtin == Builtin::BarycentricCoord ? _types.vector(ScalarKind::Float, 3) : floating ? input.valueType
 		: input.arrayOfOne ? _types.array(_types.scalar(ScalarKind::UInt), 1) : _types.scalar(ScalarKind::UInt);
 	input.barycentricWidth = builtin == Builtin::BarycentricCoord ? type.vectorWidth : 0;
