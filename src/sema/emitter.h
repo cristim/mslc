@@ -558,12 +558,14 @@ uint32_t descriptorSet() const {
 		std::vector<ArgumentMember> members;
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
+	std::map<std::pair<Id, uint32_t>, Id> _resourceHeapVariables;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
 	static constexpr size_t kMaxArgumentMembers = 4096;
 	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
 		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
 	void declareArgumentBufferResources();
+	std::string nestedArgumentBufferJson(const StructDecl& decl, unsigned depth);
 	void rewriteArgumentBufferUses();
 	void rewriteArgumentReferences(const FunctionDecl& helper);
 	ArgumentReference argumentReference(const Expression& argument, const StructDecl& decl, const std::string& what,
@@ -635,6 +637,7 @@ uint32_t descriptorSet() const {
 		bool pointer = false;
 	};
 	std::optional<ResolvedResource> resourceOf(const Expression& expression, unsigned depth = 0);
+	Binding resourceHeapElement(Binding resource, uint32_t binding, uint32_t count);
 	// resourceOf with nothing emitted: an array element stands for its array, whose index is not evaluated.
 	std::optional<ResolvedResource> peekResource(const Expression& expression);
 	bool _peekingResources = false;

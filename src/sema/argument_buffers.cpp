@@ -116,10 +116,12 @@ Emitter::ArgumentReference Emitter::argumentReference(const Expression& argument
 			continue;
 		}
 		const auto found = _bindings.find(path + "." + member.path);
-		if (path.empty() || found == _bindings.end()) {
+		if (!_options.argumentBuffersTier2 && (path.empty() || found == _bindings.end())) {
 			throw CompileError(refusal);
 		}
-		reference.descriptors.emplace_back(member.path, found->second);
+		if (found != _bindings.end()) {
+			reference.descriptors.emplace_back(member.path, found->second);
+		}
 	}
 	if (leaves.readsMemory) {
 		address = emitPlaceAddress(argument);
@@ -281,7 +283,8 @@ void Emitter::addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl,
 			if (type.addressSpace != AddressSpace::Device && type.addressSpace != AddressSpace::Constant) {
 				throw CompileError(member + " is a pointer that is not in the device or constant address space");
 			}
-			if (const StructDecl* pointee = argumentBufferStructOf(type); pointee && !type.namedType.empty()) {
+			if (const StructDecl* pointee = argumentBufferStructOf(type);
+				!_options.argumentBuffersTier2 && pointee && !type.namedType.empty()) {
 				throw CompileError(member + " is a pointer to an argument buffer (" + pointee->name
 					+ "), which is not lowered");
 			}
@@ -350,14 +353,109 @@ void Emitter::addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl,
 		lastId = id + static_cast<int64_t>(idsTaken(type, _unit)) - 1;
 		entry.offset = offset + layout.offsets[i];
 		entry.size = placed.size;
-		buffer.readsMemory = buffer.readsMemory || type.resource == ResourceKind::None;
+		buffer.readsMemory = _options.argumentBuffersTier2
+			|| buffer.readsMemory || type.resource == ResourceKind::None;
 		buffer.members.push_back(std::move(entry));
 	}
 }
 
+std::string Emitter::nestedArgumentBufferJson(const StructDecl& decl, unsigned depth) {
+	if (depth > 16) {
+		throw CompileError("nested argument-buffer encoder metadata is more than 16 levels deep");
+	}
+	ArgumentBuffer buffer;
+	int64_t lastId = -1;
+	addArgumentMembers(buffer, decl, "", 0, 0, lastId, "the nested argument buffer " + decl.name, depth);
+	const StorageLayout placed = _types.storageLayoutFor(decl);
+	const uint64_t end = placed.offsets.back() + memberLayout(decl.fields.back().type, &_unit).size;
+	buffer.encodedLength = alignTo(end, buffer.alignment);
+	std::string members;
+	for (const ArgumentMember& member: buffer.members) {
+		const Type& type = member.type;
+		const std::string layout = ", \"offset\": " + std::to_string(member.offset)
+			+ ", \"size\": " + std::to_string(member.size);
+		std::string json;
+		if (type.resource == ResourceKind::None && !type.isPointer) {
+			json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Data\", \"id\": "
+				+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout + " }";
+		} else if (type.isPointer) {
+			const bool readOnly = type.isConst || type.addressSpace == AddressSpace::Constant;
+			json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Pointer\", \"id\": "
+				+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
+				+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\"";
+			if (const StructDecl* nested = _unit.findStruct(type.namedType)) {
+				json += ", \"nested\": " + nestedArgumentBufferJson(*nested, depth + 1);
+			}
+			json += " }";
+		} else {
+			json = "{ \"name\": \"" + member.path + "\", \"kind\": \""
+				+ (type.resource == ResourceKind::Sampler ? "Sampler" : "Texture") + "\", \"id\": "
+				+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout;
+			if (type.isTexture()) {
+				json += ", \"texture_access\": \"" + std::string(type.textureAccess == TextureAccess::Write ? "Write"
+					: type.textureAccess == TextureAccess::Read ? "Read"
+					: type.textureAccess == TextureAccess::ReadWrite ? "ReadWrite" : "Sample") + "\"";
+			}
+			json += " }";
+		}
+		members += (members.empty() ? "" : ", ") + json;
+	}
+	return "{ \"encoded_length\": " + std::to_string(buffer.encodedLength) + ", \"alignment\": "
+		+ std::to_string(buffer.alignment) + ", \"members\": [ " + members + " ] }";
+}
+
 // Each texture and sampler member at the next binding, then the argument buffer's reflection entry.
 void Emitter::declareArgumentBufferResources() {
+	const auto reserveHeapType = [&](const Type& type) {
+		Binding heap;
+		heap.pointeeMsl = type;
+		heap.pointeeMsl.arrayLength.reset();
+		heap.pointeeMsl.innerArrayLengths.clear();
+		heap.pointeeType = resourcePointee(heap.pointeeMsl);
+		if (type.resource == ResourceKind::Sampler) {
+			resourceHeapElement(heap, 2, 4096);
+			resourceHeapElement(heap, 4, 4096);
+		} else if (type.isStorageTexture()) {
+			resourceHeapElement(heap, 1, 65536);
+		} else {
+			resourceHeapElement(heap, 0, 65536);
+			resourceHeapElement(heap, 3, 65536);
+		}
+	};
+	std::set<const StructDecl*> seen;
+	std::function<void(const StructDecl&)> reserveNested = [&](const StructDecl& decl) {
+		if (!seen.insert(&decl).second) {
+			return;
+		}
+		for (const StructField& field: decl.fields) {
+			if (field.type.resource != ResourceKind::None) {
+				reserveHeapType(field.type);
+			} else if (!field.type.namedType.empty()) {
+				if (const StructDecl* nested = _unit.findStruct(field.type.namedType)) {
+					reserveNested(*nested);
+				}
+			}
+		}
+	};
+	for (const Parameter& parameter: _entryPoint->parameters) {
+		if (!_options.argumentBuffersTier2) {
+			break;
+		}
+		const Type& type = parameter.type;
+		if ((parameter.isReference || type.isPointer)
+				&& (type.addressSpace == AddressSpace::Constant || type.addressSpace == AddressSpace::Device)
+				&& !type.namedType.empty()) {
+			if (const StructDecl* root = _unit.findStruct(type.namedType)) {
+				reserveNested(*root);
+			}
+		}
+	}
 	for (ArgumentBuffer& buffer: _argumentBuffers) {
+		if (_options.argumentBuffersTier2) {
+			if (const StructDecl* root = argumentBufferStructOf(buffer.parameter->type)) {
+				reserveNested(*root);
+			}
+		}
 		std::string members;
 		for (ArgumentMember& member: buffer.members) {
 			const std::string layout = ", \"offset\": " + std::to_string(member.offset)
@@ -365,6 +463,22 @@ void Emitter::declareArgumentBufferResources() {
 			const Type& type = member.type;
 			const std::string name = buffer.parameter->name + "." + member.path;
 			std::string json;
+			if (_options.argumentBuffersTier2 && type.resource != ResourceKind::None) {
+				Binding heap;
+				heap.pointeeMsl = type;
+				heap.pointeeMsl.arrayLength.reset();
+				heap.pointeeMsl.innerArrayLengths.clear();
+				heap.pointeeType = resourcePointee(heap.pointeeMsl);
+				if (type.resource == ResourceKind::Sampler) {
+					resourceHeapElement(heap, 2, 4096);
+					resourceHeapElement(heap, 4, 4096);
+				} else if (type.isStorageTexture()) {
+					resourceHeapElement(heap, 1, 65536);
+				} else {
+					resourceHeapElement(heap, 0, 65536);
+					resourceHeapElement(heap, 3, 65536);
+				}
+			}
 			if (type.resource == ResourceKind::None && !type.isPointer) {
 				Type element = type;
 				element.arrayLength.reset();
@@ -381,7 +495,13 @@ void Emitter::declareArgumentBufferResources() {
 				json = "{ \"name\": \"" + member.path + "\", \"kind\": \"Pointer\", \"id\": "
 					+ std::to_string(member.id) + ", \"array_length\": " + std::to_string(member.length) + layout
 					+ ", \"descriptor\": " + descriptorJson(0) + ", \"descriptor_type\": \"Address\""
-					+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\" }";
+					+ ", \"access\": \"" + (readOnly ? "Read" : "ReadWrite") + "\"";
+				if (_options.argumentBuffersTier2) {
+					if (const StructDecl* nested = _unit.findStruct(type.namedType)) {
+						json += ", \"nested\": " + nestedArgumentBufferJson(*nested, 1);
+					}
+				}
+				json += " }";
 			} else if (type.resource == ResourceKind::Sampler) {
 				member.binding = _nextBinding++;
 				declareSamplerVariable(type, name, member.binding, member.isArray ? member.length : 0);
@@ -410,8 +530,9 @@ void Emitter::declareArgumentBufferResources() {
 			+ ", \"name\": \"" + buffer.parameter->reflectedName() + "\", \"address_space\": \""
 			+ addressSpaceName(buffer.parameter->type.addressSpace) + "\", \"encoded_length\": "
 			+ std::to_string(buffer.encodedLength) + ", \"alignment\": " + std::to_string(buffer.alignment)
-			// What a host has to support beyond binding the members' descriptors; it refuses one it does not know.
-			+ (buffer.readsMemory ? ", \"requires\": [ \"buffer_memory\" ]" : "")
+			+ (_options.argumentBuffersTier2
+				? ", \"requires\": [ \"buffer_memory\", \"resource_heap\" ]"
+				: buffer.readsMemory ? ", \"requires\": [ \"buffer_memory\" ]" : "")
 			+ ", \"members\": [ " + members + " ] }");
 	}
 }
@@ -492,6 +613,7 @@ using ResourceRefusals = std::map<std::string, std::string>;
 // Turns uses of the members of a flattened parameter into the names of the bindings they were flattened to.
 struct Rewriter {
 	const TranslationUnit& unit;
+	bool tier2;
 	// The argument buffers, by parameter name.
 	const std::map<std::string, Named>& buffers;
 	const ResourceStructs& structs;
@@ -634,7 +756,7 @@ struct Rewriter {
 	// The buffer whose member is named by r.m, or for a pointer by p->m, (*p).m or p[0].m.
 	const std::pair<const std::string, Named>* bufferOf(const Expression& base, bool isArrow) const {
 		const bool element = !isArrow && base.kind == ExpressionKind::Index && base.left && base.arguments.size() == 1
-			&& literalIndex(*base.arguments[0]) == 0;
+			&& (tier2 || literalIndex(*base.arguments[0]) == 0);
 		const Expression& name = element ? *base.left : base;
 		if (name.kind != ExpressionKind::Identifier || name.fileScope) {
 			return nullptr;
@@ -666,12 +788,13 @@ struct Rewriter {
 			return Place{ found->second.root, nullptr, found->second.decl, {}, false };
 		}
 		if (node.kind == ExpressionKind::Index && node.left && node.arguments.size() == 1) {
-			// *p and p[0] of a pointer to an argument buffer.
+			// An element of a pointer to an argument buffer.
 			if (node.left->kind == ExpressionKind::Identifier && !node.left->fileScope
-					&& literalIndex(*node.arguments[0]) == 0) {
+					&& (tier2 || literalIndex(*node.arguments[0]) == 0)) {
 				const auto found = buffers.find(node.left->name);
 				if (found != buffers.end() && found->second.isPointer) {
-					return Place{ found->second.root, nullptr, found->second.decl, {}, false };
+					return Place{ found->second.root, nullptr, found->second.decl, {},
+						!literalIndex(*node.arguments[0]).has_value() };
 				}
 			}
 			std::optional<Place> base = place(*node.left);
@@ -762,12 +885,18 @@ struct Rewriter {
 		if (const std::optional<Place> named = place(*node); named && node->kind != ExpressionKind::Identifier) {
 			const Type* type = named->type;
 			if (type && type->resource != ResourceKind::None) {
-				if (named->dynamic) {
-					throw CompileError("the member \"" + named->path + "\" of an argument buffer is in an array of "
-						"structs indexed by a value that is not a literal, which would choose its descriptor at run "
-						"time; index such an array with a literal");
+				if (!tier2) {
+					if (named->dynamic) {
+						throw CompileError("the member \"" + named->path + "\" of an argument buffer is in an array of "
+							"structs indexed by a value that is not a literal, which would choose its descriptor at run "
+							"time; index such an array with a literal");
+					}
+					rename(node, named->path);
+				} else if (type->arrayLength && node->kind == ExpressionKind::Member) {
+					rename(node, named->path);
+				} else {
+					indices(*node);
 				}
-				rename(node, named->path);
 			} else if (named->decl) {
 				if (buffers.count(named->path)) {
 					asValue(named->path);
@@ -964,7 +1093,8 @@ struct Rewriter {
 
 ArgumentCallees findArgumentCallees(const TranslationUnit& unit);
 
-void rewriteBufferNames(const TranslationUnit& unit, Statement& body, const std::map<std::string, Named>& buffers) {
+void rewriteBufferNames(const TranslationUnit& unit, Statement& body,
+	const std::map<std::string, Named>& buffers, bool tier2) {
 	const ResourceStructs noStructs;
 	const std::set<std::string> noPaths;
 	const ResourceCallees noCallees;
@@ -978,7 +1108,7 @@ void rewriteBufferNames(const TranslationUnit& unit, Statement& body, const std:
 			named[kConstView + name] = { buffer.decl, buffer.isPointer, buffer.space, true, name };
 		}
 	}
-	Rewriter{ unit, named, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
+	Rewriter{ unit, tier2, named, noStructs, noPaths, noCallees, noRefusals, byReference, nullptr }.statement(body);
 }
 
 }
@@ -996,7 +1126,8 @@ void Emitter::rewriteArgumentBufferUses() {
 		buffers[buffer.parameter->name] = { argumentBufferStructOf(buffer.parameter->type),
 			buffer.parameter->type.isPointer, buffer.parameter->type.addressSpace, buffer.parameter->type.isConst };
 	}
-	rewriteBufferNames(_unit, const_cast<Statement&>(*_entryPoint->body), buffers);
+	rewriteBufferNames(_unit, const_cast<Statement&>(*_entryPoint->body), buffers,
+		_options.argumentBuffersTier2);
 	for (const auto& [name, buffer]: buffers) {
 		if (const auto bound = _bindings.find(name); bound != _bindings.end()) {
 			Binding view = bound->second;
@@ -1017,7 +1148,8 @@ void Emitter::rewriteArgumentReferences(const FunctionDecl& helper) {
 		}
 	}
 	if (!buffers.empty() && helper.body) {
-		rewriteBufferNames(_unit, const_cast<Statement&>(*helper.body), buffers);
+		rewriteBufferNames(_unit, const_cast<Statement&>(*helper.body), buffers,
+			_options.argumentBuffersTier2);
 	}
 }
 
@@ -1137,7 +1269,7 @@ void expandFunction(const TranslationUnit& unit, FunctionDecl& function, const R
 	if (function.body) {
 		const std::map<std::string, Named> noBuffers;
 		const ArgumentCallees noReferences;
-		Rewriter{ unit, noBuffers, structs, paths, callees, refused, noReferences, mismatched }.statement(*function.body);
+		Rewriter{ unit, false, noBuffers, structs, paths, callees, refused, noReferences, mismatched }.statement(*function.body);
 	}
 	if (changed && !mismatched) {
 		function.parameters = std::move(expanded);

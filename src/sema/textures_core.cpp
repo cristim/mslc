@@ -528,7 +528,11 @@ Binding Emitter::samplerArgument(const Expression& argument, ResourceKind kind, 
 		throw CompileError((argument.kind == ExpressionKind::Identifier ? "\"" + argument.name + "\""
 			: std::string("that argument")) + " is not a sampler, and " + callName + " takes one as its first argument");
 	}
-	const Binding* samplerBinding = &resolved->binding;
+	Binding sampler = resolved->binding;
+	if (sampler.resourceHandle != InvalidId) {
+		sampler = resourceHeapElement(std::move(sampler), callName.find("compare") == std::string::npos ? 2 : 4, 4096);
+	}
+	const Binding* samplerBinding = &sampler;
 	if (kind != ResourceKind::Texture2D && samplerBinding->unnormalizedSampler) {
 		throw CompileError(std::string("a ") + resourceKindName(kind) + " cannot be sampled with a "
 			"coord::pixel sampler: mslc lowers unnormalized coordinates on texture2d only (Vulkan "

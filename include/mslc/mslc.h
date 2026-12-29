@@ -101,6 +101,11 @@ typedef struct {
 	 * function's texture parameter or an argument buffer member, or more counts than fit, is an error. A
 	 * linkage object (mslc_compile_library) has no reflection, so the option is of no use there. */
 	uint32_t storageMipCounts;
+
+	/* Non-zero makes argument-buffer texture and sampler members hold resource IDs that index the
+	 * device-wide resource heap. Zero keeps one descriptor binding per member and refuses the Tier 2
+	 * forms that cannot be represented that way. */
+	uint32_t argumentBuffersTier2;
 } MslcOptions;
 
 /* Fills options with the defaults: stage inferred, local size 1/1/1, combined

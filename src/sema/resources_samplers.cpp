@@ -664,7 +664,13 @@ Binding Emitter::textureReceiver(const Expression& call) {
 			: "\"." + member.memberName + "\" is called on a pointer to a texture; use \"->\"");
 	}
 
-	return resolved->binding;
+	Binding binding = resolved->binding;
+	if (binding.resourceHandle != InvalidId) {
+		const uint32_t heapBinding = binding.pointeeMsl.isStorageTexture() ? 1
+			: member.memberName == "read" ? 3 : 0;
+		binding = resourceHeapElement(std::move(binding), heapBinding, 65536);
+	}
+	return binding;
 }
 
 // resourceOf for an argument that is emitted later: nothing is evaluated.
@@ -685,6 +691,29 @@ std::optional<Emitter::ResolvedResource> Emitter::peekResource(const Expression&
 std::optional<Emitter::ResolvedResource> Emitter::resourceOf(const Expression& expression, unsigned depth) {
 	if (depth > 16) {
 		throw CompileError("a texture or sampler is reached through calls nested more than 16 deep");
+	}
+	if (_options.argumentBuffersTier2 && expression.kind != ExpressionKind::Identifier) {
+		const std::optional<Type> memoryType = placeType(expression);
+		if (memoryType && memoryType->resource != ResourceKind::None) {
+			Binding binding;
+			const std::string bindingPath = expression.kind == ExpressionKind::Index && expression.left
+				? placePath(*expression.left) : placePath(expression);
+			if (const auto found = _bindings.find(bindingPath); found != _bindings.end()) {
+				binding = found->second;
+			}
+			binding.pointeeMsl = *memoryType;
+			binding.pointeeMsl.arrayLength.reset();
+			binding.pointeeMsl.innerArrayLengths.clear();
+			binding.resourceArrayLength = 0;
+			binding.pointeeType = resourcePointee(binding.pointeeMsl);
+			binding.storageClass = spirv::StorageClass::UniformConstant;
+			binding.isPointer = true;
+			if (!_peekingResources) {
+				const Id address = emitPlaceAddress(expression);
+				binding.resourceHandle = loadFromBuffer(address, _types.pointeeOf(_builder.typeOf(address)));
+			}
+			return ResolvedResource { std::move(binding), false };
+		}
 	}
 	switch (expression.kind) {
 		case ExpressionKind::Identifier: {
@@ -861,6 +890,40 @@ void Emitter::markNonUniform(Id id) {
 		_types.requireCapability(spirv::Capability::ShaderNonUniform);
 		_builder.emit(spirv::OpDecorate, { id, static_cast<uint32_t>(spirv::Decoration::NonUniform) });
 	}
+}
+
+Binding Emitter::resourceHeapElement(Binding resource, uint32_t binding, uint32_t count) {
+	const auto key = std::make_pair(resource.pointeeType, binding);
+	Id variable = InvalidId;
+	if (auto found = _resourceHeapVariables.find(key); found != _resourceHeapVariables.end()) {
+		variable = found->second;
+		if (std::find(_interface.begin(), _interface.end(), variable) == _interface.end()) {
+			_interface.push_back(variable);
+		}
+	} else {
+		variable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::UniformConstant, _types.array(resource.pointeeType, count)),
+			{ static_cast<uint32_t>(spirv::StorageClass::UniformConstant) });
+		_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::DescriptorSet), 2 });
+		_builder.emit(spirv::OpDecorate, { variable, static_cast<uint32_t>(spirv::Decoration::Binding), binding });
+		_interface.push_back(variable);
+		_resourceHeapVariables.emplace(key, variable);
+	}
+	if (resource.resourceHandle == InvalidId) {
+		return resource;
+	}
+	_types.requireCapability(resource.pointeeMsl.resource == ResourceKind::Sampler
+		|| !resource.pointeeMsl.isStorageTexture()
+		? spirv::Capability::SampledImageArrayDynamicIndexing : spirv::Capability::StorageImageArrayDynamicIndexing);
+	_types.requireCapability(resource.pointeeMsl.resource == ResourceKind::Sampler
+		|| !resource.pointeeMsl.isStorageTexture()
+		? spirv::Capability::SampledImageArrayNonUniformIndexing : spirv::Capability::StorageImageArrayNonUniformIndexing);
+	const Id index = _builder.emitTyped(spirv::OpUConvert, _uintType, { resource.resourceHandle });
+	markNonUniform(index);
+	resource.id = _builder.emitTyped(spirv::OpAccessChain,
+		_types.pointer(spirv::StorageClass::UniformConstant, resource.pointeeType), { variable, index });
+	markNonUniform(resource.id);
+	return resource;
 }
 
 // One element of an array of textures or samplers. A literal index names the element's pointer directly; any

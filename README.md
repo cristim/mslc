@@ -34,6 +34,7 @@ That compiles a small compute kernel (`tests/compute_buffer_clear.metal`), runs 
 | `--local-size <x> <y> <z>` | Workgroup size for a kernel without `[[required_threads_per_threadgroup]]` (default 1 1 1) |
 | `--mask-grid-size` | Kernels without barriers skip threads outside a grid size set by specialization constants, for non-uniform dispatches |
 | `--storage-mip-counts` | `get_num_mip_levels()` on a write or read_write texture reads a push constant that the reflection names, instead of giving 1 |
+| `--argument-buffers-tier2` | Argument-buffer texture and sampler resource IDs index the device-wide resource heap; without it, each member keeps its own descriptor |
 | `-I <dir>` | Extra search directory for quoted `#include`, repeatable |
 | `-D <name>[=<value>]` | Define a macro before the source, repeatable; a name alone is 1 |
 | `-E` | Print the preprocessed source and exit |

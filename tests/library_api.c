@@ -15,12 +15,13 @@ struct LegacyOptions {
 	size_t macroCount;
 	uint32_t maskGridSize;
 	uint32_t storageMipCounts;
+	uint32_t argumentBuffersTier2;
 };
 #define OFFSET(field) _Static_assert(offsetof(MslcOptions, field) == offsetof(struct LegacyOptions, field), #field)
 _Static_assert(sizeof(MslcOptions) == sizeof(struct LegacyOptions), "options ABI size");
 OFFSET(stage); OFFSET(localSizeX); OFFSET(localSizeY); OFFSET(localSizeZ);
 OFFSET(imageSetPolicy); OFFSET(sourcePath); OFFSET(includeDirs); OFFSET(includeDirCount);
-OFFSET(macroNames); OFFSET(macroValues); OFFSET(macroCount); OFFSET(maskGridSize); OFFSET(storageMipCounts);
+OFFSET(macroNames); OFFSET(macroValues); OFFSET(macroCount); OFFSET(maskGridSize); OFFSET(storageMipCounts); OFFSET(argumentBuffersTier2);
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "line %d: %s\n", __LINE__, #condition); exit(1); } } while (0)
 

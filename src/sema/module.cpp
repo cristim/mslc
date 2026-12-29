@@ -571,7 +571,7 @@ std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
 	bool lowerDeadCode = false, bool* sawDeadCode = nullptr) {
 	for (;;) {
 		spirv::Builder attempt = builder;
-		TypeTable types(attempt, unit);
+		TypeTable types(attempt, unit, options.argumentBuffersTier2);
 		TextureFlagNeeds found;
 		Emitter emitter(attempt, unit, entryPoints, options, types, needs, found);
 		if (lowerDeadCode) {

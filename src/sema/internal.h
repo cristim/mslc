@@ -288,6 +288,8 @@ struct FoldedConstant {
 
 struct Binding {
 	Id id = InvalidId;
+	// A resource ID loaded from argument-buffer memory, before an operation chooses its resource-heap view.
+	Id resourceHandle = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
 	bool hasMetalIndex = false;
 	uint32_t metalIndex = 0;

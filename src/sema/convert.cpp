@@ -287,7 +287,9 @@ std::pair<Id, Id> Emitter::bufferParamTypes(const Type& type) {
 	// A cast, local or helper parameter could copy an argument buffer's struct whole, which would move its data and
 	// not its textures and samplers.
 	if (const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType)) {
-		requireNoResourceMembers(*decl);
+		if (!_options.argumentBuffersTier2 || !isArgumentBufferStruct(_unit, *decl)) {
+			requireNoResourceMembers(*decl);
+		}
 	}
 	const Id pointee = type.namedType.empty()
 		? declaredTypeOf(type)
