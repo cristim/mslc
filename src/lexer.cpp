@@ -1,4 +1,5 @@
 #include "lexer.h"
+#include "translation_budget.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -254,6 +255,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 	};
 
 	while (i < size) {
+		TranslationBudget::currentStep("lexer");
 		const char c = source[i];
 
 		// A NUL character is skipped like whitespace: the compilers this one stands in for (clang-based) ignore it
@@ -660,6 +662,7 @@ std::vector<Token> tokenize(std::string_view source, bool lenient) {
 	end.line = line;
 	end.text = source.substr(size);
 	tokens.push_back(end);
+	TranslationBudget::currentBytes(tokens.size() * sizeof(Token), "lexer tokens");
 
 	return tokens;
 }

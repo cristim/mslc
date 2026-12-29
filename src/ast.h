@@ -26,6 +26,7 @@ enum class AddressSpace {
 	Constant,
 	Threadgroup,
 	Thread,
+	ObjectData,
 };
 
 enum class Stage {
@@ -33,7 +34,16 @@ enum class Stage {
 	Vertex,
 	Fragment,
 	Kernel,
+	Object,
+	Mesh,
 };
+
+enum class PatchTopology {
+	Triangle,
+	Quad,
+};
+
+enum class MeshTopology { None, Point, Line, Triangle };
 
 // Scalar type kinds. Width is in bits; vectors are a count of one of these.
 // The largest index [[function_constant(n)]] takes.
@@ -84,6 +94,7 @@ constexpr char kMemFlagsType[] = "metal::mem_flags";
 constexpr uint32_t kMemDevice = 1;
 constexpr uint32_t kMemThreadgroup = 2;
 constexpr uint32_t kMemTexture = 4;
+constexpr uint32_t kMemThreadgroupImageblock = 8;
 
 struct Type {
 	// Scalar base. For a named type, a pointer, or an array, the base is the
@@ -111,6 +122,18 @@ struct Type {
 	// Set for a type referred to by name, such as a struct. Resolved during
 	// semantic analysis.
 	std::string namedType;
+	// The typedef or using name used to spell this type. Multi-source linking keeps aliases nominal.
+	std::string aliasName;
+
+	// The opaque mesh-stage types carry their template arguments here. They are
+	// represented by stage variables, not by an ordinary SPIR-V value.
+	bool isMesh = false;
+	bool isMeshGridProperties = false;
+	std::string meshVertexType;
+	std::string meshPrimitiveType;
+	uint32_t meshMaxVertices = 0;
+	uint32_t meshMaxPrimitives = 0;
+	MeshTopology meshTopology = MeshTopology::None;
 
 	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
@@ -153,6 +176,8 @@ struct Type {
 	// Spelled metal::array<T, N> rather than T[N]: the same layout, but a value that a copy, an
 	// assignment, a by-value parameter and a return carry. Meaningful only with arrayLength set.
 	bool isStdArray = false;
+	// patch_control_point<T> is a read-only array whose interface has Vulkan's maximum patch size.
+	bool isPatchControlPoint = false;
 	// The lengths inside the outermost one, outer to inner: float a[2][3] is
 	// arrayLength 2 and innerArrayLengths {3}.
 	std::vector<uint32_t> innerArrayLengths;
@@ -162,6 +187,7 @@ struct Type {
 		if (innerArrayLengths.empty()) {
 			arrayLength.reset();
 			isStdArray = false;
+			isPatchControlPoint = false;
 			return;
 		}
 		arrayLength = innerArrayLengths.front();
@@ -211,6 +237,7 @@ struct Type {
 // The callee of as_type<T>(x) as the parser reads it: a name no source can spell, so no declared
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
+inline constexpr const char* kImageblockOffsetCallee = "<imageblock offset>";
 
 // An unnamed enumeration's tag: the scope it is declared in, which argument-dependent lookup searches, and a
 // number that tells it from another one there. Not a name the source can spell.
@@ -251,6 +278,11 @@ uint32_t scalarBitWidth(ScalarKind kind);
 // it, so this is deliberately the MSL spelling and not a SPIR-V one.
 std::string typeName(const Type& type);
 
+// Imageblocks are source-level handles rather than ordinary structs. Their element type and layout are kept in a
+// synthetic named type so every existing type copy preserves them without changing scalar and aggregate layout.
+bool imageblockType(const Type& type, std::string* element = nullptr, bool* implicit = nullptr);
+std::string makeImageblockType(const std::string& element, bool implicit);
+
 // The keyword an address space is written with, for diagnostics.
 const char* addressSpaceName(AddressSpace space);
 
@@ -274,6 +306,8 @@ using ResourceIndex = std::variant<uint32_t, FunctionConstantIndex>;
 // Parameter attributes. MSL attaches these with [[...]] and they carry all the
 // binding information, so they are modelled explicitly rather than discarded.
 struct ParameterAttributes {
+	// [[imageblock_data]] marks a kernel's pointer to its explicit imageblock storage.
+	bool imageblockData = false;
 	// [[buffer(n)]]
 	std::optional<ResourceIndex> bufferIndex;
 
@@ -303,6 +337,8 @@ struct ParameterAttributes {
 		InstanceID,
 		BaseVertex,
 		BaseInstance,
+		PositionInPatch,
+		PatchID,
 		Position,
 		FragCoord,
 		FrontFacing,
@@ -310,6 +346,7 @@ struct ParameterAttributes {
 		PrimitiveID,
 		SampleMask,
 		PointCoord,
+		BarycentricCoord,
 		RenderTargetArrayIndex,
 		ViewportArrayIndex,
 		ThreadIndexInSimdgroup,
@@ -325,6 +362,7 @@ struct ParameterAttributes {
 		DispatchThreadsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
+	bool payload = false;
 	// The builtin was written as thread_execution_width, for a diagnostic to name it so.
 	bool executionWidthAlias = false;
 
@@ -333,6 +371,7 @@ struct ParameterAttributes {
 
 	// [[color(n)]]: framebuffer fetch of colour attachment n
 	std::optional<uint32_t> colorIndex;
+	std::optional<uint32_t> rasterOrderGroup;
 };
 
 struct Expression;
@@ -636,6 +675,8 @@ const char* samplerBorderName(SamplerBorder border);
 struct VariableDeclaration {
 	Type type;
 	std::string name;
+	// The source spelling of a linked function constant. Its internal name may include the source unit's scope.
+	std::string reflectionName;
 	ExpressionPtr initializer;
 
 	// T& name = lvalue; : a name for the place the initialiser denotes.
@@ -756,6 +797,10 @@ struct FieldAttributes {
 
 	// [[color(n)]]: the field is colour attachment n of a fragment output.
 	std::optional<uint32_t> colorIndex;
+	// Orders fragment accesses or identifies an explicit imageblock colour plane.
+	std::optional<uint32_t> rasterOrderGroup;
+	// [[imageblock_data]] is retained so a fragment function can be reflected and refused at pipeline creation.
+	bool imageblockData = false;
 	// [[index(n)]]: dual-source blending output index (0 or 1) paired with [[color(m)]].
 	std::optional<uint32_t> blendIndex;
 	// [[function_constant(c)]] on a colour output: the program-scope constant c says whether the output is
@@ -778,6 +823,7 @@ struct FieldAttributes {
 	// ViewportIndex, a scalar uint or ushort.
 	bool renderTargetArrayIndex = false;
 	bool viewportArrayIndex = false;
+	bool primitiveCulled = false;
 
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
@@ -1117,6 +1163,12 @@ struct FunctionDecl {
 
 	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
 	std::optional<std::array<uint32_t, 3>> requiredThreads;
+	uint32_t maxTotalThreadsPerThreadgroup = 0;
+	uint32_t maxTotalThreadgroupsPerMeshGrid = 0;
+
+	// [[patch(triangle|quad[, N])]] makes a vertex function a post-tessellation function.
+	std::optional<PatchTopology> patchTopology;
+	std::optional<uint32_t> patchControlPoints;
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }
@@ -1164,6 +1216,10 @@ std::string parameterSignature(const Parameter& parameter);
 std::string parameterSignature(const FunctionDecl& function);
 
 struct TranslationUnit {
+	// File-scope identifiers declared by this translation unit. Multi-unit compilation uses these to keep
+	// private declarations from different source libraries separate.
+	std::set<std::string> declaredNames;
+
 	// A deque: a class template instance is added while a struct above it is still being read.
 	std::deque<StructDecl> structs;
 	std::vector<FunctionDecl> functions;
@@ -1180,6 +1236,8 @@ struct TranslationUnit {
 	std::set<std::string> scopedEnums;
 	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
 	std::set<std::string> fixedEnums;
+	// Enumerators by enum tag, in declaration order, for structural signature matching between source units.
+	std::map<std::string, std::vector<std::pair<std::string, int64_t>>> enumMembers;
 
 	// Whether the file names a packed vector type anywhere. Without one no value is packed.
 	bool namesPackedType = false;

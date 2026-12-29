@@ -120,6 +120,8 @@ class Emitter {
 	// an entry point's reflection lists the constants of every function it reaches. A helper is emitted once
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
+	// Function constants tested with is_function_constant_defined; those are not required by the entry point.
+	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantDefinedReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
 	// The functions whose emitted code calls get_num_samples() in a fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
@@ -178,6 +180,39 @@ class Emitter {
 	Id _voidType = InvalidId;
 	Id _functionId = InvalidId;
 	Id _entryPointId = InvalidId;
+	Id _meshPayloadVariable = InvalidId;
+	Type _meshPayloadType;
+	uint32_t _meshPayloadSize = 0;
+	uint32_t _meshPayloadAlignment = 0;
+	struct MeshOutputField {
+		Type type;
+		Id variable = InvalidId;
+	};
+	Type _meshType;
+	std::vector<MeshOutputField> _meshVertexFields;
+	std::vector<MeshOutputField> _meshPrimitiveFields;
+	Id _meshIndicesVariable = InvalidId;
+	Id _meshIndicesStagingVariable = InvalidId;
+	Id _meshCullVariable = InvalidId;
+	Id _meshCullStagingVariable = InvalidId;
+	Id _meshPrimitiveCountVariable = InvalidId;
+	Id _objectGridVariable = InvalidId;
+	Id _meshExitLabel = InvalidId;
+	Id _meshActiveVariable = InvalidId;
+	bool _meshMayHaveReturned = false;
+	std::vector<Id> _selectionMerges;
+	bool _meshHasExplicitCull = false;
+	struct MeshSharedOutputs {
+		std::vector<MeshOutputField> vertexFields;
+		std::vector<MeshOutputField> primitiveFields;
+		Id indices = InvalidId;
+		Id indicesStaging = InvalidId;
+		Id cull = InvalidId;
+		Id cullStaging = InvalidId;
+		Id primitiveCount = InvalidId;
+		bool explicitCull = false;
+	};
+	std::map<std::string, MeshSharedOutputs> _meshSharedOutputs;
 	std::vector<Id> _entryPointIds;
 	bool _floatControlsDeclared = false;
 	spirv::Id _glslSet = InvalidId;
@@ -212,6 +247,26 @@ class Emitter {
 	std::vector<JumpTarget> _jumpTargets;
 
 	std::string _reflection;
+	std::string _imageblockReflection;
+	struct Imageblock {
+		struct Attachment {
+			const StructField* field = nullptr;
+			Binding binding;
+		};
+		std::string name;
+		Type element;
+		const StructDecl* structure = nullptr;
+		Id variable = InvalidId;
+		Id arrayType = InvalidId;
+		Id width = InvalidId;
+		Id height = InvalidId;
+		uint32_t countSpecId = 0;
+		uint64_t sampleLength = 0;
+		bool implicit = false;
+		std::vector<Attachment> attachments;
+	};
+	std::optional<Imageblock> _imageblock;
+	std::string _argumentTypeReflection;
 	// Where in _reflection the entry of each texture parameter that is a single texture ends (just before its
 	// closing " }"), by the texture's variable, and the textures a coord::pixel sampler samples: their entries
 	// get "pixel_sampled": true once the entry point is emitted (see markPixelSampledTextures()).
@@ -229,12 +284,15 @@ class Emitter {
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
 	bool _demoteExtensionDeclared = false;
+	bool _barycentricExtensionDeclared = false;
+	bool _interlockExtensionDeclared = false;
 	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
 	// before the entry point because SPIR-V 1.5 lists every module-scope variable in it.
 	std::map<const VariableDeclaration*, Id> _threadgroupLocals;
+	size_t _staticThreadgroupMemoryLength = 0;
 	// The next SpecId for a threadgroup argument's element count; 0, 1 and 2 are the workgroup size.
 	uint32_t _nextSpecId = 3;
 
@@ -261,6 +319,7 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	Id _tileWorkgroupVariable = InvalidId;
 	// The NumWorkgroups Input variable, when the kernel reads it.
 	Id _numWorkgroupsVariable = InvalidId;
 	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
@@ -269,6 +328,7 @@ class Emitter {
 	// get_num_samples()'s sample count, one for the module.
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
+	std::vector<std::vector<int32_t>> _stageInputGroups;
 	// A parameter read into a local at the top of the function: a [[color(n)]] framebuffer fetch, or a
 	// built-in declared by declareFragmentInput.
 	struct LoadedParameter {
@@ -287,6 +347,8 @@ class Emitter {
 	const Parameter* _fragCoordParameter = nullptr;
 	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
 	bool _perSample = false;
+	bool _rasterOrderGroup = false;
+	uint32_t _nextPatchBuiltinLocation = 0;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -504,10 +566,14 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldBinary(const Expression& expression);
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
+	void declareMeshOutputs();
+	bool emitMeshVoidCall(const Expression& call);
+	void finishMeshEntryPoint();
 	// The reflection's "metal_index", or "metal_index_constant" for an index from a function constant.
 	std::string metalIndexJson(const ResourceIndex& index);
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
-	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex, bool reflect = true);
+	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
+		bool reflect = true, bool reflectType = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
@@ -524,6 +590,7 @@ uint32_t descriptorSet() const {
 	Id textureIndexArgument(const Binding& texture, bool testsNull);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);
+	Id decodeSrgbRead(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
 	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0, bool atomic = false);
 	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0);
@@ -558,12 +625,14 @@ uint32_t descriptorSet() const {
 		std::vector<ArgumentMember> members;
 	};
 	std::vector<ArgumentBuffer> _argumentBuffers;
+	std::map<std::pair<Id, uint32_t>, Id> _resourceHeapVariables;
 	const StructDecl* argumentBufferStructOf(const Type& type) const;
 	void declareArgumentBuffer(const Parameter& parameter, size_t index, const ResourceIndex& metalIndex);
 	static constexpr size_t kMaxArgumentMembers = 4096;
 	void addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl, const std::string& prefix,
 		uint64_t idBase, uint64_t offset, int64_t& lastId, const std::string& what, unsigned depth);
 	void declareArgumentBufferResources();
+	std::string nestedArgumentBufferJson(const StructDecl& decl, unsigned depth);
 	void rewriteArgumentBufferUses();
 	void rewriteArgumentReferences(const FunctionDecl& helper);
 	ArgumentReference argumentReference(const Expression& argument, const StructDecl& decl, const std::string& what,
@@ -620,12 +689,25 @@ uint32_t descriptorSet() const {
 	Id emitIsFunctionConstantDefined(const Expression& call);
 	Id emitNumSamples(const Expression& call);
 	Id emitAsType(const Expression& call);
-	std::string functionConstantsJson();
+	std::string functionConstantsJson(const std::set<const FunctionDecl*>& reached);
+	std::string optionalFunctionConstantIndicesJson(const std::set<const FunctionDecl*>& reached);
 	std::set<const FunctionDecl*> reachedFunctions();
 	std::vector<const FunctionDecl*> functionsCalledBy(const Expression& call);
 	void declareLocalSampler(const VariableDeclaration& declaration);
 	void bindResourceAlias(const VariableDeclaration& declaration, const Type* declared);
 	void addReflectionEntry(const std::string& entry);
+	void declareImageblock(const Parameter& parameter, size_t index);
+	void declareImplicitImageblockAttachments(const std::set<uint32_t>& usedTextures);
+	Id implicitImageblockCoordinate(const Expression& coordinate);
+	Id implicitImageblockTexel(const Imageblock::Attachment& attachment, Id coordinate);
+	void emitImplicitImageblockWrite(const Expression& call);
+	bool isImageblockCall(const Expression& call, std::string* method = nullptr) const;
+	Id emitImageblockCall(const Expression& call);
+	Id emitImageblockOffset(const Expression& coordinate);
+	void emitImageblockSliceWrite(const Expression& call, const Binding& texture);
+	void addArgumentTypeReflection(const char* kind, size_t index, const char* access, const std::string& type);
+	std::string reflectionTypeJson(const Type& type);
+	std::string reflectionArgumentBufferTypeJson(const Type& type);
 	std::string descriptorJson(uint32_t binding) const;
 	Binding textureReceiver(const Expression& call);
 	// The descriptor an expression names, worked out while compiling, and whether the expression is its
@@ -635,6 +717,7 @@ uint32_t descriptorSet() const {
 		bool pointer = false;
 	};
 	std::optional<ResolvedResource> resourceOf(const Expression& expression, unsigned depth = 0);
+	Binding resourceHeapElement(Binding resource, uint32_t binding, uint32_t count);
 	// resourceOf with nothing emitted: an array element stands for its array, whose index is not evaluated.
 	std::optional<ResolvedResource> peekResource(const Expression& expression);
 	bool _peekingResources = false;
@@ -690,11 +773,14 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareStageStruct(const StructDecl& decl,
 		spirv::StorageClassValue storageClass);
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
+	std::vector<StageVariable> declarePatchInputs(const StructDecl& decl);
+	StageVariable declarePatchBuiltin(const Parameter& parameter, spirv::BuiltInValue builtin,
+		Id interfaceType, const char* reflectedName, bool patchValue);
 	void declareStageOutputs();
 	void loadStageInputs();
 	Id readStageVariable(const StageVariable& input);
 	StageVariable declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
-		const std::string& what);
+		const std::string& what, Interpolation interpolation = Interpolation::None);
 	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);

@@ -343,6 +343,41 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	type = element;
 }
 
+bool Parser::atPatchControlPoint(size_t& nameTokens) const {
+	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+		return false;
+	}
+	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
+	if (first.kind != TokenKind::Identifier
+		|| (first.text != "patch_control_point" && first.text != "metal")) {
+		return false;
+	}
+	const std::string name = peekResolved(nameTokens);
+	if (name != "metal::patch_control_point"
+		&& (name != "patch_control_point" || _declared.count("patch_control_point"))) {
+		return false;
+	}
+	return lookahead(nameTokens).kind == TokenKind::Less;
+}
+
+void Parser::parsePatchControlPoint(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	expect(TokenKind::Less, "to open the template argument of patch_control_point");
+	Type element = parseType(false, false);
+	closeAngle("to close the template argument of patch_control_point");
+	if (element.isPointer || element.arrayLength || element.resource != ResourceKind::None
+		|| element.isMatrix() || element.isPacked || element.namedType.empty()
+		|| !_unit.findStruct(element.namedType)) {
+		throw CompileError("patch_control_point<T> needs a declared struct type T");
+	}
+	element.arrayLength = 32;
+	element.isStdArray = true;
+	element.isPatchControlPoint = true;
+	type = element;
+}
+
 bool Parser::atLibraryAtomic(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
@@ -526,7 +561,8 @@ bool Parser::atLibraryVec(size_t& nameTokens) const {
 	}
 	const std::string written(lookahead(last).text);
 	if (lookahead(last).kind != TokenKind::Identifier || lookahead(last + 1).kind != TokenKind::Less
-		|| (written != "vec" && written != "packed_vec" && written != "matrix" && !findPixelFormat(written))) {
+		|| (written != "vec" && written != "packed_vec" && written != "matrix" && written != "imageblock"
+			&& !findPixelFormat(written))) {
 		return false;
 	}
 	// A local or a member of the enclosing struct of the name hides the library's, unless qualified.
@@ -572,6 +608,10 @@ bool Parser::atTraitType(size_t& nameTokens) const {
 void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	const std::string spelling = peekResolved(nameTokens);
 	const std::string library = spelling.rfind("metal::", 0) == 0 ? spelling.substr(7) : spelling;
+	if (library == "imageblock") {
+		parseImageblockType(type, nameTokens);
+		return;
+	}
 	if (const PixelFormat* format = findPixelFormat(library)) {
 		parsePixelType(type, *format, nameTokens);
 		return;
@@ -704,6 +744,30 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	type.isPacked = packed;
 }
 
+void Parser::parseImageblockType(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) advance();
+	expect(TokenKind::Less, "to open the template arguments of imageblock");
+	const Type element = parseType(false, false);
+	if (element.isPointer || element.arrayLength || element.isMatrix() || element.resource != ResourceKind::None
+		|| element.isAtomic || element.addressSpace != AddressSpace::None || element.isConst || element.isVolatile) {
+		throw CompileError("imageblock<T> takes a scalar, vector, pixel data type or struct as T");
+	}
+	bool implicit = false;
+	if (match(TokenKind::Comma)) {
+		size_t layoutTokens = 0;
+		const std::string layout = peekResolved(layoutTokens);
+		const size_t separator = layout.rfind(':');
+		const std::string shortName = layout.substr(separator == std::string::npos ? 0 : separator + 1);
+		if (shortName != "imageblock_layout_explicit" && shortName != "imageblock_layout_implicit") {
+			throw CompileError("the second template argument of imageblock is imageblock_layout_explicit or imageblock_layout_implicit");
+		}
+		implicit = shortName == "imageblock_layout_implicit";
+		for (size_t i = 0; i < layoutTokens; ++i) advance();
+	}
+	closeAngle("to close the template arguments of imageblock");
+	type.namedType = makeImageblockType(typeName(element), implicit);
+}
+
 // A pixel data type (MSL 2.7), read where metal::vec is: its name is that of the struct it is lowered as
 // (findPixelStruct), which every parser and the emitter find without declaring it.
 void Parser::parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens) {
@@ -823,7 +887,53 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		}
 	}
 
-	if (traitType) {
+	if ((name == "mesh_grid_properties" || name == "metal::mesh_grid_properties")
+		&& lookahead(nameTokens).kind != TokenKind::Less) {
+		consumeName();
+		type.isMeshGridProperties = true;
+	} else if ((name == "mesh" || name == "metal::mesh")
+		&& lookahead(nameTokens).kind == TokenKind::Less) {
+		consumeName();
+		advance();
+		const Type vertex = parseType(false, false);
+		expect(TokenKind::Comma, "after the mesh vertex type");
+		const Type primitive = parseType(false, false);
+		expect(TokenKind::Comma, "after the mesh primitive type");
+		const int64_t maxVertices = parseConstantIndex("the maximum mesh vertex count", false);
+		expect(TokenKind::Comma, "after the maximum mesh vertex count");
+		const int64_t maxPrimitives = parseConstantIndex("the maximum mesh primitive count", false);
+		expect(TokenKind::Comma, "after the maximum mesh primitive count");
+		size_t topologyTokens = 0;
+		const std::string topology = peekResolved(topologyTokens);
+		for (size_t i = 0; i < topologyTokens; ++i) { advance(); }
+		closeAngle("to close metal::mesh");
+		if (vertex.isPointer || vertex.arrayLength || vertex.namedType.empty() || !_unit.findStruct(vertex.namedType)) {
+			throw CompileError("metal::mesh takes a declared struct as its vertex type");
+		}
+		if (primitive.scalar != ScalarKind::Void || !primitive.namedType.empty()) {
+			if (primitive.isPointer || primitive.arrayLength || primitive.namedType.empty()
+				|| !_unit.findStruct(primitive.namedType)) {
+				throw CompileError("metal::mesh takes void or a declared struct as its primitive type");
+			}
+		}
+		if (maxVertices <= 0 || maxVertices > UINT32_MAX || maxPrimitives <= 0 || maxPrimitives > UINT32_MAX) {
+			throw CompileError("metal::mesh vertex and primitive limits must be positive 32-bit values");
+		}
+		type.isMesh = true;
+		type.meshVertexType = vertex.namedType;
+		type.meshPrimitiveType = primitive.namedType;
+		type.meshMaxVertices = static_cast<uint32_t>(maxVertices);
+		type.meshMaxPrimitives = static_cast<uint32_t>(maxPrimitives);
+		if (topology == "topology::point" || topology == "metal::topology::point") {
+			type.meshTopology = MeshTopology::Point;
+		} else if (topology == "topology::line" || topology == "metal::topology::line") {
+			type.meshTopology = MeshTopology::Line;
+		} else if (topology == "topology::triangle" || topology == "metal::topology::triangle") {
+			type.meshTopology = MeshTopology::Triangle;
+		} else {
+			throw CompileError("metal::mesh topology must be topology::point, topology::line or topology::triangle");
+		}
+	} else if (traitType) {
 		consumeName();
 		parseTraitType(library, type);
 	} else if (kind() == TokenKind::Identifier && current().text == "auto") {
@@ -844,6 +954,8 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 				"which mslc takes as an entry point parameter only, and a sampler also as a local");
 		}
 		parseResourceType(type);
+	} else if (size_t patchTokens = 0; atPatchControlPoint(patchTokens)) {
+		parsePatchControlPoint(type, patchTokens);
 	} else if (size_t arrayTokens = 0; atStdArray(arrayTokens)) {
 		parseStdArray(type, arrayTokens);
 	} else if (size_t vecTokens = 0; atLibraryVec(vecTokens)) {

@@ -4,6 +4,28 @@
 
 namespace mslc {
 
+namespace {
+constexpr std::string_view kImageblockPrefix = "<imageblock:";
+}
+
+bool imageblockType(const Type& type, std::string* element, bool* implicit) {
+	if (type.namedType.rfind(kImageblockPrefix, 0) != 0 || type.namedType.size() < kImageblockPrefix.size() + 3
+		|| type.namedType.back() != '>') {
+		return false;
+	}
+	auto separator = type.namedType.rfind(':');
+	if (separator < kImageblockPrefix.size()) return false;
+	auto layout = std::string_view(type.namedType).substr(separator + 1, type.namedType.size() - separator - 2);
+	if (layout != "explicit" && layout != "implicit") return false;
+	if (element) *element = type.namedType.substr(kImageblockPrefix.size(), separator - kImageblockPrefix.size());
+	if (implicit) *implicit = layout == "implicit";
+	return true;
+}
+
+std::string makeImageblockType(const std::string& element, bool implicit) {
+	return std::string(kImageblockPrefix) + element + (implicit ? ":implicit>" : ":explicit>");
+}
+
 const char* scalarKindName(ScalarKind kind) {
 	switch (kind) {
 		case ScalarKind::Void: return "void";
@@ -63,6 +85,24 @@ const char* textureAccessName(TextureAccess access) {
 }
 
 std::string typeName(const Type& type) {
+	std::string imageblockElement;
+	bool implicitImageblock = false;
+	if (imageblockType(type, &imageblockElement, &implicitImageblock)) {
+		return "imageblock<" + imageblockElement
+			+ (implicitImageblock ? ", imageblock_layout_implicit>" : ">");
+	}
+
+	if (type.isMeshGridProperties) {
+		return "mesh_grid_properties";
+	}
+	if (type.isMesh) {
+		const char* topology = type.meshTopology == MeshTopology::Point ? "point"
+			: type.meshTopology == MeshTopology::Line ? "line" : "triangle";
+		return "metal::mesh<" + type.meshVertexType + ", "
+			+ (type.meshPrimitiveType.empty() ? "void" : type.meshPrimitiveType) + ", "
+			+ std::to_string(type.meshMaxVertices) + ", " + std::to_string(type.meshMaxPrimitives)
+			+ ", topology::" + topology + ">";
+	}
 	if (type.resource == ResourceKind::Sampler) {
 		return "sampler";
 	}
@@ -187,6 +227,7 @@ const char* addressSpaceName(AddressSpace space) {
 		case AddressSpace::Constant: return "constant";
 		case AddressSpace::Threadgroup: return "threadgroup";
 		case AddressSpace::Thread: return "thread";
+		case AddressSpace::ObjectData: return "object_data";
 		case AddressSpace::None: break;
 	}
 
@@ -416,7 +457,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const Type& x = a.parameters[i].type;
 		const Type& y = b.parameters[i].type;
 		// array<T, N> is a class, and its length part of it.
-		if (x.isStdArray != y.isStdArray || (x.isStdArray && x.arrayLength != y.arrayLength)) {
+		if (x.isStdArray != y.isStdArray || x.isPatchControlPoint != y.isPatchControlPoint
+			|| (x.isStdArray && x.arrayLength != y.arrayLength)) {
 			return false;
 		}
 		// An array parameter is a pointer to its element whatever its length, and a const
@@ -474,6 +516,12 @@ std::string parameterSignature(const Parameter& parameter) {
 		type.arrayLength.reset();
 		type.isStdArray = false;
 		name = "array<" + typeName(type) + ", " + std::to_string(length) + ">";
+	} else if (type.isPatchControlPoint) {
+		Type element = type;
+		element.arrayLength.reset();
+		element.isStdArray = false;
+		element.isPatchControlPoint = false;
+		name = "patch_control_point<" + typeName(element) + ">";
 	} else if (arrayClass) {
 		Type element = type;
 		element.arrayLength.reset();

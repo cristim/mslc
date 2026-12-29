@@ -25,6 +25,8 @@ typedef enum {
 	MSLC_STAGE_VERTEX = 1,
 	MSLC_STAGE_FRAGMENT = 2,
 	MSLC_STAGE_KERNEL = 3,
+	MSLC_STAGE_OBJECT = 4,
+	MSLC_STAGE_MESH = 5,
 } MslcStage;
 
 /* Descriptor set assignment. Not consulted yet: a vertex or kernel function's
@@ -33,6 +35,22 @@ typedef enum {
 	MSLC_SET_COMBINED = 0,
 	MSLC_SET_IMAGES = 1,
 } MslcImageSetPolicy;
+
+/* Deterministic limits for one translation. A zero value is a zero budget.
+ * Start with mslc_default_translation_limits() to receive the defaults. The
+ * cancel flag may be changed by another thread with an atomic store.
+ * The counts apply to the source before lowering, and then to each entry point
+ * or exported function on its own; outputBytes applies to the whole module.
+ * totalBytes is a running total of the sizes of the buffers and instructions
+ * made, not the memory in use. */
+typedef struct {
+	uint64_t steps;
+	uint64_t nestingDepth;
+	uint64_t types;
+	uint64_t instructions;
+	uint64_t totalBytes;
+	uint64_t outputBytes;
+} MslcTranslationLimits;
 
 /* Options are passed by pointer and new fields are appended, as sourcePath,
  * includeDirs and includeDirCount were. A caller must be compiled against the
@@ -101,11 +119,20 @@ typedef struct {
 	 * function's texture parameter or an argument buffer member, or more counts than fit, is an error. A
 	 * linkage object (mslc_compile_library) has no reflection, so the option is of no use there. */
 	uint32_t storageMipCounts;
+
+	/* Non-zero makes argument-buffer texture and sampler members hold resource IDs that index the
+	 * device-wide resource heap. Zero keeps one descriptor binding per member and refuses the Tier 2
+	 * forms that cannot be represented that way. */
+	uint32_t argumentBuffersTier2;
 } MslcOptions;
 
 /* Fills options with the defaults: stage inferred, local size 1/1/1, combined
  * descriptor set, no source path, no include directories and no predefined macros. */
 void mslc_default_options(MslcOptions* options);
+
+/* Fills limits with the defaults used by mslc_translate and
+ * mslc_compile_library. */
+void mslc_default_translation_limits(MslcTranslationLimits* limits);
 
 /* Translates MSL source to a SPIR-V module.
  *
@@ -131,6 +158,36 @@ void mslc_default_options(MslcOptions* options);
 int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
 
+/* One independently compiled source unit for mslc_translate_libraries. The first unit holds the entry points;
+ * later units are dynamic libraries in symbol lookup order. Each unit is preprocessed with its own options. */
+typedef struct {
+	const char* source;
+	size_t sourceLength;
+	const MslcOptions* options;
+} MslcSourceUnit;
+
+/* Compiles independently preprocessed source units into one Vulkan module. File-scope declarations stay private
+ * to their unit. A helper declared but not defined in a unit resolves to the first later unit that exports a
+ * non-static definition of its name. The outputs and status codes are those of mslc_translate. */
+int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
+
+/* As mslc_translate, with limits for this attempt. cancelFlag may be NULL. */
+int mslc_translate_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
+	const MslcTranslationLimits* limits, const uint32_t* cancelFlag,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
+
+/* Translates one named entry point. Mesh entry points with different output
+ * limits or topologies require separate Vulkan modules. The other arguments
+ * and ownership rules are the same as mslc_translate(). */
+int mslc_translate_entry_point(const char* source, size_t sourceLength, const char* entryPoint,
+	const MslcOptions* options, uint8_t** outSpirv, size_t* outSpirvSize,
+	char** outReflection, char** outError);
+
+/* As mslc_translate_libraries, with one named entry point. */
+int mslc_translate_libraries_entry_point(const MslcSourceUnit* units, size_t unitCount,
+	const char* entryPoint, uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
+
 /* Compiles a translation unit to a Universal SPIR-V 1.5 Linkage object, to be
  * joined with others by a linker. A genuinely empty unit (only comments,
  * preprocessing, semicolons and using namespace metal;) gives an empty object.
@@ -146,6 +203,11 @@ int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* o
  * a requested diagnostic also uses mslc_free, but may be NULL on allocation failure.
  * No C++ exception escapes this function. */
 int mslc_compile_library(const char* source, size_t sourceLength, const MslcOptions* options,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outError);
+
+/* As mslc_compile_library, with limits for this attempt. cancelFlag may be NULL. */
+int mslc_compile_library_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
+	const MslcTranslationLimits* limits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outError);
 
 /* Validates a module with SPIRV-Tools if mslc was built with that support.

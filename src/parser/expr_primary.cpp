@@ -132,7 +132,9 @@ ExpressionPtr Parser::foldStdArrayCall(ExpressionPtr& receiver) {
 	folded->kind = ExpressionKind::IntLiteral;
 	folded->intKind = ScalarKind::ULong;
 	folded->isSizeof = true;
-	folded->intValue = name == "back" ? *declared->arrayLength - 1 : *declared->arrayLength;
+	const uint32_t length = declared->isPatchControlPoint && _activePatchControlPoints
+		? *_activePatchControlPoints : *declared->arrayLength;
+	folded->intValue = name == "back" ? length - 1 : length;
 	if (name == "size" || name == "max_size") {
 		return folded;
 	}
@@ -304,7 +306,7 @@ std::vector<ExpressionPtr> Parser::parseArgumentList(const char* closing) {
 	std::vector<ExpressionPtr> arguments;
 
 	while (!at(TokenKind::RParen) && !at(TokenKind::EndOfFile)) {
-		arguments.push_back(parseAssignment());
+		arguments.push_back(at(TokenKind::LBrace) ? parseInitializerList() : parseAssignment());
 
 		if (!match(TokenKind::Comma)) {
 			break;
@@ -393,7 +395,48 @@ ExpressionPtr Parser::parsePrimary() {
 		throw CompileError(std::string(current().text));
 	}
 	if (at(TokenKind::StringLiteral)) {
-		throw CompileError(std::string("a string literal is not lowered; ") + kStringLimit);
+		if (!_indexedStringArgument || lookahead().kind != TokenKind::LBracket) {
+			throw CompileError(std::string("a string literal is not lowered; ") + kStringLimit);
+		}
+		const std::string spelling(current().text);
+		auto list = std::make_unique<Expression>();
+		list->kind = ExpressionKind::InitList;
+		list->line = line();
+		for (size_t i = 1; i + 1 < spelling.size(); ++i) {
+			unsigned char value = static_cast<unsigned char>(spelling[i]);
+			if (value == '\\' && i + 2 < spelling.size()) {
+				const char escaped = spelling[++i];
+				if (escaped >= '0' && escaped <= '7') {
+					value = static_cast<unsigned char>(escaped - '0');
+				} else if (escaped == 'n') { value = '\n'; }
+				else if (escaped == 't') { value = '\t'; }
+				else if (escaped == 'r') { value = '\r'; }
+				else if (escaped == '\\' || escaped == '\'' || escaped == '"') {
+					value = static_cast<unsigned char>(escaped);
+				} else {
+					throw CompileError("this escape sequence in a string literal is not lowered");
+				}
+			}
+			auto element = std::make_unique<Expression>();
+			element->kind = ExpressionKind::IntLiteral;
+			element->line = list->line;
+			element->intKind = ScalarKind::Char;
+			element->intValue = value;
+			list->elements.push_back({ {}, std::move(element) });
+		}
+		auto terminator = std::make_unique<Expression>();
+		terminator->kind = ExpressionKind::IntLiteral;
+		terminator->line = list->line;
+		terminator->intKind = ScalarKind::Char;
+		list->elements.push_back({ {}, std::move(terminator) });
+		Type type;
+		type.scalar = ScalarKind::Char;
+		type.arrayLength = static_cast<uint32_t>(list->elements.size());
+		type.isStdArray = true;
+		list->constructType = type;
+		advance();
+		measure(*list);
+		return list;
 	}
 
 	// L"x", u8"x", R"(x)": the lexer reads the prefix as an identifier glued to a string.
@@ -493,6 +536,8 @@ ExpressionPtr Parser::parsePrimary() {
 			throw CompileError("expected '(' after type \"" + typeName(type) + "\"");
 		}
 		advance();
+		const RestoreFlag indexedString(_indexedStringArgument,
+			type.isScalar() && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar));
 		expression->arguments = parseArgumentList("to close a constructor's argument list");
 		measure(*expression);
 		return expression;
@@ -688,6 +733,8 @@ ExpressionPtr Parser::parsePrimary() {
 			expression->kind = ExpressionKind::Construct;
 			expression->line = line();
 			expression->constructType = type;
+			const RestoreFlag indexedString(_indexedStringArgument,
+				type.isScalar() && (type.scalar == ScalarKind::Char || type.scalar == ScalarKind::UChar));
 			expression->arguments = parseArgumentList("to close a constructor's argument list");
 			measure(*expression);
 			return expression;

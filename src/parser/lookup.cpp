@@ -451,7 +451,8 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		if (!stdlibTargets.empty()) {
 			return pick(stdlibTargets, last);
 		}
-		if ((last == "component" || last == "simd_vote" || last == "quad_vote" || last == "mem_flags") && libraryNominatedFromHere()) {
+		if ((last == "component" || last == "simd_vote" || last == "quad_vote" || last == "mem_flags"
+			|| last == "imageblock_data_rate") && libraryNominatedFromHere()) {
 			return "metal::" + last;
 		}
 		return last;
@@ -646,7 +647,7 @@ std::string Parser::resolveNameUnchecked(const QualifiedName& name, std::vector<
 		return joinParts(parts, 0, parts.size());
 	}
 	// mem_flags::mem_device is taken without a using directive too.
-	if (!found && parts.size() == 2 && parts.front() == "mem_flags") {
+	if (!found && parts.size() == 2 && (parts.front() == "mem_flags" || parts.front() == "imageblock_data_rate")) {
 		return std::string(kStdlibNamespace) + "::" + spelled;
 	}
 	if (!found) {

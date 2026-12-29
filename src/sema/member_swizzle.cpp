@@ -247,6 +247,10 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		// A helper that returns a struct, including a struct's constructor, which
 		// is one.
 		case ExpressionKind::Call: {
+			std::string imageblockMethod;
+			if (isImageblockCall(expression, &imageblockMethod) && imageblockMethod == "read" && _imageblock) {
+				return _imageblock->structure;
+			}
 			if (const Expression* object = operatorCall(expression)) {
 				return structOf(*object);
 			}
@@ -712,6 +716,8 @@ Id Emitter::emitMemberAddress(const Expression& expression, Id& outFieldType, bo
 		? nullptr : _unit.findStruct(current.namedType);
 	const bool structPlace = arrayInBuffer && held && structHolds(_unit, *held, kHoldsDescriptors | kHoldsPointers);
 	outFieldType = structPlace || (current.isPointer && arrayInBuffer) ? InvalidId
+		: _options.argumentBuffersTier2 && current.resource != ResourceKind::None && arrayInBuffer
+			? _types.scalar(ScalarKind::ULong)
 		// A value struct holds a pointer in its own form, not as the pointee.
 		: current.isPointer && !current.arrayLength ? _types.pointerMember(current)
 		: current.arrayLength && !current.isPointer ? arrayTypeOf(current) : declaredTypeOf(current);

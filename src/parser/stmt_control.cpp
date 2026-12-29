@@ -492,7 +492,8 @@ StatementPtr Parser::parseForStatement() {
 				&& !objectHidesTag(name) && (resolveTypeName(name, probe) || isTypeQualifier(name)
 					|| atCoherentQualifier(_position)
 					|| (_unit.findStruct(name) != nullptr && !localHidesStruct)))
-			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
+			|| atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup")
+			|| atKeyword("threadgroup_imageblock") || atKeyword("thread")
 			|| atLibraryVec(vecTokens) || atLibraryAtomic(vecTokens) || atInterpolant(vecTokens) || atTraitType(vecTokens)
 			|| atElaboratedStructLocal();
 

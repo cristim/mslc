@@ -7,6 +7,7 @@
 // uses of the evaluator in constexpr_fold.cpp.
 
 #include "sema/internal.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -79,6 +80,7 @@ private:
 
 	class Guard {
 		ConstexprEvaluator& evaluator;
+		TranslationBudget::Nesting budgetNesting { "constant evaluation" };
 	public:
 		explicit Guard(ConstexprEvaluator& owner): evaluator(owner) {
 			if (evaluator.nesting >= kMaxNesting) {

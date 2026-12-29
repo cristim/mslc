@@ -1,4 +1,5 @@
 #include "sema/emitter.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -28,14 +29,31 @@ std::string jsonString(const std::string& text) {
 // _entryPoint, which the caller points at the one being emitted. functionType
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
-	declareParameters();
-	declareStageOutputs();
+	const bool fragmentImageblock = _entryPoint->stage == Stage::Fragment && (
+		std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+			[](const Parameter& parameter) { return parameter.attributes.imageblockData; })
+		|| (structValue(_entryPoint->returnType) && std::any_of(structValue(_entryPoint->returnType)->fields.begin(),
+			structValue(_entryPoint->returnType)->fields.end(),
+			[](const StructField& field) { return field.attributes.imageblockData; })));
+	if (fragmentImageblock) {
+		// Fragment imageblock access needs ordered fragment storage. Keep the entry point available for the API's
+		// required pipeline-creation error without emitting code which could be run accidentally.
+		_imageblockReflection = "\t\t\t\"fragment_imageblock\": true,\n";
+	} else {
+		declareParameters();
+		declareStageOutputs();
+	}
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
 	if (_entryPoint->stage == Stage::Vertex) {
-		model = spirv::ExecutionModel::Vertex;
+		model = _entryPoint->patchTopology
+			? spirv::ExecutionModel::TessellationEvaluation : spirv::ExecutionModel::Vertex;
 	} else if (_entryPoint->stage == Stage::Fragment) {
 		model = spirv::ExecutionModel::Fragment;
+	} else if (_entryPoint->stage == Stage::Object) {
+		model = spirv::ExecutionModel::TaskEXT;
+	} else if (_entryPoint->stage == Stage::Mesh) {
+		model = spirv::ExecutionModel::MeshEXT;
 	}
 
 	// The entry point's own id has to exist before it is named in
@@ -68,7 +86,18 @@ void Emitter::emitEntryPoint(Id functionType) {
 	_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
 		static_cast<uint32_t>(spirv::ExecutionMode::SignedZeroInfNanPreserve), 32u });
 	_entryPointIds.push_back(_entryPointId);
-	if (_entryPoint->stage == Stage::Kernel) {
+	if (_entryPoint->patchTopology) {
+		_types.requireCapability(spirv::Capability::Tessellation);
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(*_entryPoint->patchTopology == PatchTopology::Triangle
+				? spirv::ExecutionMode::Triangles : spirv::ExecutionMode::Quads) });
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::SpacingEqual) });
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::VertexOrderCw) });
+	}
+	if (_entryPoint->stage == Stage::Kernel || _entryPoint->stage == Stage::Object
+		|| _entryPoint->stage == Stage::Mesh) {
 		// The workgroup size is a spec constant rather than a literal, so
 		// indium can supply Metal's threadsPerThreadgroup through
 		// VkSpecializationInfo at pipeline creation. A literal would be baked
@@ -138,6 +167,22 @@ void Emitter::emitEntryPoint(Id functionType) {
 				_localSize[0], _localSize[1], _localSize[2] });
 		}
 	}
+	if (_entryPoint->stage == Stage::Mesh) {
+		const auto mesh = std::find_if(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+			[](const Parameter& parameter) { return parameter.type.isMesh; });
+		if (mesh == _entryPoint->parameters.end()) {
+			throw CompileError("a mesh function needs one metal::mesh parameter");
+		}
+		_builder.setSection(spirv::Section::ExecutionModes);
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::OutputVertices), mesh->type.meshMaxVertices });
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::OutputPrimitivesEXT), mesh->type.meshMaxPrimitives });
+		const auto topology = mesh->type.meshTopology == MeshTopology::Point ? spirv::ExecutionMode::OutputPoints
+			: mesh->type.meshTopology == MeshTopology::Line ? spirv::ExecutionMode::OutputLinesEXT
+			: spirv::ExecutionMode::OutputTrianglesEXT;
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId, static_cast<uint32_t>(topology) });
+	}
 
 	if (_entryPoint->stage == Stage::Fragment) {
 		// Vulkan requires one of the two origin modes on a fragment entry
@@ -148,6 +193,19 @@ void Emitter::emitEntryPoint(Id functionType) {
 		if (_entryPoint->earlyFragmentTests) {
 			_builder.emit(spirv::OpExecutionMode, { _entryPointId,
 				static_cast<uint32_t>(spirv::ExecutionMode::EarlyFragmentTests) });
+		}
+		if (_rasterOrderGroup) {
+			if (!_interlockExtensionDeclared) {
+				std::vector<uint32_t> extension;
+				spirv::Builder::appendString(extension, "SPV_EXT_fragment_shader_interlock");
+				_builder.emit(spirv::OpExtension, extension);
+				_interlockExtensionDeclared = true;
+			}
+			_types.requireCapability(_perSample ? spirv::Capability::FragmentShaderSampleInterlockEXT
+				: spirv::Capability::FragmentShaderPixelInterlockEXT);
+			_builder.emit(spirv::OpExecutionMode, { _entryPointId, static_cast<uint32_t>(_perSample
+				? spirv::ExecutionMode::SampleInterlockOrderedEXT
+				: spirv::ExecutionMode::PixelInterlockOrderedEXT) });
 		}
 		if (const StructDecl* decl = structValue(_entryPoint->returnType)) {
 			for (const StructField& field: decl->fields) {
@@ -177,13 +235,58 @@ void Emitter::emitEntryPoint(Id functionType) {
 	}
 
 	_builder.setSection(spirv::Section::Functions);
+	const Id bodyFunction = _rasterOrderGroup ? _builder.nextId() : _entryPointId;
 	// The function's own id has to be the one the entry point names, so it
 	// is written explicitly rather than taken from the emit's return.
-	_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
+	_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, bodyFunction,
 		{ kFunctionControlNone, functionType });
 	const Id entryBlock = _builder.nextId();
 	const size_t body = _builder.functionsMark();
 	beginBlock(entryBlock);
+	if (fragmentImageblock) {
+		terminate(spirv::OpReturn, { });
+		_builder.emit(spirv::OpFunctionEnd, { });
+		return;
+	}
+
+	if (_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) {
+		_meshExitLabel = _builder.nextId();
+		_meshActiveVariable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, _boolType),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { _meshActiveVariable,
+			_builder.emitDeclTyped(spirv::OpConstantTrue, _boolType, {}) });
+		if (_entryPoint->stage == Stage::Object) {
+			if (_objectGridVariable == InvalidId) {
+				throw CompileError("an object function needs a mesh_grid_properties parameter");
+			}
+			_builder.emit(spirv::OpStore, { _objectGridVariable,
+				_types.zero(_types.vector(ScalarKind::UInt, 3)) });
+		} else {
+			const Id invocation = _builder.emitTyped(spirv::OpLoad, _uintType,
+				{ subgroupBuiltin(spirv::BuiltIn::LocalInvocationIndex) });
+			const Id firstInvocation = _builder.emitTyped(spirv::OpIEqual, _boolType,
+				{ invocation, constantU32(0) });
+			const Id initialize = _builder.nextId();
+			const Id initialized = _builder.nextId();
+			_builder.emit(spirv::OpSelectionMerge, { initialized, kSelectionControlNone });
+			terminate(spirv::OpBranchConditional, { firstInvocation, initialize, initialized });
+			beginBlock(initialize);
+			_builder.emit(spirv::OpStore, { _meshPrimitiveCountVariable, constantU32(0) });
+			const uint32_t lanes = _meshType.meshTopology == MeshTopology::Point ? 1
+				: _meshType.meshTopology == MeshTopology::Line ? 2 : 3;
+			_builder.emit(spirv::OpStore, { _meshCullStagingVariable,
+				_types.zero(_types.array(_uintType, _meshType.meshMaxPrimitives)) });
+			_builder.emit(spirv::OpStore, { _meshIndicesStagingVariable,
+				_types.zero(_types.array(_uintType, _meshType.meshMaxPrimitives * lanes)) });
+			terminate(spirv::OpBranch, { initialized });
+			beginBlock(initialized);
+			_builder.emit(spirv::OpControlBarrier,
+				{ constantU32(2), constantU32(2), constantU32(0x108) });
+			_builder.emit(spirv::OpSetMeshOutputsEXT,
+				{ constantU32(_meshType.meshMaxVertices), constantU32(_meshType.meshMaxPrimitives) });
+		}
+	}
 	preloadBufferBases();
 	loadStageInputs();
 	loadSizeBuiltins();
@@ -191,12 +294,36 @@ void Emitter::emitEntryPoint(Id functionType) {
 	localizeBuiltins();
 	emitGridMask();
 	makeReassignedPointersVariables(_entryPoint->parameters, *_entryPoint->body);
+	_helper = nullptr;
 	emitFunctionBody(*_entryPoint->body);
-	if (!_terminated) {
+	if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) && !_terminated) {
+		terminate(spirv::OpBranch, { _meshExitLabel });
+	}
+	if (_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) {
+		beginBlock(_meshExitLabel);
+		_builder.emit(spirv::OpControlBarrier,
+			{ constantU32(2), constantU32(2), constantU32(0x108) });
+		finishMeshEntryPoint();
+	} else if (!_terminated) {
 		terminate(spirv::OpReturn, { });
 	}
 	placePrologue(body, entryBlock);
 	_builder.emit(spirv::OpFunctionEnd, { });
+	if (_rasterOrderGroup) {
+		_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
+			{ kFunctionControlNone, functionType });
+		beginBlock(_builder.nextId());
+		// The interlock orders execution. The barriers make the previous fragment's writes visible.
+		const Id scope = constantU32(5); // QueueFamily
+		constexpr uint32_t memory = 0x40 | 0x800; // UniformMemory | ImageMemory
+		_builder.emitNoResult(spirv::OpBeginInvocationInterlockEXT, {});
+		_builder.emitNoResult(spirv::OpMemoryBarrier, { scope, constantU32(memory | 0x4002) }); // Acquire | MakeVisible
+		_builder.emitTyped(spirv::OpFunctionCall, _voidType, { bodyFunction });
+		_builder.emitNoResult(spirv::OpMemoryBarrier, { scope, constantU32(memory | 0x2004) }); // Release | MakeAvailable
+		_builder.emitNoResult(spirv::OpEndInvocationInterlockEXT, {});
+		terminate(spirv::OpReturn, {});
+		_builder.emit(spirv::OpFunctionEnd, {});
+	}
 	flushDeferredFunctions();
 
 	// The helpers this entry point called, and the ones those called.
@@ -291,6 +418,7 @@ void Emitter::emitLibraryHelpers() {
 		if (!isExported(helper)) {
 			continue;
 		}
+		TranslationBudget::currentFunction();
 		if (std::any_of(helper.parameters.begin(), helper.parameters.end(),
 			[](const Parameter& parameter) { return parameter.type.isPointer; })) {
 			throw CompileError("helper \"" + helper.name + "\" takes a pointer parameter, which is lowered "
@@ -318,6 +446,14 @@ void Emitter::emitLibraryHelpers() {
 std::string Emitter::run() {
 	_builder.setSection(spirv::Section::Capabilities);
 	_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::Shader) });
+	if (std::any_of(_unit.functions.begin(), _unit.functions.end(), [](const FunctionDecl& function) {
+		return function.stage == Stage::Object || function.stage == Stage::Mesh;
+	})) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::MeshShadingEXT) });
+		std::vector<uint32_t> extension;
+		spirv::Builder::appendString(extension, "SPV_EXT_mesh_shader");
+		_builder.emit(spirv::OpExtension, extension);
+	}
 	if (_options.linkageObject) {
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::Linkage) });
 	}
@@ -338,13 +474,11 @@ std::string Emitter::run() {
 	}
 
 	_builder.setSection(spirv::Section::MemoryModel);
-	// PhysicalStorageBuffer64, because a buffer is reached by the address the
-	// binding-0 block hands the shader rather than by a descriptor of its own.
+	// PhysicalStorageBuffer64 lets the shader reach buffers through the addresses in binding 0.
 	_builder.emit(spirv::OpMemoryModel,
 		{ static_cast<uint32_t>(spirv::AddressingModel::PhysicalStorageBuffer64),
 		  static_cast<uint32_t>(_unit.deviceCoherence
 			  ? spirv::MemoryModel::Vulkan : spirv::MemoryModel::GLSL450) });
-
 
 	_uintType = _types.scalar(ScalarKind::UInt);
 	_intType = _types.scalar(ScalarKind::Int);
@@ -425,9 +559,10 @@ std::string Emitter::run() {
 	document += "\t\"entry_points\": [\n";
 
 	for (size_t k = 0; k < _entryPoints.size(); ++k) {
+		TranslationBudget::currentFunction();
 		_entryPoint = _entryPoints[k];
 		if (!_entryPoint->expansionError.empty()) {
-			throw CompileError(_entryPoint->expansionError);
+			throw CompileError(std::to_string(_entryPoint->line) + ": " + _entryPoint->expansionError);
 		}
 
 		// Per entry point rather than per module: a name bound in one
@@ -445,6 +580,10 @@ std::string Emitter::run() {
 			_interface.push_back(array.variable);
 		}
 		_reflection.clear();
+		_imageblockReflection.clear();
+		_imageblock.reset();
+		_staticThreadgroupMemoryLength = 0;
+		_argumentTypeReflection.clear();
 		_textureEntryEnds.clear();
 		_pixelSampledTextures.clear();
 		_argumentBuffers.clear();
@@ -462,29 +601,65 @@ std::string Emitter::run() {
 		_sizeBuiltins.clear();
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
+		_tileWorkgroupVariable = InvalidId;
 		_numWorkgroupsVariable = InvalidId;
 		_masksGridSize = false;
 		_stageInputs.clear();
+		_stageInputGroups.clear();
 		_loadedParameters.clear();
 		_inputBuiltins.clear();
 		_attachmentIndices.clear();
 		_hasFragCoordInput = false;
 		_fragCoordParameter = nullptr;
 		_perSample = false;
+		_rasterOrderGroup = false;
+		_nextPatchBuiltinLocation = 0;
 		_terminated = false;
+		_meshPayloadVariable = InvalidId;
+		_meshPayloadType = {};
+		_meshPayloadSize = 0;
+		_meshPayloadAlignment = 0;
+		_meshType = {};
+		_meshVertexFields.clear();
+		_meshPrimitiveFields.clear();
+		_meshIndicesVariable = InvalidId;
+		_meshIndicesStagingVariable = InvalidId;
+		_meshCullVariable = InvalidId;
+		_meshCullStagingVariable = InvalidId;
+		_meshPrimitiveCountVariable = InvalidId;
+		_objectGridVariable = InvalidId;
+		_meshExitLabel = InvalidId;
+		_meshActiveVariable = InvalidId;
+		_meshMayHaveReturned = false;
+		_selectionMerges.clear();
+		_meshHasExplicitCull = false;
 
-		emitEntryPoint(functionType);
-		finishPushBlock();
-		markPixelSampledTextures();
+		try {
+			emitEntryPoint(functionType);
+			finishPushBlock();
+			markPixelSampledTextures();
+		} catch (const CompileError& error) {
+			throw CompileError(std::to_string(_entryPoint->line) + ": " + error.what());
+		}
 
 		document += "\t\t{\n";
 		document += "\t\t\t\"name\": " + jsonString(_entryPoint->apiName()) + ",\n";
 		document += std::string("\t\t\t\"stage\": \"")
 			+ (_entryPoint->stage == Stage::Kernel ? "compute"
-				: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
+				: _entryPoint->stage == Stage::Vertex ? "vertex"
+				: _entryPoint->stage == Stage::Fragment ? "fragment"
+				: _entryPoint->stage == Stage::Object ? "object" : "mesh")
 			+ "\",\n";
 		if (_entryPoint->userAnnotation) {
 			document += "\t\t\t\"user_annotation\": " + jsonString(*_entryPoint->userAnnotation) + ",\n";
+		}
+		if (_entryPoint->patchTopology) {
+			document += "\t\t\t\"patch_type\": \"" + std::string(*_entryPoint->patchTopology == PatchTopology::Triangle
+				? "triangle" : "quad") + "\",\n";
+			if (_entryPoint->patchControlPoints) {
+				document += "\t\t\t\"patch_control_point_count\": "
+					+ std::to_string(*_entryPoint->patchControlPoints) + ",\n";
+			}
 		}
 		const std::array<uint32_t, 3> size = _entryPoint->requiredThreads.value_or(std::array<uint32_t, 3> {
 			_options.localSizeX, _options.localSizeY, _options.localSizeZ });
@@ -494,22 +669,52 @@ std::string Emitter::run() {
 		if (_entryPoint->requiredThreads) {
 			document += "\t\t\t\"required_threads_per_threadgroup\": " + sizeJson;
 		}
+		if (_entryPoint->maxTotalThreadsPerThreadgroup) {
+			document += "\t\t\t\"max_total_threads_per_threadgroup\": "
+				+ std::to_string(_entryPoint->maxTotalThreadsPerThreadgroup) + ",\n";
+		}
+		if (_entryPoint->maxTotalThreadgroupsPerMeshGrid) {
+			document += "\t\t\t\"max_total_threadgroups_per_mesh_grid\": "
+				+ std::to_string(_entryPoint->maxTotalThreadgroupsPerMeshGrid) + ",\n";
+		}
+		if (_meshPayloadVariable != InvalidId) {
+			document += "\t\t\t\"payload_memory_length\": " + std::to_string(_meshPayloadSize) + ",\n";
+			document += "\t\t\t\"payload_memory_alignment\": " + std::to_string(_meshPayloadAlignment) + ",\n";
+		}
+		if (_entryPoint->stage == Stage::Mesh) {
+			document += "\t\t\t\"mesh_shared_memory_length\": "
+				+ std::to_string(_meshType.meshMaxPrimitives *
+					((_meshType.meshTopology == MeshTopology::Point ? 1
+						: _meshType.meshTopology == MeshTopology::Line ? 2 : 3) + 1) * sizeof(uint32_t)) + ",\n";
+		}
 		if (_masksGridSize) {
 			document += "\t\t\t\"grid_size_spec_ids\": [" + std::to_string(kGridSizeSpecializationID) + ", "
 				+ std::to_string(kGridSizeSpecializationID + 1) + ", "
 				+ std::to_string(kGridSizeSpecializationID + 2) + "],\n";
+		}
+		document += _imageblockReflection;
+		if (_staticThreadgroupMemoryLength) {
+			document += "\t\t\t\"static_threadgroup_memory_length\": "
+				+ std::to_string(_staticThreadgroupMemoryLength) + ",\n";
 		}
 		const std::set<const FunctionDecl*> reached = reachedFunctions();
 		if (std::any_of(reached.begin(), reached.end(),
 			[&](const FunctionDecl* function) { return _numSamplesReaders.count(function) > 0; })) {
 			document += "\t\t\t\"num_samples_spec_id\": " + std::to_string(kNumSamplesSpecializationID) + ",\n";
 		}
-		const std::string functionConstants = functionConstantsJson();
+		const std::string functionConstants = functionConstantsJson(reached);
 		if (!functionConstants.empty()) {
 			document += "\t\t\t\"function_constants\": [" + functionConstants + "\n\t\t\t],\n";
 		}
+		const std::string optionalFunctionConstants = optionalFunctionConstantIndicesJson(reached);
+		if (!optionalFunctionConstants.empty()) {
+			document += "\t\t\t\"optional_function_constant_indices\": [" + optionalFunctionConstants + "],\n";
+		}
 		document += textureFlagsJson();
 		document += storageMipCountsJson();
+		if (!_argumentTypeReflection.empty()) {
+			document += "\t\t\t\"argument_types\": [" + _argumentTypeReflection + "\n\t\t\t],\n";
+		}
 		document += "\t\t\t\"bindings\": [\n";
 		document += _reflection;
 		document += "\t\t\t],\n";
@@ -553,9 +758,13 @@ std::string Emitter::run() {
 	// interface comes before one about how two of them pair up.
 	checkStageInterfacesAgree();
 
-	// Last, over the instructions that survived.
-	if (_unit.deviceCoherence && !_builder.makeDeviceCoherent(constantU32(1))) {
-		throw CompileError("this use of memory in a module with coherent device memory is not lowered");
+	// Lower the memory accesses in the entry points and all the helpers they emitted.
+	if (_unit.deviceCoherence || _interlockExtensionDeclared) {
+		if (!_unit.deviceCoherence) _types.requireCapability(spirv::Capability::VulkanMemoryModel);
+		const Id scope = constantU32(_unit.deviceCoherence ? 1 : 5);
+		if (!_builder.makeDeviceCoherent(scope)) {
+			throw CompileError("this use of memory with the Vulkan memory model is not lowered");
+		}
 	}
 
 	return document;
@@ -571,7 +780,7 @@ std::string emitSettled(spirv::Builder& builder, const TranslationUnit& unit,
 	bool lowerDeadCode = false, bool* sawDeadCode = nullptr) {
 	for (;;) {
 		spirv::Builder attempt = builder;
-		TypeTable types(attempt, unit);
+		TypeTable types(attempt, unit, options.argumentBuffersTier2);
 		TextureFlagNeeds found;
 		Emitter emitter(attempt, unit, entryPoints, options, types, needs, found);
 		if (lowerDeadCode) {
@@ -614,6 +823,7 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 			}
 			ModuleOptions probe = options;
 			probe.exportOnly = std::set<std::string> { helper.name };
+			TranslationBudget::currentFunction();
 			spirv::Builder scratch;
 			TextureFlagNeeds needs;
 			try {

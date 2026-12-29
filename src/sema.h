@@ -21,6 +21,7 @@ namespace mslc {
 class TypeTable {
 	spirv::Builder& _builder;
 	const TranslationUnit& _unit;
+	bool _argumentBuffersTier2;
 
 	std::map<uint32_t, spirv::Id> _scalars;
 	std::map<spirv::Id, uint32_t> _widthOfScalar;
@@ -87,8 +88,8 @@ private:
 		const std::vector<spirv::Id>& valueTypes);
 
 public:
-	TypeTable(spirv::Builder& builder, const TranslationUnit& unit):
-		_builder(builder), _unit(unit) {}
+	TypeTable(spirv::Builder& builder, const TranslationUnit& unit, bool argumentBuffersTier2):
+		_builder(builder), _unit(unit), _argumentBuffersTier2(argumentBuffersTier2) {}
 
 	spirv::Id voidType();
 	spirv::Id scalar(ScalarKind kind);
@@ -342,6 +343,8 @@ struct ModuleOptions {
 	bool maskGridSize = false;
 	// get_num_mip_levels() on a write or read_write texture reads a push constant instead of giving 1
 	bool storageMipCounts = false;
+	// Argument-buffer resource IDs index the device-wide heap instead of one descriptor per member.
+	bool argumentBuffersTier2 = false;
 	// A Linkage object rather than a Vulkan executable: it may have no entry point,
 	// exports the helpers it defines, and may call a helper it only declares.
 	bool linkageObject = false;

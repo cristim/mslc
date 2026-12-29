@@ -147,7 +147,7 @@ FunctionTemplate Parser::readGenericLambda(const LambdaFrame& frame, const std::
 		angles += at(TokenKind::Less) ? 1 : at(TokenKind::Greater) ? -1 : at(TokenKind::ShiftRight) ? -2 : 0;
 		declaration.tokens.push_back(current());
 		spaced = spaced || atKeyword("thread") || atKeyword("device") || atKeyword("constant")
-			|| atKeyword("threadgroup");
+			|| atKeyword("threadgroup") || atKeyword("threadgroup_imageblock");
 		if (isAuto && !spaced && !named && (at(TokenKind::Ampersand) || at(TokenKind::AndAnd))) {
 			throw CompileError("reference type must have explicit address space qualifier");
 		}

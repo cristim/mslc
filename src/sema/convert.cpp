@@ -12,6 +12,9 @@ Id Emitter::constantU64(uint64_t value) {
 }
 
 Id Emitter::declaredTypeOf(const Type& type) {
+	if (type.isMesh || type.isMeshGridProperties) {
+		return _uintType;
+	}
 	// A pointer and an array are not one value each, and answering with the
 	// base type says something narrower than the type that was asked about. A
 	// *local* of one of them is then declared as a base, and its initialiser is
@@ -287,7 +290,9 @@ std::pair<Id, Id> Emitter::bufferParamTypes(const Type& type) {
 	// A cast, local or helper parameter could copy an argument buffer's struct whole, which would move its data and
 	// not its textures and samplers.
 	if (const StructDecl* decl = type.namedType.empty() ? nullptr : _unit.findStruct(type.namedType)) {
-		requireNoResourceMembers(*decl);
+		if (!_options.argumentBuffersTier2 || !isArgumentBufferStruct(_unit, *decl)) {
+			requireNoResourceMembers(*decl);
+		}
 	}
 	const Id pointee = type.namedType.empty()
 		? declaredTypeOf(type)
@@ -695,6 +700,7 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 		}
 		const auto alias = _functionConstantDefinedAliases.find(expression.name);
 		if (alias != _functionConstantDefinedAliases.end()) {
+			_functionConstantDefinedReads[_helper ? _helper : _entryPoint].insert(alias->second);
 			return functionConstantValue(alias->second, true);
 		}
 		if (_derivedFunctionConstants.count(expression.name)) {

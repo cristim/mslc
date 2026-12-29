@@ -101,6 +101,12 @@ Id Emitter::textureIndexArgument(const Binding& texture, bool testsNull) {
 // emitted, so this runs with the other resource declarations.
 void Emitter::declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources) {
 	bool needed = false;
+	if (_imageblock && _imageblock->implicit) {
+		for (const Imageblock::Attachment& attachment: _imageblock->attachments) {
+			needed = needed || attachment.field->type.scalar == ScalarKind::Half
+				|| attachment.field->type.scalar == ScalarKind::Float;
+		}
+	}
 	for (const auto& [index, parameter]: resources) {
 		(void)index;
 		if (writesColour(parameter->type)) {
@@ -124,8 +130,10 @@ void Emitter::declareTextureFlags(const std::vector<std::pair<size_t, const Para
 		return;
 	}
 
-	// Each stage has its own range: vertex and compute start at 0, fragment follows the vertex range.
-	_textureFlags.offset = _entryPoint->stage == Stage::Fragment ? kFlagBytes : 0;
+	// Match Iridium's 32-byte ranges so stages from either compiler can share a pipeline.
+	_textureFlags.offset = _entryPoint->stage == Stage::Fragment ? kFlagBytes
+		: _entryPoint->stage == Stage::Object ? 2 * kFlagBytes
+		: _entryPoint->stage == Stage::Mesh ? 3 * kFlagBytes : 0;
 	// With the counts, the block's members are known only after the body, so only its id is taken here.
 	_textureFlags.variable = _options.storageMipCounts ? _builder.nextId() : declarePushBlock(InvalidId);
 	_interface.push_back(_textureFlags.variable);
@@ -332,6 +340,31 @@ Id Emitter::encodeSrgbWrite(Id texel, const Binding& texture) {
 		{ _builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 0 }),
 			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 1 }),
 			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { encoded, 2 }), alpha });
+	return _builder.emitTyped(spirv::OpSelect, vector4, { textureFlagBit(texture, true), combined, texel });
+}
+
+Id Emitter::decodeSrgbRead(Id texel, const Binding& texture) {
+	if (!texture.hasMetalIndex || _textureFlags.variable == InvalidId) {
+		return texel;
+	}
+	constexpr uint32_t kPow = 26;
+	const Id vector4 = _builder.typeOf(texel);
+	const Id bool4 = _types.vector(ScalarKind::Bool, 4);
+	const Id low = _builder.emitTyped(spirv::OpFDiv, vector4,
+		{ texel, packFloatConstant(vector4, 12.92f) });
+	const Id shifted = _builder.emitTyped(spirv::OpFDiv, vector4,
+		{ _builder.emitTyped(spirv::OpFAdd, vector4, { texel, packFloatConstant(vector4, 0.055f) }),
+			packFloatConstant(vector4, 1.055f) });
+	const Id high = glslInstruction(kPow, vector4, { shifted, packFloatConstant(vector4, 2.4f) });
+	const Id isLow = _builder.emitTyped(spirv::OpFOrdLessThanEqual, bool4,
+		{ texel, packFloatConstant(vector4, 0.04045f) });
+	const Id decoded = _builder.emitTyped(spirv::OpSelect, vector4, { isLow, low, high });
+	const Id floatType = _types.scalar(ScalarKind::Float);
+	const Id alpha = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { texel, 3 });
+	const Id combined = _builder.emitTyped(spirv::OpCompositeConstruct, vector4,
+		{ _builder.emitTyped(spirv::OpCompositeExtract, floatType, { decoded, 0 }),
+			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { decoded, 1 }),
+			_builder.emitTyped(spirv::OpCompositeExtract, floatType, { decoded, 2 }), alpha });
 	return _builder.emitTyped(spirv::OpSelect, vector4, { textureFlagBit(texture, true), combined, texel });
 }
 

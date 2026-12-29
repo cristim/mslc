@@ -253,6 +253,7 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		if (wrapped) {
 			part.type = whole;
 			part.type.isStdArray = false;
+			part.type.isPatchControlPoint = false;
 			part.initializer = nameOf(holder, initializer.line);
 		} else if (decl) {
 			part.type = decl->fields[i].type;
@@ -272,6 +273,7 @@ void Emitter::emitBindingDeclaration(const VariableDeclaration& declaration, boo
 		emitReferenceDeclaration(part, &type);
 		if (wrapped) {
 			_bindings[part.name].pointeeMsl.isStdArray = false;
+			_bindings[part.name].pointeeMsl.isPatchControlPoint = false;
 		}
 	}
 }

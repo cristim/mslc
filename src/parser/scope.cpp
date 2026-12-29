@@ -9,7 +9,12 @@ bool sameType(const Type& a, const Type& b) {
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray && a.coherent == b.coherent;
+		&& a.isStdArray == b.isStdArray && a.isPatchControlPoint == b.isPatchControlPoint
+		&& a.coherent == b.coherent
+		&& a.isMesh == b.isMesh && a.isMeshGridProperties == b.isMeshGridProperties
+		&& a.meshVertexType == b.meshVertexType && a.meshPrimitiveType == b.meshPrimitiveType
+		&& a.meshMaxVertices == b.meshMaxVertices && a.meshMaxPrimitives == b.meshMaxPrimitives
+		&& a.meshTopology == b.meshTopology;
 }
 
 
@@ -87,6 +92,14 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.matrixColumns = alias->second.matrixColumns;
 	out.isPacked = alias->second.isPacked;
 	out.namedType = alias->second.namedType;
+	out.aliasName = std::string(text);
+	out.isMesh = alias->second.isMesh;
+	out.isMeshGridProperties = alias->second.isMeshGridProperties;
+	out.meshVertexType = alias->second.meshVertexType;
+	out.meshPrimitiveType = alias->second.meshPrimitiveType;
+	out.meshMaxVertices = alias->second.meshMaxVertices;
+	out.meshMaxPrimitives = alias->second.meshMaxPrimitives;
+	out.meshTopology = alias->second.meshTopology;
 	out.enumName = alias->second.enumName;
 	out.isAtomic = alias->second.isAtomic;
 	out.aligned = alias->second.aligned;
@@ -97,6 +110,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.arrayLength = alias->second.arrayLength;
 	out.innerArrayLengths = alias->second.innerArrayLengths;
 	out.isStdArray = alias->second.isStdArray;
+	out.isPatchControlPoint = alias->second.isPatchControlPoint;
 	// Only a function template's type parameter deduced from a texture or a sampler argument is one here: a
 	// typedef of a resource type is refused where it is written.
 	out.resource = alias->second.resource;

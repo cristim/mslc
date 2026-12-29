@@ -498,6 +498,15 @@ Emitter::ConversionCost Emitter::conversionCost(const OverloadArgument& argument
 			&& type.enumName == (argument.tag ? *argument.tag : std::string())
 			? exact(type.isConst ? 1 : 0) : none;
 	}
+	if (parameter.isReference && type.addressSpace == AddressSpace::ObjectData) {
+		if (argument.kind != OverloadArgument::Kind::Variable) { return none; }
+		const Expression& root = storeRoot(*argument.expression);
+		const Binding* binding = root.kind == ExpressionKind::Identifier ? findBinding(root) : nullptr;
+		const std::string* named = _types.structNameOf(_builder.typeOf(argument.value), nullptr);
+		return binding && binding->storageClass == spirv::StorageClass::TaskPayloadWorkgroupEXT
+			&& named && *named == type.namedType && (type.isConst || !binding->readOnly)
+			? exact(type.isConst ? 1 : 0) : none;
+	}
 	if (type.isPointer || type.arrayLength) {
 		if (parameter.referencedLength && argument.arrayElements() != parameter.referencedLength) {
 			return none;
@@ -1209,6 +1218,11 @@ Id Emitter::helperFunctionId(HelperFunction& helper) {
 				const Id element = bufferParamTypes(parameter.type).first;
 				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 					_types.hasStorageForm(element) ? _types.boolStorage(element) : element));
+			} else if (parameter.isReference && parameter.type.addressSpace == AddressSpace::ObjectData) {
+				// SPIR-V passes no pointer into the task payload to a function, so a helper takes a variable of its
+				// own, which the caller fills and, for a reference that can write, copies back.
+				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::Function,
+					declaredTypeOf(parameter.type)));
 			} else if (parameter.isDeviceReference()) {
 				helper.parameterTypes.push_back(_types.pointer(spirv::StorageClass::PhysicalStorageBuffer,
 					deviceReferentType(parameter.type)));
@@ -1497,6 +1511,23 @@ Id Emitter::emitHelperCall(const Expression& written, HelperFunction& generic, c
 		}
 		if (parameter.isDeviceReference()) {
 			const Id address = deviceReferenceArgument(*call.arguments[i], parameter, definition.name, i + 1);
+			if (parameter.type.enumName.empty()) {
+				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(address));
+			}
+			return address;
+		}
+		if (parameter.isReference && parameter.type.addressSpace == AddressSpace::ObjectData) {
+			Id address = InvalidId;
+			if (parameter.type.isConst) {
+				// Nothing to copy back, and a mesh function may not write its payload.
+				const Id type = declaredTypeOf(parameter.type);
+				const Id place = emitPlaceAddress(*call.arguments[i]);
+				address = _builder.emitDeclTyped(spirv::OpVariable, _types.pointer(spirv::StorageClass::Function, type),
+					{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+				_builder.emit(spirv::OpStore, { address, loadFrom(place, valueTypeAt(place)) });
+			} else {
+				address = referenceArgument(*call.arguments[i], parameter, definition.name, i + 1, copyOuts);
+			}
 			if (parameter.type.enumName.empty()) {
 				argumentOperands[i] = stdlibArgumentOperand(valueTypeAt(address));
 			}

@@ -491,6 +491,7 @@ private:
 	bool _deducingSignature = false;
 	// An instance's signature is being read without its body, to rank it against a call's other candidates.
 	bool _signatureOnly = false;
+	bool _indexedStringArgument = false;
 	// Indices into _unit.helpers already stamped by a class instance, so an enclosing instance leaves them.
 	std::set<size_t> _instanceHelpers;
 	// A parser that reads a function template instance declares no struct: the unit it fills is not the one
@@ -743,6 +744,8 @@ private:
 	bool atStdArray(size_t& nameTokens) const;
 	// array<T, N> after its qualifiers, folded into type as the array T[N] with isStdArray set.
 	void parseStdArray(Type& type, size_t nameTokens);
+	bool atPatchControlPoint(size_t& nameTokens) const;
+	void parsePatchControlPoint(Type& type, size_t nameTokens);
 	// Whether the cursor is at metal::atomic<, spelled with or without the namespace unless the file
 	// declares its own atomic; nameTokens is how many tokens the name takes.
 	bool atLibraryAtomic(size_t& nameTokens) const;
@@ -763,6 +766,7 @@ private:
 	bool atTraitType(size_t& nameTokens) const;
 	// vec<T, N>, packed_vec<T, N> or matrix<T, C, R> after its qualifiers, folded into type.
 	void parseLibraryVec(Type& type, size_t nameTokens);
+	void parseImageblockType(Type& type, size_t nameTokens);
 	void parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens);
 	// Whether a using directive in scope, directly or through the namespaces it nominates, reaches metal.
 	bool libraryNominatedFromHere() const;
@@ -1074,6 +1078,8 @@ private:
 	std::vector<Token>* _deferredMaxThreads = nullptr;
 	// The three arguments of the last [[required_threads_per_threadgroup]] parseAttributeList read.
 	std::array<uint32_t, 3> _threadgroupSize {};
+	// The patch count while its function body is parsed, for patch_control_point<T>::size().
+	std::optional<uint32_t> _activePatchControlPoints;
 	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
 	std::string parseAttributeString(const std::string& attribute);
 	// Refuses two entry points of one host-visible name, and a redefinition among overloaded ones.

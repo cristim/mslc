@@ -97,6 +97,11 @@ bool Emitter::isSingleVariable(const Binding& binding) const {
 
 const Binding* Emitter::arrayPointerBinding(const Expression& expression) const {
 	switch (expression.kind) {
+		case ExpressionKind::Call: {
+			std::string method;
+			if (!isImageblockCall(expression, &method) || method != "data") return nullptr;
+			return &_bindings.at(expression.left->left->name);
+		}
 		case ExpressionKind::Identifier: {
 			if (expression.fileScope) return nullptr;
 			const auto found = _bindings.find(expression.name);
@@ -146,6 +151,8 @@ bool Emitter::keepsPointerArgument(const Expression& call, const Expression& arg
 }
 
 bool Emitter::mentionsArrayPointer(const Expression& expression) {
+	std::string imageblockMethod;
+	if (isImageblockCall(expression, &imageblockMethod) && imageblockMethod == "data") return true;
 	if (expression.kind == ExpressionKind::Identifier && !expression.fileScope) {
 		const auto found = _bindings.find(expression.name);
 		return found != _bindings.end() && !found->second.pointerBase.empty();
@@ -166,6 +173,17 @@ std::optional<Emitter::ArrayPointerValue> Emitter::arrayPointerValue(const Expre
 	bool allowArray) {
 	const size_t line = expression.line;
 	switch (expression.kind) {
+		case ExpressionKind::Call: {
+			std::string method;
+			if (!isImageblockCall(expression, &method) || method != "data" || expression.arguments.size() != 1) {
+				return std::nullopt;
+			}
+			auto offset = makeNode(ExpressionKind::Call, line);
+			offset->left = makeIdentifier(kImageblockOffsetCallee, line);
+			offset->arguments.push_back(cloneExpression(*expression.arguments.front()));
+			setHeight(*offset);
+			return ArrayPointerValue { expression.left->left->name, std::move(offset), false };
+		}
 		case ExpressionKind::Identifier: {
 			if (expression.fileScope) return std::nullopt;
 			const auto found = _bindings.find(expression.name);

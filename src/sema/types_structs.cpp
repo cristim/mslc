@@ -329,7 +329,7 @@ bool TypeTable::structMembersFor(const std::string& name, std::vector<Id>& outTy
 		// points at itself or at another that points back needs no recursive SPIR-V type.
 		const bool structPointer = field.type.isPointer && !field.type.namedType.empty();
 		const StructDecl* pointee = structPointer ? _unit.findStruct(field.type.namedType) : nullptr;
-		if (pointee && isArgumentBufferStruct(_unit, *pointee)) {
+		if (!_argumentBuffersTier2 && pointee && isArgumentBufferStruct(_unit, *pointee)) {
 			throw CompileError("a pointer member (\"" + field.name + "\" of \"" + decl->name + "\") to the argument "
 				"buffer \"" + pointee->name + "\" (textures, samplers or [[id]] members) is not lowered");
 		}
@@ -580,6 +580,7 @@ std::optional<spirv::StorageClassValue> storageClassForAddressSpace(AddressSpace
 		case AddressSpace::Device: return spirv::StorageClass::StorageBuffer;
 		case AddressSpace::Constant: return spirv::StorageClass::Uniform;
 		case AddressSpace::Threadgroup: return spirv::StorageClass::Workgroup;
+		case AddressSpace::ObjectData: return spirv::StorageClass::TaskPayloadWorkgroupEXT;
 		case AddressSpace::Thread: return spirv::StorageClass::Function;
 		case AddressSpace::None: return std::nullopt;
 	}

@@ -93,6 +93,24 @@ Id Emitter::emitIntegerBuiltin(const MathBuiltin& builtin, std::vector<Id>& valu
 			return isSigned ? bitcast(result, unsignedType) : result;
 	}
 
+	if ((builtin.shape == MathShape::AddSat || builtin.shape == MathShape::SubSat) && !isSigned && bits == 64) {
+		// NVIDIA's driver (seen with 620.73) recognizes "compare, then select the limit" on 64-bit operands as its
+		// saturating instruction and then drops the high half of a result that needs no saturation. The carry or
+		// borrow out of the top bit is therefore computed with bit operations.
+		const bool adding = builtin.shape == MathShape::AddSat;
+		const auto binary = [&](auto op, Id a, Id b) { return _builder.emitTyped(op, type, { a, b }); };
+		const Id all = constant(type, kind, ~0ull);
+		const Id result = binary(adding ? spirv::OpIAdd : spirv::OpISub, values[0], values[1]);
+		const Id first = adding ? values[0] : binary(spirv::OpBitwiseXor, values[0], all);
+		const Id second = adding ? binary(spirv::OpBitwiseXor, result, all) : result;
+		const Id carry = binary(spirv::OpBitwiseOr, binary(spirv::OpBitwiseAnd, first, values[1]),
+			binary(spirv::OpBitwiseAnd, binary(spirv::OpBitwiseOr, first, values[1]), second));
+		const Id mask = binary(spirv::OpISub, constant(type, kind, 0),
+			binary(spirv::OpShiftRightLogical, carry, constant(type, kind, 63)));
+		return adding ? binary(spirv::OpBitwiseOr, result, mask)
+			: binary(spirv::OpBitwiseAnd, result, binary(spirv::OpBitwiseXor, mask, all));
+	}
+
 	if (builtin.shape == MathShape::SubSat && !isSigned) {
 		const Id greater = _builder.emitTyped(spirv::OpUGreaterThan, boolShape(), { values[0], values[1] });
 		const Id difference = _builder.emitTyped(spirv::OpISub, type, { values[0], values[1] });

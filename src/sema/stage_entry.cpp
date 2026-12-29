@@ -4,6 +4,15 @@ namespace mslc {
 
 void Emitter::declareStageOutputs() {
 	const Type& type = _entryPoint->returnType;
+	if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh)
+		&& (!type.namedType.empty() || type.isPointer || type.scalar != ScalarKind::Void)) {
+		throw CompileError((_entryPoint->stage == Stage::Object ? "an object" : "a mesh")
+			+ std::string(" function returns void, and \"") + _entryPoint->name + "\" returns " + typeName(type));
+	}
+	if (_entryPoint->stage == Stage::Mesh) {
+		declareMeshOutputs();
+		return;
+	}
 	if (type.namedType.empty() && !type.isPointer && type.scalar == ScalarKind::Void) {
 		return;
 	}
@@ -158,7 +167,25 @@ Id Emitter::readStageVariable(const StageVariable& input) {
 	if (input.attachment) {
 		return readAttachment(input);
 	}
-	const Id loaded = loadFrom(input.variable, input.interfaceType);
+	Id loaded = loadFrom(input.variable, input.interfaceType);
+	if (input.barycentricWidth) {
+		const Id floatType = _types.scalar(ScalarKind::Float);
+		const Id x = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { loaded, 0u });
+		const Id y = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { loaded, 1u });
+		if (input.barycentricWidth == 2) {
+			return _builder.emitTyped(spirv::OpCompositeConstruct, input.valueType, { x, y });
+		}
+		const Id sum = _builder.emitTyped(spirv::OpFAdd, floatType, { x, y });
+		const Id z = _builder.emitTyped(spirv::OpFSub, floatType, { packFloatConstant(floatType, 1.0f), sum });
+		return _builder.emitTyped(spirv::OpCompositeConstruct, input.valueType, { x, y, z });
+	}
+	if (input.leadingLanes && input.leadingLanes < _types.vectorWidth(input.interfaceType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < input.leadingLanes; ++lane) {
+			lanes.push_back(lane);
+		}
+		return shuffle(input.valueType, loaded, loaded, lanes);
+	}
 	if (input.arrayOfOne) {
 		return _builder.emitTyped(spirv::OpCompositeExtract, input.valueType, { loaded, 0u });
 	}
@@ -207,6 +234,28 @@ void Emitter::loadStageInputs() {
 	const Id structType = declaredTypeOf(_stageIn->type);
 	const StructDecl* decl = structValue(_stageIn->type);
 	std::vector<uint32_t> fields;
+	if (!_stageInputGroups.empty()) {
+		for (size_t outerIndex = 0; outerIndex < decl->fields.size(); ++outerIndex) {
+			const StructField& outer = decl->fields[outerIndex];
+			const StructDecl* nested = _unit.findStruct(outer.type.namedType);
+			if (!nested) {
+				fields.push_back(readStageVariable(_stageInputs[_stageInputGroups[outerIndex].front()]));
+				continue;
+			}
+			std::vector<uint32_t> innerValues;
+			for (size_t innerIndex = 0; innerIndex < nested->fields.size(); ++innerIndex) {
+				const int32_t flat = _stageInputGroups[outerIndex][innerIndex];
+				if (flat < 0) {
+					innerValues.push_back(_types.zero(declaredTypeOf(nested->fields[innerIndex].type)));
+				} else {
+					Id value = readStageVariable(_stageInputs[flat]);
+					if (_perSample && nested->fields[innerIndex].attributes.position) { value = pixelCentre(value); }
+					innerValues.push_back(value);
+				}
+			}
+			fields.push_back(composeStruct(declaredTypeOf(outer.type), innerValues));
+		}
+	} else {
 	for (const StageVariable& input: _stageInputs) {
 		if (input.interpolantType != InvalidId) {
 			// The handle holds the input's place in _stageInputs, which the methods compare.
@@ -218,6 +267,7 @@ void Emitter::loadStageInputs() {
 		// One StageVariable per field, in the struct's order.
 		const bool position = decl->fields[fields.size()].attributes.position;
 		fields.push_back(_perSample && position ? pixelCentre(value) : value);
+	}
 	}
 
 	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
@@ -328,7 +378,20 @@ void Emitter::emitReturn(const Statement& statement) {
 				+ typeName(_entryPoint->returnType) + ", so a return needs a value");
 		}
 
-		terminate(spirv::OpReturn, { });
+		if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh)
+			&& _controlDepth != 0) {
+			if (_selectionMerges.empty()) {
+				throw CompileError("this return from object or mesh loop control cannot be structured to the common exit");
+			}
+			_builder.emit(spirv::OpStore, { _meshActiveVariable, _types.zero(_boolType) });
+			_meshMayHaveReturned = true;
+			terminate(spirv::OpBranch, { _selectionMerges.back() });
+			return;
+		}
+		terminate(_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh
+			? spirv::OpBranch : spirv::OpReturn,
+			_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh
+				? std::vector<uint32_t> { _meshExitLabel } : std::vector<uint32_t> {});
 		return;
 	}
 

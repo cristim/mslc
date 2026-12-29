@@ -1,4 +1,5 @@
 #include "preprocessor/internal.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -305,6 +306,7 @@ std::vector<PPTok> Preprocessor::expandBuiltin(Builtin builtin, const PPTok& nam
 
 void Preprocessor::scan(Cursor* cursor, std::deque<PPTok>& work, std::vector<PPTok>& out, size_t depth,
 	bool keepPragma) {
+	TranslationBudget::Nesting budgetNesting("macro expansion");
 	if (depth > kMaxExpansionDepth) {
 		throw CompileError("macro arguments nested more than " + std::to_string(kMaxExpansionDepth)
 			+ " deep");
@@ -337,6 +339,7 @@ void Preprocessor::scan(Cursor* cursor, std::deque<PPTok>& work, std::vector<PPT
 	};
 
 	while (true) {
+		TranslationBudget::currentStep("macro expansion");
 		PPTok token;
 
 		// Handed over in batches so that one expansion that produces a great many

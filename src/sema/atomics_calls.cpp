@@ -684,14 +684,14 @@ void Emitter::requireMemFlagsCast(const Expression& cast) {
 // The SPIR-V memory semantics a mem_flags argument selects, and whether they reach past the threadgroup. A constant
 // is read. Vulkan takes constant semantics only, so for a value held at run time the barrier orders every memory
 // mem_flags can name: it then orders at least what the flags ask for (MSL 6.10.1, Table 6.13).
-// mem_threadgroup_imageblock and mem_object_data name memory that only tile and mesh stages have.
+// mem_object_data names memory that only mesh stages have.
 void Emitter::memoryFlags(const Expression& flags, const std::string& function,
 	uint32_t& semantics, bool& crossesWorkgroup) {
 	if (scopedEnumOf(flags) != kMemFlagsType) {
-		throw CompileError(function + " takes mem_flags::mem_none, mem_device, mem_threadgroup or "
-			"mem_texture, joined with |, or a variable of type mem_flags");
+		throw CompileError(function + " takes mem_flags::mem_none, mem_device, mem_threadgroup or mem_texture; "
+			"mem_threadgroup_imageblock is also accepted, joined with |, or in a variable of type mem_flags");
 	}
-	uint32_t bits = kMemDevice | kMemThreadgroup | kMemTexture;
+	uint32_t bits = kMemDevice | kMemThreadgroup | kMemThreadgroupImageblock | kMemTexture;
 	if (canFoldExpression(flags, std::string())) {
 		bits = static_cast<uint32_t>(foldExpression(flags).integer);
 	} else {
@@ -700,7 +700,7 @@ void Emitter::memoryFlags(const Expression& flags, const std::string& function,
 	if (bits & kMemDevice) {
 		semantics |= 64;  // UniformMemory, which includes buffers
 	}
-	if (bits & kMemThreadgroup) {
+	if (bits & (kMemThreadgroup | kMemThreadgroupImageblock)) {
 		semantics |= 256;  // WorkgroupMemory
 	}
 	if (bits & kMemTexture) {
@@ -726,7 +726,8 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	// MSL 6.10 names kernel and fragment functions. A fragment shader has a subgroup but no workgroup, so Vulkan
 	// takes a control barrier of Subgroup execution scope there and no other.
 	const bool fragment = _entryPoint->stage == Stage::Fragment;
-	if (_entryPoint->stage != Stage::Kernel && !(isSimd && fragment)) {
+	if (_entryPoint->stage != Stage::Kernel && _entryPoint->stage != Stage::Object
+		&& _entryPoint->stage != Stage::Mesh && !(isSimd && fragment)) {
 		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported in "
 			+ (isSimd ? "a kernel or fragment function" : "a kernel function; Vulkan has no Workgroup execution scope "
 				"outside compute shaders"));
@@ -840,6 +841,14 @@ bool isAsTypeCall(const Expression& call) {
 
 Id Emitter::emitCall(const Expression& expression) {
 	expression.calledType.reset();
+	if (expression.left->kind == ExpressionKind::Identifier
+		&& expression.left->name == kImageblockOffsetCallee) {
+		if (expression.arguments.size() != 1) throw CompileError("malformed imageblock data coordinate");
+		return emitImageblockOffset(*expression.arguments.front());
+	}
+	if (isImageblockCall(expression)) {
+		return emitImageblockCall(expression);
+	}
 	if (const Expression* call = operatorCall(expression)) {
 		return emitCall(*call);
 	}

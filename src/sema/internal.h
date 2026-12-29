@@ -288,6 +288,8 @@ struct FoldedConstant {
 
 struct Binding {
 	Id id = InvalidId;
+	// A resource ID loaded from argument-buffer memory, before an operation chooses its resource-heap view.
+	Id resourceHandle = InvalidId;
 	// The Metal texture index of an entry point texture parameter, for the per-draw texture flags.
 	bool hasMetalIndex = false;
 	uint32_t metalIndex = 0;
@@ -319,6 +321,7 @@ struct Binding {
 	bool isAddress = false;
 	// A reference to a struct that is an unaligned member of a packed one: its members are bytes.
 	bool allBytesStruct = false;
+	bool imageblock = false;
 
 
 	// "this" of an inlined operator[] bound to an element or a member: id points inside a variable.
@@ -500,6 +503,9 @@ struct StageVariable {
 	std::string name;
 	// For an interpolant member of [[stage_in]], the SPIR-V type of its handle: the variable is not loaded.
 	Id interpolantType = InvalidId;
+	uint32_t barycentricWidth = 0;
+	// A Vulkan builtin may carry more vector lanes than the Metal parameter reads.
+	uint32_t leadingLanes = 0;
 };
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out);

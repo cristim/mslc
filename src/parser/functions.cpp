@@ -246,8 +246,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		// differently from its value, which is not lowered.
 		const bool deviceReference = param.isDeviceReference()
 			&& !param.type.arrayLength;
+		const bool objectDataReference = param.isReference
+			&& param.type.addressSpace == AddressSpace::ObjectData
+			&& !param.type.namedType.empty() && !param.type.isPointer;
 		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
-			&& !deviceReference
+			&& !deviceReference && !objectDataReference
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
 			&& !threadPointer && !isResourcePointer(param.type) && !param.isMemoryArrayReference()) {
 			throw CompileError(what + "is in the " + addressSpaceName(param.type.addressSpace)
@@ -506,6 +509,16 @@ ParameterAttributes Parser::parseParameterAttributes() {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
 			attributes.stageIn = true;
+		} else if (name == "imageblock_data") {
+			if (argument || !identifier.empty()) {
+				throw CompileError("[[imageblock_data]] takes no argument");
+			}
+			attributes.imageblockData = true;
+		} else if (name == "payload") {
+			if (argument || !identifier.empty()) {
+				throw CompileError("[[payload]] takes no argument");
+			}
+			attributes.payload = true;
 		} else if (interpolationFromName(name)) {
 			throw CompileError("the attribute [[" + name + "]] applies to a struct member only");
 		} else if (name == "color") {
@@ -513,6 +526,11 @@ ParameterAttributes Parser::parseParameterAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "raster_order_group") {
+			if (!argument) {
+				throw CompileError("[[raster_order_group]] needs an index");
+			}
+			attributes.rasterOrderGroup = argument;
 		} else if (name == "grid_origin" || name == "grid_size") {
 			throw CompileError("[[" + name + "]] reads the region set with setStageInRegion:, which is not passed to "
 				"mslc's modules yet");
@@ -572,6 +590,8 @@ FieldAttributes Parser::parseFieldAttributes() {
 			attributes.renderTargetArrayIndex = true;
 		} else if (name == "viewport_array_index") {
 			attributes.viewportArrayIndex = true;
+		} else if (name == "primitive_culled") {
+			attributes.primitiveCulled = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");
@@ -612,6 +632,14 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "raster_order_group") {
+			if (!argument) {
+				throw CompileError("[[raster_order_group]] needs an index");
+			}
+			attributes.rasterOrderGroup = argument;
+		} else if (name == "imageblock_data") {
+			if (argument || !identifier.empty()) throw CompileError("[[imageblock_data]] takes no argument");
+			attributes.imageblockData = true;
 		} else if (name == "index") {
 			if (!argument) {
 				throw CompileError("[[index]] needs an index");
@@ -628,7 +656,8 @@ FieldAttributes Parser::parseFieldAttributes() {
 					"\"" + name + "\" follows another");
 			}
 			attributes.interpolation = *interpolation;
-		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id" || name == "point_coord") {
+		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id"
+			|| name == "point_coord" || name == "barycentric_coord") {
 			if (attributes.fragmentInput) {
 				throw CompileError("a struct field has more than one built-in attribute; \"" + name + "\" follows another");
 			}
@@ -752,6 +781,14 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				_deferredMaxThreads->assign(_tokens.begin() + first, _tokens.begin() + _position);
 				_deferredMaxThreads->emplace_back();
 				argument = 1;
+			} else if (name == "patch") {
+				if (kind() != TokenKind::Identifier) {
+					throw CompileError("attribute \"patch\" needs triangle or quad as its first argument");
+				}
+				identifier = std::string(advance().text);
+				if (match(TokenKind::Comma)) {
+					argument = static_cast<uint32_t>(parseConstantIndex("attribute \"patch\"", true));
+				}
 			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
@@ -1262,7 +1299,7 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 		if (patType.isConst && !gotType.isConst && ptrOrRef) { return false; }
 		if (gotType.resource != ResourceKind::None || !gotType.enumName.empty() || gotType.isVolatile || gotType.isAtomic) { return false; }
 		Type bound = gotType;
-		bound.isPointer = bound.isStdArray = false;
+		bound.isPointer = bound.isStdArray = bound.isPatchControlPoint = false;
 		bound.addressSpace = AddressSpace::None;
 		bound.arrayLength.reset();
 		bound.innerArrayLengths.clear();

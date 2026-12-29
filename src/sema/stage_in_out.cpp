@@ -287,19 +287,21 @@ std::vector<StageVariable> Emitter::declareStageStruct(const StructDecl& decl,
 		}
 		const Interpolation interpolation = field.attributes.interpolation;
 		if (builtin) {
+			const bool barycentric = *builtin == ParameterAttributes::Builtin::BarycentricCoord;
 			const bool integer = *builtin != ParameterAttributes::Builtin::FrontFacing
-				&& *builtin != ParameterAttributes::Builtin::PointCoord;
+				&& *builtin != ParameterAttributes::Builtin::PointCoord && !barycentric;
 			if (field.attributes.position || field.attributes.pointSize || field.attributes.clipDistance
 				|| field.attributes.renderTargetArrayIndex || field.attributes.viewportArrayIndex
 				|| field.attributes.attributeIndex || field.attributes.userName
 				|| (field.attributes.sampleMask && field.attributes.fragmentInput)
-				|| (interpolation != Interpolation::None && !(integer && interpolation == Interpolation::Flat))) {
+				|| (interpolation != Interpolation::None && !barycentric
+					&& !(integer && interpolation == Interpolation::Flat))) {
 				throw CompileError(what + " has [[" + builtinName(*builtin) + "]], which cannot also carry another attribute");
 			}
 			if (!field.attributes.functionConstant.empty()) {
 				throw CompileError(what + " has [[function_constant]] on a fragment input, which mslc does not lower yet");
 			}
-			variables.push_back(declareFragmentInput(field.type, *builtin, what));
+			variables.push_back(declareFragmentInput(field.type, *builtin, what, interpolation));
 			continue;
 		}
 		// MSL 5.4: center_no_perspective is the one interpolation [[position]] takes. Nothing is decorated for it;

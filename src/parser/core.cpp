@@ -1,4 +1,5 @@
 #include "parser/internal.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -112,6 +113,7 @@ bool Parser::isDiscardFragment(QualifiedName& name) const {
 }
 
 const Token& Parser::advance() {
+	TranslationBudget::currentStep("parser");
 	const Token& token = _tokens[_position];
 	if (_position + 1 < _tokens.size()) {
 		++_position;
@@ -305,6 +307,12 @@ TranslationUnit Parser::parse() {
 		}
 	}
 	checkHostNames();
+	for (const auto& declaration: _declared) {
+		_unit.declaredNames.insert(declaration.first);
+	}
+	for (const auto& [name, constant]: _enumConstants) {
+		_unit.enumMembers[constant.owner].emplace_back(name, constant.value);
+	}
 	return std::move(_unit);
 }
 
@@ -432,6 +440,18 @@ void Parser::parseDeclaration() {
 	if (atKeyword("fragment")) {
 		advance();
 		_unit.functions.push_back(parseFunctionDeclaration(Stage::Fragment));
+		return;
+	}
+
+	if (atKeyword("object")) {
+		advance();
+		_unit.functions.push_back(parseFunctionDeclaration(Stage::Object));
+		return;
+	}
+
+	if (atKeyword("mesh")) {
+		advance();
+		_unit.functions.push_back(parseFunctionDeclaration(Stage::Mesh));
 		return;
 	}
 

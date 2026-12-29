@@ -25,6 +25,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/expr.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/ast.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/source_linker.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/simdgroup_matrix.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_calls.cpp
@@ -74,10 +75,12 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_emit_int.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_emit_math.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/helpers_validate.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/imageblocks.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/index_element.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/lambdas.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/local_decls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/member_swizzle.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/mesh.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp
@@ -85,12 +88,14 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resources_samplers.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/reflection_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/opaque_members.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resource_structs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/sizeof_places.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/spec_constants.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/stage_entry.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/stage_in_out.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/tessellation.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/statements.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/templates.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/textures_core.cpp

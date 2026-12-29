@@ -335,11 +335,14 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "instance_id") { return Builtin::InstanceID; }
 	if (name == "base_vertex") { return Builtin::BaseVertex; }
 	if (name == "base_instance") { return Builtin::BaseInstance; }
+	if (name == "position_in_patch") { return Builtin::PositionInPatch; }
+	if (name == "patch_id") { return Builtin::PatchID; }
 	if (name == "position") { return Builtin::Position; }
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
 	if (name == "sample_id") { return Builtin::SampleID; }
 	if (name == "primitive_id") { return Builtin::PrimitiveID; }
+	if (name == "barycentric_coord") { return Builtin::BarycentricCoord; }
 	if (name == "thread_index_in_simdgroup") { return Builtin::ThreadIndexInSimdgroup; }
 	if (name == "simdgroup_index_in_threadgroup") { return Builtin::SimdgroupIndexInThreadgroup; }
 	// MSL 5.2.3.6: thread_execution_width is an alias of threads_per_simdgroup.
@@ -366,7 +369,9 @@ std::optional<AddressSpace> addressSpaceFor(std::string_view name) {
 	if (name == "device") { return AddressSpace::Device; }
 	if (name == "constant") { return AddressSpace::Constant; }
 	if (name == "threadgroup") { return AddressSpace::Threadgroup; }
+	if (name == "threadgroup_imageblock") { return AddressSpace::Threadgroup; }
 	if (name == "thread") { return AddressSpace::Thread; }
+	if (name == "object_data") { return AddressSpace::ObjectData; }
 
 	return std::nullopt;
 }
@@ -402,6 +407,8 @@ bool isMSLBuiltinName(std::string_view name) {
 		"instance_id",
 		"base_vertex",
 		"base_instance",
+		"position_in_patch",
+		"patch_id",
 		"position",
 		"frag_coord",
 		"front_facing",
