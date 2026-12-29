@@ -313,8 +313,13 @@ void Emitter::emitEntryPoint(Id functionType) {
 		_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
 			{ kFunctionControlNone, functionType });
 		beginBlock(_builder.nextId());
+		// The interlock orders execution. The barriers make the previous fragment's writes visible.
+		const Id scope = constantU32(5); // QueueFamily
+		constexpr uint32_t memory = 0x40 | 0x800; // UniformMemory | ImageMemory
 		_builder.emitNoResult(spirv::OpBeginInvocationInterlockEXT, {});
+		_builder.emitNoResult(spirv::OpMemoryBarrier, { scope, constantU32(memory | 0x4002) }); // Acquire | MakeVisible
 		_builder.emitTyped(spirv::OpFunctionCall, _voidType, { bodyFunction });
+		_builder.emitNoResult(spirv::OpMemoryBarrier, { scope, constantU32(memory | 0x2004) }); // Release | MakeAvailable
 		_builder.emitNoResult(spirv::OpEndInvocationInterlockEXT, {});
 		terminate(spirv::OpReturn, {});
 		_builder.emit(spirv::OpFunctionEnd, {});
@@ -469,13 +474,11 @@ std::string Emitter::run() {
 	}
 
 	_builder.setSection(spirv::Section::MemoryModel);
-	// PhysicalStorageBuffer64, because a buffer is reached by the address the
-	// binding-0 block hands the shader rather than by a descriptor of its own.
+	// PhysicalStorageBuffer64 lets the shader reach buffers through the addresses in binding 0.
 	_builder.emit(spirv::OpMemoryModel,
 		{ static_cast<uint32_t>(spirv::AddressingModel::PhysicalStorageBuffer64),
 		  static_cast<uint32_t>(_unit.deviceCoherence
 			  ? spirv::MemoryModel::Vulkan : spirv::MemoryModel::GLSL450) });
-
 
 	_uintType = _types.scalar(ScalarKind::UInt);
 	_intType = _types.scalar(ScalarKind::Int);
@@ -755,9 +758,13 @@ std::string Emitter::run() {
 	// interface comes before one about how two of them pair up.
 	checkStageInterfacesAgree();
 
-	// Last, over the instructions that survived.
-	if (_unit.deviceCoherence && !_builder.makeDeviceCoherent(constantU32(1))) {
-		throw CompileError("this use of memory in a module with coherent device memory is not lowered");
+	// Lower the memory accesses in the entry points and all the helpers they emitted.
+	if (_unit.deviceCoherence || _interlockExtensionDeclared) {
+		if (!_unit.deviceCoherence) _types.requireCapability(spirv::Capability::VulkanMemoryModel);
+		const Id scope = constantU32(_unit.deviceCoherence ? 1 : 5);
+		if (!_builder.makeDeviceCoherent(scope)) {
+			throw CompileError("this use of memory with the Vulkan memory model is not lowered");
+		}
 	}
 
 	return document;

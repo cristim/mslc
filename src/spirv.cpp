@@ -294,13 +294,40 @@ void Builder::appendString(std::vector<uint32_t>& words, const std::string& text
 
 // Under the Vulkan memory model a barrier orders only non-private accesses, and the Coherent decoration is
 // not allowed, so device coherence is said on each access.
-bool Builder::makeDeviceCoherent(Id deviceScope) {
+bool Builder::makeDeviceCoherent(Id accessScope) {
+	for (Instruction& instruction: _sections[Section::MemoryModel]) {
+		if (instruction.opcode == OpMemoryModel) {
+			instruction.words[1] = static_cast<uint32_t>(MemoryModel::Vulkan);
+		}
+	}
+	const bool deviceCoherence = literalOf(accessScope) == 1;
+	const Id uintType = typeOf(accessScope);
+	std::map<Id, uint32_t> constants;
+	std::map<uint32_t, Id> uintConstants;
 	std::map<Id, uint32_t> pointerStorage;
 	for (const Instruction& instruction: _sections[Section::TypesGlobals]) {
 		if (instruction.opcode == OpTypePointer) {
 			pointerStorage[instruction.words[0]] = instruction.words[1];
+		} else if (!deviceCoherence && instruction.opcode == OpConstant && instruction.words.size() == 3) {
+			const auto& words = instruction.words;
+			constants[words[1]] = words[2];
+			if (words[0] == uintType) uintConstants[words[2]] = words[1];
 		}
 	}
+	bool usesDeviceScope = false;
+	const auto lowerOrdering = [&](std::vector<uint32_t>& words, size_t scope, bool compareExchange = false) {
+		usesDeviceScope |= constants.at(words[scope]) == 1;
+		for (size_t semantics = scope + 1; semantics <= scope + 1 + size_t(compareExchange); ++semantics) {
+			const uint32_t flags = constants.at(words[semantics]);
+			const uint32_t available = flags & (0x4 | 0x8) ? 0x2000 : 0;
+			const uint32_t visible = flags & (0x2 | 0x8) ? 0x4000 : 0;
+			const uint32_t adjusted = flags | available | visible;
+			if (adjusted == flags) continue;
+			auto [it, inserted] = uintConstants.try_emplace(adjusted, InvalidId);
+			if (inserted) it->second = emitDeclTyped(OpConstant, uintType, { adjusted });
+			words[semantics] = it->second;
+		}
+	};
 
 	for (Instruction& instruction: _sections[Section::Functions]) {
 		std::vector<uint32_t>& words = instruction.words;
@@ -321,11 +348,11 @@ bool Builder::makeDeviceCoherent(Id deviceScope) {
 					words.push_back(0);
 				}
 				words[mask] |= static_cast<uint32_t>(MemoryAccess::NonPrivatePointer);
-				if (buffer) {
+				if (buffer && deviceCoherence) {
 					words[mask] |= static_cast<uint32_t>(load
 						? MemoryAccess::MakePointerVisible : MemoryAccess::MakePointerAvailable);
 					// Operands follow in bit order, and only Aligned's literal can be there already.
-					words.push_back(deviceScope);
+					words.push_back(accessScope);
 				}
 				break;
 			}
@@ -353,10 +380,33 @@ bool Builder::makeDeviceCoherent(Id deviceScope) {
 				if (instruction.opcode == OpImageRead || instruction.opcode == OpImageWrite) {
 					// MakeTexelVisible or MakeTexelAvailable, whose scope follows the other operands.
 					words[mask] |= instruction.opcode == OpImageRead ? 0x200 : 0x100;
-					words.push_back(deviceScope);
+					words.push_back(accessScope);
 				}
 				break;
 			}
+			case OpMemoryBarrier:
+			case OpControlBarrier:
+				if (!deviceCoherence) lowerOrdering(words, instruction.opcode == OpMemoryBarrier ? 0 : 1);
+				break;
+			case OpAtomicStore:
+				if (!deviceCoherence) lowerOrdering(words, 1);
+				break;
+			case OpAtomicLoad:
+			case OpAtomicExchange:
+			case OpAtomicCompareExchange:
+			case OpAtomicIAdd:
+			case OpAtomicISub:
+			case OpAtomicSMin:
+			case OpAtomicUMin:
+			case OpAtomicSMax:
+			case OpAtomicUMax:
+			case OpAtomicAnd:
+			case OpAtomicOr:
+			case OpAtomicXor:
+			case OpAtomicFAddEXT:
+				if (!deviceCoherence) lowerOrdering(words, 3, instruction.opcode == OpAtomicCompareExchange);
+				break;
+			// Aggregate copies in MSL lower to loads and stores.
 			case OpCopyMemory:
 			case OpCopyMemorySized:
 			case OpImageSparseRead:
@@ -367,6 +417,9 @@ bool Builder::makeDeviceCoherent(Id deviceScope) {
 			default:
 				break;
 		}
+	}
+	if (usesDeviceScope) {
+		emitNoResult(OpCapability, { static_cast<uint32_t>(Capability::VulkanMemoryModelDeviceScope) });
 	}
 	return true;
 }

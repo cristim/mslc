@@ -5,8 +5,19 @@
 // DISASM: PixelInterlockOrderedEXT
 // DISASM: OpBeginInvocationInterlockEXT
 // DISASM: OpEndInvocationInterlockEXT
-// DISASM-NO-MATCH: OpBeginInvocationInterlockEXT[\s\S]*OpBeginInvocationInterlockEXT
-// DISASM-NO-MATCH: OpEndInvocationInterlockEXT[\s\S]*OpEndInvocationInterlockEXT
+// DISASM-NO-MATCH: OpBeginInvocationInterlockEXT.*OpBeginInvocationInterlockEXT
+// DISASM-NO-MATCH: OpEndInvocationInterlockEXT.*OpEndInvocationInterlockEXT
+// DISASM: OpMemoryModel PhysicalStorageBuffer64 Vulkan
+// DISASM-NOT: VulkanMemoryModelDeviceScope
+// DISASM-NOT: Coherent
+// DISASM: Aligned|NonPrivatePointer
+// DISASM-CAPTURE: (%[A-Za-z0-9_]+) = OpConstant %uint 5
+// DISASM-CAPTURE: (%[A-Za-z0-9_]+) = OpConstant %uint 18498
+// DISASM-CAPTURE: (%[A-Za-z0-9_]+) = OpConstant %uint 10308
+// DISASM-MATCH-CAPTURED: OpBeginInvocationInterlockEXT[^%A-Za-z0-9_]+OpMemoryBarrier $1 $2
+// DISASM-MATCH-CAPTURED: OpMemoryBarrier $1 $3[^%A-Za-z0-9_]+OpEndInvocationInterlockEXT
+// DISASM: MakeTexelVisible|NonPrivateTexel
+// DISASM: MakeTexelAvailable|NonPrivateTexel
 #include <metal_stdlib>
 using namespace metal;
 

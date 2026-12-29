@@ -270,6 +270,14 @@ void Emitter::addArgumentMembers(ArgumentBuffer& buffer, const StructDecl& decl,
 			throw CompileError(member + " has [[buffer]], [[texture]] or [[sampler]]; an argument buffer numbers its "
 				"members with [[id(n)]]");
 		}
+		if (field.attributes.rasterOrderGroup && _entryPoint->stage == Stage::Fragment) {
+			const bool orderedBuffer = type.isPointer && type.addressSpace == AddressSpace::Device;
+			const bool orderedTexture = type.isTexture() && type.textureAccess == TextureAccess::ReadWrite;
+			if (!orderedBuffer && !orderedTexture) {
+				throw CompileError(member + " needs a device pointer or read_write texture for [[raster_order_group(n)]]");
+			}
+			_rasterOrderGroup = true;
+		}
 		if (type.resource != ResourceKind::None) {
 			if (type.isPointer) {
 				throw CompileError(member + " is a pointer to a " + typeName(type) + ", which an argument buffer "
