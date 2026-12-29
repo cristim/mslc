@@ -7,6 +7,7 @@
 #include "simdgroup_matrix.h"
 #include "source_linker.h"
 #include "spirv.h"
+#include "translation_budget.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -76,6 +77,7 @@ namespace {
 			preprocessOptions.macros.emplace_back(effective.macroNames[i], value ? value : "1");
 		}
 
+		mslc::TranslationBudget::currentFunction(); // each round of seeding starts afresh
 		mslc::PreprocessedSource preprocessed = mslc::preprocess(
 			std::string_view(source, sourceLength), preprocessOptions);
 		mslc::addSimdgroupMatrixLibrary(preprocessed);
@@ -174,7 +176,11 @@ namespace {
 	// NeedClassInstance): the file is compiled again with that instance made up front. Each round adds one,
 	// and a repeat is an error, so the rounds end; one asked for again by an earlier function template is made earlier.
 	void compile(const char* source, size_t sourceLength, const MslcOptions& effective,
-		ArtifactKind kind, std::vector<uint8_t>& module, std::string& reflection) {
+		const MslcTranslationLimits& limits, const uint32_t* cancelFlag, ArtifactKind kind,
+		std::vector<uint8_t>& module, std::string& reflection) {
+		mslc::TranslationBudget budget(limits, cancelFlag);
+		mslc::TranslationBudget::Current current(budget);
+		budget.count(sourceLength, "source input");
 		constexpr size_t kMaxSeedRounds = 64;
 		std::vector<mslc::ClassInstanceSeed> seeds;
 		for (;;) {
@@ -326,7 +332,8 @@ void mslc_test_library_fail_allocation(int site) {
 }
 #endif
 
-int mslc_compile_library(const char* source, size_t sourceLength, const MslcOptions* options,
+int mslc_compile_library_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
+	const MslcTranslationLimits* requestedLimits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outError) {
 	if (outSpirv) *outSpirv = nullptr;
 	if (outSpirvSize) *outSpirvSize = 0;
@@ -336,9 +343,12 @@ int mslc_compile_library(const char* source, size_t sourceLength, const MslcOpti
 		MslcOptions effective;
 		mslc_default_options(&effective);
 		if (options) effective = *options;
+		MslcTranslationLimits defaults;
+		mslc_default_translation_limits(&defaults);
 		std::vector<uint8_t> module;
 		std::string reflection;
-		compile(source, sourceLength, effective, ArtifactKind::LinkageObject, module, reflection);
+		compile(source, sourceLength, effective, requestedLimits ? *requestedLimits : defaults,
+			cancelFlag, ArtifactKind::LinkageObject, module, reflection);
 		auto* buffer = static_cast<uint8_t*>(libraryAllocate(module.size(), 1));
 		if (!buffer) return libraryError("internal error: allocation failure", 2, outError);
 		std::memcpy(buffer, module.data(), module.size());
@@ -346,6 +356,8 @@ int mslc_compile_library(const char* source, size_t sourceLength, const MslcOpti
 		else std::free(buffer);
 		if (outSpirvSize) *outSpirvSize = module.size();
 		return 0;
+	} catch (const mslc::TranslationStopped& error) {
+		return libraryError(error.what(), 1, outError);
 	} catch (const mslc::CompileError& error) {
 		return libraryError(asWritten(error.what()).c_str(), 1, outError);
 	} catch (const std::exception& error) {
@@ -353,6 +365,12 @@ int mslc_compile_library(const char* source, size_t sourceLength, const MslcOpti
 	} catch (...) {
 		return libraryError("internal error: unknown exception", 2, outError);
 	}
+}
+
+int mslc_compile_library(const char* source, size_t sourceLength, const MslcOptions* options,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outError) {
+	return mslc_compile_library_with_limits(source, sourceLength, options, nullptr, nullptr,
+		outSpirv, outSpirvSize, outError);
 }
 
 void mslc_default_options(MslcOptions* options) {
@@ -376,7 +394,19 @@ void mslc_default_options(MslcOptions* options) {
 	options->argumentBuffersTier2 = 0;
 }
 
-int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,
+void mslc_default_translation_limits(MslcTranslationLimits* limits) {
+	if (!limits) return;
+	limits->steps = UINT64_C(1000000000);
+	limits->nestingDepth = UINT64_C(65536);
+	limits->types = UINT64_C(4000000);
+	limits->instructions = UINT64_C(16000000);
+	limits->totalBytes = UINT64_C(2147483648);
+	limits->outputBytes = UINT64_C(536870912);
+}
+
+static int translateImpl(const char* source, size_t sourceLength,
+	const MslcOptions* options,
+	const MslcTranslationLimits* requestedLimits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
 
 	if (outSpirv) {
@@ -404,11 +434,14 @@ int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* o
 	if (options) {
 		effective = *options;
 	}
+	MslcTranslationLimits defaults;
+	mslc_default_translation_limits(&defaults);
 
 	try {
 		std::vector<uint8_t> module;
 		std::string reflection;
-		compile(source, sourceLength, effective, ArtifactKind::VulkanExecutable, module, reflection);
+		compile(source, sourceLength, effective, requestedLimits ? *requestedLimits : defaults,
+			cancelFlag, ArtifactKind::VulkanExecutable, module, reflection);
 
 		// The reflection is a complete document already: the emitter built it
 		// around the entry points it emitted, and there is more than one of them
@@ -438,6 +471,11 @@ int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* o
 		}
 
 		return 0;
+	} catch (const mslc::TranslationStopped& error) {
+		if (outError) {
+			*outError = duplicate(error.what());
+		}
+		return 1;
 	} catch (const mslc::CompileError& error) {
 		if (outError) {
 			*outError = duplicate(asWritten(error.what()).c_str());
@@ -478,6 +516,19 @@ int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
 		if (outError) *outError = duplicate(std::string("internal error: ") + error.what());
 		return 2;
 	}
+}
+
+int mslc_translate_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
+	const MslcTranslationLimits* limits, const uint32_t* cancelFlag,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
+	return translateImpl(source, sourceLength, options, limits, cancelFlag,
+		outSpirv, outSpirvSize, outReflection, outError);
+}
+
+int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
+	return translateImpl(source, sourceLength, options, nullptr, nullptr,
+		outSpirv, outSpirvSize, outReflection, outError);
 }
 
 int mslc_validate(const uint8_t* spirv, size_t spirvSize, char** outError) {

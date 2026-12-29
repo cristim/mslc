@@ -1,4 +1,5 @@
 #include "spirv.h"
+#include "translation_budget.h"
 
 #include <cstring>
 #include <iterator>
@@ -115,6 +116,7 @@ Section Builder::pickSection(uint16_t opcode) const {
 }
 
 Id Builder::emit(uint16_t opcode, std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", operands.size() * sizeof(uint32_t));
 	Instruction instruction;
 	instruction.opcode = opcode;
 	instruction.words = std::move(operands);
@@ -127,6 +129,7 @@ Id Builder::emit(uint16_t opcode, std::vector<uint32_t> operands) {
 }
 
 void Builder::emitNoResult(uint16_t opcode, std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", operands.size() * sizeof(uint32_t));
 	Instruction instruction;
 	instruction.opcode = opcode;
 	instruction.words = std::move(operands);
@@ -144,6 +147,7 @@ void Builder::appendEntryPointInterface(Id entryPointId, Id variable) {
 }
 
 Id Builder::emitTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", (operands.size() + 2) * sizeof(uint32_t));
 	// A value-producing instruction is laid out as
 	// [result type, result id, operands...]. Both leading words are needed:
 	// omitting the id makes the first real operand be read as the result, which
@@ -161,6 +165,10 @@ Id Builder::emitTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> oper
 }
 
 Id Builder::emitDecl(uint16_t opcode, std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", (operands.size() + 1) * sizeof(uint32_t));
+	if (opcode >= OpTypeVoid && opcode <= OpTypeFunction) {
+		TranslationBudget::currentType("SPIR-V type declaration");
+	}
 	const Id id = _nextId++;
 
 	// The result id is the first operand of every declaration.
@@ -175,6 +183,7 @@ Id Builder::emitDecl(uint16_t opcode, std::vector<uint32_t> operands) {
 }
 
 Id Builder::emitDeclTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", (operands.size() + 2) * sizeof(uint32_t));
 	const Id id = _nextId++;
 
 	// A local lives in the function, unlike every other OpVariable.
@@ -203,6 +212,7 @@ Id Builder::emitDeclTyped(uint16_t opcode, Id resultType, std::vector<uint32_t> 
 
 void Builder::emitDeclTypedAt(uint16_t opcode, Id resultType, Id resultId,
 	std::vector<uint32_t> operands) {
+	TranslationBudget::currentInstruction("SPIR-V emission", (operands.size() + 2) * sizeof(uint32_t));
 
 	operands.insert(operands.begin(), resultId);
 	operands.insert(operands.begin(), resultType);
@@ -478,6 +488,7 @@ void Builder::serialize(std::vector<uint8_t>& out) const {
 
 	words[3] = _nextId; // bound: one past the highest id handed out
 
+	TranslationBudget::currentOutput(words.size() * sizeof(uint32_t), "SPIR-V output");
 	out.resize(words.size() * sizeof(uint32_t));
 	std::memcpy(out.data(), words.data(), out.size());
 

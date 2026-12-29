@@ -1,4 +1,5 @@
 #include "preprocessor/internal.h"
+#include "translation_budget.h"
 
 #include "predefined_macros.inc"
 
@@ -249,6 +250,7 @@ void Preprocessor::flush(std::vector<PPTok>& out) {
 	}
 
 	for (PPTok& pp: out) {
+		TranslationBudget::currentStep("preprocessor output");
 		if (pp.tok.kind == TokenKind::Invalid) {
 			fail(pp.loc, describeInvalidToken(pp.tok));
 		}
@@ -257,6 +259,8 @@ void Preprocessor::flush(std::vector<PPTok>& out) {
 		_output.push_back(pp.tok);
 		_origins.push_back(originOf(pp.loc));
 	}
+	TranslationBudget::currentBytes(out.size() * (sizeof(Token) + sizeof(TokenOrigin)),
+		"preprocessor output");
 	out.clear();
 }
 

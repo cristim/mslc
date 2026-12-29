@@ -1,4 +1,5 @@
 #include "parser/internal.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -112,6 +113,7 @@ bool Parser::isDiscardFragment(QualifiedName& name) const {
 }
 
 const Token& Parser::advance() {
+	TranslationBudget::currentStep("parser");
 	const Token& token = _tokens[_position];
 	if (_position + 1 < _tokens.size()) {
 		++_position;

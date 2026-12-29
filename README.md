@@ -52,6 +52,9 @@ That compiles a small compute kernel (`tests/compute_buffer_clear.metal`), runs 
 - `tests/probes/` has one `.metal` file per behavior, each carrying its own expectation (`EXPECT: valid`, `EXPECT: error <text>`, disassembly and reflection checks).
 - `tools/` has the corpus runner (`corpus.cpp`), the `diffcheck` differential harness and `check_ids.py`, a SPIR-V id checker.
 
+Known differences in numerical and rasterization precision are collected in
+[docs/precision.md](docs/precision.md).
+
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first. Each capability gets an issue and a branch named after it, and a change has to state the corpus count before and after from a fresh build. Known problems are in [known-issues.md](known-issues.md).

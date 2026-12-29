@@ -1,4 +1,5 @@
 #include "sema/emitter.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -291,6 +292,7 @@ void Emitter::emitLibraryHelpers() {
 		if (!isExported(helper)) {
 			continue;
 		}
+		TranslationBudget::currentFunction();
 		if (std::any_of(helper.parameters.begin(), helper.parameters.end(),
 			[](const Parameter& parameter) { return parameter.type.isPointer; })) {
 			throw CompileError("helper \"" + helper.name + "\" takes a pointer parameter, which is lowered "
@@ -425,6 +427,7 @@ std::string Emitter::run() {
 	document += "\t\"entry_points\": [\n";
 
 	for (size_t k = 0; k < _entryPoints.size(); ++k) {
+		TranslationBudget::currentFunction();
 		_entryPoint = _entryPoints[k];
 		if (!_entryPoint->expansionError.empty()) {
 			throw CompileError(_entryPoint->expansionError);
@@ -614,6 +617,7 @@ std::string emitModule(spirv::Builder& builder, const TranslationUnit& unit,
 			}
 			ModuleOptions probe = options;
 			probe.exportOnly = std::set<std::string> { helper.name };
+			TranslationBudget::currentFunction();
 			spirv::Builder scratch;
 			TextureFlagNeeds needs;
 			try {

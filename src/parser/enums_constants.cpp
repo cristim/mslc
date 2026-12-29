@@ -1,4 +1,5 @@
 #include "parser/internal.h"
+#include "translation_budget.h"
 
 namespace mslc {
 
@@ -620,6 +621,8 @@ void Parser::recordConstantArray(const VariableDeclaration& declaration, bool lo
 	}
 	ConstantIntArray array;
 	array.kind = type.scalar;
+	TranslationBudget::currentBytes(uint64_t(*type.arrayLength) * sizeof(int64_t),
+		"constant array");
 	array.values.assign(*type.arrayLength, 0);
 	for (size_t i = 0; i < elements.size(); ++i) {
 		if (!elements[i].fieldName.empty() || !elements[i].value) {

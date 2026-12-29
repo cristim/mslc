@@ -43,6 +43,9 @@ add_test(NAME api/library COMMAND mslc-library-api-test)
 
 add_executable(mslc-source-libraries-test tests/source_libraries.cpp)
 target_link_libraries(mslc-source-libraries-test PRIVATE mslc)
+add_executable(mslc-translation-limits-test tests/translation_limits.cpp)
+target_link_libraries(mslc-translation-limits-test PRIVATE mslc)
+add_test(NAME api/translation-limits COMMAND mslc-translation-limits-test)
 
 add_executable(mslc-library-allocation-test tests/library_allocation.cpp src/mslc.cpp)
 target_include_directories(mslc-library-allocation-test PRIVATE include src)
