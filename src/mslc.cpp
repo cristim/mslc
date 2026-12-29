@@ -236,8 +236,13 @@ namespace {
 		texts.reserve(count);
 		MslcOptions mainOptions;
 		mslc_default_options(&mainOptions);
+		MslcTranslationLimits limits;
+		mslc_default_translation_limits(&limits);
+		mslc::TranslationBudget budget(limits, nullptr);
+		mslc::TranslationBudget::Current current(budget);
 		for (size_t i = 0; i < count; ++i) {
 			if (!sources[i].source) throw mslc::CompileError("source unit " + std::to_string(i) + " is NULL");
+			budget.count(sources[i].sourceLength, "source input");
 			MslcOptions effective;
 			mslc_default_options(&effective);
 			if (sources[i].options) effective = *sources[i].options;
@@ -249,7 +254,7 @@ namespace {
 		}
 		mslc::SourceLinkResult linked = mslc::linkSourceUnits(texts);
 		if (!linked.usesLibraries) {
-			compile(sources[0].source, sources[0].sourceLength, mainOptions,
+			compile(sources[0].source, sources[0].sourceLength, mainOptions, limits, nullptr,
 				ArtifactKind::VulkanExecutable, module, reflection);
 			return;
 		}
@@ -275,6 +280,7 @@ namespace {
 			options.separateImageSet = mainOptions.imageSetPolicy == MSLC_SET_IMAGES;
 			options.maskGridSize = mainOptions.maskGridSize != 0;
 			options.storageMipCounts = mainOptions.storageMipCounts != 0;
+			options.argumentBuffersTier2 = mainOptions.argumentBuffersTier2 != 0;
 			reflection = mslc::emitModule(builder, linked.unit, entryPoints, options);
 			if (!builder.finalize(module)) {
 				throw mslc::CompileError("emitted no entry point, so the module is not loadable");
@@ -509,6 +515,9 @@ int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
 		}
 		if (outReflection) *outReflection = duplicate(reflection);
 		return 0;
+	} catch (const mslc::TranslationStopped& error) {
+		if (outError) *outError = duplicate(error.what());
+		return 1;
 	} catch (const mslc::CompileError& error) {
 		if (outError) *outError = duplicate(asWritten(error.what()).c_str());
 		return 1;
