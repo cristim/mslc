@@ -229,6 +229,8 @@ class Emitter {
 	std::map<int32_t, Id> _intConstants;
 	bool _stencilExportDeclared = false;
 	bool _demoteExtensionDeclared = false;
+	bool _barycentricExtensionDeclared = false;
+	bool _interlockExtensionDeclared = false;
 	bool _atomicFloatAddDeclared = false;
 	// Ids the entry point lists as its interface, in declaration order.
 	std::vector<Id> _interface;
@@ -287,6 +289,7 @@ class Emitter {
 	const Parameter* _fragCoordParameter = nullptr;
 	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
 	bool _perSample = false;
+	bool _rasterOrderGroup = false;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -697,7 +700,7 @@ uint32_t descriptorSet() const {
 	void loadStageInputs();
 	Id readStageVariable(const StageVariable& input);
 	StageVariable declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
-		const std::string& what);
+		const std::string& what, Interpolation interpolation = Interpolation::None);
 	Id pixelCentre(Id fragCoord);
 	StageVariable declareFramebufferFetch(const Type& type, uint32_t index, const std::string& name,
 		const std::string& what);

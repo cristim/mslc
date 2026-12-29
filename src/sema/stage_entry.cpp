@@ -159,6 +159,17 @@ Id Emitter::readStageVariable(const StageVariable& input) {
 		return readAttachment(input);
 	}
 	const Id loaded = loadFrom(input.variable, input.interfaceType);
+	if (input.barycentricWidth) {
+		const Id floatType = _types.scalar(ScalarKind::Float);
+		const Id x = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { loaded, 0u });
+		const Id y = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { loaded, 1u });
+		if (input.barycentricWidth == 2) {
+			return _builder.emitTyped(spirv::OpCompositeConstruct, input.valueType, { x, y });
+		}
+		const Id sum = _builder.emitTyped(spirv::OpFAdd, floatType, { x, y });
+		const Id z = _builder.emitTyped(spirv::OpFSub, floatType, { packFloatConstant(floatType, 1.0f), sum });
+		return _builder.emitTyped(spirv::OpCompositeConstruct, input.valueType, { x, y, z });
+	}
 	if (input.arrayOfOne) {
 		return _builder.emitTyped(spirv::OpCompositeExtract, input.valueType, { loaded, 0u });
 	}

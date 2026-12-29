@@ -29,6 +29,7 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::PrimitiveID: return "primitive_id";
 		case ParameterAttributes::Builtin::SampleMask: return "sample_mask";
 		case ParameterAttributes::Builtin::PointCoord: return "point_coord";
+		case ParameterAttributes::Builtin::BarycentricCoord: return "barycentric_coord";
 		case ParameterAttributes::Builtin::RenderTargetArrayIndex: return "render_target_array_index";
 		case ParameterAttributes::Builtin::ViewportArrayIndex: return "viewport_array_index";
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup: return "thread_index_in_simdgroup";
@@ -94,6 +95,7 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::SampleMask:
 		case ParameterAttributes::Builtin::Position:
 		case ParameterAttributes::Builtin::PointCoord:
+		case ParameterAttributes::Builtin::BarycentricCoord:
 		case ParameterAttributes::Builtin::RenderTargetArrayIndex:
 		case ParameterAttributes::Builtin::ViewportArrayIndex:
 			return stage == Stage::Fragment;
@@ -105,7 +107,7 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 
 // A fragment built-in read from a parameter or a [[stage_in]] field (MSL 5.2.3.4, Table 5.5).
 StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttributes::Builtin builtin,
-	const std::string& what) {
+	const std::string& what, Interpolation interpolation) {
 	using Builtin = ParameterAttributes::Builtin;
 	const std::string attribute = std::string("[[") + builtinName(builtin) + "]]";
 	if (!builtinAllowedInStage(builtin, _entryPoint->stage)) {
@@ -121,6 +123,21 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 	bool fits = uintScalar;
 	std::optional<spirv::CapabilityValue> capability;
 	switch (builtin) {
+		case Builtin::BarycentricCoord:
+			if (interpolation == Interpolation::SamplePerspective
+				|| interpolation == Interpolation::SampleNoPerspective
+				|| interpolation == Interpolation::CentroidPerspective
+				|| interpolation == Interpolation::CentroidNoPerspective
+				|| interpolation == Interpolation::Flat) {
+				throw CompileError(what + " is [[barycentric_coord]], which Metal accepts with center_perspective "
+					"or center_no_perspective only");
+			}
+			spvBuiltin = interpolation == Interpolation::CenterNoPerspective
+				? spirv::BuiltIn::BaryCoordNoPerspKHR : spirv::BuiltIn::BaryCoordKHR;
+			expected = "a float2 or float3";
+			fits = type.scalar == ScalarKind::Float && (type.vectorWidth == 2 || type.vectorWidth == 3);
+			capability = spirv::Capability::FragmentBarycentricKHR;
+			break;
 		case Builtin::FrontFacing:
 			spvBuiltin = spirv::BuiltIn::FrontFacing;
 			expected = "a bool";
@@ -167,13 +184,20 @@ StageVariable Emitter::declareFragmentInput(const Type& type, ParameterAttribute
 	input.valueType = declaredTypeOf(type);
 	input.arrayOfOne = builtin == Builtin::SampleMask;
 	const bool floating = builtin == Builtin::FrontFacing || builtin == Builtin::PointCoord;
-	input.interfaceType = floating ? input.valueType
+	input.interfaceType = builtin == Builtin::BarycentricCoord ? _types.vector(ScalarKind::Float, 3) : floating ? input.valueType
 		: input.arrayOfOne ? _types.array(_types.scalar(ScalarKind::UInt), 1) : _types.scalar(ScalarKind::UInt);
+	input.barycentricWidth = builtin == Builtin::BarycentricCoord ? type.vectorWidth : 0;
 	input.variable = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Input, input.interfaceType),
 		{ static_cast<uint32_t>(spirv::StorageClass::Input) });
 	if (capability) {
 		_types.requireCapability(*capability);
+	}
+	if (builtin == Builtin::BarycentricCoord && !_barycentricExtensionDeclared) {
+		std::vector<uint32_t> extension;
+		spirv::Builder::appendString(extension, "SPV_KHR_fragment_shader_barycentric");
+		_builder.emit(spirv::OpExtension, extension);
+		_barycentricExtensionDeclared = true;
 	}
 	_interface.push_back(input.variable);
 	_builder.emit(spirv::OpDecorate, { input.variable, static_cast<uint32_t>(spirv::Decoration::BuiltIn),
@@ -504,6 +528,22 @@ void Emitter::declareParameters() {
 	for (size_t index = 0; index < _entryPoint->parameters.size(); ++index) {
 		const Parameter& parameter = _entryPoint->parameters[index];
 		const ParameterAttributes& attributes = parameter.attributes;
+		if (attributes.rasterOrderGroup) {
+			if (_entryPoint->stage != Stage::Fragment) {
+				throw CompileError("[[raster_order_group(n)]] is valid only in a fragment function");
+			}
+			const bool orderedTexture = parameter.type.isTexture()
+				&& parameter.type.textureAccess == TextureAccess::ReadWrite;
+			const bool orderedBuffer = parameter.type.addressSpace == AddressSpace::Device
+				&& (parameter.type.isPointer || parameter.isReference);
+			if (!orderedTexture && !orderedBuffer && !attributes.colorIndex) {
+				throw CompileError("parameter \"" + parameter.name + "\" has [[raster_order_group(n)]], which "
+					"requires a read_write texture, device buffer or colour attachment input");
+			}
+			if (!attributes.colorIndex) {
+				_rasterOrderGroup = true;
+			}
+		}
 
 		// A texture or sampler parameter, or an attribute that says it is one.
 		// Apple takes [[texture]] on a texture and [[sampler]] on a sampler and
@@ -611,7 +651,7 @@ void Emitter::declareParameters() {
 			// builtin or the workgroup size, so they are locals set up at the start of the function, not
 			// Input variables of their own (loadDerivedBuiltins).
 			using Builtin = ParameterAttributes::Builtin;
-			const bool readAtStart = builtinKind == Builtin::PointCoord
+			const bool readAtStart = builtinKind == Builtin::PointCoord || builtinKind == Builtin::BarycentricCoord
 				|| builtinKind == Builtin::RenderTargetArrayIndex || builtinKind == Builtin::ViewportArrayIndex;
 			if (readAtStart || builtinKind == Builtin::FrontFacing || builtinKind == Builtin::SampleID
 				|| builtinKind == Builtin::PrimitiveID || builtinKind == Builtin::SampleMask) {

@@ -513,6 +513,11 @@ ParameterAttributes Parser::parseParameterAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "raster_order_group") {
+			if (!argument) {
+				throw CompileError("[[raster_order_group]] needs an index");
+			}
+			attributes.rasterOrderGroup = argument;
 		} else if (name == "grid_origin" || name == "grid_size") {
 			throw CompileError("[[" + name + "]] reads the region set with setStageInRegion:, which is not passed to "
 				"mslc's modules yet");
@@ -612,6 +617,11 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("[[color]] needs an index");
 			}
 			attributes.colorIndex = argument;
+		} else if (name == "raster_order_group") {
+			if (!argument) {
+				throw CompileError("[[raster_order_group]] needs an index");
+			}
+			attributes.rasterOrderGroup = argument;
 		} else if (name == "index") {
 			if (!argument) {
 				throw CompileError("[[index]] needs an index");
@@ -628,7 +638,8 @@ FieldAttributes Parser::parseFieldAttributes() {
 					"\"" + name + "\" follows another");
 			}
 			attributes.interpolation = *interpolation;
-		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id" || name == "point_coord") {
+		} else if (name == "front_facing" || name == "sample_id" || name == "primitive_id"
+			|| name == "point_coord" || name == "barycentric_coord") {
 			if (attributes.fragmentInput) {
 				throw CompileError("a struct field has more than one built-in attribute; \"" + name + "\" follows another");
 			}

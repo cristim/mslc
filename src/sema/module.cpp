@@ -150,6 +150,19 @@ void Emitter::emitEntryPoint(Id functionType) {
 			_builder.emit(spirv::OpExecutionMode, { _entryPointId,
 				static_cast<uint32_t>(spirv::ExecutionMode::EarlyFragmentTests) });
 		}
+		if (_rasterOrderGroup) {
+			if (!_interlockExtensionDeclared) {
+				std::vector<uint32_t> extension;
+				spirv::Builder::appendString(extension, "SPV_EXT_fragment_shader_interlock");
+				_builder.emit(spirv::OpExtension, extension);
+				_interlockExtensionDeclared = true;
+			}
+			_types.requireCapability(_perSample ? spirv::Capability::FragmentShaderSampleInterlockEXT
+				: spirv::Capability::FragmentShaderPixelInterlockEXT);
+			_builder.emit(spirv::OpExecutionMode, { _entryPointId, static_cast<uint32_t>(_perSample
+				? spirv::ExecutionMode::SampleInterlockOrderedEXT
+				: spirv::ExecutionMode::PixelInterlockOrderedEXT) });
+		}
 		if (const StructDecl* decl = structValue(_entryPoint->returnType)) {
 			for (const StructField& field: decl->fields) {
 				if (field.attributes.stencil) {
@@ -178,9 +191,10 @@ void Emitter::emitEntryPoint(Id functionType) {
 	}
 
 	_builder.setSection(spirv::Section::Functions);
+	const Id bodyFunction = _rasterOrderGroup ? _builder.nextId() : _entryPointId;
 	// The function's own id has to be the one the entry point names, so it
 	// is written explicitly rather than taken from the emit's return.
-	_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
+	_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, bodyFunction,
 		{ kFunctionControlNone, functionType });
 	const Id entryBlock = _builder.nextId();
 	const size_t body = _builder.functionsMark();
@@ -198,6 +212,16 @@ void Emitter::emitEntryPoint(Id functionType) {
 	}
 	placePrologue(body, entryBlock);
 	_builder.emit(spirv::OpFunctionEnd, { });
+	if (_rasterOrderGroup) {
+		_builder.emitDeclTypedAt(spirv::OpFunction, _voidType, _entryPointId,
+			{ kFunctionControlNone, functionType });
+		beginBlock(_builder.nextId());
+		_builder.emitNoResult(spirv::OpBeginInvocationInterlockEXT, {});
+		_builder.emitTyped(spirv::OpFunctionCall, _voidType, { bodyFunction });
+		_builder.emitNoResult(spirv::OpEndInvocationInterlockEXT, {});
+		terminate(spirv::OpReturn, {});
+		_builder.emit(spirv::OpFunctionEnd, {});
+	}
 	flushDeferredFunctions();
 
 	// The helpers this entry point called, and the ones those called.
@@ -474,6 +498,7 @@ std::string Emitter::run() {
 		_hasFragCoordInput = false;
 		_fragCoordParameter = nullptr;
 		_perSample = false;
+		_rasterOrderGroup = false;
 		_terminated = false;
 
 		emitEntryPoint(functionType);

@@ -312,6 +312,7 @@ struct ParameterAttributes {
 		PrimitiveID,
 		SampleMask,
 		PointCoord,
+		BarycentricCoord,
 		RenderTargetArrayIndex,
 		ViewportArrayIndex,
 		ThreadIndexInSimdgroup,
@@ -335,6 +336,7 @@ struct ParameterAttributes {
 
 	// [[color(n)]]: framebuffer fetch of colour attachment n
 	std::optional<uint32_t> colorIndex;
+	std::optional<uint32_t> rasterOrderGroup;
 };
 
 struct Expression;
@@ -760,6 +762,7 @@ struct FieldAttributes {
 
 	// [[color(n)]]: the field is colour attachment n of a fragment output.
 	std::optional<uint32_t> colorIndex;
+	std::optional<uint32_t> rasterOrderGroup;
 	// [[index(n)]]: dual-source blending output index (0 or 1) paired with [[color(m)]].
 	std::optional<uint32_t> blendIndex;
 	// [[function_constant(c)]] on a colour output: the program-scope constant c says whether the output is
