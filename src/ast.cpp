@@ -416,7 +416,8 @@ bool sameParameterTypes(const FunctionDecl& a, const FunctionDecl& b) {
 		const Type& x = a.parameters[i].type;
 		const Type& y = b.parameters[i].type;
 		// array<T, N> is a class, and its length part of it.
-		if (x.isStdArray != y.isStdArray || (x.isStdArray && x.arrayLength != y.arrayLength)) {
+		if (x.isStdArray != y.isStdArray || x.isPatchControlPoint != y.isPatchControlPoint
+			|| (x.isStdArray && x.arrayLength != y.arrayLength)) {
 			return false;
 		}
 		// An array parameter is a pointer to its element whatever its length, and a const
@@ -474,6 +475,12 @@ std::string parameterSignature(const Parameter& parameter) {
 		type.arrayLength.reset();
 		type.isStdArray = false;
 		name = "array<" + typeName(type) + ", " + std::to_string(length) + ">";
+	} else if (type.isPatchControlPoint) {
+		Type element = type;
+		element.arrayLength.reset();
+		element.isStdArray = false;
+		element.isPatchControlPoint = false;
+		name = "patch_control_point<" + typeName(element) + ">";
 	} else if (arrayClass) {
 		Type element = type;
 		element.arrayLength.reset();

@@ -22,6 +22,8 @@ const char* builtinName(ParameterAttributes::Builtin builtin) {
 		case ParameterAttributes::Builtin::InstanceID: return "instance_id";
 		case ParameterAttributes::Builtin::BaseVertex: return "base_vertex";
 		case ParameterAttributes::Builtin::BaseInstance: return "base_instance";
+		case ParameterAttributes::Builtin::PositionInPatch: return "position_in_patch";
+		case ParameterAttributes::Builtin::PatchID: return "patch_id";
 		case ParameterAttributes::Builtin::Position: return "position";
 		case ParameterAttributes::Builtin::FragCoord: return "frag_coord";
 		case ParameterAttributes::Builtin::FrontFacing: return "front_facing";
@@ -87,6 +89,9 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::InstanceID:
 		case ParameterAttributes::Builtin::BaseVertex:
 		case ParameterAttributes::Builtin::BaseInstance:
+			return stage == Stage::Vertex;
+		case ParameterAttributes::Builtin::PositionInPatch:
+		case ParameterAttributes::Builtin::PatchID:
 			return stage == Stage::Vertex;
 		case ParameterAttributes::Builtin::FragCoord:
 		case ParameterAttributes::Builtin::FrontFacing:
@@ -398,6 +403,28 @@ void Emitter::declareParameters() {
 		requireNoMemFlags(parameter.type, "parameter \"" + parameter.name + "\"");
 	}
 	requireNoMemFlags(_entryPoint->returnType, "the value \"" + _entryPoint->name + "\" returns");
+	if (_entryPoint->patchTopology) {
+		for (const Parameter& parameter: _entryPoint->parameters) {
+			if (!parameter.attributes.stageIn) continue;
+			const StructDecl* patch = structValue(parameter.type);
+			if (!patch) continue;
+			for (const StructField& field: patch->fields) {
+				if (field.type.isPatchControlPoint) {
+					const StructDecl* point = _unit.findStruct(field.type.namedType);
+					if (!point) continue;
+					for (const StructField& member: point->fields) {
+						if (member.attributes.attributeIndex) {
+							_nextPatchBuiltinLocation = std::max(_nextPatchBuiltinLocation,
+								*member.attributes.attributeIndex + 1);
+						}
+					}
+				} else if (field.attributes.attributeIndex) {
+					_nextPatchBuiltinLocation = std::max(_nextPatchBuiltinLocation,
+						*field.attributes.attributeIndex + 1);
+				}
+			}
+		}
+	}
 	const std::vector<const Parameter*> implicitlyBound = assignImplicitBindings(*_entryPoint);
 	std::vector<std::pair<size_t, const Parameter*>> resources;
 
@@ -591,7 +618,7 @@ void Emitter::declareParameters() {
 
 			_stageIn = &parameter;
 			_stageInputs = _entryPoint->stage == Stage::Vertex
-				? declareVertexAttributes(*decl)
+				? (_entryPoint->patchTopology ? declarePatchInputs(*decl) : declareVertexAttributes(*decl))
 				: declareStageStruct(*decl, spirv::StorageClass::Input);
 			continue;
 		}
@@ -617,6 +644,42 @@ void Emitter::declareParameters() {
 			// The grid and threadgroup sizes may be vectors, and are computed at the start of the function
 			// (loadSizeBuiltins).
 			const ParameterAttributes::Builtin builtinKind = *parameter.attributes.builtin;
+			if (builtinKind == ParameterAttributes::Builtin::PositionInPatch) {
+				if (!_entryPoint->patchTopology) {
+					throw CompileError("[[position_in_patch]] is available only in a post-tessellation vertex function");
+				}
+				const uint32_t expected = *_entryPoint->patchTopology == PatchTopology::Triangle ? 3u : 2u;
+				if (parameter.type.scalar != ScalarKind::Float || parameter.type.vectorWidth != expected
+					|| parameter.type.isPointer || parameter.type.arrayLength || parameter.isReference) {
+					throw CompileError("parameter \"" + parameter.name + "\" is [[position_in_patch]], which has to be "
+						+ std::string(expected == 3 ? "float3" : "float2"));
+				}
+				StageVariable input = declarePatchBuiltin(parameter, spirv::BuiltIn::TessCoord,
+					_types.vector(ScalarKind::Float, 3), "position_in_patch", false);
+				input.leadingLanes = expected;
+				_loadedParameters.push_back({ &parameter, input });
+				continue;
+			}
+			if (builtinKind == ParameterAttributes::Builtin::PatchID) {
+				if (!_entryPoint->patchTopology || parameter.type.scalar != ScalarKind::UInt
+					|| parameter.type.vectorWidth || parameter.type.isPointer || parameter.isReference) {
+					throw CompileError("[[patch_id]] is a uint scalar in a post-tessellation vertex function");
+				}
+				_loadedParameters.push_back({ &parameter, declarePatchBuiltin(parameter,
+					spirv::BuiltIn::PrimitiveId, _uintType, "patch_id", true) });
+				continue;
+			}
+			if (_entryPoint->patchTopology && (builtinKind == ParameterAttributes::Builtin::InstanceID
+				|| builtinKind == ParameterAttributes::Builtin::BaseInstance)) {
+				if (parameter.type.scalar != ScalarKind::UInt || parameter.type.vectorWidth
+					|| parameter.type.isPointer || parameter.isReference) {
+					throw CompileError("a post-tessellation [[" + std::string(builtinName(builtinKind))
+						+ "]] parameter has to be a uint scalar");
+				}
+				_loadedParameters.push_back({ &parameter, declarePatchBuiltin(parameter,
+					spirv::BuiltIn::PrimitiveId, _uintType, builtinName(builtinKind), true) });
+				continue;
+			}
 			if (builtinKind == ParameterAttributes::Builtin::ThreadsPerThreadgroup
 				|| builtinKind == ParameterAttributes::Builtin::DispatchThreadsPerThreadgroup
 				|| builtinKind == ParameterAttributes::Builtin::ThreadsPerGrid) {

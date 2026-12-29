@@ -48,7 +48,7 @@ bool sameValueType(const Type& a, const Type& b) {
 		&& a.matrixColumns == b.matrixColumns && a.matrixColumnsParam == b.matrixColumnsParam && a.isPacked == b.isPacked
 		&& a.namedType == b.namedType && a.enumName == b.enumName
 		&& a.isAtomic == b.isAtomic && a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray;
+		&& a.isStdArray == b.isStdArray && a.isPatchControlPoint == b.isPatchControlPoint;
 }
 
 // Checks that value is a numeric vector, packed vector or matrix as patternType is, of its sizes, binding

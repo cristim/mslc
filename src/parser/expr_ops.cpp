@@ -447,6 +447,7 @@ ExpressionPtr Parser::parseCompoundLiteral() {
 			"lowered");
 	}
 	type->isStdArray = type->arrayLength.has_value();
+	type->isPatchControlPoint = false;
 	ExpressionPtr list = parseInitializerList();
 	list->constructType = *type;
 	list->line = atLine;

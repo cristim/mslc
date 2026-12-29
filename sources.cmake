@@ -92,6 +92,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/spec_constants.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/stage_entry.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/stage_in_out.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/tessellation.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/statements.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/templates.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/textures_core.cpp

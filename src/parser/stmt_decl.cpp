@@ -48,6 +48,7 @@ void Parser::recordBindingTypes(const VariableDeclaration& declaration, const Ty
 		Type part = whole;
 		if (whole.isStdArray && whole.arrayLength) {
 			part.isStdArray = false;
+			part.isPatchControlPoint = false;
 		} else if (whole.arrayLength) {
 			part.dropOuterDimension();
 		} else if (decl && i < decl->fields.size()) {

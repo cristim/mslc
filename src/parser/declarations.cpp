@@ -135,6 +135,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 	std::optional<std::string> hostName;
 	std::optional<std::string> annotation;
 	std::optional<std::array<uint32_t, 3>> requiredThreads;
+	std::optional<PatchTopology> patchTopology;
+	std::optional<uint32_t> patchControlPoints;
 	const auto stageName = [](Stage stage) {
 		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
 	};
@@ -150,7 +152,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
 					|| text == "fragment" || text == "early_fragment_tests"
 					|| text == "max_total_threads_per_threadgroup" || text == "host_name"
-					|| text == "user_annotation" || text == "required_threads_per_threadgroup"));
+					|| text == "user_annotation" || text == "required_threads_per_threadgroup"
+					|| text == "patch"));
 			}
 			std::set<std::string> seen;
 			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
@@ -194,6 +197,22 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "invalid value for 'required_threads_per_threadgroup' attribute";
 					}
 					requiredThreads = _threadgroupSize;
+				} else if (name == "patch") {
+					if (patchTopology) {
+						problem = "attribute 'patch' cannot appear more than once on a declaration";
+					} else if (text == "triangle") {
+						patchTopology = PatchTopology::Triangle;
+					} else if (text == "quad") {
+						patchTopology = PatchTopology::Quad;
+					} else {
+						problem = "attribute 'patch' needs triangle or quad as its first argument";
+					}
+					if (argument) {
+						if (*argument < 1 || *argument > 32) {
+							problem = "attribute 'patch' control-point count must be between 1 and 32";
+						}
+						patchControlPoints = argument;
+					}
 				} else if (unknown.empty()) {
 					unknown = name;
 				}
@@ -252,14 +271,21 @@ bool Parser::tryParseAttributedEntryPoint() {
 	if (requiredThreads && stage != Stage::Kernel) {
 		throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
 	}
+	if (patchTopology && stage != Stage::Vertex) {
+		throw CompileError("the attribute \"patch\" only applies to vertex functions");
+	}
 	if (atKeyword(stageName(stage))) {
 		advance();
 	}
+	_activePatchControlPoints = patchControlPoints;
 	_unit.functions.push_back(parseFunctionDeclaration(stage));
+	_activePatchControlPoints.reset();
 	_unit.functions.back().earlyFragmentTests = early;
 	_unit.functions.back().hostName = std::move(hostName);
 	_unit.functions.back().userAnnotation = std::move(annotation);
 	_unit.functions.back().requiredThreads = requiredThreads;
+	_unit.functions.back().patchTopology = patchTopology;
+	_unit.functions.back().patchControlPoints = patchControlPoints;
 	return true;
 }
 
@@ -915,6 +941,27 @@ void Parser::registerTypedef(const std::string& name, const Type& target) {
 }
 
 void Parser::seedStdlibEnums() {
+	const auto factorStruct = [&](const std::string& name, uint32_t edges, uint32_t inside) {
+		StructDecl decl;
+		decl.name = name;
+		StructField edge;
+		edge.name = "edgeTessellationFactor";
+		edge.type.scalar = ScalarKind::Half;
+		edge.type.arrayLength = edges;
+		decl.fields.push_back(edge);
+		StructField inner;
+		inner.name = "insideTessellationFactor";
+		inner.type.scalar = ScalarKind::Half;
+		if (inside > 1) {
+			inner.type.arrayLength = inside;
+		}
+		decl.fields.push_back(inner);
+		_declared[name] = "struct";
+		_unit.structs.push_back(std::move(decl));
+	};
+	factorStruct("metal::MTLTriangleTessellationFactorsHalf", 3, 1);
+	factorStruct("metal::MTLQuadTessellationFactorsHalf", 4, 2);
+
 	_unit.scopedEnums.insert("metal::component");
 	_enumTypes["metal::component"] = "metal::component";
 	_enumUnderlying["metal::component"] = ScalarKind::Int;

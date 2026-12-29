@@ -35,6 +35,11 @@ enum class Stage {
 	Kernel,
 };
 
+enum class PatchTopology {
+	Triangle,
+	Quad,
+};
+
 // Scalar type kinds. Width is in bits; vectors are a count of one of these.
 // The largest index [[function_constant(n)]] takes.
 constexpr uint32_t kMaxFunctionConstantIndex = 65535;
@@ -155,6 +160,8 @@ struct Type {
 	// Spelled metal::array<T, N> rather than T[N]: the same layout, but a value that a copy, an
 	// assignment, a by-value parameter and a return carry. Meaningful only with arrayLength set.
 	bool isStdArray = false;
+	// patch_control_point<T> is a read-only array whose interface has Vulkan's maximum patch size.
+	bool isPatchControlPoint = false;
 	// The lengths inside the outermost one, outer to inner: float a[2][3] is
 	// arrayLength 2 and innerArrayLengths {3}.
 	std::vector<uint32_t> innerArrayLengths;
@@ -164,6 +171,7 @@ struct Type {
 		if (innerArrayLengths.empty()) {
 			arrayLength.reset();
 			isStdArray = false;
+			isPatchControlPoint = false;
 			return;
 		}
 		arrayLength = innerArrayLengths.front();
@@ -305,6 +313,8 @@ struct ParameterAttributes {
 		InstanceID,
 		BaseVertex,
 		BaseInstance,
+		PositionInPatch,
+		PatchID,
 		Position,
 		FragCoord,
 		FrontFacing,
@@ -1124,6 +1134,10 @@ struct FunctionDecl {
 
 	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
 	std::optional<std::array<uint32_t, 3>> requiredThreads;
+
+	// [[patch(triangle|quad[, N])]] makes a vertex function a post-tessellation function.
+	std::optional<PatchTopology> patchTopology;
+	std::optional<uint32_t> patchControlPoints;
 
 	// The name a host sees: the OpEntryPoint's and the reflection's.
 	const std::string& apiName() const { return hostName ? *hostName : name; }

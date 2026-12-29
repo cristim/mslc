@@ -290,6 +290,7 @@ class Emitter {
 	// The entry point has a SampleId or a Sample decorated input, so Vulkan runs it per sample.
 	bool _perSample = false;
 	bool _rasterOrderGroup = false;
+	uint32_t _nextPatchBuiltinLocation = 0;
 
 	// A helper's body is emitted once per stage that reaches it, or once per entry point when it
 	// names a file-scope sampler (helperScope).
@@ -696,6 +697,9 @@ uint32_t descriptorSet() const {
 	std::vector<StageVariable> declareStageStruct(const StructDecl& decl,
 		spirv::StorageClassValue storageClass);
 	std::vector<StageVariable> declareVertexAttributes(const StructDecl& decl);
+	std::vector<StageVariable> declarePatchInputs(const StructDecl& decl);
+	StageVariable declarePatchBuiltin(const Parameter& parameter, spirv::BuiltInValue builtin,
+		Id interfaceType, const char* reflectedName, bool patchValue);
 	void declareStageOutputs();
 	void loadStageInputs();
 	Id readStageVariable(const StageVariable& input);

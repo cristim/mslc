@@ -9,7 +9,8 @@ bool sameType(const Type& a, const Type& b) {
 		&& a.namedType == b.namedType && a.isConst == b.isConst
 		&& a.enumName == b.enumName && a.isAtomic == b.isAtomic
 		&& a.arrayLength == b.arrayLength && a.innerArrayLengths == b.innerArrayLengths
-		&& a.isStdArray == b.isStdArray && a.coherent == b.coherent;
+		&& a.isStdArray == b.isStdArray && a.isPatchControlPoint == b.isPatchControlPoint
+		&& a.coherent == b.coherent;
 }
 
 
@@ -98,6 +99,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.arrayLength = alias->second.arrayLength;
 	out.innerArrayLengths = alias->second.innerArrayLengths;
 	out.isStdArray = alias->second.isStdArray;
+	out.isPatchControlPoint = alias->second.isPatchControlPoint;
 	// Only a function template's type parameter deduced from a texture or a sampler argument is one here: a
 	// typedef of a resource type is refused where it is written.
 	out.resource = alias->second.resource;

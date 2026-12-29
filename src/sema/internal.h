@@ -503,6 +503,8 @@ struct StageVariable {
 	// For an interpolant member of [[stage_in]], the SPIR-V type of its handle: the variable is not loaded.
 	Id interpolantType = InvalidId;
 	uint32_t barycentricWidth = 0;
+	// A Vulkan builtin may carry more vector lanes than the Metal parameter reads.
+	uint32_t leadingLanes = 0;
 };
 
 void collectCalls(const Expression& expression, std::vector<const Expression*>& out);

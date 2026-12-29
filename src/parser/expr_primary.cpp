@@ -132,7 +132,9 @@ ExpressionPtr Parser::foldStdArrayCall(ExpressionPtr& receiver) {
 	folded->kind = ExpressionKind::IntLiteral;
 	folded->intKind = ScalarKind::ULong;
 	folded->isSizeof = true;
-	folded->intValue = name == "back" ? *declared->arrayLength - 1 : *declared->arrayLength;
+	const uint32_t length = declared->isPatchControlPoint && _activePatchControlPoints
+		? *_activePatchControlPoints : *declared->arrayLength;
+	folded->intValue = name == "back" ? length - 1 : length;
 	if (name == "size" || name == "max_size") {
 		return folded;
 	}

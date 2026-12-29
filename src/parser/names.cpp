@@ -335,6 +335,8 @@ std::optional<ParameterAttributes::Builtin> builtinFromName(std::string_view nam
 	if (name == "instance_id") { return Builtin::InstanceID; }
 	if (name == "base_vertex") { return Builtin::BaseVertex; }
 	if (name == "base_instance") { return Builtin::BaseInstance; }
+	if (name == "position_in_patch") { return Builtin::PositionInPatch; }
+	if (name == "patch_id") { return Builtin::PatchID; }
 	if (name == "position") { return Builtin::Position; }
 	if (name == "frag_coord") { return Builtin::FragCoord; }
 	if (name == "front_facing") { return Builtin::FrontFacing; }
@@ -403,6 +405,8 @@ bool isMSLBuiltinName(std::string_view name) {
 		"instance_id",
 		"base_vertex",
 		"base_instance",
+		"position_in_patch",
+		"patch_id",
 		"position",
 		"frag_coord",
 		"front_facing",

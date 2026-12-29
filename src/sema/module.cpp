@@ -34,7 +34,8 @@ void Emitter::emitEntryPoint(Id functionType) {
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
 	if (_entryPoint->stage == Stage::Vertex) {
-		model = spirv::ExecutionModel::Vertex;
+		model = _entryPoint->patchTopology
+			? spirv::ExecutionModel::TessellationEvaluation : spirv::ExecutionModel::Vertex;
 	} else if (_entryPoint->stage == Stage::Fragment) {
 		model = spirv::ExecutionModel::Fragment;
 	}
@@ -69,6 +70,16 @@ void Emitter::emitEntryPoint(Id functionType) {
 	_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
 		static_cast<uint32_t>(spirv::ExecutionMode::SignedZeroInfNanPreserve), 32u });
 	_entryPointIds.push_back(_entryPointId);
+	if (_entryPoint->patchTopology) {
+		_types.requireCapability(spirv::Capability::Tessellation);
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(*_entryPoint->patchTopology == PatchTopology::Triangle
+				? spirv::ExecutionMode::Triangles : spirv::ExecutionMode::Quads) });
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::SpacingEqual) });
+		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::VertexOrderCw) });
+	}
 	if (_entryPoint->stage == Stage::Kernel) {
 		// The workgroup size is a spec constant rather than a literal, so
 		// indium can supply Metal's threadsPerThreadgroup through
@@ -499,6 +510,7 @@ std::string Emitter::run() {
 		_fragCoordParameter = nullptr;
 		_perSample = false;
 		_rasterOrderGroup = false;
+		_nextPatchBuiltinLocation = 0;
 		_terminated = false;
 
 		emitEntryPoint(functionType);
@@ -513,6 +525,14 @@ std::string Emitter::run() {
 			+ "\",\n";
 		if (_entryPoint->userAnnotation) {
 			document += "\t\t\t\"user_annotation\": " + jsonString(*_entryPoint->userAnnotation) + ",\n";
+		}
+		if (_entryPoint->patchTopology) {
+			document += "\t\t\t\"patch_type\": \"" + std::string(*_entryPoint->patchTopology == PatchTopology::Triangle
+				? "triangle" : "quad") + "\",\n";
+			if (_entryPoint->patchControlPoints) {
+				document += "\t\t\t\"patch_control_point_count\": "
+					+ std::to_string(*_entryPoint->patchControlPoints) + ",\n";
+			}
 		}
 		const std::array<uint32_t, 3> size = _entryPoint->requiredThreads.value_or(std::array<uint32_t, 3> {
 			_options.localSizeX, _options.localSizeY, _options.localSizeZ });

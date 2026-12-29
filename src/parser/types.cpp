@@ -343,6 +343,41 @@ void Parser::parseStdArray(Type& type, size_t nameTokens) {
 	type = element;
 }
 
+bool Parser::atPatchControlPoint(size_t& nameTokens) const {
+	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
+		return false;
+	}
+	const Token& first = at(TokenKind::ColonColon) ? lookahead() : current();
+	if (first.kind != TokenKind::Identifier
+		|| (first.text != "patch_control_point" && first.text != "metal")) {
+		return false;
+	}
+	const std::string name = peekResolved(nameTokens);
+	if (name != "metal::patch_control_point"
+		&& (name != "patch_control_point" || _declared.count("patch_control_point"))) {
+		return false;
+	}
+	return lookahead(nameTokens).kind == TokenKind::Less;
+}
+
+void Parser::parsePatchControlPoint(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) {
+		advance();
+	}
+	expect(TokenKind::Less, "to open the template argument of patch_control_point");
+	Type element = parseType(false, false);
+	closeAngle("to close the template argument of patch_control_point");
+	if (element.isPointer || element.arrayLength || element.resource != ResourceKind::None
+		|| element.isMatrix() || element.isPacked || element.namedType.empty()
+		|| !_unit.findStruct(element.namedType)) {
+		throw CompileError("patch_control_point<T> needs a declared struct type T");
+	}
+	element.arrayLength = 32;
+	element.isStdArray = true;
+	element.isPatchControlPoint = true;
+	type = element;
+}
+
 bool Parser::atLibraryAtomic(size_t& nameTokens) const {
 	if (kind() != TokenKind::Identifier && !at(TokenKind::ColonColon)) {
 		return false;
@@ -844,6 +879,8 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 				"which mslc takes as an entry point parameter only, and a sampler also as a local");
 		}
 		parseResourceType(type);
+	} else if (size_t patchTokens = 0; atPatchControlPoint(patchTokens)) {
+		parsePatchControlPoint(type, patchTokens);
 	} else if (size_t arrayTokens = 0; atStdArray(arrayTokens)) {
 		parseStdArray(type, arrayTokens);
 	} else if (size_t vecTokens = 0; atLibraryVec(vecTokens)) {

@@ -158,7 +158,7 @@ Id Emitter::readStageVariable(const StageVariable& input) {
 	if (input.attachment) {
 		return readAttachment(input);
 	}
-	const Id loaded = loadFrom(input.variable, input.interfaceType);
+	Id loaded = loadFrom(input.variable, input.interfaceType);
 	if (input.barycentricWidth) {
 		const Id floatType = _types.scalar(ScalarKind::Float);
 		const Id x = _builder.emitTyped(spirv::OpCompositeExtract, floatType, { loaded, 0u });
@@ -169,6 +169,13 @@ Id Emitter::readStageVariable(const StageVariable& input) {
 		const Id sum = _builder.emitTyped(spirv::OpFAdd, floatType, { x, y });
 		const Id z = _builder.emitTyped(spirv::OpFSub, floatType, { packFloatConstant(floatType, 1.0f), sum });
 		return _builder.emitTyped(spirv::OpCompositeConstruct, input.valueType, { x, y, z });
+	}
+	if (input.leadingLanes && input.leadingLanes < _types.vectorWidth(input.interfaceType)) {
+		std::vector<uint32_t> lanes;
+		for (uint32_t lane = 0; lane < input.leadingLanes; ++lane) {
+			lanes.push_back(lane);
+		}
+		return shuffle(input.valueType, loaded, loaded, lanes);
 	}
 	if (input.arrayOfOne) {
 		return _builder.emitTyped(spirv::OpCompositeExtract, input.valueType, { loaded, 0u });

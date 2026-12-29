@@ -763,6 +763,14 @@ void Parser::parseAttributeList(std::set<std::string>& seen, const std::function
 				_deferredMaxThreads->assign(_tokens.begin() + first, _tokens.begin() + _position);
 				_deferredMaxThreads->emplace_back();
 				argument = 1;
+			} else if (name == "patch") {
+				if (kind() != TokenKind::Identifier) {
+					throw CompileError("attribute \"patch\" needs triangle or quad as its first argument");
+				}
+				identifier = std::string(advance().text);
+				if (match(TokenKind::Comma)) {
+					argument = static_cast<uint32_t>(parseConstantIndex("attribute \"patch\"", true));
+				}
 			} else if (name == "user" || name == "depth") {
 				if (kind() != TokenKind::Identifier) {
 					throw CompileError("attribute \"" + name + "\" needs an identifier, found "
@@ -1273,7 +1281,7 @@ bool Parser::deduceEntryArguments(const FunctionTemplate& tmpl, const FunctionDe
 		if (patType.isConst && !gotType.isConst && ptrOrRef) { return false; }
 		if (gotType.resource != ResourceKind::None || !gotType.enumName.empty() || gotType.isVolatile || gotType.isAtomic) { return false; }
 		Type bound = gotType;
-		bound.isPointer = bound.isStdArray = false;
+		bound.isPointer = bound.isStdArray = bound.isPatchControlPoint = false;
 		bound.addressSpace = AddressSpace::None;
 		bound.arrayLength.reset();
 		bound.innerArrayLengths.clear();

@@ -743,6 +743,8 @@ private:
 	bool atStdArray(size_t& nameTokens) const;
 	// array<T, N> after its qualifiers, folded into type as the array T[N] with isStdArray set.
 	void parseStdArray(Type& type, size_t nameTokens);
+	bool atPatchControlPoint(size_t& nameTokens) const;
+	void parsePatchControlPoint(Type& type, size_t nameTokens);
 	// Whether the cursor is at metal::atomic<, spelled with or without the namespace unless the file
 	// declares its own atomic; nameTokens is how many tokens the name takes.
 	bool atLibraryAtomic(size_t& nameTokens) const;
@@ -1074,6 +1076,8 @@ private:
 	std::vector<Token>* _deferredMaxThreads = nullptr;
 	// The three arguments of the last [[required_threads_per_threadgroup]] parseAttributeList read.
 	std::array<uint32_t, 3> _threadgroupSize {};
+	// The patch count while its function body is parsed, for patch_control_point<T>::size().
+	std::optional<uint32_t> _activePatchControlPoints;
 	// The string argument of an attribute that takes one, decoded; the cursor is after its "(".
 	std::string parseAttributeString(const std::string& attribute);
 	// Refuses two entry points of one host-visible name, and a redefinition among overloaded ones.
