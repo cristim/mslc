@@ -748,6 +748,25 @@ std::optional<Type> Emitter::sizeofExpressionType(const Expression& expression) 
 			// The left side is not built, but Apple still rejects one that is not an expression.
 			return sizeofExpressionType(*expression.left) ? sizeofExpressionType(*expression.right) : std::nullopt;
 		case ExpressionKind::Call: {
+			if (expression.left->kind == ExpressionKind::Identifier
+				&& expression.left->name == kImageblockOffsetCallee) {
+				return scalarOf(ScalarKind::UInt);
+			}
+			std::string imageblockMethod;
+			if (isImageblockCall(expression, &imageblockMethod) && _imageblock) {
+				if (imageblockMethod == "data") {
+					Type pointer = _imageblock->element;
+					pointer.isPointer = true;
+					pointer.addressSpace = AddressSpace::Threadgroup;
+					return pointer;
+				}
+				if (imageblockMethod == "read") return _imageblock->element;
+				if (imageblockMethod == "get_width" || imageblockMethod == "get_height"
+					|| imageblockMethod == "get_num_samples" || imageblockMethod == "get_num_colors") {
+					return scalarOf(ScalarKind::UShort);
+				}
+				if (imageblockMethod == "get_color_coverage_mask") return scalarOf(ScalarKind::UInt);
+			}
 			// The return type of the one function the name can find: any overload, template, library
 			// function beside it or argument-dependent lookup would need the arguments' types.
 			if (expression.left->kind == ExpressionKind::InitList

@@ -212,6 +212,25 @@ class Emitter {
 	std::vector<JumpTarget> _jumpTargets;
 
 	std::string _reflection;
+	std::string _imageblockReflection;
+	struct Imageblock {
+		struct Attachment {
+			const StructField* field = nullptr;
+			Binding binding;
+		};
+		std::string name;
+		Type element;
+		const StructDecl* structure = nullptr;
+		Id variable = InvalidId;
+		Id arrayType = InvalidId;
+		Id width = InvalidId;
+		Id height = InvalidId;
+		uint32_t countSpecId = 0;
+		uint64_t sampleLength = 0;
+		bool implicit = false;
+		std::vector<Attachment> attachments;
+	};
+	std::optional<Imageblock> _imageblock;
 	// Where in _reflection the entry of each texture parameter that is a single texture ends (just before its
 	// closing " }"), by the texture's variable, and the textures a coord::pixel sampler samples: their entries
 	// get "pixel_sampled": true once the entry point is emitted (see markPixelSampledTextures()).
@@ -237,6 +256,7 @@ class Emitter {
 	// The Workgroup variable of each threadgroup local in the kernel body, declared
 	// before the entry point because SPIR-V 1.5 lists every module-scope variable in it.
 	std::map<const VariableDeclaration*, Id> _threadgroupLocals;
+	size_t _staticThreadgroupMemoryLength = 0;
 	// The next SpecId for a threadgroup argument's element count; 0, 1 and 2 are the workgroup size.
 	uint32_t _nextSpecId = 3;
 
@@ -263,6 +283,7 @@ class Emitter {
 	// the guard reads, which is the kernel's own [[thread_position_in_grid]] when it has one.
 	Id _gridSize[3] = { InvalidId, InvalidId, InvalidId };
 	Id _globalInvocationVariable = InvalidId;
+	Id _tileWorkgroupVariable = InvalidId;
 	// The NumWorkgroups Input variable, when the kernel reads it.
 	Id _numWorkgroupsVariable = InvalidId;
 	std::map<std::pair<Stage, uint32_t>, Id> _subgroupBuiltins;
@@ -528,6 +549,7 @@ uint32_t descriptorSet() const {
 	Id textureIndexArgument(const Binding& texture, bool testsNull);
 	Id emitIsNullTexture(const Expression& call);
 	Id encodeSrgbWrite(Id texel, const Binding& texture);
+	Id decodeSrgbRead(Id texel, const Binding& texture);
 	Id declareDescriptorVariable(Id pointee, uint32_t binding);
 	Id declareTextureVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0, bool atomic = false);
 	Id declareSamplerVariable(const Type& type, const std::string& name, uint32_t binding, uint32_t length = 0);
@@ -632,6 +654,15 @@ uint32_t descriptorSet() const {
 	void declareLocalSampler(const VariableDeclaration& declaration);
 	void bindResourceAlias(const VariableDeclaration& declaration, const Type* declared);
 	void addReflectionEntry(const std::string& entry);
+	void declareImageblock(const Parameter& parameter, size_t index);
+	void declareImplicitImageblockAttachments(const std::set<uint32_t>& usedTextures);
+	Id implicitImageblockCoordinate(const Expression& coordinate);
+	Id implicitImageblockTexel(const Imageblock::Attachment& attachment, Id coordinate);
+	void emitImplicitImageblockWrite(const Expression& call);
+	bool isImageblockCall(const Expression& call, std::string* method = nullptr) const;
+	Id emitImageblockCall(const Expression& call);
+	Id emitImageblockOffset(const Expression& coordinate);
+	void emitImageblockSliceWrite(const Expression& call, const Binding& texture);
 	std::string descriptorJson(uint32_t binding) const;
 	Binding textureReceiver(const Expression& call);
 	// The descriptor an expression names, worked out while compiling, and whether the expression is its

@@ -321,6 +321,7 @@ struct Binding {
 	bool isAddress = false;
 	// A reference to a struct that is an unaligned member of a packed one: its members are bytes.
 	bool allBytesStruct = false;
+	bool imageblock = false;
 
 
 	// "this" of an inlined operator[] bound to an element or a member: id points inside a variable.

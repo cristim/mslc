@@ -561,7 +561,8 @@ bool Parser::atLibraryVec(size_t& nameTokens) const {
 	}
 	const std::string written(lookahead(last).text);
 	if (lookahead(last).kind != TokenKind::Identifier || lookahead(last + 1).kind != TokenKind::Less
-		|| (written != "vec" && written != "packed_vec" && written != "matrix" && !findPixelFormat(written))) {
+		|| (written != "vec" && written != "packed_vec" && written != "matrix" && written != "imageblock"
+			&& !findPixelFormat(written))) {
 		return false;
 	}
 	// A local or a member of the enclosing struct of the name hides the library's, unless qualified.
@@ -607,6 +608,10 @@ bool Parser::atTraitType(size_t& nameTokens) const {
 void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	const std::string spelling = peekResolved(nameTokens);
 	const std::string library = spelling.rfind("metal::", 0) == 0 ? spelling.substr(7) : spelling;
+	if (library == "imageblock") {
+		parseImageblockType(type, nameTokens);
+		return;
+	}
 	if (const PixelFormat* format = findPixelFormat(library)) {
 		parsePixelType(type, *format, nameTokens);
 		return;
@@ -737,6 +742,30 @@ void Parser::parseLibraryVec(Type& type, size_t nameTokens) {
 	type.matrixColumns = columns;
 	type.matrixColumnsParam = columnsParam;
 	type.isPacked = packed;
+}
+
+void Parser::parseImageblockType(Type& type, size_t nameTokens) {
+	for (size_t i = 0; i < nameTokens; ++i) advance();
+	expect(TokenKind::Less, "to open the template arguments of imageblock");
+	const Type element = parseType(false, false);
+	if (element.isPointer || element.arrayLength || element.isMatrix() || element.resource != ResourceKind::None
+		|| element.isAtomic || element.addressSpace != AddressSpace::None || element.isConst || element.isVolatile) {
+		throw CompileError("imageblock<T> takes a scalar, vector, pixel data type or struct as T");
+	}
+	bool implicit = false;
+	if (match(TokenKind::Comma)) {
+		size_t layoutTokens = 0;
+		const std::string layout = peekResolved(layoutTokens);
+		const size_t separator = layout.rfind(':');
+		const std::string shortName = layout.substr(separator == std::string::npos ? 0 : separator + 1);
+		if (shortName != "imageblock_layout_explicit" && shortName != "imageblock_layout_implicit") {
+			throw CompileError("the second template argument of imageblock is imageblock_layout_explicit or imageblock_layout_implicit");
+		}
+		implicit = shortName == "imageblock_layout_implicit";
+		for (size_t i = 0; i < layoutTokens; ++i) advance();
+	}
+	closeAngle("to close the template arguments of imageblock");
+	type.namedType = makeImageblockType(typeName(element), implicit);
 }
 
 // A pixel data type (MSL 2.7), read where metal::vec is: its name is that of the struct it is lowered as

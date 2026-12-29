@@ -190,7 +190,8 @@ std::optional<Type> Parser::tryParseParenthesizedTypeId() {
 			&& (resolveTypeName(name, probe) || isTypeQualifier(name) || isResourceTypeName(name)
 				|| atCoherentQualifier(_position)
 				|| ((_unit.findStruct(name) != nullptr || _forwardStructs.count(name)) && !localHidesStruct) || (!localHidesStruct && (atStdArray(nameTokens) || atLibraryVec(nameTokens) || atLibraryAtomic(nameTokens) || atInterpolant(nameTokens) || atTraitType(nameTokens)))))
-		|| atKeyword("typename") || atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup") || atKeyword("thread")
+		|| atKeyword("typename") || atKeyword("device") || atKeyword("constant") || atKeyword("threadgroup")
+		|| atKeyword("threadgroup_imageblock") || atKeyword("thread")
 		|| ((atTagKeyword() || atKeyword("enum"))
 			&& (lookahead().kind == TokenKind::Identifier || lookahead().kind == TokenKind::ColonColon));
 	if (startsType) {

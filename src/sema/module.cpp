@@ -29,8 +29,20 @@ std::string jsonString(const std::string& text) {
 // _entryPoint, which the caller points at the one being emitted. functionType
 // is the module's one void function type.
 void Emitter::emitEntryPoint(Id functionType) {
-	declareParameters();
-	declareStageOutputs();
+	const bool fragmentImageblock = _entryPoint->stage == Stage::Fragment && (
+		std::any_of(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+			[](const Parameter& parameter) { return parameter.attributes.imageblockData; })
+		|| (structValue(_entryPoint->returnType) && std::any_of(structValue(_entryPoint->returnType)->fields.begin(),
+			structValue(_entryPoint->returnType)->fields.end(),
+			[](const StructField& field) { return field.attributes.imageblockData; })));
+	if (fragmentImageblock) {
+		// Fragment imageblock access needs ordered fragment storage. Keep the entry point available for the API's
+		// required pipeline-creation error without emitting code which could be run accidentally.
+		_imageblockReflection = "\t\t\t\"fragment_imageblock\": true,\n";
+	} else {
+		declareParameters();
+		declareStageOutputs();
+	}
 
 	spirv::ExecutionModelValue model = spirv::ExecutionModel::GLCompute;
 	if (_entryPoint->stage == Stage::Vertex) {
@@ -210,6 +222,11 @@ void Emitter::emitEntryPoint(Id functionType) {
 	const Id entryBlock = _builder.nextId();
 	const size_t body = _builder.functionsMark();
 	beginBlock(entryBlock);
+	if (fragmentImageblock) {
+		terminate(spirv::OpReturn, { });
+		_builder.emit(spirv::OpFunctionEnd, { });
+		return;
+	}
 	preloadBufferBases();
 	loadStageInputs();
 	loadSizeBuiltins();
@@ -483,6 +500,9 @@ std::string Emitter::run() {
 			_interface.push_back(array.variable);
 		}
 		_reflection.clear();
+		_imageblockReflection.clear();
+		_imageblock.reset();
+		_staticThreadgroupMemoryLength = 0;
 		_textureEntryEnds.clear();
 		_pixelSampledTextures.clear();
 		_argumentBuffers.clear();
@@ -500,6 +520,7 @@ std::string Emitter::run() {
 		_sizeBuiltins.clear();
 		_derivedBuiltins.clear();
 		_globalInvocationVariable = InvalidId;
+		_tileWorkgroupVariable = InvalidId;
 		_numWorkgroupsVariable = InvalidId;
 		_masksGridSize = false;
 		_stageInputs.clear();
@@ -546,6 +567,11 @@ std::string Emitter::run() {
 			document += "\t\t\t\"grid_size_spec_ids\": [" + std::to_string(kGridSizeSpecializationID) + ", "
 				+ std::to_string(kGridSizeSpecializationID + 1) + ", "
 				+ std::to_string(kGridSizeSpecializationID + 2) + "],\n";
+		}
+		document += _imageblockReflection;
+		if (_staticThreadgroupMemoryLength) {
+			document += "\t\t\t\"static_threadgroup_memory_length\": "
+				+ std::to_string(_staticThreadgroupMemoryLength) + ",\n";
 		}
 		const std::set<const FunctionDecl*> reached = reachedFunctions();
 		if (std::any_of(reached.begin(), reached.end(),

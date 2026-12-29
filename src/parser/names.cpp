@@ -369,6 +369,7 @@ std::optional<AddressSpace> addressSpaceFor(std::string_view name) {
 	if (name == "device") { return AddressSpace::Device; }
 	if (name == "constant") { return AddressSpace::Constant; }
 	if (name == "threadgroup") { return AddressSpace::Threadgroup; }
+	if (name == "threadgroup_imageblock") { return AddressSpace::Threadgroup; }
 	if (name == "thread") { return AddressSpace::Thread; }
 
 	return std::nullopt;

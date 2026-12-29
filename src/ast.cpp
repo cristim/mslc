@@ -4,6 +4,28 @@
 
 namespace mslc {
 
+namespace {
+constexpr std::string_view kImageblockPrefix = "<imageblock:";
+}
+
+bool imageblockType(const Type& type, std::string* element, bool* implicit) {
+	if (type.namedType.rfind(kImageblockPrefix, 0) != 0 || type.namedType.size() < kImageblockPrefix.size() + 3
+		|| type.namedType.back() != '>') {
+		return false;
+	}
+	auto separator = type.namedType.rfind(':');
+	if (separator < kImageblockPrefix.size()) return false;
+	auto layout = std::string_view(type.namedType).substr(separator + 1, type.namedType.size() - separator - 2);
+	if (layout != "explicit" && layout != "implicit") return false;
+	if (element) *element = type.namedType.substr(kImageblockPrefix.size(), separator - kImageblockPrefix.size());
+	if (implicit) *implicit = layout == "implicit";
+	return true;
+}
+
+std::string makeImageblockType(const std::string& element, bool implicit) {
+	return std::string(kImageblockPrefix) + element + (implicit ? ":implicit>" : ":explicit>");
+}
+
 const char* scalarKindName(ScalarKind kind) {
 	switch (kind) {
 		case ScalarKind::Void: return "void";
@@ -63,6 +85,12 @@ const char* textureAccessName(TextureAccess access) {
 }
 
 std::string typeName(const Type& type) {
+	std::string imageblockElement;
+	bool implicitImageblock = false;
+	if (imageblockType(type, &imageblockElement, &implicitImageblock)) {
+		return "imageblock<" + imageblockElement
+			+ (implicitImageblock ? ", imageblock_layout_implicit>" : ">");
+	}
 	if (type.resource == ResourceKind::Sampler) {
 		return "sampler";
 	}

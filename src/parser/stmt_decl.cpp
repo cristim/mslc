@@ -567,7 +567,8 @@ StatementPtr Parser::parseStatement() {
 				&& lookahead(nameTokens).kind == TokenKind::Identifier)
 			|| (kind() == TokenKind::Identifier && (isIntegerSpecifier(current().text) || current().text == "auto"))
 			|| atKeyword("enum") || atKeyword("typename") || atKeyword("device") || atKeyword("constant")
-			|| atKeyword("threadgroup") || atKeyword("thread") || atKeyword("decltype") || atElaboratedStructLocal();
+			|| atKeyword("threadgroup") || atKeyword("threadgroup_imageblock") || atKeyword("thread")
+			|| atKeyword("decltype") || atElaboratedStructLocal();
 
 		if ((leadingAlignment || leadingAligned) && !looksLikeType) {
 			throw CompileError("alignas applies to a variable declaration, and \"" + std::string(current().text)

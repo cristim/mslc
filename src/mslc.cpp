@@ -232,8 +232,6 @@ namespace {
 	void compileLibraries(const MslcSourceUnit* sources, size_t count, std::vector<uint8_t>& module,
 		std::string& reflection) {
 		if (!sources || count == 0) throw mslc::CompileError("no source units given");
-		std::vector<std::string> texts;
-		texts.reserve(count);
 		MslcOptions mainOptions;
 		mslc_default_options(&mainOptions);
 		MslcTranslationLimits limits;
@@ -243,6 +241,10 @@ namespace {
 		for (size_t i = 0; i < count; ++i) {
 			if (!sources[i].source) throw mslc::CompileError("source unit " + std::to_string(i) + " is NULL");
 			budget.count(sources[i].sourceLength, "source input");
+		}
+		std::vector<std::string> texts;
+		texts.reserve(count);
+		for (size_t i = 0; i < count; ++i) {
 			MslcOptions effective;
 			mslc_default_options(&effective);
 			if (sources[i].options) effective = *sources[i].options;

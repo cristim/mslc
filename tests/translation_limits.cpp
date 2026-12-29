@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -72,10 +73,27 @@ void budgetIsPerEntryPoint() {
 	check(compiles(many, limits), "a unit of many entry points ran out of the budget of one");
 }
 
+void sourceLibrariesShareInputBudget(const MslcTranslationLimits& defaults, const std::string& mainSource) {
+	const std::string library = "//" + std::string(1024 * 1024, ' ');
+	const MslcSourceUnit libraryUnit { library.data(), library.size(), nullptr };
+	std::vector<MslcSourceUnit> units { { mainSource.data(), mainSource.size(), nullptr } };
+	units.insert(units.end(), defaults.totalBytes / library.size() + 1, libraryUnit);
+	uint8_t* spirv = reinterpret_cast<uint8_t*>(1);
+	size_t size = 1;
+	char* reflection = reinterpret_cast<char*>(1);
+	char* error = nullptr;
+	const int status = mslc_translate_libraries(units.data(), units.size(), &spirv, &size, &reflection, &error);
+	check(status == 1, "source libraries did not share the default input budget");
+	check(!spirv && size == 0 && !reflection && error, "source library limit returned a partial result");
+	check(std::strstr(error, "translation limit exceeded: total bytes at source input"), error);
+	mslc_free(error);
+}
+
 int main() {
 	MslcTranslationLimits defaults;
 	mslc_default_translation_limits(&defaults);
 	const std::string valid = "kernel void k(device uint* out [[buffer(0)]]) { out[0] = 1; }";
+	sourceLibrariesShareInputBudget(defaults, valid);
 
 	auto limits = defaults;
 	limits.steps = 8;

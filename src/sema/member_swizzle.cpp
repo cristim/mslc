@@ -247,6 +247,10 @@ const StructDecl* Emitter::structOf(const Expression& expression) {
 		// A helper that returns a struct, including a struct's constructor, which
 		// is one.
 		case ExpressionKind::Call: {
+			std::string imageblockMethod;
+			if (isImageblockCall(expression, &imageblockMethod) && imageblockMethod == "read" && _imageblock) {
+				return _imageblock->structure;
+			}
 			if (const Expression* object = operatorCall(expression)) {
 				return structOf(*object);
 			}

@@ -89,6 +89,7 @@ constexpr char kMemFlagsType[] = "metal::mem_flags";
 constexpr uint32_t kMemDevice = 1;
 constexpr uint32_t kMemThreadgroup = 2;
 constexpr uint32_t kMemTexture = 4;
+constexpr uint32_t kMemThreadgroupImageblock = 8;
 
 struct Type {
 	// Scalar base. For a named type, a pointer, or an array, the base is the
@@ -221,6 +222,7 @@ struct Type {
 // The callee of as_type<T>(x) as the parser reads it: a name no source can spell, so no declared
 // function is taken for the builtin.
 inline constexpr const char* kAsTypeCallee = "<builtin as_type>";
+inline constexpr const char* kImageblockOffsetCallee = "<imageblock offset>";
 
 // An unnamed enumeration's tag: the scope it is declared in, which argument-dependent lookup searches, and a
 // number that tells it from another one there. Not a name the source can spell.
@@ -261,6 +263,11 @@ uint32_t scalarBitWidth(ScalarKind kind);
 // it, so this is deliberately the MSL spelling and not a SPIR-V one.
 std::string typeName(const Type& type);
 
+// Imageblocks are source-level handles rather than ordinary structs. Their element type and layout are kept in a
+// synthetic named type so every existing type copy preserves them without changing scalar and aggregate layout.
+bool imageblockType(const Type& type, std::string* element = nullptr, bool* implicit = nullptr);
+std::string makeImageblockType(const std::string& element, bool implicit);
+
 // The keyword an address space is written with, for diagnostics.
 const char* addressSpaceName(AddressSpace space);
 
@@ -284,6 +291,8 @@ using ResourceIndex = std::variant<uint32_t, FunctionConstantIndex>;
 // Parameter attributes. MSL attaches these with [[...]] and they carry all the
 // binding information, so they are modelled explicitly rather than discarded.
 struct ParameterAttributes {
+	// [[imageblock_data]] marks a kernel's pointer to its explicit imageblock storage.
+	bool imageblockData = false;
 	// [[buffer(n)]]
 	std::optional<ResourceIndex> bufferIndex;
 
@@ -772,7 +781,10 @@ struct FieldAttributes {
 
 	// [[color(n)]]: the field is colour attachment n of a fragment output.
 	std::optional<uint32_t> colorIndex;
+	// Orders fragment accesses or identifies an explicit imageblock colour plane.
 	std::optional<uint32_t> rasterOrderGroup;
+	// [[imageblock_data]] is retained so a fragment function can be reflected and refused at pipeline creation.
+	bool imageblockData = false;
 	// [[index(n)]]: dual-source blending output index (0 or 1) paired with [[color(m)]].
 	std::optional<uint32_t> blendIndex;
 	// [[function_constant(c)]] on a colour output: the program-scope constant c says whether the output is

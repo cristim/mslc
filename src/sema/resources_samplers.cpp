@@ -291,6 +291,8 @@ void Emitter::declareResources(const std::vector<std::pair<size_t, const Paramet
 		}
 	}
 
+	declareImplicitImageblockAttachments(taken[0]);
+
 	for (const Entry& entry: samplers) {
 		const uint32_t binding = _nextBinding++;
 		const uint32_t length = entry.parameter->type.arrayLength.value_or(0);
@@ -377,6 +379,11 @@ void Emitter::reserveThreadgroupLocal(const VariableDeclaration& declaration) {
 		return;
 	}
 	const Id typeId = type.arrayLength ? arrayTypeOf(type) : declaredTypeOf(type);
+	const size_t length = sizeofType(type, _unit);
+	if (length > SIZE_MAX - _staticThreadgroupMemoryLength) {
+		throw CompileError("the kernel's static threadgroup memory length overflows size_t");
+	}
+	_staticThreadgroupMemoryLength += length;
 	_threadgroupLocals[&declaration] = _builder.emitDeclTyped(spirv::OpVariable,
 		_types.pointer(spirv::StorageClass::Workgroup, typeId),
 		{ static_cast<uint32_t>(spirv::StorageClass::Workgroup) });

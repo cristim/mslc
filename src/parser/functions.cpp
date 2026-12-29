@@ -506,6 +506,11 @@ ParameterAttributes Parser::parseParameterAttributes() {
 			throw CompileError("[[invariant]] is only valid on a vertex output's [[position]] field");
 		} else if (name == "stage_in") {
 			attributes.stageIn = true;
+		} else if (name == "imageblock_data") {
+			if (argument || !identifier.empty()) {
+				throw CompileError("[[imageblock_data]] takes no argument");
+			}
+			attributes.imageblockData = true;
 		} else if (interpolationFromName(name)) {
 			throw CompileError("the attribute [[" + name + "]] applies to a struct member only");
 		} else if (name == "color") {
@@ -622,6 +627,9 @@ FieldAttributes Parser::parseFieldAttributes() {
 				throw CompileError("[[raster_order_group]] needs an index");
 			}
 			attributes.rasterOrderGroup = argument;
+		} else if (name == "imageblock_data") {
+			if (argument || !identifier.empty()) throw CompileError("[[imageblock_data]] takes no argument");
+			attributes.imageblockData = true;
 		} else if (name == "index") {
 			if (!argument) {
 				throw CompileError("[[index]] needs an index");

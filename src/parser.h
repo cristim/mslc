@@ -765,6 +765,7 @@ private:
 	bool atTraitType(size_t& nameTokens) const;
 	// vec<T, N>, packed_vec<T, N> or matrix<T, C, R> after its qualifiers, folded into type.
 	void parseLibraryVec(Type& type, size_t nameTokens);
+	void parseImageblockType(Type& type, size_t nameTokens);
 	void parsePixelType(Type& type, const PixelFormat& format, size_t nameTokens);
 	// Whether a using directive in scope, directly or through the namespaces it nominates, reaches metal.
 	bool libraryNominatedFromHere() const;

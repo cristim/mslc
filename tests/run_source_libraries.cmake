@@ -7,7 +7,7 @@ if(NOT status EQUAL 0)
 endif()
 foreach(module base member attr swizzle fconst argname overload samekernel entry-stages sharedstruct namespace template
 		signature-alias signature-enum signature-pointer signature-reference signature-array signature-resources
-		library-fconst lookup pointers render)
+		library-fconst lookup pointers render tier2-imageblock)
 	execute_process(COMMAND "${SPIRV_VAL}" --target-env vulkan1.3 "${OUT_DIR}/${module}.spv"
 		RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
 	if(NOT status EQUAL 0)

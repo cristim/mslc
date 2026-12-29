@@ -306,7 +306,7 @@ std::vector<ExpressionPtr> Parser::parseArgumentList(const char* closing) {
 	std::vector<ExpressionPtr> arguments;
 
 	while (!at(TokenKind::RParen) && !at(TokenKind::EndOfFile)) {
-		arguments.push_back(parseAssignment());
+		arguments.push_back(at(TokenKind::LBrace) ? parseInitializerList() : parseAssignment());
 
 		if (!match(TokenKind::Comma)) {
 			break;

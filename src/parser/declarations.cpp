@@ -989,10 +989,15 @@ void Parser::seedStdlibEnums() {
 	_enumUnderlying["metal::mem_flags"] = ScalarKind::UInt;
 	const std::pair<const char*, int64_t> flags[] = { { "mem_none", 0 }, { "mem_device", kMemDevice },
 		{ "mem_threadgroup", kMemThreadgroup }, { "mem_device_and_threadgroup", kMemDevice | kMemThreadgroup },
-		{ "mem_texture", kMemTexture }, { "mem_threadgroup_imageblock", 8 }, { "mem_object_data", 16 } };
+		{ "mem_texture", kMemTexture }, { "mem_threadgroup_imageblock", kMemThreadgroupImageblock }, { "mem_object_data", 16 } };
 	for (const auto& [name, value]: flags) {
 		_enumConstants[std::string("metal::mem_flags::") + name] = { value, ScalarKind::UInt, "metal::mem_flags" };
 	}
+	_unit.scopedEnums.insert("metal::imageblock_data_rate");
+	_enumTypes["metal::imageblock_data_rate"] = "metal::imageblock_data_rate";
+	_enumUnderlying["metal::imageblock_data_rate"] = ScalarKind::UInt;
+	_enumConstants["metal::imageblock_data_rate::color"] = { 0, ScalarKind::UInt, "metal::imageblock_data_rate" };
+	_enumConstants["metal::imageblock_data_rate::sample"] = { 1, ScalarKind::UInt, "metal::imageblock_data_rate" };
 }
 
 } // namespace mslc

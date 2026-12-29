@@ -15,9 +15,10 @@ struct Artifact {
 	std::string diagnostic;
 };
 
-bool compileLibraries(const std::vector<const char*>& sources, Artifact& artifact) {
+bool compileLibraries(const std::vector<const char*>& sources, Artifact& artifact, const MslcOptions* options = nullptr) {
 	std::vector<MslcSourceUnit> units;
 	for (const char* source: sources) units.push_back({ source, std::strlen(source), nullptr });
+	if (!units.empty()) units.front().options = options;
 	uint8_t* spirv = nullptr;
 	size_t size = 0;
 	char* reflection = nullptr;
@@ -54,9 +55,9 @@ bool write(const std::string& path, const std::vector<uint8_t>& bytes) {
 }
 
 bool validCase(const char* name, const std::vector<const char*>& sources, const std::string& directory,
-	const std::vector<std::string>& reflectionNeedles = {}) {
+	const std::vector<std::string>& reflectionNeedles = {}, const MslcOptions* options = nullptr) {
 	Artifact artifact;
-	if (!compileLibraries(sources, artifact)) {
+	if (!compileLibraries(sources, artifact, options)) {
 		std::fprintf(stderr, "%s: %s\n", name, artifact.diagnostic.c_str());
 		return false;
 	}
@@ -151,6 +152,23 @@ int main(int argc, char** argv) {
 		fragment float4 source_fragment() { return library_color(); }
 	)";
 	const char* renderLibrary = "using namespace metal; constant float shade = 0.25f; float4 library_color() { return float4(shade); }";
+	const std::string tier2Imageblock = source(R"(
+		struct Args { texture2d<float, access::read> image [[id(0)]]; };
+		struct Cell { float value; };
+		float twice(float);
+		kernel void k(constant Args* args [[buffer(0)]], device float* out [[buffer(1)]],
+			imageblock<Cell, imageblock_layout_explicit> block) {
+			auto cell = block.data(ushort2(0));
+			cell->value = twice(args[1].image.read(uint2(0)).x);
+			*out = cell->value;
+		}
+	)");
+	MslcOptions tier2;
+	mslc_default_options(&tier2);
+	tier2.argumentBuffersTier2 = 1;
+	if (!validCase("tier2-imageblock", {tier2Imageblock.c_str(), library}, directory,
+			{"\"resource_heap\"", "\"width_spec_id\""}, &tier2)
+		|| !failsWith({tier2Imageblock.c_str(), library}, {"argument buffer"})) return 1;
 
 	if (!validCase("base", {base.c_str(), library}, directory)
 		|| !validCase("member", {member.c_str(), library}, directory)

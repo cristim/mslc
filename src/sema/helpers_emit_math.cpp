@@ -363,8 +363,21 @@ bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy
 		emitFenceCall(call);
 		return true;
 	}
+	if (isImageblockCall(call)) {
+		std::string method;
+		isImageblockCall(call, &method);
+		if (method == "write" && _imageblock && _imageblock->implicit) {
+			emitImplicitImageblockWrite(call);
+			return true;
+		}
+	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "write") {
-		emitTextureWrite(call, textureReceiver(call));
+		const Binding texture = textureReceiver(call);
+		if (!call.arguments.empty() && isImageblockCall(*call.arguments.front())) {
+			emitImageblockSliceWrite(call, texture);
+		} else {
+			emitTextureWrite(call, texture);
+		}
 		return true;
 	}
 	if (call.left->kind == ExpressionKind::Member && call.left->memberName == "atomic_store") {

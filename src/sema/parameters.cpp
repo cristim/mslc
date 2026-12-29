@@ -239,7 +239,7 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 			|| parameter.attributes.stageIn || parameter.attributes.colorIndex
 			|| parameter.attributes.threadgroupIndex
 			|| parameter.type.addressSpace == AddressSpace::Threadgroup
-			|| parameter.type.resource != ResourceKind::None) {
+			|| parameter.type.resource != ResourceKind::None || imageblockType(parameter.type)) {
 			continue;
 		}
 
@@ -466,6 +466,7 @@ void Emitter::declareParameters() {
 	{
 		std::set<uint32_t> taken;
 		for (const Parameter& parameter: _entryPoint->parameters) {
+			if (parameter.attributes.imageblockData) continue;
 			if (!parameter.attributes.threadgroupIndex) { continue; }
 			if (parameter.type.addressSpace != AddressSpace::Threadgroup
 				|| !(parameter.type.isPointer || parameter.isReference) || parameter.attributes.bufferIndex) {
@@ -481,6 +482,7 @@ void Emitter::declareParameters() {
 		}
 		uint32_t next = 0;
 		for (const Parameter& parameter: _entryPoint->parameters) {
+			if (parameter.attributes.imageblockData) continue;
 			if (parameter.type.addressSpace != AddressSpace::Threadgroup || parameter.attributes.bufferIndex
 				|| threadgroupIndices.count(&parameter)) {
 				continue;
@@ -570,6 +572,23 @@ void Emitter::declareParameters() {
 			if (!attributes.colorIndex) {
 				_rasterOrderGroup = true;
 			}
+		}
+		if (attributes.imageblockData) {
+			if (!parameter.type.isPointer || parameter.type.addressSpace != AddressSpace::Threadgroup
+				|| parameter.type.namedType.empty() || !_unit.findStruct(parameter.type.namedType)) {
+				throw CompileError("[[imageblock_data]] parameter \"" + parameter.name
+					+ "\" has to be a threadgroup_imageblock pointer to a struct");
+			}
+			Parameter block = parameter;
+			block.type = {};
+			block.type.namedType = makeImageblockType(parameter.type.namedType, false);
+			block.attributes = {};
+			declareImageblock(block, index);
+			continue;
+		}
+		if (imageblockType(parameter.type)) {
+			declareImageblock(parameter, index);
+			continue;
 		}
 
 		// A texture or sampler parameter, or an attribute that says it is one.
@@ -1031,6 +1050,9 @@ void Emitter::declareParameters() {
 			}
 			if (spvBuiltin == spirv::BuiltIn::GlobalInvocationId) {
 				_globalInvocationVariable = id;
+			}
+			if (spvBuiltin == spirv::BuiltIn::WorkgroupId) {
+				_tileWorkgroupVariable = id;
 			}
 			if (spvBuiltin == spirv::BuiltIn::NumWorkgroups) {
 				_numWorkgroupsVariable = id;
