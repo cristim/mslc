@@ -87,6 +87,7 @@ bool Parser::resolveTypeName(std::string_view text, Type& out) const {
 	out.matrixColumns = alias->second.matrixColumns;
 	out.isPacked = alias->second.isPacked;
 	out.namedType = alias->second.namedType;
+	out.aliasName = std::string(text);
 	out.enumName = alias->second.enumName;
 	out.isAtomic = alias->second.isAtomic;
 	out.aligned = alias->second.aligned;

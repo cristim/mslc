@@ -5,6 +5,7 @@
 #include "preprocessor.h"
 #include "sema.h"
 #include "simdgroup_matrix.h"
+#include "source_linker.h"
 #include "spirv.h"
 
 #include <algorithm>
@@ -221,122 +222,58 @@ namespace {
 		return result;
 	}
 
-	mslc::TranslationUnit parseForNames(const std::vector<mslc::Token>& tokens) {
-		constexpr size_t kMaxSeedRounds = 64;
-		std::vector<mslc::ClassInstanceSeed> seeds;
-		for (;;) {
-			mslc::Parser parser(tokens);
-			parser.setSeeds(seeds);
-			try {
-				return parser.parse();
-			} catch (const mslc::NeedClassInstance& need) {
-				if (seeds.size() >= kMaxSeedRounds) {
-					throw mslc::CompileError("function templates name too many class template instances");
-				}
-				auto found = std::find_if(seeds.begin(), seeds.end(), [&](const mslc::ClassInstanceSeed& seed) {
-					return seed.instance == need.seed.instance;
-				});
-				if (found == seeds.end()) seeds.push_back(need.seed);
-				else if (need.seed.notBefore < found->notBefore) found->notBefore = need.seed.notBefore;
-				else throw mslc::CompileError("a class template instance is needed repeatedly");
-			}
-		}
-	}
-
-	std::string unqualified(const std::string& name) {
-		const size_t separator = name.rfind("::");
-		return separator == std::string::npos ? name : name.substr(separator + 2);
-	}
-
-	std::string withoutUnitPrefixes(std::string message) {
-		const std::string marker = "darling_mslc_unit_";
-		for (size_t at = message.find(marker); at != std::string::npos; at = message.find(marker, at)) {
-			size_t end = at + marker.size();
-			while (end < message.size() && message[end] >= '0' && message[end] <= '9') ++end;
-			if (end < message.size() && message[end] == '_') ++end;
-			message.erase(at, end - at);
-		}
-		return message;
-	}
-
 	void compileLibraries(const MslcSourceUnit* sources, size_t count, std::vector<uint8_t>& module,
 		std::string& reflection) {
 		if (!sources || count == 0) throw mslc::CompileError("no source units given");
-
-		struct Unit {
-			mslc::PreprocessedSource source;
-			mslc::TranslationUnit parsed;
-			std::string prefix;
-			std::map<std::string, std::string> renames;
-			std::set<std::string> definitions;
-			std::set<std::string> exports;
-			std::deque<std::string> replacementStorage;
-		};
-		std::vector<Unit> units(count);
+		std::vector<std::string> texts;
+		texts.reserve(count);
 		MslcOptions mainOptions;
 		mslc_default_options(&mainOptions);
-
 		for (size_t i = 0; i < count; ++i) {
 			if (!sources[i].source) throw mslc::CompileError("source unit " + std::to_string(i) + " is NULL");
 			MslcOptions effective;
 			mslc_default_options(&effective);
 			if (sources[i].options) effective = *sources[i].options;
 			if (i == 0) mainOptions = effective;
-			units[i].source = mslc::preprocess(
+			mslc::PreprocessedSource preprocessed = mslc::preprocess(
 				std::string_view(sources[i].source, sources[i].sourceLength), preprocessOptions(effective));
-			mslc::PreprocessedSource analysis = units[i].source;
-			mslc::addSimdgroupMatrixLibrary(analysis);
-			units[i].parsed = parseForNames(analysis.tokens);
-			units[i].prefix = "darling_mslc_unit_" + std::to_string(i) + "_";
-			for (const std::string& name: units[i].parsed.declaredNames) {
-				const std::string simple = unqualified(name);
-				units[i].renames.try_emplace(simple, units[i].prefix + simple);
-			}
-			for (const mslc::FunctionDecl& function: units[i].parsed.functions) {
-				units[i].renames.erase(unqualified(function.name));
-				units[i].renames.erase(unqualified(function.apiName()));
-			}
-			for (const mslc::FunctionDecl& helper: units[i].parsed.helpers) {
-				if (!helper.body) continue;
-				units[i].definitions.insert(helper.name);
-				if (!helper.isLocal) units[i].exports.insert(helper.name);
-			}
+			mslc::addSimdgroupMatrixLibrary(preprocessed);
+			texts.push_back(mslc::renderTokens(preprocessed.tokens));
 		}
-
-		for (size_t i = 0; i < count; ++i) {
-			for (const mslc::FunctionDecl& helper: units[i].parsed.helpers) {
-				if (helper.body || units[i].definitions.count(helper.name)) continue;
-				for (size_t provider = 1; provider < count; ++provider) {
-					if (units[provider].exports.count(helper.name)) {
-						units[i].renames[unqualified(helper.name)] = units[provider].prefix + unqualified(helper.name);
-						break;
-					}
-				}
-			}
+		mslc::SourceLinkResult linked = mslc::linkSourceUnits(texts);
+		if (!linked.usesLibraries) {
+			compile(sources[0].source, sources[0].sourceLength, mainOptions,
+				ArtifactKind::VulkanExecutable, module, reflection);
+			return;
 		}
-
-		std::string combined;
-		for (Unit& unit: units) {
-			for (mslc::Token& token: unit.source.tokens) {
-				if (token.kind != mslc::TokenKind::Identifier) continue;
-				auto replacement = unit.renames.find(std::string(token.text));
-				if (replacement == unit.renames.end()) continue;
-				unit.replacementStorage.push_back(replacement->second);
-				token.text = unit.replacementStorage.back();
-			}
-			combined += mslc::renderTokens(unit.source.tokens);
-		}
-
-		mainOptions.sourcePath = nullptr;
-		mainOptions.includeDirs = nullptr;
-		mainOptions.includeDirCount = 0;
-		mainOptions.macroNames = nullptr;
-		mainOptions.macroValues = nullptr;
-		mainOptions.macroCount = 0;
 		try {
-			compile(combined.data(), combined.size(), mainOptions, ArtifactKind::VulkanExecutable, module, reflection);
+			mslc::splitOpaqueMembers(linked.unit);
+			mslc::expandResourceParameters(linked.unit);
+			mslc::spirv::Builder builder;
+			const bool hasEntryPoint = std::any_of(linked.unit.functions.begin(), linked.unit.functions.end(),
+				[](const mslc::FunctionDecl& function) { return !function.isHelper(); });
+			if (!hasEntryPoint && mainOptions.stage == MSLC_STAGE_UNKNOWN) {
+				mslc::ModuleOptions options;
+				options.linkageObject = true;
+				mslc::spirv::Builder scratch;
+				reflection = mslc::emitModule(scratch, linked.unit, {}, options);
+				module.clear();
+				return;
+			}
+			const auto entryPoints = mslc::selectEntryPoints(linked.unit, stageFromApi(mainOptions.stage));
+			mslc::ModuleOptions options;
+			options.localSizeX = mainOptions.localSizeX ? mainOptions.localSizeX : 1;
+			options.localSizeY = mainOptions.localSizeY ? mainOptions.localSizeY : 1;
+			options.localSizeZ = mainOptions.localSizeZ ? mainOptions.localSizeZ : 1;
+			options.separateImageSet = mainOptions.imageSetPolicy == MSLC_SET_IMAGES;
+			options.maskGridSize = mainOptions.maskGridSize != 0;
+			options.storageMipCounts = mainOptions.storageMipCounts != 0;
+			reflection = mslc::emitModule(builder, linked.unit, entryPoints, options);
+			if (!builder.finalize(module)) {
+				throw mslc::CompileError("emitted no entry point, so the module is not loadable");
+			}
 		} catch (const mslc::CompileError& error) {
-			throw mslc::CompileError(withoutUnitPrefixes(error.what()));
+			throw mslc::CompileError(mslc::linkedDiagnostic(error.what(), count));
 		}
 	}
 

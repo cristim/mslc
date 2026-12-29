@@ -666,7 +666,9 @@ std::string Emitter::functionConstantsJson() {
 			}
 			components += "]";
 		}
-		json += std::string(json.empty() ? "" : ",") + "\n\t\t\t\t{ \"name\": \"" + name + "\", \"type\": \""
+		const VariableDeclaration& declaration = *_functionConstants.at(name).declaration;
+		const std::string& reflectedName = declaration.reflectionName.empty() ? name : declaration.reflectionName;
+		json += std::string(json.empty() ? "" : ",") + "\n\t\t\t\t{ \"name\": \"" + reflectedName + "\", \"type\": \""
 			+ typeText + "\", \"index\": " + std::to_string(index)
 			+ ", \"spec_id\": " + std::to_string(specId) + components
 			+ ", \"defined_spec_id\": " + std::to_string(kFunctionConstantDefinedSpecializationID + index) + " }";

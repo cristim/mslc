@@ -25,6 +25,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/expr.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/preprocessor/files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/ast.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/source_linker.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/pixel_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/simdgroup_matrix.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/parser/constexpr_calls.cpp

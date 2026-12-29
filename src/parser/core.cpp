@@ -308,6 +308,9 @@ TranslationUnit Parser::parse() {
 	for (const auto& declaration: _declared) {
 		_unit.declaredNames.insert(declaration.first);
 	}
+	for (const auto& [name, constant]: _enumConstants) {
+		_unit.enumMembers[constant.owner].emplace_back(name, constant.value);
+	}
 	return std::move(_unit);
 }
 

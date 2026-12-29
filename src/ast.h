@@ -111,6 +111,8 @@ struct Type {
 	// Set for a type referred to by name, such as a struct. Resolved during
 	// semantic analysis.
 	std::string namedType;
+	// The typedef or using name used to spell this type. Multi-source linking keeps aliases nominal.
+	std::string aliasName;
 
 	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
@@ -636,6 +638,8 @@ const char* samplerBorderName(SamplerBorder border);
 struct VariableDeclaration {
 	Type type;
 	std::string name;
+	// The source spelling of a linked function constant. Its internal name may include the source unit's scope.
+	std::string reflectionName;
 	ExpressionPtr initializer;
 
 	// T& name = lvalue; : a name for the place the initialiser denotes.
@@ -1184,6 +1188,8 @@ struct TranslationUnit {
 	std::set<std::string> scopedEnums;
 	// Tags of the unscoped enums with a fixed underlying type ("enum E : uint"), which promote to it.
 	std::set<std::string> fixedEnums;
+	// Enumerators by enum tag, in declaration order, for structural signature matching between source units.
+	std::map<std::string, std::vector<std::pair<std::string, int64_t>>> enumMembers;
 
 	// Whether the file names a packed vector type anywhere. Without one no value is packed.
 	bool namesPackedType = false;

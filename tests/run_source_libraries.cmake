@@ -5,7 +5,9 @@ execute_process(COMMAND "${TEST}" "${OUT_DIR}" RESULT_VARIABLE status)
 if(NOT status EQUAL 0)
 	message(FATAL_ERROR "source library API test failed with status ${status}")
 endif()
-foreach(module lookup pointers render)
+foreach(module base member attr swizzle fconst argname overload samekernel entry-stages sharedstruct namespace template
+		signature-alias signature-enum signature-pointer signature-reference signature-array signature-resources
+		library-fconst lookup pointers render)
 	execute_process(COMMAND "${SPIRV_VAL}" --target-env vulkan1.3 "${OUT_DIR}/${module}.spv"
 		RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
 	if(NOT status EQUAL 0)
