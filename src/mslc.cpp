@@ -10,8 +10,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
+#include <map>
 #include <new>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -197,6 +200,146 @@ namespace {
 		}
 	}
 
+	mslc::PreprocessOptions preprocessOptions(const MslcOptions& effective) {
+		mslc::PreprocessOptions result;
+		if (effective.sourcePath) result.sourcePath = effective.sourcePath;
+		if (effective.includeDirCount > 0 && !effective.includeDirs) {
+			throw mslc::CompileError("includeDirCount is nonzero but includeDirs is NULL");
+		}
+		for (size_t i = 0; i < effective.includeDirCount; ++i) {
+			if (!effective.includeDirs[i]) throw mslc::CompileError("includeDirs has a NULL entry");
+			result.includeDirs.emplace_back(effective.includeDirs[i]);
+		}
+		if (effective.macroCount > 0 && !effective.macroNames) {
+			throw mslc::CompileError("macroCount is nonzero but macroNames is NULL");
+		}
+		for (size_t i = 0; i < effective.macroCount; ++i) {
+			if (!effective.macroNames[i]) throw mslc::CompileError("macroNames has a NULL entry");
+			const char* value = effective.macroValues ? effective.macroValues[i] : nullptr;
+			result.macros.emplace_back(effective.macroNames[i], value ? value : "1");
+		}
+		return result;
+	}
+
+	mslc::TranslationUnit parseForNames(const std::vector<mslc::Token>& tokens) {
+		constexpr size_t kMaxSeedRounds = 64;
+		std::vector<mslc::ClassInstanceSeed> seeds;
+		for (;;) {
+			mslc::Parser parser(tokens);
+			parser.setSeeds(seeds);
+			try {
+				return parser.parse();
+			} catch (const mslc::NeedClassInstance& need) {
+				if (seeds.size() >= kMaxSeedRounds) {
+					throw mslc::CompileError("function templates name too many class template instances");
+				}
+				auto found = std::find_if(seeds.begin(), seeds.end(), [&](const mslc::ClassInstanceSeed& seed) {
+					return seed.instance == need.seed.instance;
+				});
+				if (found == seeds.end()) seeds.push_back(need.seed);
+				else if (need.seed.notBefore < found->notBefore) found->notBefore = need.seed.notBefore;
+				else throw mslc::CompileError("a class template instance is needed repeatedly");
+			}
+		}
+	}
+
+	std::string unqualified(const std::string& name) {
+		const size_t separator = name.rfind("::");
+		return separator == std::string::npos ? name : name.substr(separator + 2);
+	}
+
+	std::string withoutUnitPrefixes(std::string message) {
+		const std::string marker = "darling_mslc_unit_";
+		for (size_t at = message.find(marker); at != std::string::npos; at = message.find(marker, at)) {
+			size_t end = at + marker.size();
+			while (end < message.size() && message[end] >= '0' && message[end] <= '9') ++end;
+			if (end < message.size() && message[end] == '_') ++end;
+			message.erase(at, end - at);
+		}
+		return message;
+	}
+
+	void compileLibraries(const MslcSourceUnit* sources, size_t count, std::vector<uint8_t>& module,
+		std::string& reflection) {
+		if (!sources || count == 0) throw mslc::CompileError("no source units given");
+
+		struct Unit {
+			mslc::PreprocessedSource source;
+			mslc::TranslationUnit parsed;
+			std::string prefix;
+			std::map<std::string, std::string> renames;
+			std::set<std::string> definitions;
+			std::set<std::string> exports;
+			std::deque<std::string> replacementStorage;
+		};
+		std::vector<Unit> units(count);
+		MslcOptions mainOptions;
+		mslc_default_options(&mainOptions);
+
+		for (size_t i = 0; i < count; ++i) {
+			if (!sources[i].source) throw mslc::CompileError("source unit " + std::to_string(i) + " is NULL");
+			MslcOptions effective;
+			mslc_default_options(&effective);
+			if (sources[i].options) effective = *sources[i].options;
+			if (i == 0) mainOptions = effective;
+			units[i].source = mslc::preprocess(
+				std::string_view(sources[i].source, sources[i].sourceLength), preprocessOptions(effective));
+			mslc::PreprocessedSource analysis = units[i].source;
+			mslc::addSimdgroupMatrixLibrary(analysis);
+			units[i].parsed = parseForNames(analysis.tokens);
+			units[i].prefix = "darling_mslc_unit_" + std::to_string(i) + "_";
+			for (const std::string& name: units[i].parsed.declaredNames) {
+				const std::string simple = unqualified(name);
+				units[i].renames.try_emplace(simple, units[i].prefix + simple);
+			}
+			for (const mslc::FunctionDecl& function: units[i].parsed.functions) {
+				units[i].renames.erase(unqualified(function.name));
+				units[i].renames.erase(unqualified(function.apiName()));
+			}
+			for (const mslc::FunctionDecl& helper: units[i].parsed.helpers) {
+				if (!helper.body) continue;
+				units[i].definitions.insert(helper.name);
+				if (!helper.isLocal) units[i].exports.insert(helper.name);
+			}
+		}
+
+		for (size_t i = 0; i < count; ++i) {
+			for (const mslc::FunctionDecl& helper: units[i].parsed.helpers) {
+				if (helper.body || units[i].definitions.count(helper.name)) continue;
+				for (size_t provider = 1; provider < count; ++provider) {
+					if (units[provider].exports.count(helper.name)) {
+						units[i].renames[unqualified(helper.name)] = units[provider].prefix + unqualified(helper.name);
+						break;
+					}
+				}
+			}
+		}
+
+		std::string combined;
+		for (Unit& unit: units) {
+			for (mslc::Token& token: unit.source.tokens) {
+				if (token.kind != mslc::TokenKind::Identifier) continue;
+				auto replacement = unit.renames.find(std::string(token.text));
+				if (replacement == unit.renames.end()) continue;
+				unit.replacementStorage.push_back(replacement->second);
+				token.text = unit.replacementStorage.back();
+			}
+			combined += mslc::renderTokens(unit.source.tokens);
+		}
+
+		mainOptions.sourcePath = nullptr;
+		mainOptions.includeDirs = nullptr;
+		mainOptions.includeDirCount = 0;
+		mainOptions.macroNames = nullptr;
+		mainOptions.macroValues = nullptr;
+		mainOptions.macroCount = 0;
+		try {
+			compile(combined.data(), combined.size(), mainOptions, ArtifactKind::VulkanExecutable, module, reflection);
+		} catch (const mslc::CompileError& error) {
+			throw mslc::CompileError(withoutUnitPrefixes(error.what()));
+		}
+	}
+
 #ifdef MSLC_LIBRARY_ALLOCATION_TEST
 	thread_local int libraryFailAllocation = 0;
 #endif
@@ -365,6 +508,35 @@ int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* o
 		if (outError) {
 			*outError = duplicate(std::string("internal error: ") + error.what());
 		}
+		return 2;
+	}
+}
+
+int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
+	if (outSpirv) *outSpirv = nullptr;
+	if (outSpirvSize) *outSpirvSize = 0;
+	if (outReflection) *outReflection = nullptr;
+	if (outError) *outError = nullptr;
+	try {
+		std::vector<uint8_t> module;
+		std::string reflection;
+		compileLibraries(units, unitCount, module, reflection);
+		if (!module.empty()) {
+			auto* buffer = static_cast<uint8_t*>(std::malloc(module.size()));
+			if (!buffer) throw std::bad_alloc();
+			std::memcpy(buffer, module.data(), module.size());
+			if (outSpirv) *outSpirv = buffer;
+			else std::free(buffer);
+			if (outSpirvSize) *outSpirvSize = module.size();
+		}
+		if (outReflection) *outReflection = duplicate(reflection);
+		return 0;
+	} catch (const mslc::CompileError& error) {
+		if (outError) *outError = duplicate(asWritten(error.what()).c_str());
+		return 1;
+	} catch (const std::exception& error) {
+		if (outError) *outError = duplicate(std::string("internal error: ") + error.what());
 		return 2;
 	}
 }

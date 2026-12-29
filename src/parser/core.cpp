@@ -305,6 +305,9 @@ TranslationUnit Parser::parse() {
 		}
 	}
 	checkHostNames();
+	for (const auto& declaration: _declared) {
+		_unit.declaredNames.insert(declaration.first);
+	}
 	return std::move(_unit);
 }
 

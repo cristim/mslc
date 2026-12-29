@@ -1,0 +1,14 @@
+# Copyright (C) 2026 Lubos Dolezel
+
+file(MAKE_DIRECTORY "${OUT_DIR}")
+execute_process(COMMAND "${TEST}" "${OUT_DIR}" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+	message(FATAL_ERROR "source library API test failed with status ${status}")
+endif()
+foreach(module lookup pointers render)
+	execute_process(COMMAND "${SPIRV_VAL}" --target-env vulkan1.3 "${OUT_DIR}/${module}.spv"
+		RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+	if(NOT status EQUAL 0)
+		message(FATAL_ERROR "${module}.spv is invalid:\n${output}")
+	endif()
+endforeach()

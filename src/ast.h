@@ -1164,6 +1164,10 @@ std::string parameterSignature(const Parameter& parameter);
 std::string parameterSignature(const FunctionDecl& function);
 
 struct TranslationUnit {
+	// File-scope identifiers declared by this translation unit. Multi-unit compilation uses these to keep
+	// private declarations from different source libraries separate.
+	std::set<std::string> declaredNames;
+
 	// A deque: a class template instance is added while a struct above it is still being read.
 	std::deque<StructDecl> structs;
 	std::vector<FunctionDecl> functions;

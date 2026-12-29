@@ -131,6 +131,20 @@ void mslc_default_options(MslcOptions* options);
 int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
 
+/* One independently compiled source unit for mslc_translate_libraries. The first unit holds the entry points;
+ * later units are dynamic libraries in symbol lookup order. Each unit is preprocessed with its own options. */
+typedef struct {
+	const char* source;
+	size_t sourceLength;
+	const MslcOptions* options;
+} MslcSourceUnit;
+
+/* Compiles independently preprocessed source units into one Vulkan module. File-scope declarations stay private
+ * to their unit. A helper declared but not defined in a unit resolves to the first later unit that exports a
+ * non-static definition of its name. The outputs and status codes are those of mslc_translate. */
+int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
+
 /* Compiles a translation unit to a Universal SPIR-V 1.5 Linkage object, to be
  * joined with others by a linker. A genuinely empty unit (only comments,
  * preprocessing, semicolons and using namespace metal;) gives an empty object.
