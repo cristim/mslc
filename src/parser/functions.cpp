@@ -246,8 +246,11 @@ Parameter Parser::parseParameter(const std::string& helperName, bool allowUnname
 		// differently from its value, which is not lowered.
 		const bool deviceReference = param.isDeviceReference()
 			&& !param.type.arrayLength;
+		const bool objectDataReference = param.isReference
+			&& param.type.addressSpace == AddressSpace::ObjectData
+			&& !param.type.namedType.empty() && !param.type.isPointer;
 		if (!pending && param.type.addressSpace != AddressSpace::None && !constantReference && !bufferPointer
-			&& !deviceReference
+			&& !deviceReference && !objectDataReference
 			&& !((param.isReference || threadPointer) && param.type.addressSpace == AddressSpace::Thread)
 			&& !threadPointer && !isResourcePointer(param.type) && !param.isMemoryArrayReference()) {
 			throw CompileError(what + "is in the " + addressSpaceName(param.type.addressSpace)
@@ -511,6 +514,11 @@ ParameterAttributes Parser::parseParameterAttributes() {
 				throw CompileError("[[imageblock_data]] takes no argument");
 			}
 			attributes.imageblockData = true;
+		} else if (name == "payload") {
+			if (argument || !identifier.empty()) {
+				throw CompileError("[[payload]] takes no argument");
+			}
+			attributes.payload = true;
 		} else if (interpolationFromName(name)) {
 			throw CompileError("the attribute [[" + name + "]] applies to a struct member only");
 		} else if (name == "color") {
@@ -582,6 +590,8 @@ FieldAttributes Parser::parseFieldAttributes() {
 			attributes.renderTargetArrayIndex = true;
 		} else if (name == "viewport_array_index") {
 			attributes.viewportArrayIndex = true;
+		} else if (name == "primitive_culled") {
+			attributes.primitiveCulled = true;
 		} else if (name == "stencil") {
 			if (attributes.stencil) {
 				throw CompileError("a struct field has more than one [[stencil]] attribute");

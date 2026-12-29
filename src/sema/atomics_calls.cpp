@@ -726,7 +726,8 @@ void Emitter::emitBarrierCall(const Expression& expression) {
 	// MSL 6.10 names kernel and fragment functions. A fragment shader has a subgroup but no workgroup, so Vulkan
 	// takes a control barrier of Subgroup execution scope there and no other.
 	const bool fragment = _entryPoint->stage == Stage::Fragment;
-	if (_entryPoint->stage != Stage::Kernel && !(isSimd && fragment)) {
+	if (_entryPoint->stage != Stage::Kernel && _entryPoint->stage != Stage::Object
+		&& _entryPoint->stage != Stage::Mesh && !(isSimd && fragment)) {
 		throw StageError((isMatrix ? std::string("a simdgroup_matrix load or store") : name) + " is only supported in "
 			+ (isSimd ? "a kernel or fragment function" : "a kernel function; Vulkan has no Workgroup execution scope "
 				"outside compute shaders"));

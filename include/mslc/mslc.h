@@ -25,6 +25,8 @@ typedef enum {
 	MSLC_STAGE_VERTEX = 1,
 	MSLC_STAGE_FRAGMENT = 2,
 	MSLC_STAGE_KERNEL = 3,
+	MSLC_STAGE_OBJECT = 4,
+	MSLC_STAGE_MESH = 5,
 } MslcStage;
 
 /* Descriptor set assignment. Not consulted yet: a vertex or kernel function's
@@ -174,6 +176,17 @@ int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
 int mslc_translate_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
 	const MslcTranslationLimits* limits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
+
+/* Translates one named entry point. Mesh entry points with different output
+ * limits or topologies require separate Vulkan modules. The other arguments
+ * and ownership rules are the same as mslc_translate(). */
+int mslc_translate_entry_point(const char* source, size_t sourceLength, const char* entryPoint,
+	const MslcOptions* options, uint8_t** outSpirv, size_t* outSpirvSize,
+	char** outReflection, char** outError);
+
+/* As mslc_translate_libraries, with one named entry point. */
+int mslc_translate_libraries_entry_point(const MslcSourceUnit* units, size_t unitCount,
+	const char* entryPoint, uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError);
 
 /* Compiles a translation unit to a Universal SPIR-V 1.5 Linkage object, to be
  * joined with others by a linker. A genuinely empty unit (only comments,

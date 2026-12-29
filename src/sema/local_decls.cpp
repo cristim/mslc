@@ -1159,8 +1159,9 @@ bool Emitter::isLocalStorage(spirv::StorageClassValue storage) const {
 // initialiser: Apple initialises it, but how many invocations run the
 // initialiser and in what order is not something the source states.
 void Emitter::checkThreadgroupLocal(const VariableDeclaration& declaration) {
-	if (_helper || _entryPoint->stage != Stage::Kernel) {
-		throw CompileError("variables in the threadgroup address space can only be declared in a kernel function");
+	if (_helper || (_entryPoint->stage != Stage::Kernel && _entryPoint->stage != Stage::Object
+		&& _entryPoint->stage != Stage::Mesh)) {
+		throw CompileError("variables in the threadgroup address space can only be declared in a kernel function, object function or mesh function");
 	}
 	if (declaration.initializer) {
 		throw CompileError("a threadgroup local \"" + declaration.name + "\" with an initialiser is not lowered "

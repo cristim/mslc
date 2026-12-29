@@ -91,6 +91,18 @@ std::string typeName(const Type& type) {
 		return "imageblock<" + imageblockElement
 			+ (implicitImageblock ? ", imageblock_layout_implicit>" : ">");
 	}
+
+	if (type.isMeshGridProperties) {
+		return "mesh_grid_properties";
+	}
+	if (type.isMesh) {
+		const char* topology = type.meshTopology == MeshTopology::Point ? "point"
+			: type.meshTopology == MeshTopology::Line ? "line" : "triangle";
+		return "metal::mesh<" + type.meshVertexType + ", "
+			+ (type.meshPrimitiveType.empty() ? "void" : type.meshPrimitiveType) + ", "
+			+ std::to_string(type.meshMaxVertices) + ", " + std::to_string(type.meshMaxPrimitives)
+			+ ", topology::" + topology + ">";
+	}
 	if (type.resource == ResourceKind::Sampler) {
 		return "sampler";
 	}
@@ -215,6 +227,7 @@ const char* addressSpaceName(AddressSpace space) {
 		case AddressSpace::Constant: return "constant";
 		case AddressSpace::Threadgroup: return "threadgroup";
 		case AddressSpace::Thread: return "thread";
+		case AddressSpace::ObjectData: return "object_data";
 		case AddressSpace::None: break;
 	}
 

@@ -132,13 +132,15 @@ bool Parser::tryParseAttributedEntryPoint() {
 	std::string problem;
 	bool early = false;
 	std::optional<uint32_t> maxThreads;
+	std::optional<uint32_t> maxThreadgroups;
 	std::optional<std::string> hostName;
 	std::optional<std::string> annotation;
 	std::optional<std::array<uint32_t, 3>> requiredThreads;
 	std::optional<PatchTopology> patchTopology;
 	std::optional<uint32_t> patchControlPoints;
 	const auto stageName = [](Stage stage) {
-		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex" : "fragment";
+		return stage == Stage::Kernel ? "kernel" : stage == Stage::Vertex ? "vertex"
+			: stage == Stage::Fragment ? "fragment" : stage == Stage::Object ? "object" : "mesh";
 	};
 	bool mine = false;
 	int maxThreadsLists = 0;
@@ -150,19 +152,21 @@ bool Parser::tryParseAttributedEntryPoint() {
 				&& _tokens[i + 1].kind == TokenKind::RBracket); ++i) {
 				const std::string_view text = _tokens[i].text;
 				mine = mine || (_tokens[i].kind == TokenKind::Identifier && (text == "kernel" || text == "vertex"
-					|| text == "fragment" || text == "early_fragment_tests"
+					|| text == "fragment" || text == "object" || text == "mesh" || text == "early_fragment_tests"
 					|| text == "max_total_threads_per_threadgroup" || text == "host_name"
-					|| text == "user_annotation" || text == "required_threads_per_threadgroup"
-					|| text == "patch"));
+					|| text == "max_total_threadgroups_per_mesh_grid"
+					|| text == "user_annotation" || text == "required_threads_per_threadgroup" || text == "patch"));
 			}
 			std::set<std::string> seen;
 			parseAttributeList(seen, [&](const std::string& name, std::optional<uint32_t> argument, const std::string& text) {
-				const bool isStage = name == "kernel" || name == "vertex" || name == "fragment";
+				const bool isStage = name == "kernel" || name == "vertex" || name == "fragment"
+					|| name == "object" || name == "mesh";
 				if ((isStage || name == "early_fragment_tests") && argument) {
 					problem = "'" + name + "' attribute takes no arguments";
 				}
 				if (isStage) {
-					stages.push_back(name == "kernel" ? Stage::Kernel : name == "vertex" ? Stage::Vertex : Stage::Fragment);
+					stages.push_back(name == "kernel" ? Stage::Kernel : name == "vertex" ? Stage::Vertex
+						: name == "fragment" ? Stage::Fragment : name == "object" ? Stage::Object : Stage::Mesh);
 				} else if (name == "early_fragment_tests") {
 					early = true;
 				} else if (name == "max_total_threads_per_threadgroup") {
@@ -174,6 +178,13 @@ bool Parser::tryParseAttributedEntryPoint() {
 						problem = "invalid value for 'max_total_threads_per_threadgroup' attribute";
 					}
 					maxThreads = argument.value_or(1);
+				} else if (name == "max_total_threadgroups_per_mesh_grid") {
+					if (maxThreadgroups) {
+						problem = "attribute 'max_total_threadgroups_per_mesh_grid' cannot appear more than once on a declaration";
+					} else if (!argument || *argument == 0) {
+						problem = "invalid value for 'max_total_threadgroups_per_mesh_grid' attribute";
+					}
+					maxThreadgroups = argument.value_or(1);
 				} else if (name == "host_name") {
 					if (hostName) {
 						problem = "attribute \"host_name\" cannot appear more than once on a declaration";
@@ -226,19 +237,20 @@ bool Parser::tryParseAttributedEntryPoint() {
 		return false;
 	}
 
-	for (const Stage keyword: { Stage::Kernel, Stage::Vertex, Stage::Fragment }) {
+	for (const Stage keyword: { Stage::Kernel, Stage::Vertex, Stage::Fragment, Stage::Object, Stage::Mesh }) {
 		if (atKeyword(stageName(keyword))) {
 			stages.push_back(keyword);
 		}
 	}
 	if (stages.empty()) {
-		if (early || maxThreads) {
-			throw CompileError(std::string("the attribute \"") + (early ? "early_fragment_tests" : "max_total_threads_per_threadgroup")
+		if (early || maxThreads || maxThreadgroups) {
+			throw CompileError(std::string("the attribute \"") + (early ? "early_fragment_tests"
+				: maxThreads ? "max_total_threads_per_threadgroup" : "max_total_threadgroups_per_mesh_grid")
 				+ "\" only applies to " + (early ? "fragment" : "kernel") + " functions");
 		}
 		if (hostName || annotation) {
 			throw CompileError(std::string("[[") + (hostName ? "host_name" : "user_annotation") + "]] is lowered only "
-				"on a kernel, vertex or fragment function and on an explicit instantiation of one; a visible function "
+				"on a kernel, vertex or fragment function, object function or mesh function and on an explicit instantiation of one; a visible function "
 				"gets no MTLFunction");
 		}
 		if (requiredThreads) {
@@ -259,14 +271,17 @@ bool Parser::tryParseAttributedEntryPoint() {
 	}
 	if (!unknown.empty()) {
 		throw CompileError("the function attribute \"" + unknown + "\" is not lowered on an entry point; only [[kernel]], "
-			"[[vertex]], [[fragment]], [[early_fragment_tests]], [[host_name]], [[user_annotation]], "
-			"[[max_total_threads_per_threadgroup]] and [[required_threads_per_threadgroup]] are accepted");
+			"[[vertex]], [[fragment]], [[object]], [[mesh]], [[early_fragment_tests]], [[host_name]], [[user_annotation]], "
+			"[[max_total_threads_per_threadgroup]], [[max_total_threadgroups_per_mesh_grid]] and [[required_threads_per_threadgroup]] are accepted");
 	}
 	if (early && stage != Stage::Fragment) {
 		throw CompileError("the attribute \"early_fragment_tests\" only applies to fragment functions");
 	}
-	if (maxThreads && stage != Stage::Kernel) {
-		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions");
+	if (maxThreads && stage != Stage::Kernel && stage != Stage::Object && stage != Stage::Mesh) {
+		throw CompileError("the attribute \"max_total_threads_per_threadgroup\" only applies to kernel functions, object functions or mesh functions");
+	}
+	if (maxThreadgroups && stage != Stage::Object) {
+		throw CompileError("the attribute \"max_total_threadgroups_per_mesh_grid\" only applies to object functions");
 	}
 	if (requiredThreads && stage != Stage::Kernel) {
 		throw CompileError("the attribute \"required_threads_per_threadgroup\" only applies to kernel functions");
@@ -286,6 +301,8 @@ bool Parser::tryParseAttributedEntryPoint() {
 	_unit.functions.back().requiredThreads = requiredThreads;
 	_unit.functions.back().patchTopology = patchTopology;
 	_unit.functions.back().patchControlPoints = patchControlPoints;
+	_unit.functions.back().maxTotalThreadsPerThreadgroup = maxThreads.value_or(0);
+	_unit.functions.back().maxTotalThreadgroupsPerMeshGrid = maxThreadgroups.value_or(0);
 	return true;
 }
 

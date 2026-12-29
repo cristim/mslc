@@ -56,6 +56,7 @@ Id Emitter::emitPlaceAddress(const Expression& left) {
 			&& it->bufferPointeeType == InvalidId
 			&& (it->storageClass == spirv::StorageClass::Function
 				|| it->storageClass == spirv::StorageClass::Workgroup
+				|| it->storageClass == spirv::StorageClass::TaskPayloadWorkgroupEXT
 				|| it->storageClass == spirv::StorageClass::PhysicalStorageBuffer)) {
 			address = it->id;
 		} else if (it && it->bufferPointeeType != InvalidId
@@ -798,7 +799,37 @@ void Emitter::emitStatement(const Statement& statement) {
 			const BindingScope scope(_bindings);
 			// Whatever follows a return in the same block is unreachable,
 			// and a block holds nothing after its terminator.
-			for (const StatementPtr& child: statement.children) {
+			for (size_t childIndex = 0; childIndex < statement.children.size(); ++childIndex) {
+				const StatementPtr& child = statement.children[childIndex];
+				// A mesh invocation that returns from one arm still has to reach the stage's one
+				// common exit. Put the remaining statements in the other arm so structured
+				// control flow does not branch out of the selection construct.
+				const auto bareReturn = [](const Statement& branch) {
+					return (branch.kind == StatementKind::Return && !branch.expression)
+						|| (branch.kind == StatementKind::Compound && branch.children.size() == 1
+							&& branch.children.front()->kind == StatementKind::Return
+							&& !branch.children.front()->expression);
+				};
+				if (_entryPoint->stage == Stage::Mesh && child->kind == StatementKind::If
+					&& !child->elseBranch && child->thenBranch
+					&& bareReturn(*child->thenBranch)) {
+					const Id condition = emitCondition(*child->expression);
+					const Id returned = _builder.nextId();
+					const Id continued = _builder.nextId();
+					const Id merge = _builder.nextId();
+					_builder.emit(spirv::OpSelectionMerge, { merge, kSelectionControlNone });
+					terminate(spirv::OpBranchConditional, { condition, returned, continued });
+					beginBlock(returned);
+					terminate(spirv::OpBranch, { merge });
+					beginBlock(continued);
+					for (size_t rest = childIndex + 1; rest < statement.children.size(); ++rest) {
+						emitStatement(*statement.children[rest]);
+						if (_terminated) { break; }
+					}
+					branchUnlessTerminated(merge);
+					beginBlock(merge);
+					return;
+				}
 				if (_terminated) {
 					_sawDeadCode = true;
 					if (_lowerDeadCode) {
@@ -820,6 +851,22 @@ void Emitter::emitStatement(const Statement& statement) {
 					}
 				}
 				emitStatement(*child);
+				if (_meshMayHaveReturned && childIndex + 1 < statement.children.size() && !_terminated) {
+					_meshMayHaveReturned = false;
+					const Id active = _builder.emitTyped(spirv::OpLoad, _boolType, { _meshActiveVariable });
+					const Id continued = _builder.nextId();
+					const Id merge = _builder.nextId();
+					_builder.emit(spirv::OpSelectionMerge, { merge, kSelectionControlNone });
+					terminate(spirv::OpBranchConditional, { active, continued, merge });
+					beginBlock(continued);
+					for (size_t rest = childIndex + 1; rest < statement.children.size(); ++rest) {
+						emitStatement(*statement.children[rest]);
+						if (_terminated) { break; }
+					}
+					branchUnlessTerminated(merge);
+					beginBlock(merge);
+					return;
+				}
 			}
 			return;
 		}
@@ -850,6 +897,7 @@ void Emitter::emitStatement(const Statement& statement) {
 			terminate(spirv::OpBranchConditional, { condition, thenLabel, elseLabel });
 
 			const ControlDepthScope depth(_controlDepth);
+			_selectionMerges.push_back(mergeLabel);
 			beginBlock(thenLabel);
 			emitStatement(*statement.thenBranch);
 			branchUnlessTerminated(mergeLabel);
@@ -859,6 +907,7 @@ void Emitter::emitStatement(const Statement& statement) {
 				emitStatement(*statement.elseBranch);
 				branchUnlessTerminated(mergeLabel);
 			}
+			_selectionMerges.pop_back();
 
 			beginBlock(mergeLabel);
 			return;

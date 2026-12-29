@@ -50,6 +50,10 @@ void Emitter::emitEntryPoint(Id functionType) {
 			? spirv::ExecutionModel::TessellationEvaluation : spirv::ExecutionModel::Vertex;
 	} else if (_entryPoint->stage == Stage::Fragment) {
 		model = spirv::ExecutionModel::Fragment;
+	} else if (_entryPoint->stage == Stage::Object) {
+		model = spirv::ExecutionModel::TaskEXT;
+	} else if (_entryPoint->stage == Stage::Mesh) {
+		model = spirv::ExecutionModel::MeshEXT;
 	}
 
 	// The entry point's own id has to exist before it is named in
@@ -92,7 +96,8 @@ void Emitter::emitEntryPoint(Id functionType) {
 		_builder.emitNoResult(spirv::OpExecutionMode, { _entryPointId,
 			static_cast<uint32_t>(spirv::ExecutionMode::VertexOrderCw) });
 	}
-	if (_entryPoint->stage == Stage::Kernel) {
+	if (_entryPoint->stage == Stage::Kernel || _entryPoint->stage == Stage::Object
+		|| _entryPoint->stage == Stage::Mesh) {
 		// The workgroup size is a spec constant rather than a literal, so
 		// indium can supply Metal's threadsPerThreadgroup through
 		// VkSpecializationInfo at pipeline creation. A literal would be baked
@@ -162,6 +167,22 @@ void Emitter::emitEntryPoint(Id functionType) {
 				_localSize[0], _localSize[1], _localSize[2] });
 		}
 	}
+	if (_entryPoint->stage == Stage::Mesh) {
+		const auto mesh = std::find_if(_entryPoint->parameters.begin(), _entryPoint->parameters.end(),
+			[](const Parameter& parameter) { return parameter.type.isMesh; });
+		if (mesh == _entryPoint->parameters.end()) {
+			throw CompileError("a mesh function needs one metal::mesh parameter");
+		}
+		_builder.setSection(spirv::Section::ExecutionModes);
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::OutputVertices), mesh->type.meshMaxVertices });
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId,
+			static_cast<uint32_t>(spirv::ExecutionMode::OutputPrimitivesEXT), mesh->type.meshMaxPrimitives });
+		const auto topology = mesh->type.meshTopology == MeshTopology::Point ? spirv::ExecutionMode::OutputPoints
+			: mesh->type.meshTopology == MeshTopology::Line ? spirv::ExecutionMode::OutputLinesEXT
+			: spirv::ExecutionMode::OutputTrianglesEXT;
+		_builder.emit(spirv::OpExecutionMode, { _entryPointId, static_cast<uint32_t>(topology) });
+	}
 
 	if (_entryPoint->stage == Stage::Fragment) {
 		// Vulkan requires one of the two origin modes on a fragment entry
@@ -227,6 +248,45 @@ void Emitter::emitEntryPoint(Id functionType) {
 		_builder.emit(spirv::OpFunctionEnd, { });
 		return;
 	}
+
+	if (_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) {
+		_meshExitLabel = _builder.nextId();
+		_meshActiveVariable = _builder.emitDeclTyped(spirv::OpVariable,
+			_types.pointer(spirv::StorageClass::Function, _boolType),
+			{ static_cast<uint32_t>(spirv::StorageClass::Function) });
+		_builder.emit(spirv::OpStore, { _meshActiveVariable,
+			_builder.emitDeclTyped(spirv::OpConstantTrue, _boolType, {}) });
+		if (_entryPoint->stage == Stage::Object) {
+			if (_objectGridVariable == InvalidId) {
+				throw CompileError("an object function needs a mesh_grid_properties parameter");
+			}
+			_builder.emit(spirv::OpStore, { _objectGridVariable,
+				_types.zero(_types.vector(ScalarKind::UInt, 3)) });
+		} else {
+			const Id invocation = _builder.emitTyped(spirv::OpLoad, _uintType,
+				{ subgroupBuiltin(spirv::BuiltIn::LocalInvocationIndex) });
+			const Id firstInvocation = _builder.emitTyped(spirv::OpIEqual, _boolType,
+				{ invocation, constantU32(0) });
+			const Id initialize = _builder.nextId();
+			const Id initialized = _builder.nextId();
+			_builder.emit(spirv::OpSelectionMerge, { initialized, kSelectionControlNone });
+			terminate(spirv::OpBranchConditional, { firstInvocation, initialize, initialized });
+			beginBlock(initialize);
+			_builder.emit(spirv::OpStore, { _meshPrimitiveCountVariable, constantU32(0) });
+			const uint32_t lanes = _meshType.meshTopology == MeshTopology::Point ? 1
+				: _meshType.meshTopology == MeshTopology::Line ? 2 : 3;
+			_builder.emit(spirv::OpStore, { _meshCullStagingVariable,
+				_types.zero(_types.array(_uintType, _meshType.meshMaxPrimitives)) });
+			_builder.emit(spirv::OpStore, { _meshIndicesStagingVariable,
+				_types.zero(_types.array(_uintType, _meshType.meshMaxPrimitives * lanes)) });
+			terminate(spirv::OpBranch, { initialized });
+			beginBlock(initialized);
+			_builder.emit(spirv::OpControlBarrier,
+				{ constantU32(2), constantU32(2), constantU32(0x108) });
+			_builder.emit(spirv::OpSetMeshOutputsEXT,
+				{ constantU32(_meshType.meshMaxVertices), constantU32(_meshType.meshMaxPrimitives) });
+		}
+	}
 	preloadBufferBases();
 	loadStageInputs();
 	loadSizeBuiltins();
@@ -234,8 +294,17 @@ void Emitter::emitEntryPoint(Id functionType) {
 	localizeBuiltins();
 	emitGridMask();
 	makeReassignedPointersVariables(_entryPoint->parameters, *_entryPoint->body);
+	_helper = nullptr;
 	emitFunctionBody(*_entryPoint->body);
-	if (!_terminated) {
+	if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) && !_terminated) {
+		terminate(spirv::OpBranch, { _meshExitLabel });
+	}
+	if (_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh) {
+		beginBlock(_meshExitLabel);
+		_builder.emit(spirv::OpControlBarrier,
+			{ constantU32(2), constantU32(2), constantU32(0x108) });
+		finishMeshEntryPoint();
+	} else if (!_terminated) {
 		terminate(spirv::OpReturn, { });
 	}
 	placePrologue(body, entryBlock);
@@ -372,6 +441,14 @@ void Emitter::emitLibraryHelpers() {
 std::string Emitter::run() {
 	_builder.setSection(spirv::Section::Capabilities);
 	_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::Shader) });
+	if (std::any_of(_unit.functions.begin(), _unit.functions.end(), [](const FunctionDecl& function) {
+		return function.stage == Stage::Object || function.stage == Stage::Mesh;
+	})) {
+		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::MeshShadingEXT) });
+		std::vector<uint32_t> extension;
+		spirv::Builder::appendString(extension, "SPV_EXT_mesh_shader");
+		_builder.emit(spirv::OpExtension, extension);
+	}
 	if (_options.linkageObject) {
 		_builder.emit(spirv::OpCapability, { static_cast<uint32_t>(spirv::Capability::Linkage) });
 	}
@@ -482,7 +559,7 @@ std::string Emitter::run() {
 		TranslationBudget::currentFunction();
 		_entryPoint = _entryPoints[k];
 		if (!_entryPoint->expansionError.empty()) {
-			throw CompileError(_entryPoint->expansionError);
+			throw CompileError(std::to_string(_entryPoint->line) + ": " + _entryPoint->expansionError);
 		}
 
 		// Per entry point rather than per module: a name bound in one
@@ -524,6 +601,7 @@ std::string Emitter::run() {
 		_numWorkgroupsVariable = InvalidId;
 		_masksGridSize = false;
 		_stageInputs.clear();
+		_stageInputGroups.clear();
 		_loadedParameters.clear();
 		_inputBuiltins.clear();
 		_attachmentIndices.clear();
@@ -533,16 +611,40 @@ std::string Emitter::run() {
 		_rasterOrderGroup = false;
 		_nextPatchBuiltinLocation = 0;
 		_terminated = false;
+		_meshPayloadVariable = InvalidId;
+		_meshPayloadType = {};
+		_meshPayloadSize = 0;
+		_meshPayloadAlignment = 0;
+		_meshType = {};
+		_meshVertexFields.clear();
+		_meshPrimitiveFields.clear();
+		_meshIndicesVariable = InvalidId;
+		_meshIndicesStagingVariable = InvalidId;
+		_meshCullVariable = InvalidId;
+		_meshCullStagingVariable = InvalidId;
+		_meshPrimitiveCountVariable = InvalidId;
+		_objectGridVariable = InvalidId;
+		_meshExitLabel = InvalidId;
+		_meshActiveVariable = InvalidId;
+		_meshMayHaveReturned = false;
+		_selectionMerges.clear();
+		_meshHasExplicitCull = false;
 
-		emitEntryPoint(functionType);
-		finishPushBlock();
-		markPixelSampledTextures();
+		try {
+			emitEntryPoint(functionType);
+			finishPushBlock();
+			markPixelSampledTextures();
+		} catch (const CompileError& error) {
+			throw CompileError(std::to_string(_entryPoint->line) + ": " + error.what());
+		}
 
 		document += "\t\t{\n";
 		document += "\t\t\t\"name\": " + jsonString(_entryPoint->apiName()) + ",\n";
 		document += std::string("\t\t\t\"stage\": \"")
 			+ (_entryPoint->stage == Stage::Kernel ? "compute"
-				: _entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
+				: _entryPoint->stage == Stage::Vertex ? "vertex"
+				: _entryPoint->stage == Stage::Fragment ? "fragment"
+				: _entryPoint->stage == Stage::Object ? "object" : "mesh")
 			+ "\",\n";
 		if (_entryPoint->userAnnotation) {
 			document += "\t\t\t\"user_annotation\": " + jsonString(*_entryPoint->userAnnotation) + ",\n";
@@ -562,6 +664,24 @@ std::string Emitter::run() {
 		document += "\t\t\t\"local_size\": " + sizeJson;
 		if (_entryPoint->requiredThreads) {
 			document += "\t\t\t\"required_threads_per_threadgroup\": " + sizeJson;
+		}
+		if (_entryPoint->maxTotalThreadsPerThreadgroup) {
+			document += "\t\t\t\"max_total_threads_per_threadgroup\": "
+				+ std::to_string(_entryPoint->maxTotalThreadsPerThreadgroup) + ",\n";
+		}
+		if (_entryPoint->maxTotalThreadgroupsPerMeshGrid) {
+			document += "\t\t\t\"max_total_threadgroups_per_mesh_grid\": "
+				+ std::to_string(_entryPoint->maxTotalThreadgroupsPerMeshGrid) + ",\n";
+		}
+		if (_meshPayloadVariable != InvalidId) {
+			document += "\t\t\t\"payload_memory_length\": " + std::to_string(_meshPayloadSize) + ",\n";
+			document += "\t\t\t\"payload_memory_alignment\": " + std::to_string(_meshPayloadAlignment) + ",\n";
+		}
+		if (_entryPoint->stage == Stage::Mesh) {
+			document += "\t\t\t\"mesh_shared_memory_length\": "
+				+ std::to_string(_meshType.meshMaxPrimitives *
+					((_meshType.meshTopology == MeshTopology::Point ? 1
+						: _meshType.meshTopology == MeshTopology::Line ? 2 : 3) + 1) * sizeof(uint32_t)) + ",\n";
 		}
 		if (_masksGridSize) {
 			document += "\t\t\t\"grid_size_spec_ids\": [" + std::to_string(kGridSizeSpecializationID) + ", "

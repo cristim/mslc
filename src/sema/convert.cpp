@@ -12,6 +12,9 @@ Id Emitter::constantU64(uint64_t value) {
 }
 
 Id Emitter::declaredTypeOf(const Type& type) {
+	if (type.isMesh || type.isMeshGridProperties) {
+		return _uintType;
+	}
 	// A pointer and an array are not one value each, and answering with the
 	// base type says something narrower than the type that was asked about. A
 	// *local* of one of them is then declared as a base, and its initialiser is

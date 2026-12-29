@@ -79,12 +79,13 @@ bool builtinAllowedInStage(ParameterAttributes::Builtin builtin, Stage stage) {
 		case ParameterAttributes::Builtin::QuadgroupsPerThreadgroup:
 		case ParameterAttributes::Builtin::DispatchQuadgroupsPerThreadgroup:
 		case ParameterAttributes::Builtin::DispatchSimdgroupsPerThreadgroup:
-			return stage == Stage::Kernel;
+			return stage == Stage::Kernel || stage == Stage::Object || stage == Stage::Mesh;
 		// Apple takes these three in a fragment function as well, and rejects them in a vertex one.
 		case ParameterAttributes::Builtin::ThreadIndexInSimdgroup:
 		case ParameterAttributes::Builtin::ThreadsPerSimdgroup:
 		case ParameterAttributes::Builtin::ThreadIndexInQuadgroup:
-			return stage == Stage::Kernel || stage == Stage::Fragment;
+			return stage == Stage::Kernel || stage == Stage::Fragment
+				|| stage == Stage::Object || stage == Stage::Mesh;
 		case ParameterAttributes::Builtin::VertexID:
 		case ParameterAttributes::Builtin::InstanceID:
 		case ParameterAttributes::Builtin::BaseVertex:
@@ -234,6 +235,10 @@ std::vector<const Parameter*> assignImplicitBindings(const FunctionDecl& entryPo
 	std::vector<const Parameter*> bound;
 
 	for (const Parameter& parameter: entryPoint.parameters) {
+		if (parameter.type.isMesh || parameter.type.isMeshGridProperties || parameter.attributes.payload
+			|| parameter.type.addressSpace == AddressSpace::ObjectData) {
+			continue;
+		}
 		if (parameter.attributes.bufferIndex || parameter.attributes.textureIndex
 			|| parameter.attributes.samplerIndex || parameter.attributes.builtin
 			|| parameter.attributes.stageIn || parameter.attributes.colorIndex
@@ -590,6 +595,66 @@ void Emitter::declareParameters() {
 			declareImageblock(parameter, index);
 			continue;
 		}
+		if (parameter.type.isMesh || parameter.type.isMeshGridProperties) {
+			if (parameter.type.isMesh && _entryPoint->stage != Stage::Mesh) {
+				throw CompileError("metal::mesh is a value parameter of a mesh function");
+			}
+			if (parameter.type.isMeshGridProperties) {
+				if (_entryPoint->stage != Stage::Object || parameter.isReference || parameter.type.isPointer) {
+					throw CompileError("mesh_grid_properties is a value parameter of an object function");
+				}
+				if (_objectGridVariable != InvalidId) {
+					throw CompileError("an object function takes one mesh_grid_properties parameter");
+				}
+				const Id gridType = _types.vector(ScalarKind::UInt, 3);
+				_objectGridVariable = _builder.emitDeclTyped(spirv::OpVariable,
+					_types.pointer(spirv::StorageClass::Workgroup, gridType),
+					{ static_cast<uint32_t>(spirv::StorageClass::Workgroup) });
+				_interface.push_back(_objectGridVariable);
+			}
+			Binding binding;
+			binding.id = constantU32(0);
+			binding.pointeeType = _uintType;
+			binding.pointeeMsl = parameter.type;
+			_bindings[parameter.name] = binding;
+			continue;
+		}
+		if (attributes.payload || parameter.type.addressSpace == AddressSpace::ObjectData) {
+			if (!attributes.payload || parameter.type.addressSpace != AddressSpace::ObjectData
+				|| !parameter.isReference || parameter.type.namedType.empty() || parameter.type.isPointer
+				|| (_entryPoint->stage != Stage::Object && _entryPoint->stage != Stage::Mesh)) {
+				throw CompileError("parameter \"" + parameter.name
+					+ "\" must be an object_data struct reference with [[payload]] in an object or mesh function");
+			}
+			if (_entryPoint->stage == Stage::Mesh && !parameter.type.isConst) {
+				throw CompileError("mesh payload parameter \"" + parameter.name + "\" must be const");
+			}
+			if (_meshPayloadVariable != InvalidId) {
+				throw CompileError("an object or mesh function takes one [[payload]] parameter");
+			}
+			Type payload = parameter.type;
+			payload.addressSpace = AddressSpace::None;
+			payload.isConst = false;
+			const Id valueType = declaredTypeOf(payload);
+			const Id pointerType = _types.pointer(spirv::StorageClass::TaskPayloadWorkgroupEXT, valueType);
+			_meshPayloadVariable = _builder.emitDeclTyped(spirv::OpVariable, pointerType,
+				{ static_cast<uint32_t>(spirv::StorageClass::TaskPayloadWorkgroupEXT) });
+			_meshPayloadType = payload;
+			const VectorLayout layout = memberLayout(payload, &_unit);
+			_meshPayloadSize = layout.size;
+			_meshPayloadAlignment = layout.alignment;
+			_interface.push_back(_meshPayloadVariable);
+			Binding binding;
+			binding.id = _meshPayloadVariable;
+			binding.isPointer = true;
+			binding.pointeeType = valueType;
+			binding.storageClass = spirv::StorageClass::TaskPayloadWorkgroupEXT;
+			binding.structType = _unit.findStruct(payload.namedType);
+			binding.pointeeMsl = payload;
+			binding.readOnly = parameter.type.isConst;
+			_bindings[parameter.name] = binding;
+			continue;
+		}
 
 		// A texture or sampler parameter, or an attribute that says it is one.
 		// Apple takes [[texture]] on a texture and [[sampler]] on a sampler and
@@ -636,9 +701,58 @@ void Emitter::declareParameters() {
 			}
 
 			_stageIn = &parameter;
-			_stageInputs = _entryPoint->stage == Stage::Vertex
-				? (_entryPoint->patchTopology ? declarePatchInputs(*decl) : declareVertexAttributes(*decl))
-				: declareStageStruct(*decl, spirv::StorageClass::Input);
+			const auto meshOutputKind = [&](const std::string& name) {
+				int kind = 0;
+				for (const FunctionDecl& function: _unit.functions) {
+					for (const Parameter& candidate: function.parameters) {
+						if (!candidate.type.isMesh) { continue; }
+						if (candidate.type.meshVertexType == name) { kind = std::max(kind, 1); }
+						if (candidate.type.meshPrimitiveType == name) { kind = 2; }
+					}
+				}
+				return kind;
+			};
+			if (_entryPoint->stage == Stage::Fragment && std::any_of(decl->fields.begin(), decl->fields.end(),
+				[&](const StructField& field) { return !field.type.isPointer && !field.type.arrayLength
+					&& meshOutputKind(field.type.namedType) != 0; })) {
+				StructDecl flattened;
+				flattened.name = decl->name;
+				for (const StructField& outer: decl->fields) {
+					std::vector<int32_t> group;
+					const StructDecl* nested = !outer.type.isPointer && !outer.type.arrayLength
+						&& meshOutputKind(outer.type.namedType) != 0
+						? _unit.findStruct(outer.type.namedType) : nullptr;
+					if (!nested) {
+						group.push_back(static_cast<int32_t>(flattened.fields.size()));
+						flattened.fields.push_back(outer);
+					} else {
+						for (const StructField& inner: nested->fields) {
+							if (inner.attributes.primitiveCulled) {
+								group.push_back(-1);
+							} else {
+								group.push_back(static_cast<int32_t>(flattened.fields.size()));
+								flattened.fields.push_back(inner);
+							}
+						}
+					}
+					_stageInputGroups.push_back(std::move(group));
+				}
+				_stageInputs = declareStageStruct(flattened, spirv::StorageClass::Input);
+				for (size_t outerIndex = 0; outerIndex < decl->fields.size(); ++outerIndex) {
+					const std::string& nestedName = decl->fields[outerIndex].type.namedType;
+					if (meshOutputKind(nestedName) != 2) { continue; }
+					for (const int32_t flat: _stageInputGroups[outerIndex]) {
+						if (flat >= 0) {
+							_builder.emit(spirv::OpDecorate, { _stageInputs[flat].variable,
+								static_cast<uint32_t>(spirv::Decoration::PerPrimitiveEXT) });
+						}
+					}
+				}
+			} else {
+				_stageInputs = _entryPoint->stage == Stage::Vertex
+					? (_entryPoint->patchTopology ? declarePatchInputs(*decl) : declareVertexAttributes(*decl))
+					: declareStageStruct(*decl, spirv::StorageClass::Input);
+			}
 			continue;
 		}
 
@@ -703,7 +817,8 @@ void Emitter::declareParameters() {
 				|| builtinKind == ParameterAttributes::Builtin::DispatchThreadsPerThreadgroup
 				|| builtinKind == ParameterAttributes::Builtin::ThreadsPerGrid) {
 				const std::string attribute = builtinName(builtinKind);
-				if (_entryPoint->stage != Stage::Kernel) {
+				if (_entryPoint->stage != Stage::Kernel && _entryPoint->stage != Stage::Object
+					&& _entryPoint->stage != Stage::Mesh) {
 					throw CompileError("builtin \"" + attribute + "\" is not available in a "
 						+ std::string(_entryPoint->stage == Stage::Vertex ? "vertex" : "fragment")
 						+ " function (parameter \"" + parameter.name + "\")");
@@ -1061,9 +1176,10 @@ void Emitter::declareParameters() {
 		}
 
 		if (threadgroupIndices.count(&parameter)) {
-			if (_entryPoint->stage != Stage::Kernel) {
+			if (_entryPoint->stage != Stage::Kernel && _entryPoint->stage != Stage::Object
+				&& _entryPoint->stage != Stage::Mesh) {
 				throw CompileError("parameter \"" + parameter.name + "\" is a threadgroup parameter; "
-					"threadgroup parameters are only supported on kernel functions");
+					"threadgroup parameters are only supported on kernel functions, object functions or mesh functions");
 			}
 			declareThreadgroupArgument(parameter, index, threadgroupIndices[&parameter]);
 			continue;

@@ -71,7 +71,8 @@ namespace {
 			"usage: mslc [options] <input.metal>\n"
 			"  -o, --output <path>   write SPIR-V here (default: alongside the input)\n"
 			"      --reflect <path>  write the reflection JSON here\n"
-			"      --stage <stage>   kernel, vertex or fragment; inferred when omitted\n"
+			"      --stage <stage>   kernel, vertex, fragment, object or mesh; inferred when omitted\n"
+			"      --entry-point <name>  emit only this entry point\n"
 			"      --local-size <x> <y> <z>  workgroup size for a kernel (default 1 1 1)\n"
 			"      --mask-grid-size  kernels without barriers skip threads outside a grid size set by\n"
 			"                        specialization constants (for non-uniform dispatches)\n"
@@ -100,6 +101,8 @@ namespace {
 		if (std::strcmp(text, "fragment") == 0) {
 			return MSLC_STAGE_FRAGMENT;
 		}
+		if (std::strcmp(text, "object") == 0) { return MSLC_STAGE_OBJECT; }
+		if (std::strcmp(text, "mesh") == 0) { return MSLC_STAGE_MESH; }
 
 		ok = false;
 		return MSLC_STAGE_UNKNOWN;
@@ -123,6 +126,7 @@ int main(int argc, char** argv) {
 	// the value would not tell "--stage kernel" from the default.
 	bool stageGiven = false;
 	bool localSizeGiven = false;
+	const char* entryPoint = nullptr;
 	std::vector<std::string> includeDirs;
 	std::vector<std::string> macroNames;
 	std::vector<std::string> macroValues;
@@ -145,6 +149,9 @@ int main(int argc, char** argv) {
 				return 2;
 			}
 			stageGiven = true;
+		} else if (argument == "--entry-point") {
+			if (++i >= argc) { usage(); return 2; }
+			entryPoint = argv[i];
 		} else if (argument == "--local-size") {
 			if (i + 3 >= argc) { usage(); return 2; }
 			options.localSizeX = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
@@ -310,7 +317,7 @@ int main(int argc, char** argv) {
 	// nothing here re-implements that check.
 	const int result = compileLibrary
 		? mslc_compile_library(source.data(), source.size(), &options, &spirv, &spirvSize, &error)
-		: mslc_translate(source.data(), source.size(), &options,
+		: mslc_translate_entry_point(source.data(), source.size(), entryPoint, &options,
 			&spirv, &spirvSize, reflectionPath.empty() ? nullptr : &reflection, &error);
 
 	if (result != 0) {

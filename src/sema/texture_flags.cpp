@@ -130,8 +130,10 @@ void Emitter::declareTextureFlags(const std::vector<std::pair<size_t, const Para
 		return;
 	}
 
-	// Each stage has its own range: vertex and compute start at 0, fragment follows the vertex range.
-	_textureFlags.offset = _entryPoint->stage == Stage::Fragment ? kFlagBytes : 0;
+	// Match Iridium's 32-byte ranges so stages from either compiler can share a pipeline.
+	_textureFlags.offset = _entryPoint->stage == Stage::Fragment ? kFlagBytes
+		: _entryPoint->stage == Stage::Object ? 2 * kFlagBytes
+		: _entryPoint->stage == Stage::Mesh ? 3 * kFlagBytes : 0;
 	// With the counts, the block's members are known only after the body, so only its id is taken here.
 	_textureFlags.variable = _options.storageMipCounts ? _builder.nextId() : declarePushBlock(InvalidId);
 	_interface.push_back(_textureFlags.variable);

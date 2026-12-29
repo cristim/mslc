@@ -371,6 +371,7 @@ std::optional<AddressSpace> addressSpaceFor(std::string_view name) {
 	if (name == "threadgroup") { return AddressSpace::Threadgroup; }
 	if (name == "threadgroup_imageblock") { return AddressSpace::Threadgroup; }
 	if (name == "thread") { return AddressSpace::Thread; }
+	if (name == "object_data") { return AddressSpace::ObjectData; }
 
 	return std::nullopt;
 }

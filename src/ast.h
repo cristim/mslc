@@ -26,6 +26,7 @@ enum class AddressSpace {
 	Constant,
 	Threadgroup,
 	Thread,
+	ObjectData,
 };
 
 enum class Stage {
@@ -33,12 +34,16 @@ enum class Stage {
 	Vertex,
 	Fragment,
 	Kernel,
+	Object,
+	Mesh,
 };
 
 enum class PatchTopology {
 	Triangle,
 	Quad,
 };
+
+enum class MeshTopology { None, Point, Line, Triangle };
 
 // Scalar type kinds. Width is in bits; vectors are a count of one of these.
 // The largest index [[function_constant(n)]] takes.
@@ -119,6 +124,16 @@ struct Type {
 	std::string namedType;
 	// The typedef or using name used to spell this type. Multi-source linking keeps aliases nominal.
 	std::string aliasName;
+
+	// The opaque mesh-stage types carry their template arguments here. They are
+	// represented by stage variables, not by an ordinary SPIR-V value.
+	bool isMesh = false;
+	bool isMeshGridProperties = false;
+	std::string meshVertexType;
+	std::string meshPrimitiveType;
+	uint32_t meshMaxVertices = 0;
+	uint32_t meshMaxPrimitives = 0;
+	MeshTopology meshTopology = MeshTopology::None;
 
 	// Set for atomic_uint, atomic_int and atomic_float: the scalar is the integer they hold, which is
 	// only read and written by the atomic_*_explicit functions.
@@ -347,6 +362,7 @@ struct ParameterAttributes {
 		DispatchThreadsPerThreadgroup,
 	};
 	std::optional<Builtin> builtin;
+	bool payload = false;
 	// The builtin was written as thread_execution_width, for a diagnostic to name it so.
 	bool executionWidthAlias = false;
 
@@ -807,6 +823,7 @@ struct FieldAttributes {
 	// ViewportIndex, a scalar uint or ushort.
 	bool renderTargetArrayIndex = false;
 	bool viewportArrayIndex = false;
+	bool primitiveCulled = false;
 
 	// [[user(name)]]: the name Apple pairs a vertex output with a fragment input
 	// by, in place of the field's own name.
@@ -1146,6 +1163,8 @@ struct FunctionDecl {
 
 	// [[required_threads_per_threadgroup(x, y, z)]] on a kernel: its workgroup size, whatever the options say.
 	std::optional<std::array<uint32_t, 3>> requiredThreads;
+	uint32_t maxTotalThreadsPerThreadgroup = 0;
+	uint32_t maxTotalThreadgroupsPerMeshGrid = 0;
 
 	// [[patch(triangle|quad[, N])]] makes a vertex function a post-tessellation function.
 	std::optional<PatchTopology> patchTopology;

@@ -29,6 +29,8 @@ namespace {
 			case MSLC_STAGE_VERTEX: return mslc::Stage::Vertex;
 			case MSLC_STAGE_FRAGMENT: return mslc::Stage::Fragment;
 			case MSLC_STAGE_KERNEL: return mslc::Stage::Kernel;
+			case MSLC_STAGE_OBJECT: return mslc::Stage::Object;
+			case MSLC_STAGE_MESH: return mslc::Stage::Mesh;
 			case MSLC_STAGE_UNKNOWN: return mslc::Stage::None;
 		}
 
@@ -50,8 +52,8 @@ namespace {
 	enum class ArtifactKind { VulkanExecutable, LinkageObject };
 
 	void compileWith(const char* source, size_t sourceLength, const MslcOptions& effective,
-		ArtifactKind kind, const std::vector<mslc::ClassInstanceSeed>& seeds, std::vector<uint8_t>& module,
-		std::string& reflection) {
+		const char* entryPoint, ArtifactKind kind, const std::vector<mslc::ClassInstanceSeed>& seeds,
+		std::vector<uint8_t>& module, std::string& reflection) {
 		mslc::PreprocessOptions preprocessOptions;
 		if (effective.sourcePath) {
 			preprocessOptions.sourcePath = effective.sourcePath;
@@ -151,8 +153,16 @@ namespace {
 			module.clear();
 			return;
 		}
-		const auto entryPoints = object && !hasEntryPoint ? std::vector<const mslc::FunctionDecl*>()
+		auto entryPoints = object && !hasEntryPoint ? std::vector<const mslc::FunctionDecl*>()
 			: mslc::selectEntryPoints(unit, stageFromApi(effective.stage));
+		if (!object && entryPoint) {
+			entryPoints.erase(std::remove_if(entryPoints.begin(), entryPoints.end(), [&](const mslc::FunctionDecl* function) {
+				return function->apiName() != entryPoint;
+			}), entryPoints.end());
+			if (entryPoints.empty()) {
+				throw mslc::CompileError("no selected entry point is named \"" + std::string(entryPoint) + "\"");
+			}
+		}
 		mslc::ModuleOptions moduleOptions;
 		moduleOptions.localSizeX = effective.localSizeX ? effective.localSizeX : 1;
 		moduleOptions.localSizeY = effective.localSizeY ? effective.localSizeY : 1;
@@ -176,7 +186,7 @@ namespace {
 	// NeedClassInstance): the file is compiled again with that instance made up front. Each round adds one,
 	// and a repeat is an error, so the rounds end; one asked for again by an earlier function template is made earlier.
 	void compile(const char* source, size_t sourceLength, const MslcOptions& effective,
-		const MslcTranslationLimits& limits, const uint32_t* cancelFlag, ArtifactKind kind,
+		const MslcTranslationLimits& limits, const uint32_t* cancelFlag, const char* entryPoint, ArtifactKind kind,
 		std::vector<uint8_t>& module, std::string& reflection) {
 		mslc::TranslationBudget budget(limits, cancelFlag);
 		mslc::TranslationBudget::Current current(budget);
@@ -185,7 +195,7 @@ namespace {
 		std::vector<mslc::ClassInstanceSeed> seeds;
 		for (;;) {
 			try {
-				compileWith(source, sourceLength, effective, kind, seeds, module, reflection);
+				compileWith(source, sourceLength, effective, entryPoint, kind, seeds, module, reflection);
 				return;
 			} catch (const mslc::NeedClassInstance& need) {
 				if (seeds.size() >= kMaxSeedRounds) {
@@ -229,7 +239,7 @@ namespace {
 		return result;
 	}
 
-	void compileLibraries(const MslcSourceUnit* sources, size_t count, std::vector<uint8_t>& module,
+	void compileLibraries(const MslcSourceUnit* sources, size_t count, const char* entryPoint, std::vector<uint8_t>& module,
 		std::string& reflection) {
 		if (!sources || count == 0) throw mslc::CompileError("no source units given");
 		MslcOptions mainOptions;
@@ -257,7 +267,7 @@ namespace {
 		mslc::SourceLinkResult linked = mslc::linkSourceUnits(texts);
 		if (!linked.usesLibraries) {
 			compile(sources[0].source, sources[0].sourceLength, mainOptions, limits, nullptr,
-				ArtifactKind::VulkanExecutable, module, reflection);
+				entryPoint, ArtifactKind::VulkanExecutable, module, reflection);
 			return;
 		}
 		try {
@@ -274,7 +284,15 @@ namespace {
 				module.clear();
 				return;
 			}
-			const auto entryPoints = mslc::selectEntryPoints(linked.unit, stageFromApi(mainOptions.stage));
+			auto entryPoints = mslc::selectEntryPoints(linked.unit, stageFromApi(mainOptions.stage));
+			if (entryPoint) {
+				entryPoints.erase(std::remove_if(entryPoints.begin(), entryPoints.end(), [&](const mslc::FunctionDecl* function) {
+					return function->apiName() != entryPoint;
+				}), entryPoints.end());
+				if (entryPoints.empty()) {
+					throw mslc::CompileError("no selected entry point is named \"" + std::string(entryPoint) + "\"");
+				}
+			}
 			mslc::ModuleOptions options;
 			options.localSizeX = mainOptions.localSizeX ? mainOptions.localSizeX : 1;
 			options.localSizeY = mainOptions.localSizeY ? mainOptions.localSizeY : 1;
@@ -356,7 +374,7 @@ int mslc_compile_library_with_limits(const char* source, size_t sourceLength, co
 		std::vector<uint8_t> module;
 		std::string reflection;
 		compile(source, sourceLength, effective, requestedLimits ? *requestedLimits : defaults,
-			cancelFlag, ArtifactKind::LinkageObject, module, reflection);
+			cancelFlag, nullptr, ArtifactKind::LinkageObject, module, reflection);
 		auto* buffer = static_cast<uint8_t*>(libraryAllocate(module.size(), 1));
 		if (!buffer) return libraryError("internal error: allocation failure", 2, outError);
 		std::memcpy(buffer, module.data(), module.size());
@@ -413,7 +431,7 @@ void mslc_default_translation_limits(MslcTranslationLimits* limits) {
 }
 
 static int translateImpl(const char* source, size_t sourceLength,
-	const MslcOptions* options,
+	const char* entryPoint, const MslcOptions* options,
 	const MslcTranslationLimits* requestedLimits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
 
@@ -449,7 +467,7 @@ static int translateImpl(const char* source, size_t sourceLength,
 		std::vector<uint8_t> module;
 		std::string reflection;
 		compile(source, sourceLength, effective, requestedLimits ? *requestedLimits : defaults,
-			cancelFlag, ArtifactKind::VulkanExecutable, module, reflection);
+			cancelFlag, entryPoint, ArtifactKind::VulkanExecutable, module, reflection);
 
 		// The reflection is a complete document already: the emitter built it
 		// around the entry points it emitted, and there is more than one of them
@@ -497,8 +515,8 @@ static int translateImpl(const char* source, size_t sourceLength,
 	}
 }
 
-int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
-	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
+int mslc_translate_libraries_entry_point(const MslcSourceUnit* units, size_t unitCount,
+	const char* entryPoint, uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
 	if (outSpirv) *outSpirv = nullptr;
 	if (outSpirvSize) *outSpirvSize = 0;
 	if (outReflection) *outReflection = nullptr;
@@ -506,7 +524,7 @@ int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
 	try {
 		std::vector<uint8_t> module;
 		std::string reflection;
-		compileLibraries(units, unitCount, module, reflection);
+		compileLibraries(units, unitCount, entryPoint, module, reflection);
 		if (!module.empty()) {
 			auto* buffer = static_cast<uint8_t*>(std::malloc(module.size()));
 			if (!buffer) throw std::bad_alloc();
@@ -529,16 +547,29 @@ int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
 	}
 }
 
+int mslc_translate_libraries(const MslcSourceUnit* units, size_t unitCount,
+	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
+	return mslc_translate_libraries_entry_point(units, unitCount, nullptr, outSpirv, outSpirvSize,
+		outReflection, outError);
+}
+
 int mslc_translate_with_limits(const char* source, size_t sourceLength, const MslcOptions* options,
 	const MslcTranslationLimits* limits, const uint32_t* cancelFlag,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
-	return translateImpl(source, sourceLength, options, limits, cancelFlag,
+	return translateImpl(source, sourceLength, nullptr, options, limits, cancelFlag,
+		outSpirv, outSpirvSize, outReflection, outError);
+}
+
+int mslc_translate_entry_point(const char* source, size_t sourceLength, const char* entryPoint,
+	const MslcOptions* options, uint8_t** outSpirv, size_t* outSpirvSize,
+	char** outReflection, char** outError) {
+	return translateImpl(source, sourceLength, entryPoint, options, nullptr, nullptr,
 		outSpirv, outSpirvSize, outReflection, outError);
 }
 
 int mslc_translate(const char* source, size_t sourceLength, const MslcOptions* options,
 	uint8_t** outSpirv, size_t* outSpirvSize, char** outReflection, char** outError) {
-	return translateImpl(source, sourceLength, options, nullptr, nullptr,
+	return translateImpl(source, sourceLength, nullptr, options, nullptr, nullptr,
 		outSpirv, outSpirvSize, outReflection, outError);
 }
 

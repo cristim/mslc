@@ -443,6 +443,18 @@ void Parser::parseDeclaration() {
 		return;
 	}
 
+	if (atKeyword("object")) {
+		advance();
+		_unit.functions.push_back(parseFunctionDeclaration(Stage::Object));
+		return;
+	}
+
+	if (atKeyword("mesh")) {
+		advance();
+		_unit.functions.push_back(parseFunctionDeclaration(Stage::Mesh));
+		return;
+	}
+
 	if (matchIdentifier("typedef")) {
 		parseTypedef();
 		return;

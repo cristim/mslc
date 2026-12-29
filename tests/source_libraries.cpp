@@ -15,7 +15,8 @@ struct Artifact {
 	std::string diagnostic;
 };
 
-bool compileLibraries(const std::vector<const char*>& sources, Artifact& artifact, const MslcOptions* options = nullptr) {
+bool compileLibraries(const std::vector<const char*>& sources, Artifact& artifact, const MslcOptions* options = nullptr,
+	const char* entryPoint = nullptr) {
 	std::vector<MslcSourceUnit> units;
 	for (const char* source: sources) units.push_back({ source, std::strlen(source), nullptr });
 	if (!units.empty()) units.front().options = options;
@@ -23,7 +24,9 @@ bool compileLibraries(const std::vector<const char*>& sources, Artifact& artifac
 	size_t size = 0;
 	char* reflection = nullptr;
 	char* error = nullptr;
-	const int status = mslc_translate_libraries(units.data(), units.size(), &spirv, &size, &reflection, &error);
+	const int status = entryPoint
+		? mslc_translate_libraries_entry_point(units.data(), units.size(), entryPoint, &spirv, &size, &reflection, &error)
+		: mslc_translate_libraries(units.data(), units.size(), &spirv, &size, &reflection, &error);
 	if (spirv) artifact.spirv.assign(spirv, spirv + size);
 	artifact.reflection = reflection ? reflection : "";
 	artifact.diagnostic = error ? error : "";
@@ -152,6 +155,30 @@ int main(int argc, char** argv) {
 		fragment float4 source_fragment() { return library_color(); }
 	)";
 	const char* renderLibrary = "using namespace metal; constant float shade = 0.25f; float4 library_color() { return float4(shade); }";
+	const std::string meshMain = source(R"(
+		struct V { float4 position [[position]]; };
+		float twice(float);
+		[[mesh]] void triangle(mesh<V, void, 3, 1, topology::triangle> output) {
+			output.set_vertex(0, { float4(twice(-0.25f), -0.5f, 0, 1) });
+			output.set_vertex(1, { float4(0.5f, -0.5f, 0, 1) });
+			output.set_vertex(2, { float4(0, 0.5f, 0, 1) });
+			output.set_indices(0, uchar3(0, 1, 2));
+			output.set_primitive_count(1);
+		}
+		[[mesh]] void point(mesh<V, void, 1, 1, topology::point> output) {
+			output.set_vertex(0, { float4(0, 0, 0, 1) });
+			output.set_index(0, 0);
+			output.set_primitive_count(1);
+		}
+	)");
+	Artifact meshEntry;
+	if (!compileLibraries({meshMain.c_str(), library}, meshEntry, nullptr, "triangle")
+		|| meshEntry.reflection.find("\"name\": \"triangle\"") == std::string::npos
+		|| meshEntry.reflection.find("\"name\": \"point\"") != std::string::npos
+		|| !write(directory + "/mesh-source-library.spv", meshEntry.spirv)) {
+		std::fprintf(stderr, "mesh entry with a source dynamic library: %s\n", meshEntry.diagnostic.c_str());
+		return 1;
+	}
 	const std::string tier2Imageblock = source(R"(
 		struct Args { texture2d<float, access::read> image [[id(0)]]; };
 		struct Cell { float value; };

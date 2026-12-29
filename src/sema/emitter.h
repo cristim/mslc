@@ -178,6 +178,39 @@ class Emitter {
 	Id _voidType = InvalidId;
 	Id _functionId = InvalidId;
 	Id _entryPointId = InvalidId;
+	Id _meshPayloadVariable = InvalidId;
+	Type _meshPayloadType;
+	uint32_t _meshPayloadSize = 0;
+	uint32_t _meshPayloadAlignment = 0;
+	struct MeshOutputField {
+		Type type;
+		Id variable = InvalidId;
+	};
+	Type _meshType;
+	std::vector<MeshOutputField> _meshVertexFields;
+	std::vector<MeshOutputField> _meshPrimitiveFields;
+	Id _meshIndicesVariable = InvalidId;
+	Id _meshIndicesStagingVariable = InvalidId;
+	Id _meshCullVariable = InvalidId;
+	Id _meshCullStagingVariable = InvalidId;
+	Id _meshPrimitiveCountVariable = InvalidId;
+	Id _objectGridVariable = InvalidId;
+	Id _meshExitLabel = InvalidId;
+	Id _meshActiveVariable = InvalidId;
+	bool _meshMayHaveReturned = false;
+	std::vector<Id> _selectionMerges;
+	bool _meshHasExplicitCull = false;
+	struct MeshSharedOutputs {
+		std::vector<MeshOutputField> vertexFields;
+		std::vector<MeshOutputField> primitiveFields;
+		Id indices = InvalidId;
+		Id indicesStaging = InvalidId;
+		Id cull = InvalidId;
+		Id cullStaging = InvalidId;
+		Id primitiveCount = InvalidId;
+		bool explicitCull = false;
+	};
+	std::map<std::string, MeshSharedOutputs> _meshSharedOutputs;
 	std::vector<Id> _entryPointIds;
 	bool _floatControlsDeclared = false;
 	spirv::Id _glslSet = InvalidId;
@@ -292,6 +325,7 @@ class Emitter {
 	// get_num_samples()'s sample count, one for the module.
 	Id _numSamples = InvalidId;
 	std::vector<StageVariable> _stageInputs;
+	std::vector<std::vector<int32_t>> _stageInputGroups;
 	// A parameter read into a local at the top of the function: a [[color(n)]] framebuffer fetch, or a
 	// built-in declared by declareFragmentInput.
 	struct LoadedParameter {
@@ -529,6 +563,9 @@ uint32_t descriptorSet() const {
 	FoldedConstant foldBinary(const Expression& expression);
 	FoldedConstant foldUnary(const Expression& expression);
 	void declareParameters();
+	void declareMeshOutputs();
+	bool emitMeshVoidCall(const Expression& call);
+	void finishMeshEntryPoint();
 	// The reflection's "metal_index", or "metal_index_constant" for an index from a function constant.
 	std::string metalIndexJson(const ResourceIndex& index);
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);

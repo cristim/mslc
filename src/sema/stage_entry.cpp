@@ -4,6 +4,15 @@ namespace mslc {
 
 void Emitter::declareStageOutputs() {
 	const Type& type = _entryPoint->returnType;
+	if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh)
+		&& (!type.namedType.empty() || type.isPointer || type.scalar != ScalarKind::Void)) {
+		throw CompileError((_entryPoint->stage == Stage::Object ? "an object" : "a mesh")
+			+ std::string(" function returns void, and \"") + _entryPoint->name + "\" returns " + typeName(type));
+	}
+	if (_entryPoint->stage == Stage::Mesh) {
+		declareMeshOutputs();
+		return;
+	}
 	if (type.namedType.empty() && !type.isPointer && type.scalar == ScalarKind::Void) {
 		return;
 	}
@@ -225,6 +234,28 @@ void Emitter::loadStageInputs() {
 	const Id structType = declaredTypeOf(_stageIn->type);
 	const StructDecl* decl = structValue(_stageIn->type);
 	std::vector<uint32_t> fields;
+	if (!_stageInputGroups.empty()) {
+		for (size_t outerIndex = 0; outerIndex < decl->fields.size(); ++outerIndex) {
+			const StructField& outer = decl->fields[outerIndex];
+			const StructDecl* nested = _unit.findStruct(outer.type.namedType);
+			if (!nested) {
+				fields.push_back(readStageVariable(_stageInputs[_stageInputGroups[outerIndex].front()]));
+				continue;
+			}
+			std::vector<uint32_t> innerValues;
+			for (size_t innerIndex = 0; innerIndex < nested->fields.size(); ++innerIndex) {
+				const int32_t flat = _stageInputGroups[outerIndex][innerIndex];
+				if (flat < 0) {
+					innerValues.push_back(_types.zero(declaredTypeOf(nested->fields[innerIndex].type)));
+				} else {
+					Id value = readStageVariable(_stageInputs[flat]);
+					if (_perSample && nested->fields[innerIndex].attributes.position) { value = pixelCentre(value); }
+					innerValues.push_back(value);
+				}
+			}
+			fields.push_back(composeStruct(declaredTypeOf(outer.type), innerValues));
+		}
+	} else {
 	for (const StageVariable& input: _stageInputs) {
 		if (input.interpolantType != InvalidId) {
 			// The handle holds the input's place in _stageInputs, which the methods compare.
@@ -236,6 +267,7 @@ void Emitter::loadStageInputs() {
 		// One StageVariable per field, in the struct's order.
 		const bool position = decl->fields[fields.size()].attributes.position;
 		fields.push_back(_perSample && position ? pixelCentre(value) : value);
+	}
 	}
 
 	const Id local = _builder.emitDeclTyped(spirv::OpVariable,
@@ -346,7 +378,20 @@ void Emitter::emitReturn(const Statement& statement) {
 				+ typeName(_entryPoint->returnType) + ", so a return needs a value");
 		}
 
-		terminate(spirv::OpReturn, { });
+		if ((_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh)
+			&& _controlDepth != 0) {
+			if (_selectionMerges.empty()) {
+				throw CompileError("this return from object or mesh loop control cannot be structured to the common exit");
+			}
+			_builder.emit(spirv::OpStore, { _meshActiveVariable, _types.zero(_boolType) });
+			_meshMayHaveReturned = true;
+			terminate(spirv::OpBranch, { _selectionMerges.back() });
+			return;
+		}
+		terminate(_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh
+			? spirv::OpBranch : spirv::OpReturn,
+			_entryPoint->stage == Stage::Object || _entryPoint->stage == Stage::Mesh
+				? std::vector<uint32_t> { _meshExitLabel } : std::vector<uint32_t> {});
 		return;
 	}
 

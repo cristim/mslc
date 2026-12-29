@@ -80,6 +80,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/lambdas.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/local_decls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/member_swizzle.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/mesh.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/module.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operator_calls.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/operators.cpp

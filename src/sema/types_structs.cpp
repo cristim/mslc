@@ -580,6 +580,7 @@ std::optional<spirv::StorageClassValue> storageClassForAddressSpace(AddressSpace
 		case AddressSpace::Device: return spirv::StorageClass::StorageBuffer;
 		case AddressSpace::Constant: return spirv::StorageClass::Uniform;
 		case AddressSpace::Threadgroup: return spirv::StorageClass::Workgroup;
+		case AddressSpace::ObjectData: return spirv::StorageClass::TaskPayloadWorkgroupEXT;
 		case AddressSpace::Thread: return spirv::StorageClass::Function;
 		case AddressSpace::None: return std::nullopt;
 	}

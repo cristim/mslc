@@ -223,6 +223,20 @@ void Emitter::emitHelper(const HelperFunction& helper) {
 			continue;
 		}
 
+		if (parameter.isReference && parameter.type.addressSpace == AddressSpace::ObjectData) {
+			Binding bound;
+			bound.id = values[i];
+			bound.isPointer = true;
+			bound.pointeeType = declaredTypeOf(parameter.type);
+			bound.storageClass = spirv::StorageClass::Function;
+			bound.pointeeMsl = parameter.type;
+			bound.structType = _unit.findStruct(parameter.type.namedType);
+			bound.readOnly = parameter.type.isConst;
+			bound.isAddress = true;
+			_bindings[parameter.name] = bound;
+			continue;
+		}
+
 		if (parameter.isDeviceReference()) {
 			// The address of the caller's place, read and written where it is, as a local reference is.
 			Binding bound;
@@ -333,6 +347,9 @@ void Emitter::emitVoidReturnValue(const Expression& expression, const std::strin
 // a barrier, a texture write). Returns false for any other call, which is then an expression. With
 // returnedBy, the call is the operand of a return in that function, so a helper has to return void.
 bool Emitter::emitVoidCall(const Expression& call, const std::string* returnedBy) {
+	if (emitMeshVoidCall(call)) {
+		return true;
+	}
 	if (const Expression* object = operatorCall(call)) {
 		return emitVoidCall(*object, returnedBy);
 	}

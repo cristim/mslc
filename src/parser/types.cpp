@@ -887,7 +887,53 @@ Type Parser::parseType(bool allowResource, bool allowAuto, Type* base) {
 		}
 	}
 
-	if (traitType) {
+	if ((name == "mesh_grid_properties" || name == "metal::mesh_grid_properties")
+		&& lookahead(nameTokens).kind != TokenKind::Less) {
+		consumeName();
+		type.isMeshGridProperties = true;
+	} else if ((name == "mesh" || name == "metal::mesh")
+		&& lookahead(nameTokens).kind == TokenKind::Less) {
+		consumeName();
+		advance();
+		const Type vertex = parseType(false, false);
+		expect(TokenKind::Comma, "after the mesh vertex type");
+		const Type primitive = parseType(false, false);
+		expect(TokenKind::Comma, "after the mesh primitive type");
+		const int64_t maxVertices = parseConstantIndex("the maximum mesh vertex count", false);
+		expect(TokenKind::Comma, "after the maximum mesh vertex count");
+		const int64_t maxPrimitives = parseConstantIndex("the maximum mesh primitive count", false);
+		expect(TokenKind::Comma, "after the maximum mesh primitive count");
+		size_t topologyTokens = 0;
+		const std::string topology = peekResolved(topologyTokens);
+		for (size_t i = 0; i < topologyTokens; ++i) { advance(); }
+		closeAngle("to close metal::mesh");
+		if (vertex.isPointer || vertex.arrayLength || vertex.namedType.empty() || !_unit.findStruct(vertex.namedType)) {
+			throw CompileError("metal::mesh takes a declared struct as its vertex type");
+		}
+		if (primitive.scalar != ScalarKind::Void || !primitive.namedType.empty()) {
+			if (primitive.isPointer || primitive.arrayLength || primitive.namedType.empty()
+				|| !_unit.findStruct(primitive.namedType)) {
+				throw CompileError("metal::mesh takes void or a declared struct as its primitive type");
+			}
+		}
+		if (maxVertices <= 0 || maxVertices > UINT32_MAX || maxPrimitives <= 0 || maxPrimitives > UINT32_MAX) {
+			throw CompileError("metal::mesh vertex and primitive limits must be positive 32-bit values");
+		}
+		type.isMesh = true;
+		type.meshVertexType = vertex.namedType;
+		type.meshPrimitiveType = primitive.namedType;
+		type.meshMaxVertices = static_cast<uint32_t>(maxVertices);
+		type.meshMaxPrimitives = static_cast<uint32_t>(maxPrimitives);
+		if (topology == "topology::point" || topology == "metal::topology::point") {
+			type.meshTopology = MeshTopology::Point;
+		} else if (topology == "topology::line" || topology == "metal::topology::line") {
+			type.meshTopology = MeshTopology::Line;
+		} else if (topology == "topology::triangle" || topology == "metal::topology::triangle") {
+			type.meshTopology = MeshTopology::Triangle;
+		} else {
+			throw CompileError("metal::mesh topology must be topology::point, topology::line or topology::triangle");
+		}
+	} else if (traitType) {
 		consumeName();
 		parseTraitType(library, type);
 	} else if (kind() == TokenKind::Identifier && current().text == "auto") {

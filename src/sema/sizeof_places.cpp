@@ -81,8 +81,8 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	}
 	if (root.kind == ExpressionKind::Identifier) {
 		const Binding* binding = findBinding(root);
-		if ((binding && binding->readOnly) || (!binding && _constants.count(root.name))
-			|| hasConstMember(argument)) {
+		if (((binding && binding->readOnly) || (!binding && _constants.count(root.name))
+			|| hasConstMember(argument)) && !parameter.type.isConst) {
 			throw CompileError(what + " is const or in constant memory, and parameter \""
 				+ parameter.name + "\" is a reference that can change it");
 		}
@@ -90,7 +90,9 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 
 	const Id address = preAddress != InvalidId ? preAddress : emitPlaceAddress(argument);
 	const auto storageClass = _types.storageClassOf(_builder.typeOf(address));
-	if (!storageClass || *storageClass != spirv::StorageClass::Function) {
+	const bool payload = parameter.type.addressSpace == AddressSpace::ObjectData
+		&& storageClass == spirv::StorageClass::TaskPayloadWorkgroupEXT;
+	if ((!storageClass || *storageClass != spirv::StorageClass::Function) && !payload) {
 		throw CompileError(what + " is not a variable of this function; a reference parameter takes "
 			"a local, a member of one, or a reference parameter of the caller");
 	}
@@ -103,7 +105,7 @@ Id Emitter::referenceArgument(const Expression& argument, const Parameter& param
 	// A function parameter has to be a pointer to a variable, which an element
 	// or a member of one is not, so those go through a temporary copied back
 	// after the call. The caller copies in, once every argument has run.
-	if (const Binding* named = findBinding(argument); named && !named->isAddress && !named->isElement) {
+	if (const Binding* named = findBinding(argument); !payload && named && !named->isAddress && !named->isElement) {
 		return address;
 	}
 
