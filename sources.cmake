@@ -88,6 +88,7 @@ set(MSLC_LIBRARY_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/overloads.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/parameters.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resources_samplers.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/sema/reflection_types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/opaque_members.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/resource_structs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/sema/sizeof_places.cpp

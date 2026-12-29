@@ -580,6 +580,7 @@ std::string Emitter::run() {
 		_imageblockReflection.clear();
 		_imageblock.reset();
 		_staticThreadgroupMemoryLength = 0;
+		_argumentTypeReflection.clear();
 		_textureEntryEnds.clear();
 		_pixelSampledTextures.clear();
 		_argumentBuffers.clear();
@@ -698,12 +699,19 @@ std::string Emitter::run() {
 			[&](const FunctionDecl* function) { return _numSamplesReaders.count(function) > 0; })) {
 			document += "\t\t\t\"num_samples_spec_id\": " + std::to_string(kNumSamplesSpecializationID) + ",\n";
 		}
-		const std::string functionConstants = functionConstantsJson();
+		const std::string functionConstants = functionConstantsJson(reached);
 		if (!functionConstants.empty()) {
 			document += "\t\t\t\"function_constants\": [" + functionConstants + "\n\t\t\t],\n";
 		}
+		const std::string optionalFunctionConstants = optionalFunctionConstantIndicesJson(reached);
+		if (!optionalFunctionConstants.empty()) {
+			document += "\t\t\t\"optional_function_constant_indices\": [" + optionalFunctionConstants + "],\n";
+		}
 		document += textureFlagsJson();
 		document += storageMipCountsJson();
+		if (!_argumentTypeReflection.empty()) {
+			document += "\t\t\t\"argument_types\": [" + _argumentTypeReflection + "\n\t\t\t],\n";
+		}
 		document += "\t\t\t\"bindings\": [\n";
 		document += _reflection;
 		document += "\t\t\t],\n";

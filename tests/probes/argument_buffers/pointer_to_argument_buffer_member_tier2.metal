@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Lubos Dolezel
 // FLAG: --argument-buffers-tier2
 // EXPECT: valid
+// REFLECT-COUNT: 1 "argument_buffer": true
 // A nested argument-buffer pointer is stored as its 64-bit GPU address even when the kernel does not dereference it.
 #include <metal_stdlib>
 using namespace metal;

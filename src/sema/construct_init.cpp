@@ -472,6 +472,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	const size_t targets = _jumpTargets.size();
 	// what the lifted code reads is not read
 	const auto functionConstantReads = _functionConstantReads;
+	const auto functionConstantDefinedReads = _functionConstantDefinedReads;
 	const Prologue prologue = _prologue;
 	const auto numSamplesReaders = _numSamplesReaders;
 	const auto builtinReads = _builtinReads;
@@ -484,6 +485,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	// An auto function first called in the lifted code was emitted whole and is kept (deduceReturnType put
 	// its body aside), and it is not emitted again: what it reads stays read.
 	std::map<const FunctionDecl*, std::set<std::string>> keptReads;
+	std::map<const FunctionDecl*, std::set<std::string>> keptDefinedReads;
 	std::set<const FunctionDecl*> keptReaders;
 	std::map<std::pair<Stage, const FunctionDecl*>, std::set<uint32_t>> keptBuiltinReads;
 	for (const auto& [function, type]: _deducedReturns) {
@@ -492,6 +494,9 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		}
 		if (const auto reads = _functionConstantReads.find(function); reads != _functionConstantReads.end()) {
 			keptReads.insert(*reads);
+		}
+		if (const auto reads = _functionConstantDefinedReads.find(function); reads != _functionConstantDefinedReads.end()) {
+			keptDefinedReads.insert(*reads);
 		}
 		if (_numSamplesReaders.count(function)) {
 			keptReaders.insert(function);
@@ -503,6 +508,7 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 		}
 	}
 	_functionConstantReads = functionConstantReads;
+	_functionConstantDefinedReads = functionConstantDefinedReads;
 	_prologue = prologue;
 	_numSamplesReaders = numSamplesReaders;
 	_builtinReads = builtinReads;
@@ -511,6 +517,9 @@ void Emitter::discardLifted(const std::function<void()>& emit) {
 	}
 	for (auto& [function, reads]: keptReads) {
 		_functionConstantReads[function].insert(reads.begin(), reads.end());
+	}
+	for (const auto& [function, reads]: keptDefinedReads) {
+		_functionConstantDefinedReads[function].insert(reads.begin(), reads.end());
 	}
 	_numSamplesReaders.insert(keptReaders.begin(), keptReaders.end());
 	// A short-circuit or ?: inside the element moved these to a label that the lift removed.

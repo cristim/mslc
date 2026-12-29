@@ -278,7 +278,7 @@ void Emitter::requireNoMemFlags(const Type& type, const std::string& what) {
 // Buffer entry in the reflection. An argument buffer's pointer member goes through here as a parameter of its
 // own named "param.member" and says so by passing reflect false (its entry is the argument buffer's).
 void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
-	bool reflect) {
+	bool reflect, bool reflectType) {
 	// A threadgroup pointer with no [[buffer]] is an argument of its own and was
 	// handled above; with [[buffer]] Apple rejects it, and so does the check below.
 	const AddressSpace space = parameter.type.addressSpace;
@@ -397,6 +397,9 @@ void Emitter::declareBufferParameter(const Parameter& parameter, size_t index, c
 		+ ", \"param_index\": " + std::to_string(index)
 		+ gateJson(parameter.attributes.functionConstant)
 		+ ", \"name\": \"" + parameter.reflectedName() + "\" }");
+	if (reflectType) {
+		addArgumentTypeReflection("Buffer", index, binding.readOnly ? "Read" : "ReadWrite", reflectionTypeJson(binding.pointeeMsl));
+	}
 }
 
 // Binds every entry point parameter: a builtin or resource attribute gets
@@ -1380,6 +1383,7 @@ void Emitter::declareThreadgroupArgument(const Parameter& parameter, size_t inde
 		+ ", \"element_size\": " + std::to_string(elementSize)
 		+ ", \"param_index\": " + std::to_string(index)
 		+ ", \"name\": \"" + parameter.name + "\" }");
+	addArgumentTypeReflection("ThreadgroupMemory", index, nullptr, reflectionTypeJson(element));
 }
 
 } // namespace mslc

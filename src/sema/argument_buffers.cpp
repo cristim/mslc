@@ -238,7 +238,7 @@ void Emitter::declareArgumentBuffer(const Parameter& parameter, size_t index, co
 	const uint64_t end = layout.offsets.back() + memberLayout(decl.fields.back().type, &_unit).size;
 	buffer.encodedLength = alignTo(end, buffer.alignment);
 	if (buffer.readsMemory) {
-		declareBufferParameter(parameter, index, metalIndex);
+		declareBufferParameter(parameter, index, metalIndex, /*reflect=*/true, /*reflectType=*/false);
 	}
 	_argumentBuffers.push_back(std::move(buffer));
 }
@@ -534,6 +534,9 @@ void Emitter::declareArgumentBufferResources() {
 				? ", \"requires\": [ \"buffer_memory\", \"resource_heap\" ]"
 				: buffer.readsMemory ? ", \"requires\": [ \"buffer_memory\" ]" : "")
 			+ ", \"members\": [ " + members + " ] }");
+		const Type& type = buffer.parameter->type;
+		addArgumentTypeReflection("Buffer", buffer.index, type.isConst || type.addressSpace == AddressSpace::Constant ? "Read" : "ReadWrite",
+			reflectionArgumentBufferTypeJson(buffer.parameter->type));
 	}
 }
 

@@ -700,6 +700,7 @@ Id Emitter::emitIdentifier(const Expression& expression) {
 		}
 		const auto alias = _functionConstantDefinedAliases.find(expression.name);
 		if (alias != _functionConstantDefinedAliases.end()) {
+			_functionConstantDefinedReads[_helper ? _helper : _entryPoint].insert(alias->second);
 			return functionConstantValue(alias->second, true);
 		}
 		if (_derivedFunctionConstants.count(expression.name)) {

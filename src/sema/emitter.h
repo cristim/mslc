@@ -120,6 +120,8 @@ class Emitter {
 	// an entry point's reflection lists the constants of every function it reaches. A helper is emitted once
 	// for the entry points that share it, so what it reads is kept with it rather than with an entry point.
 	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantReads;
+	// Function constants tested with is_function_constant_defined; those are not required by the entry point.
+	std::map<const FunctionDecl*, std::set<std::string>> _functionConstantDefinedReads;
 	std::map<const FunctionDecl*, std::set<const FunctionDecl*>> _functionCallees;
 	// The functions whose emitted code calls get_num_samples() in a fragment stage, kept the same way.
 	std::set<const FunctionDecl*> _numSamplesReaders;
@@ -264,6 +266,7 @@ class Emitter {
 		std::vector<Attachment> attachments;
 	};
 	std::optional<Imageblock> _imageblock;
+	std::string _argumentTypeReflection;
 	// Where in _reflection the entry of each texture parameter that is a single texture ends (just before its
 	// closing " }"), by the texture's variable, and the textures a coord::pixel sampler samples: their entries
 	// get "pixel_sampled": true once the entry point is emitted (see markPixelSampledTextures()).
@@ -569,7 +572,8 @@ uint32_t descriptorSet() const {
 	// The reflection's "metal_index", or "metal_index_constant" for an index from a function constant.
 	std::string metalIndexJson(const ResourceIndex& index);
 	void declareThreadgroupArgument(const Parameter& parameter, size_t index, uint32_t metalIndex);
-	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex, bool reflect = true);
+	void declareBufferParameter(const Parameter& parameter, size_t index, const ResourceIndex& bindingIndex,
+		bool reflect = true, bool reflectType = true);
 	void declareResources(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	void declareTextureFlags(const std::vector<std::pair<size_t, const Parameter*>>& resources);
 	std::string textureFlagsJson() const;
@@ -685,7 +689,8 @@ uint32_t descriptorSet() const {
 	Id emitIsFunctionConstantDefined(const Expression& call);
 	Id emitNumSamples(const Expression& call);
 	Id emitAsType(const Expression& call);
-	std::string functionConstantsJson();
+	std::string functionConstantsJson(const std::set<const FunctionDecl*>& reached);
+	std::string optionalFunctionConstantIndicesJson(const std::set<const FunctionDecl*>& reached);
 	std::set<const FunctionDecl*> reachedFunctions();
 	std::vector<const FunctionDecl*> functionsCalledBy(const Expression& call);
 	void declareLocalSampler(const VariableDeclaration& declaration);
@@ -700,6 +705,9 @@ uint32_t descriptorSet() const {
 	Id emitImageblockCall(const Expression& call);
 	Id emitImageblockOffset(const Expression& coordinate);
 	void emitImageblockSliceWrite(const Expression& call, const Binding& texture);
+	void addArgumentTypeReflection(const char* kind, size_t index, const char* access, const std::string& type);
+	std::string reflectionTypeJson(const Type& type);
+	std::string reflectionArgumentBufferTypeJson(const Type& type);
 	std::string descriptorJson(uint32_t binding) const;
 	Binding textureReceiver(const Expression& call);
 	// The descriptor an expression names, worked out while compiling, and whether the expression is its

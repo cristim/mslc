@@ -92,6 +92,7 @@ const std::string* Emitter::functionConstantNamed(const std::string& name) const
 Id Emitter::functionConstantValue(const std::string& name, bool defined) {
 	FunctionConstant& constant = _functionConstants.at(name);
 	_functionConstantReads[_helper ? _helper : _entryPoint].insert(name);
+	if (defined) _functionConstantDefinedReads[_helper ? _helper : _entryPoint].insert(name);
 	const uint32_t index = *constant.declaration->functionConstantIndex;
 	if (constant.value == InvalidId) {
 		const Type& declared = constant.declaration->type;
@@ -246,7 +247,38 @@ Id Emitter::emitIsFunctionConstantDefined(const Expression& call) {
 		|| !_functionConstants.count(call.arguments[0]->name) || findResourceBinding(call.arguments[0]->name)) {
 		throw CompileError("is_function_constant_defined takes the name of a function constant");
 	}
-	return functionConstantValue(call.arguments[0]->name, true);
+	const std::string& name = call.arguments[0]->name;
+	return functionConstantValue(name, true);
+}
+
+// A specialization constant is emitted once, but its definition checks belong to every entry point that uses it.
+template<typename DerivedConstants>
+static void collectDefinitionChecks(const Expression& initializer, const std::map<std::string, std::string>& aliases,
+	const DerivedConstants& derived, std::set<std::string>& checks) {
+	std::set<std::string> visited;
+	auto scan = [&](auto& recurse, const Expression& expression) -> void {
+		if (expression.kind == ExpressionKind::Identifier) {
+			if (auto alias = aliases.find(expression.name); alias != aliases.end()) {
+				checks.insert(alias->second);
+			} else if (auto dependency = derived.find(expression.name);
+				dependency != derived.end() && visited.insert(expression.name).second) {
+				recurse(recurse, *dependency->second.declaration->initializer);
+			}
+			return;
+		}
+		if (expression.kind == ExpressionKind::Call && expression.left
+			&& expression.left->kind == ExpressionKind::Identifier
+			&& builtinCalleeName(expression.left->name) == "__metal_is_function_constant_defined"
+			&& expression.arguments.size() == 1 && expression.arguments[0]->kind == ExpressionKind::Identifier) {
+			checks.insert(expression.arguments[0]->name);
+			return;
+		}
+		if (expression.left) recurse(recurse, *expression.left);
+		if (expression.right) recurse(recurse, *expression.right);
+		for (const auto& operand: expression.arguments) recurse(recurse, *operand);
+		for (const auto& element: expression.elements) recurse(recurse, *element.value);
+	};
+	scan(scan, initializer);
 }
 
 // What a float, half or vector initialiser computed from function constants may hold. It is evaluated ahead of
@@ -332,8 +364,13 @@ std::string Emitter::gateJson(const std::string& gate) {
 	std::set<std::string>& reads = _functionConstantReads[_entryPoint];
 	if (const std::string* constant = functionConstantNamed(gate)) {
 		reads.insert(*constant);
+		if (_functionConstantDefinedAliases.count(gate)) {
+			_functionConstantDefinedReads[_entryPoint].insert(*constant);
+		}
 	} else if (const auto derived = _derivedFunctionConstants.find(gate); derived != _derivedFunctionConstants.end()) {
 		reads.insert(derived->second.reads.begin(), derived->second.reads.end());
+		collectDefinitionChecks(*derived->second.declaration->initializer, _functionConstantDefinedAliases,
+			_derivedFunctionConstants, _functionConstantDefinedReads[_entryPoint]);
 	} else if (const auto constant = _constants.find(gate); constant == _constants.end()) {
 		throw CompileError("the [[function_constant]] gate \"" + gate + "\" is not a program-scope constant");
 	} else if (_types.vectorWidth(_builder.typeOf(constant->second.id)) > 1) {
@@ -425,6 +462,8 @@ Id Emitter::derivedFunctionConstantValue(const std::string& name) {
 	DerivedFunctionConstant& derived = _derivedFunctionConstants.at(name);
 	std::set<std::string>& reads = _functionConstantReads[_helper ? _helper : _entryPoint];
 	reads.insert(derived.reads.begin(), derived.reads.end());
+	collectDefinitionChecks(*derived.declaration->initializer, _functionConstantDefinedAliases,
+		_derivedFunctionConstants, _functionConstantDefinedReads[_helper ? _helper : _entryPoint]);
 	if (derived.computed) {
 		if (const auto known = _prologue.values.find(name); known != _prologue.values.end()) {
 			return known->second;
@@ -644,9 +683,9 @@ std::set<const FunctionDecl*> Emitter::reachedFunctions() {
 }
 
 // The reflection of the function constants the entry point reads, itself or in a function it reaches, by index.
-std::string Emitter::functionConstantsJson() {
+std::string Emitter::functionConstantsJson(const std::set<const FunctionDecl*>& reached) {
 	std::map<uint32_t, std::string> byIndex;
-	for (const FunctionDecl* function: reachedFunctions()) {
+	for (const FunctionDecl* function: reached) {
 		for (const std::string& name: _functionConstantReads[function]) {
 			byIndex[*_functionConstants.at(name).declaration->functionConstantIndex] = name;
 		}
@@ -671,7 +710,27 @@ std::string Emitter::functionConstantsJson() {
 		json += std::string(json.empty() ? "" : ",") + "\n\t\t\t\t{ \"name\": \"" + reflectedName + "\", \"type\": \""
 			+ typeText + "\", \"index\": " + std::to_string(index)
 			+ ", \"spec_id\": " + std::to_string(specId) + components
-			+ ", \"defined_spec_id\": " + std::to_string(kFunctionConstantDefinedSpecializationID + index) + " }";
+			+ ", \"defined_spec_id\": " + std::to_string(kFunctionConstantDefinedSpecializationID + index)
+			+ " }";
+	}
+	return json;
+}
+
+std::string Emitter::optionalFunctionConstantIndicesJson(const std::set<const FunctionDecl*>& reached) {
+	if (_functionConstantDefinedReads.empty()) return {};
+	std::map<uint32_t, std::string> byIndex;
+	std::set<std::string> optional;
+	for (const FunctionDecl* function: reached) {
+		for (const std::string& name: _functionConstantReads[function]) {
+			byIndex[*_functionConstants.at(name).declaration->functionConstantIndex] = name;
+		}
+		if (const auto found = _functionConstantDefinedReads.find(function); found != _functionConstantDefinedReads.end()) {
+			optional.insert(found->second.begin(), found->second.end());
+		}
+	}
+	std::string json;
+	for (const auto& [index, name]: byIndex) {
+		if (optional.count(name)) json += (json.empty() ? "" : ", ") + std::to_string(index);
 	}
 	return json;
 }
